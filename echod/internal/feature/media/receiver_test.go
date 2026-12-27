@@ -477,7 +477,8 @@ func (f *flowSrc) SetReadDeadline(time.Time) error { return nil }
 // A phone's track paused here goes on reading what the phone sends, and drops it, so a phone playing
 // again does not overflow bluez-alsa before the track plays on. An AirPlay track paused with its sender
 // is read on too, so what the receiver wrote before the sender paused is not left to play first on the
-// resume. Held up by a reply, or paused with no sender to tell, an AirPlay or DLNA track waits unread.
+// resume. Line in is live too. Held up by a reply, or paused with no sender to tell, an AirPlay or DLNA
+// track waits unread.
 func TestAPausedPhoneIsReadOn(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -485,6 +486,8 @@ func TestAPausedPhoneIsReadOn(t *testing.T) {
 		readsOn       bool
 	}{
 		{name: BluetoothPrefix + "Phone (read on)", told: true, readsOn: true},
+		{name: LineInName, readsOn: true},
+		{name: LineInName, byReply: true, readsOn: true},
 		{name: "AirPlay (paused, read on)", told: true, readsOn: true},
 		{name: "AirPlay (under a reply, left unread)", told: true, byReply: true},
 		{name: "DLNA (paused, no sender to tell, left unread)"},
