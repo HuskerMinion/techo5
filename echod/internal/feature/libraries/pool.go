@@ -30,6 +30,7 @@ type poolEntry struct {
 type connPool struct {
 	// current is a library's settings now (Manager), for dialing; nil dials with what callers give.
 	current     func(id string) (Library, bool)
+	look        func(id string) // asks an unreachable library's share again (Manager)
 	connector   Connector
 	idleTimeout time.Duration
 	onState     func(libID, state string)
@@ -38,6 +39,7 @@ type connPool struct {
 	conns   map[string]*poolEntry
 	dialing map[string]*dialCall
 	gens    map[string]uint64 // bumped by drop: a dial started before it is not pooled
+	looks   map[string]*lookAgain
 	closed  bool
 }
 
@@ -53,12 +55,116 @@ func newConnPool(conn Connector, idleTimeout time.Duration, onState func(libID, 
 		conns:       map[string]*poolEntry{},
 		dialing:     map[string]*dialCall{},
 		gens:        map[string]uint64{},
+		looks:       map[string]*lookAgain{},
 	}
 }
 
 func (p *connPool) setState(libID, state string) {
 	if p.onState != nil {
 		p.onState(libID, state)
+	}
+}
+
+// How long after a failure an unreachable library is looked at again. The wait doubles each time the
+// share answers the look but fails within a minute again (a file that can't be read): an add-on that
+// starts over at every "ok" would otherwise do so every minute for good.
+const (
+	lookAgainAfter = time.Minute
+	lookAgainMost  = 10 * time.Minute
+)
+
+type lookAgain struct {
+	timer  *time.Timer // nil when no look is waiting
+	turn   int         // of the look waiting now; a timer that fired for an earlier one is late
+	wait   time.Duration
+	away   bool
+	back   time.Time // when it last answered after being away
+	failed error     // what it last failed with; a refused sign-in stays until it answers
+}
+
+// refused reports whether err is the share turning the sign-in or the access down.
+func refused(err error) bool { return isAuthError(err) || isAccessDenied(err) }
+
+// stop calls off a waiting look.
+func (l *lookAgain) stop() {
+	l.turn++
+	if l.timer != nil {
+		l.timer.Stop()
+		l.timer = nil
+	}
+}
+
+func (p *connPool) reachable(libID string) {
+	p.mu.Lock()
+	if l := p.looks[libID]; l != nil && l.away {
+		l.away, l.back, l.failed = false, time.Now(), nil
+		l.stop()
+	}
+	p.mu.Unlock()
+	p.report(libID)
+}
+
+// report tells libID's state, and again when it changed meanwhile: of a failure and a success at the
+// same time, the one told last must be the one the looks go by.
+func (p *connPool) report(libID string) {
+	for told := ""; ; {
+		state := addonapi.LibraryOK
+		p.mu.Lock()
+		if l := p.looks[libID]; l != nil && l.away {
+			state = addonapi.LibraryUnreachable
+		}
+		p.mu.Unlock()
+		if state == told {
+			return
+		}
+		p.setState(libID, state)
+		told = state
+	}
+}
+
+// unreachable records that a library's share failed with err, and looks at it again in a while: an
+// add-on told "unreachable" waits for the event that it is back and asks nothing itself until then.
+// A refused sign-in is not repeated: a NAS locks the account or the device out after a few.
+func (p *connPool) unreachable(libID string, err error) {
+	p.mu.Lock()
+	l := p.looks[libID]
+	if l == nil {
+		l = &lookAgain{}
+		p.looks[libID] = l
+	}
+	if l.timer == nil {
+		if !l.away && time.Since(l.back) < lookAgainAfter {
+			l.wait = min(2*l.wait, lookAgainMost)
+		} else {
+			l.wait = lookAgainAfter
+		}
+	}
+	l.away = true
+	if !isAuthError(l.failed) {
+		l.failed = err
+	}
+	if refused(l.failed) {
+		l.stop()
+	} else if p.look != nil && !p.closed && l.timer == nil {
+		l.turn++
+		turn := l.turn
+		l.timer = time.AfterFunc(l.wait, func() { p.lookDue(libID, l, turn) })
+	}
+	p.mu.Unlock()
+	p.report(libID)
+}
+
+// lookDue looks at libID's share when l's wait is over, unless that look was called off meanwhile: the
+// timer may already have fired when it is stopped.
+func (p *connPool) lookDue(libID string, l *lookAgain, turn int) {
+	p.mu.Lock()
+	due := !p.closed && p.looks[libID] == l && l.turn == turn
+	if due {
+		l.timer = nil
+	}
+	p.mu.Unlock()
+	if due {
+		p.look(libID)
 	}
 }
 
@@ -120,6 +226,9 @@ func (p *connPool) acquire(ctx context.Context, lib Library) (*poolEntry, error)
 		p.mu.Lock()
 		delete(p.dialing, lib.ID)
 		if err != nil {
+			if p.gens[lib.ID] != gen {
+				err = errLibraryChanged // it failed with the old settings
+			}
 			dc.err = err
 			close(dc.done)
 			p.mu.Unlock()
@@ -235,26 +344,26 @@ func (p *connPool) do(ctx context.Context, lib Library, fn func(e *poolEntry) er
 		e, err := p.acquire(ctx, lib)
 		if err != nil {
 			if !errors.Is(err, context.Canceled) && !errors.Is(err, errLibraryChanged) {
-				p.setState(lib.ID, addonapi.LibraryUnreachable)
+				p.unreachable(lib.ID, err)
 			}
 			return err
 		}
 		err = fn(e)
 		if err == nil {
 			p.release(e, false)
-			p.setState(lib.ID, addonapi.LibraryOK)
+			p.reachable(lib.ID)
 			return nil
 		}
 		if isAppError(err) {
 			p.release(e, false)
 			if !errors.Is(err, context.Canceled) {
-				p.setState(lib.ID, addonapi.LibraryOK)
+				p.reachable(lib.ID)
 			}
 			return err
 		}
 		p.release(e, true)
 		if attempt == 1 {
-			p.setState(lib.ID, addonapi.LibraryUnreachable)
+			p.unreachable(lib.ID, err)
 			return err
 		}
 	}
@@ -264,10 +373,16 @@ func (p *connPool) do(ctx context.Context, lib Library, fn func(e *poolEntry) er
 // drop detaches and closes any pooled connection for libID, called when a library is edited or
 // removed. If an operation or open file is still using it, it closes as soon as the last one ends.
 // A dial for libID still connecting is not pooled: it used the old settings.
-func (p *connPool) drop(libID string) {
+// It returns what the share last failed with, for a caller that puts the old settings back.
+func (p *connPool) drop(libID string) (failed error) {
 	var toClose Share
 	p.mu.Lock()
 	p.gens[libID]++
+	if l := p.looks[libID]; l != nil {
+		failed = l.failed
+		l.stop()
+		delete(p.looks, libID)
+	}
 	if e, ok := p.conns[libID]; ok {
 		delete(p.conns, libID)
 		e.dead = true
@@ -284,6 +399,7 @@ func (p *connPool) drop(libID string) {
 	if toClose != nil {
 		_ = toClose.Close()
 	}
+	return failed
 }
 
 // closeAll closes all idle connections and prevents new ones from being pooled.
@@ -291,6 +407,9 @@ func (p *connPool) closeAll() error {
 	var toClose []Share
 	p.mu.Lock()
 	p.closed = true
+	for _, l := range p.looks {
+		l.stop()
+	}
 	for id, e := range p.conns {
 		delete(p.conns, id)
 		e.dead = true
@@ -337,7 +456,7 @@ func (f *pooledFile) ReadAt(b []byte, off int64) (int, error) {
 	n, err := f.file.ReadAt(b, off)
 	if err != nil && !errors.Is(err, io.EOF) && !isAppError(err) {
 		f.broken.Store(true)
-		f.pool.setState(f.entry.libID, addonapi.LibraryUnreachable)
+		f.pool.unreachable(f.entry.libID, err)
 	}
 	return n, err
 }
