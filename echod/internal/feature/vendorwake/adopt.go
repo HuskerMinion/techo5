@@ -718,13 +718,14 @@ func planLinker(realSystem, systemDir string, inspector ELFInspector) (plannedFi
 	}, nil
 }
 
-// resolveLibrary finds a library in <system>/lib or, as on the Echo 4th gen, in <system>/vendor/lib. The
-// error is the one for lib.
+// resolveLibrary finds a library in <system>/lib or, as on the Echo 4th gen, in <system>/vendor/lib. When
+// neither has it, the error is the one for lib.
 func resolveLibrary(realSystem, systemDir, name string) (string, error) {
 	realLib, err := resolveWithin(realSystem, filepath.Join(systemDir, "lib", name))
 	if errors.Is(err, os.ErrNotExist) {
-		if realVendor, vendorErr := resolveWithin(realSystem, filepath.Join(systemDir, "vendor", "lib", name)); vendorErr == nil {
-			return realVendor, nil
+		realVendor, vendorErr := resolveWithin(realSystem, filepath.Join(systemDir, "vendor", "lib", name))
+		if !errors.Is(vendorErr, os.ErrNotExist) {
+			return realVendor, vendorErr
 		}
 	}
 	return realLib, err

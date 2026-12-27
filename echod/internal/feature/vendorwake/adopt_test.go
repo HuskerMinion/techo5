@@ -570,6 +570,30 @@ func TestAdoptNoPryon(t *testing.T) {
 	}
 }
 
+func TestAdoptReportsAnUnreadableVendorLib(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	outside := filepath.Join(t.TempDir(), "liba.so")
+	writeFile(t, outside, "a")
+	if err := os.MkdirAll(filepath.Join(sys, "vendor", "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(sys, "vendor", "lib", "liba.so")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := Adopt(Options{
+		SystemDir: sys,
+		StoreDir:  t.TempDir(),
+		Inspector: fakeInspector{byName: map[string]ELFInfo{
+			"linker":      arm32(),
+			"libpryon.so": arm32("liba.so"),
+		}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "resolves outside") {
+		t.Fatalf("err = %v, want the reason vendor/lib/liba.so was refused", err)
+	}
+}
+
 func TestAdoptPrefersLibOverVendorLib(t *testing.T) {
 	sys := makeFakeSystem(t, "NS6575/8349")
 	store := t.TempDir()

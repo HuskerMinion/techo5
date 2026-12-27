@@ -1216,13 +1216,14 @@ func walkStageModelDir(
 	return files, dirs, nil
 }
 
-// resolveLibInFS finds a library in lib/ or vendor/lib/, as vendorwake.Adopt does. The error is the one
-// for lib/.
+// resolveLibInFS finds a library in lib/ or vendor/lib/, as vendorwake.Adopt does. When neither has
+// it, the error is the one for lib/.
 func resolveLibInFS(fsys FS, name string, lim StageLimits) (string, Entry, error) {
 	src, ent, err := resolveInFS(fsys, path.Join("lib", name), lim.MaxDepth, lim.MaxSymlinks)
 	if errors.Is(err, ErrNotFound) {
-		if vendorSrc, vendorEnt, vendorErr := resolveInFS(fsys, path.Join("vendor", "lib", name), lim.MaxDepth, lim.MaxSymlinks); vendorErr == nil {
-			return vendorSrc, vendorEnt, nil
+		vendorSrc, vendorEnt, vendorErr := resolveInFS(fsys, path.Join("vendor", "lib", name), lim.MaxDepth, lim.MaxSymlinks)
+		if !errors.Is(vendorErr, ErrNotFound) {
+			return vendorSrc, vendorEnt, vendorErr
 		}
 	}
 	return src, ent, err

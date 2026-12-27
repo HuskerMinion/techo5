@@ -494,6 +494,17 @@ func TestStageTakesLibraryFromVendorLib(t *testing.T) {
 	}
 }
 
+func TestStageReportsAnUnreadableVendorLib(t *testing.T) {
+	fsys := makeValidStageMemFS()
+	fsys.addFile("lib/libm.so", stageTestBuildARM32ELF([]string{"libvendor.so"}, 0))
+	fsys.addSymlink("vendor/lib/libvendor.so", "libvendor_a.so")
+	fsys.addSymlink("vendor/lib/libvendor_a.so", "libvendor.so")
+
+	if _, err := Stage(fsys, t.TempDir(), nil, DefaultStageLimits()); !errors.Is(err, ErrLimit) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("symlink loop in vendor/lib: err = %v, want ErrLimit", err)
+	}
+}
+
 func TestStageBlockOTATakesLibraryFromVendorLib(t *testing.T) {
 	vendorLib := stageTestBuildARM32ELF([]string{"libdeep.so"}, 128)
 	raw := stageTestBuildExt4Image(t, []stageTestExt4File{
