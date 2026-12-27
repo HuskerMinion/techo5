@@ -156,17 +156,15 @@ To ask for music by voice, see [Playing music by voice with Music Assistant](doc
 
 ## What's new
 
-**v1.6.89** (with spot-v1.4.89 and dot-v1.0.117):
+**v1.6.90** (with spot-v1.4.90 and dot-v1.0.118):
 
-- "Stop" is heard much better while a device talks or plays music.
-- The Echo 4th gen plays music from your phone over Bluetooth, and its 3.5 mm jack works for headphones or as a
-  line in.
-- The Echo 4th gen can be a Zigbee and Thread radio for Home Assistant. It's off until you turn it on.
-  ([guide](docs/zigbee-thread.md))
-- The Echo Dot 5th gen understands requests over music better.
-- The Echo Spot's night clock can be brighter.
-- The Echo Pop pairs with a phone, has a Wi-Fi address of its own, and installs on units Fire OS has updated.
-- Music no longer stays silent until the next restart.
+- A new start logo on the Echo Shows and the Spot. It's small and sharp, and its waves move until the clock is up.
+- The 1st gen Echo Show 8 can move to TECHO5's own Linux 6.18, and you can go back.
+  ([guide](docs/install.md#the-1st-gen-show-8-on-linux-618))
+- Bass, Treble and Speaker EQ are on the setup page's Sound tab.
+- The first requests after an unmute are loud enough again.
+- A tap soon after an answer starts listening again.
+- The Echo 2nd gen can lend Home Assistant its Bluetooth connections. It's off until you turn it on.
 
 Older changes are in [docs/whats-new.md](docs/whats-new.md). Every
 [release](https://github.com/HuskerMinion/techo5/releases) has the full list.

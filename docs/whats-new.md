@@ -2,6 +2,17 @@
 
 Every bigger change from September to December 2026, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
 
+- 🌊 **A new start logo, the 1st gen Echo Show 8 on Linux 6.18, and tone controls on the setup page** (v1.6.90,
+  spot-v1.4.90, dot-v1.0.118). The Echo Shows and the Spot start with a small, sharp TECHO5 logo whose waves
+  move until the clock is up. On Linux 6.18 it also shows while an add-on opens ([#1299](https://github.com/HuskerMinion/techo5/issues/1299), thanks Mentai87).
+  The 1st gen Echo Show 8 can move to TECHO5's own Linux 6.18, and its 4.9 system stays on it
+  ([guide](install.md#the-1st-gen-show-8-on-linux-618)). Bass, Treble and Speaker EQ are on the setup page
+  ([#1247](https://github.com/HuskerMinion/techo5/issues/1247), thanks cwendel16834). The first requests after an unmute are loud enough again ([techo5-dot#182](https://github.com/HuskerMinion/techo5-dot/issues/182), thanks
+  caviglia80), and a tap soon after an answer starts listening again ([#1242](https://github.com/HuskerMinion/techo5/issues/1242), thanks CodeFinder2). An Echo Show
+  on the 4.9 kernel resets its sound by itself when it breaks up ([#1283](https://github.com/HuskerMinion/techo5/issues/1283), thanks Open-Supporter). The camera
+  view is faster ([#1297](https://github.com/HuskerMinion/techo5/issues/1297), thanks trader987). The Spot can hide the menu button on its Rooms page ([#1286](https://github.com/HuskerMinion/techo5/issues/1286),
+  thanks dabo53ck). The Echo 2nd gen can lend Home Assistant its Bluetooth connections ([#1274](https://github.com/HuskerMinion/techo5/issues/1274), thanks
+  daloki83). The Echo 4th gen restarts more cleanly ([techo5-dot#203](https://github.com/HuskerMinion/techo5-dot/issues/203), thanks apnar).
 - 📻 **"Stop" heard better, and Bluetooth, the jack and a Zigbee radio on the Echo 4th gen** (v1.6.89,
   spot-v1.4.89, dot-v1.0.117). "Stop" is heard much better while a device talks or plays music
   ([#1261](https://github.com/HuskerMinion/techo5/issues/1261), thanks Binaryman1979). The Echo 4th gen plays music from your phone over Bluetooth. Its 3.5 mm
