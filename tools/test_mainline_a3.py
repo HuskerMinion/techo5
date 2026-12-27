@@ -172,8 +172,12 @@ def amp_nodes() -> list:
     ]
 
 
-# checkers alone: the codec node that says its line-out is differential.
-CHECKERS_CODEC_NODE = ("/codec@1b", {"compatible": b"realtek,rt5616\0", "amzn,differential-lineout": b""})
+# The codec node of the RT5616 Shows, with what check-boot asks of each: checkers' line-out is differential,
+# crown's has the codec's GPIO1 high while it plays.
+CODEC_NODES = {
+    "checkers": ("/codec@1b", {"compatible": b"realtek,rt5616\0", "amzn,differential-lineout": b""}),
+    "crown": ("/codec@1b", {"compatible": b"realtek,rt5616\0", "amzn,lineout-amp-gpio1": b""}),
+}
 
 
 def build_fdt(root_props: dict[str, bytes], chosen_props: dict[str, bytes], nodes: list = ()) -> bytes:
@@ -881,7 +885,7 @@ class TestStageA3M2AllShowBoardsDtsPackAndHardening(unittest.TestCase):
             raw_img[128:128 + len(ik)] = ik
             image_gz = gzip.compress(bytes(raw_img), mtime=0)
 
-            nodes = amp_nodes() + ([CHECKERS_CODEC_NODE] if board == "checkers" else [])
+            nodes = amp_nodes() + [CODEC_NODES[board]]
             dtbs_5 = b"".join(
                 build_fdt(
                     {
@@ -913,7 +917,7 @@ class TestStageA3M2AllShowBoardsDtsPackAndHardening(unittest.TestCase):
             )
             self.assertEqual(boot_errs, [], f"{board} 5-DTB boot.img failed check-boot.py: {boot_errs}")
 
-            # Negative: the same trees with the supply alone MUST fail for the amplifier, and checkers' for the codec
+            # Negative: the same trees with the supply alone MUST fail for the amplifier and the codec
             bare = b"".join(
                 build_fdt(
                     {
@@ -928,7 +932,7 @@ class TestStageA3M2AllShowBoardsDtsPackAndHardening(unittest.TestCase):
             bare_errs = chk_boot.check(pack.pack(image_gz, bare, empty_rd), bench=False,
                                        baseline=str(llvm_base_path), board=board)
             self.assertTrue(any("GPIO 35" in e for e in bare_errs), bare_errs)
-            self.assertEqual(any("line-out" in e for e in bare_errs), board == "checkers", bare_errs)
+            self.assertTrue(any("line-out" in e for e in bare_errs), bare_errs)
 
 
 if __name__ == "__main__":
