@@ -484,6 +484,14 @@ fi
 
 OUT=/data/techo5-linux/techo5-rootfs-$VERSION.tar.gz
 REMOTE=/data/techo5-linux/build
+# Each run leaves its tarball on the unit (about 65 MB), and nothing took them away: on a unit with a
+# small /data (the Smart Display 8's userdata is 1 GB) they filled it and the next upload stopped with
+# "No space left on device". Before a new one goes up, the two newest are kept (the slots' own, as a
+# rule) and the rest go.
+prune_tarballs() {
+	"${SSH[@]}" 'n=0; for f in $(ls -t /data/techo5-linux/techo5-rootfs-*.tar.gz 2>/dev/null); do
+		n=$((n+1)); [ $n -le 2 ] || { rm -f "$f" && echo "== removed an old tarball from the unit: ${f##*/}"; }; done' || true
+}
 host_build=
 case "$(uname -s)" in
 Linux)
@@ -510,6 +518,7 @@ if [ "$host_build" = linux ]; then
 	fi
 	echo "== shipping the rootfs to $HOST"
 	"${SSH[@]}" "mkdir -p /data/techo5-linux"
+	prune_tarballs
 	scp -O -i "$KEY" -o StrictHostKeyChecking=no "$tarball" "root@$HOST:$OUT"
 elif [ -n "$host_build" ]; then
 	echo "== building the rootfs in WSL ($WSL_DISTRO)"
@@ -524,9 +533,11 @@ elif [ -n "$host_build" ]; then
 	fi
 	echo "== shipping the rootfs to $HOST"
 	"${SSH[@]}" "mkdir -p /data/techo5-linux"
+	prune_tarballs
 	scp -O -i "$KEY" -o StrictHostKeyChecking=no "$tarball" "root@$HOST:$OUT"
 else
 	echo "== shipping to $HOST"
+	prune_tarballs
 	"${SSH[@]}" "rm -rf $REMOTE/in && mkdir -p $REMOTE/in"
 	tar -czf - -C "$STAGE" . | "${SSH[@]}" "tar -xzf - -C $REMOTE/in"
 
