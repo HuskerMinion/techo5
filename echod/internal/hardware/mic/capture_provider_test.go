@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -364,11 +365,12 @@ func TestExternalSelectedAgainBeforeTheProviderIsStored(t *testing.T) {
 
 // The gain is the provider's while it runs, so another setting must not move what the room is measured against.
 func TestGainSetUnderAProviderIsLeftForTheBoard(t *testing.T) {
+	t.Cleanup(config.UseWithRestore(filepath.Join(t.TempDir(), "state.json")))
 	s, _ := providerTestSource(t)
 	once.Do(func() {})
-	old, was := shared, config.Get().Microphone.Gain
+	old := shared
 	shared = s
-	t.Cleanup(func() { shared = old; _ = config.Set().Microphone().Gain(was) })
+	t.Cleanup(func() { shared = old })
 	s.SetASP(config.ASPExternal)
 	openForTest(t, s)
 	s.atGain(20)
