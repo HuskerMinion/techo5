@@ -168,6 +168,21 @@ func Open() (*Device, error) {
 	if d := openOutput(); d != nil {
 		return d, nil
 	}
+	d, err := openFB()
+	if err != nil {
+		return nil, err
+	}
+	d.useGPU()
+	return d, nil
+}
+
+// OpenStill is Open for one picture drawn before the daemon is up (`techo5 tools boot-splash`): the
+// framebuffer on the cores, with no GPU helper started for it. What it presents stays on the panel after
+// Close, until the daemon draws.
+func OpenStill() (*Device, error) { return openFB() }
+
+// openFB is the framebuffer alone.
+func openFB() (*Device, error) {
 	f, err := os.OpenFile(devPath, os.O_RDWR, 0)
 	if err != nil {
 		if f, err = os.OpenFile(altPath, os.O_RDWR, 0); err != nil {
@@ -236,7 +251,6 @@ func Open() (*Device, error) {
 	} else {
 		d.canvas = image.NewRGBA(image.Rect(0, 0, d.panelW, d.panelH))
 	}
-	d.useGPU()
 	return d, nil
 }
 

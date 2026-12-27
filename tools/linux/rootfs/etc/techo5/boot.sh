@@ -284,6 +284,21 @@ fi
 hostname -F /etc/hostname
 log "slot $(cat /run/techo5/slot 2>/dev/null || echo '?'): $(cat /etc/techo5-release 2>/dev/null)"
 
+# --- The TECHO5 mark until the daemon draws (BOOT_SPLASH=1, device.conf: the MT8163 boards on 6.18). Their
+# display driver takes the bootloader's logo away as it starts, seconds into the boot, and the daemon opens
+# the screen some 20 s later: the screen was black in between (#1264). In the background and bounded, so
+# nothing waits for it, and it is over long before the daemon starts.
+if [ "${BOOT_SPLASH:-0}" = 1 ]; then
+	(
+		n=0; while [ $n -lt 5 ] && [ ! -e /dev/fb0 ]; do sleep 1; n=$((n+1)); done
+		if timeout -s KILL 10 /usr/local/bin/techo5 tools boot-splash >/dev/null 2>&1; then
+			log "screen: the boot mark is up at $(cut -d' ' -f1 /proc/uptime) s"
+		else
+			log "screen: the boot mark could not be shown"
+		fi
+	) &
+fi
+
 # --- Vendor tree: the Wi-Fi and Bluetooth drivers, firmware and audio tuning from the unit's own
 # LineageOS. Images don't carry it (it isn't ours to publish): it is kept once in the store, taken
 # from wherever this unit already has it (the installer puts it there; a unit coming from an image
@@ -332,7 +347,7 @@ if [ "${VENDOR_VDEC_STORE:-0}" = 1 ]; then
 	modprobe mtk-vcodec-legacy 2>/dev/null || log "vendor vdec: mtk-vcodec-legacy did not load; video decodes in software"
 fi
 
-# --- Screen: the daemon paints it (feature/display); the bootloader's logo stays until then.
+# --- Screen: the daemon paints it (feature/display); the bootloader's logo, or the mark above, stays until then.
 # `fbprobe -hold 1m` is still there for a bare-panel check from the console.
 
 # --- Root shell on USB serial (techo5-console attaches to it), and RNDIS where USB_RNDIS is set.
