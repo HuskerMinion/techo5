@@ -395,8 +395,9 @@ def cronos_camera(facts):
 
 CRONOS_PANEL = 'st7701s_wsvga_dsi_vdo_cronos_st_'
 CRONOS_HARDWARE = (
+    # kd_boe tested: a field user ran the released v1.6.89 on one, a pvt_4_3 (techo5 #1299, 2026-12-27).
     Part('panel', 'screen', lcm_name, {
-        CRONOS_PANEL + 'truly': TESTED, CRONOS_PANEL + 'kd_boe': BUILT, CRONOS_PANEL + 'kd_inx': BUILT,
+        CRONOS_PANEL + 'truly': TESTED, CRONOS_PANEL + 'kd_boe': TESTED, CRONOS_PANEL + 'kd_inx': BUILT,
         CRONOS_PANEL + 'kd_hsd': BUILT, 'gc9503np_wsvga_dsi_vdo_cronos_gc_kd_boe': NOT}, 'panel'),
     Part('revision', 'board revision', board_revision, CRONOS_REVISIONS, 'revision'),
     CPU_SUPPLY,

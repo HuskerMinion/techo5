@@ -4,6 +4,7 @@ package screen
 
 import (
 	"errors"
+	"image"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -131,6 +132,8 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 
 	info := d.detectPanel(panelSysRoot, panelDevRoot)
 	d.yieldedFB = info.Kind == "fbdev"
+	d.yields++
+	d.waitShown = false
 
 	seen := map[string]bool{}
 	var candidates []string
@@ -154,6 +157,53 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 	slog.Info("screen: yielded panel to add-on", "kind", info.Kind, "device", info.Device,
 		"size", [2]int{info.Width, info.Height}, "rotation", info.Rotation, "inputs", len(info.Inputs), "uid", uid)
 	return info, nil
+}
+
+// ErrPanelTaken is Waiting's answer once there is nothing left to wait for: the add-on draws on the
+// panel, or TECHO5 has it back.
+var ErrPanelTaken = errors.New("screen: the panel is taken")
+
+// Waiting is for a picture while the add-on Yield gave the panel to starts up. Where the panel is a DRM
+// one the kernel shows the framebuffer until the add-on takes it, seconds later for a browser. The
+// function puts one frame there, of the canvas's size, and is refused from the moment the add-on has the
+// panel: the kernel does not pan a framebuffer while somebody else is the card's master. Nil where the
+// framebuffer is the panel: the clock stays on it until the add-on draws.
+func (d *Device) Waiting() func(*image.RGBA) error {
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	if !d.yielded || d.yieldedFB || d.out != nil || d.mem == nil {
+		return nil
+	}
+	turn := d.yields
+	return func(img *image.RGBA) error {
+		d.yieldMu.Lock()
+		defer d.yieldMu.Unlock()
+		if !d.yielded || d.revoked || d.videoSuspended || d.closing || d.yields != turn {
+			return ErrPanelTaken
+		}
+		if !d.waitShown {
+			// The helper drew the panel until now: what the pages hold is not known, nor which is on show.
+			d.waitShown = true
+			d.shadow = nil
+			d.stale = make([]bool, max(d.pages, 1))
+			for i := range d.stale {
+				d.stale[i] = true
+			}
+			d.pageOnShow()
+		}
+		err := d.present(img)
+		if err == nil && d.pages <= 1 && d.f != nil {
+			// Some boards' present does not pan a single page, and only a pan is refused.
+			v := d.v
+			v.Xoffset, v.Yoffset = 0, 0
+			err = ioctl(d.f.Fd(), fbioPanDisplay, unsafe.Pointer(&v))
+		}
+		if err != nil {
+			d.shadow = nil // the pages' copies are megabytes the add-on can use; Reclaim starts afresh
+			return errors.Join(ErrPanelTaken, err)
+		}
+		return nil
+	}
 }
 
 func (d *Device) grantInputsLocked(uid uint32, seen map[string]bool) []addonapi.PanelInput {
@@ -338,6 +388,7 @@ func (d *Device) SuspendForVideo() error {
 		return err
 	}
 	d.videoSuspended = true
+	d.yields++ // no frame of Waiting's after this, however soon the add-on is back
 	slog.Info("screen: suspended add-on panel for hardware video")
 	return nil
 }

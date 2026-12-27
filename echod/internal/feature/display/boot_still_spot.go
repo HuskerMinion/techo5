@@ -10,6 +10,7 @@ import (
 	"image/draw"
 	"image/png"
 	"log/slog"
+	"time"
 )
 
 // The picture the Spot's bootloader shows (techo5-spot, logo/spot-boot-480.png).
@@ -28,4 +29,12 @@ func BootStill(dst *image.RGBA) {
 	}
 	at := dst.Rect.Min.Add(dst.Rect.Size().Sub(src.Bounds().Size()).Div(2))
 	draw.Draw(dst, src.Bounds().Sub(src.Bounds().Min).Add(at), src, src.Bounds().Min, draw.Src)
+}
+
+// loadingMoves: the Spot's picture stands still.
+const loadingMoves = false
+
+// loadingFrame draws what the screen shows while an add-on starts up: the bootloader's picture.
+func loadingFrame(dst *image.RGBA) func(time.Duration) {
+	return func(time.Duration) { BootStill(dst) }
 }

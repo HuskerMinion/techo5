@@ -28,9 +28,18 @@ import (
 //go:embed assets/techo5.png
 var logoPNG []byte
 
+// startPNG is the mark as the Shows' bootloaders paint it at power-on, pixel for pixel: the middle of
+// tools/boot-logo/cronos-wordmark.bin, on black.
+//
+//go:embed assets/techo5-start.png
+var startPNG []byte
+
 const (
 	// logoScale is how much larger than the file the mark is drawn; the file is 330×276.
 	logoScale = 1.25
+
+	// startScale is startPNG's size to that file's: 170 of its 276 rows.
+	startScale = 170.0 / 276
 
 	// arcCenter is where the signal radiates from, in the file's own pixels: the middle of the
 	// arcs drawn on the mark.
@@ -124,9 +133,12 @@ var (
 	teal = color.RGBA{20, 147, 180, 255}
 )
 
-// splashScale is how large the mark is drawn on a panel w wide. The Shows keep logoScale: their
-// bootloaders paint the mark at that size, and the splash has to take over without a jump. The
-// Skylight's panel is twice the Show 5's width, and its kernel paints the mark scaled the same way
+// splashSmall is whether the splash is the bootloader's small mark on black (startPNG), so the screen
+// keeps one picture from power-on to the clock: on the Shows and the boards like them. A variable: the
+// Panel app, which no bootloader comes before, keeps the large one.
+var splashSmall = func() bool { return !splashInProportion() }
+
+// splashScale is how large the large mark is drawn on a panel w wide. The Skylight's panel is twice the Show 5's width, and its kernel paints the mark scaled the same way
 // (logoScale × 2, centered on navy), so there it is drawn in proportion, and so it is on a board that
 // says so (splashInProportion): one where nothing paints the mark before the daemon.
 func splashScale(w int) float64 {
@@ -141,36 +153,47 @@ type splash struct {
 	img    *image.RGBA
 	at     image.Point // top-left on the canvas
 	cx, cy float64     // arc center on the canvas
-	k      float64     // how much larger than on a Show the mark is drawn: the arcs grow with it
+	k      float64     // how much larger than at logoScale the mark is drawn: the arcs grow with it
+	ground color.RGBA  // what the mark stands on
 }
 
 func newSplash(w, h int) *splash {
-	src, err := png.Decode(bytes.NewReader(logoPNG))
+	file, scale, ground := logoPNG, splashScale(w), navy
+	if splashSmall() {
+		file, scale, ground = startPNG, startScale, color.RGBA{A: 255}
+	}
+	src, err := png.Decode(bytes.NewReader(file))
 	if err != nil {
 		slog.Error("decoding the logo failed", "err", err)
 		return nil
 	}
-	scale := splashScale(w)
-	sw := int(float64(src.Bounds().Dx()) * scale)
-	sh := int(float64(src.Bounds().Dy()) * scale)
+	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
+	if !splashSmall() {
+		sw, sh = int(float64(sw)*scale), int(float64(sh)*scale)
+	}
 	img := image.NewRGBA(image.Rect(0, 0, sw, sh))
-	xdraw.CatmullRom.Scale(img, img.Bounds(), src, src.Bounds(), draw.Src, nil)
+	if splashSmall() {
+		draw.Draw(img, img.Rect, src, src.Bounds().Min, draw.Src)
+	} else {
+		xdraw.CatmullRom.Scale(img, img.Bounds(), src, src.Bounds(), draw.Src, nil)
+	}
 	at := image.Pt((w-sw)/2, (h-sh)/2)
 	return &splash{
 		img: img, at: at,
 		cx: float64(at.X) + arcCenterX*scale,
 		cy: float64(at.Y) + arcCenterY*scale,
-		k:  scale / logoScale,
+		k:  scale / logoScale, ground: ground,
 	}
 }
 
 // draw paints the splash for the moment t into the elapsed animation.
 func (r *renderer) drawSplash(s *splash, elapsed time.Duration) {
-	fillCanvas(r.dst, navy)
 	if s == nil {
+		fillCanvas(r.dst, navy)
 		r.text(r.title, "TECHO5", (r.w-r.width(r.title, "TECHO5"))/2, r.h/2, amber)
 		return
 	}
+	fillCanvas(r.dst, s.ground)
 	r.arcs(s, elapsed)
 	draw.Draw(r.dst, s.img.Bounds().Add(s.at), s.img, image.Point{}, draw.Over)
 	if elapsed >= waitingAfter {

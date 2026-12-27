@@ -91,7 +91,7 @@ func ioctl(fd uintptr, req uintptr, arg unsafe.Pointer) error {
 
 // Device is the open framebuffer.
 type Device struct {
-	// closing is the daemon going away (Blank): the GPU helper is not brought back for a last frame.
+	// closing is the daemon going away (Blank, Close), set under yieldMu: the GPU helper is not brought back for a last frame.
 	closing bool
 	f       *os.File
 	mem     []byte
@@ -143,9 +143,13 @@ type Device struct {
 
 	// yieldMu serializes Yield, Reclaim, SuspendForVideo, ResumeFromVideo, Present and PresentFrame
 	// when an add-on takes the panel.
-	yieldMu        sync.Mutex
-	yielded        bool
-	yieldedFB      bool // a framebuffer client can change the virtual height under our mapping
+	yieldMu   sync.Mutex
+	yielded   bool
+	yieldedFB bool // a framebuffer client can change the virtual height under our mapping
+	// yields counts Yield, so a frame of Waiting's from before the last one is refused; waitShown is
+	// whether this one's first is up.
+	yields         int
+	waitShown      bool
 	videoSuspended bool // true while an add-on's DRM lease is suspended for echod hardware video
 	revoked        bool
 	granted        []savedNode
@@ -607,7 +611,9 @@ func (d *Device) Blank() {
 	if d.canvas == nil {
 		return
 	}
+	d.yieldMu.Lock()
 	d.closing = true
+	d.yieldMu.Unlock()
 	blank(d.canvas)
 	if err := d.Present(); err != nil {
 		slog.Warn("screen: painting the panel black on the way out failed", "err", err)
@@ -616,6 +622,11 @@ func (d *Device) Blank() {
 
 // Close unmaps and closes the framebuffer. The last frame stays on the panel; Blank first to clear it.
 func (d *Device) Close() error {
+	// Under yieldMu, and closing from here on: an add-on may be starting up, with frames of Waiting's
+	// still coming for the memory let go of below.
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	d.closing = true
 	_ = d.settle()
 	_ = d.settleGPU() // the last frame stays on the panel: it has to be there first
 	if d.gpuPath.disp != nil {
