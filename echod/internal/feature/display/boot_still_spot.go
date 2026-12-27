@@ -4,7 +4,6 @@ package display
 
 import (
 	"bytes"
-	"context"
 	_ "embed"
 	"image"
 	"image/color"
@@ -57,7 +56,8 @@ func loadingFrame(dst *image.RGBA) func(elapsed time.Duration) {
 	src := bootStill()
 	r := &paint{dst: dst, w: dst.Rect.Dx(), h: dst.Rect.Dy()}
 	k := spotArcs * 1.25
-	s := &splash{k: spotArcs, cx: float64(spotMark.Min.X) + (arcCenterX-19)*k, cy: float64(spotMark.Min.Y) + (arcCenterY-13)*k}
+	at := dst.Rect.Size().Sub(image.Pt(side, side)).Div(2)
+	s := &splash{k: spotArcs, cx: float64(at.X+spotMark.Min.X) + (arcCenterX-19)*k, cy: float64(at.Y+spotMark.Min.Y) + (arcCenterY-13)*k}
 	return func(elapsed time.Duration) {
 		draw.Draw(dst, dst.Rect, image.NewUniform(color.Black), image.Point{}, draw.Src)
 		r.arcs(s, elapsed)
@@ -65,29 +65,52 @@ func loadingFrame(dst *image.RGBA) func(elapsed time.Duration) {
 	}
 }
 
-// startFor is how long the mark moves at a start, before the clock.
-const startFor = 3 * time.Second
+// startFor is how long the mark moves at a start, before the clock, and startEvery its pace.
+const (
+	startFor   = 3 * time.Second
+	startEvery = 40 * time.Millisecond
+)
 
-// startSplash moves the mark the boot left standing for startFor, then leaves the screen to the clock:
-// sooner when something rings, and not at all on a dark screen.
-func (d *Display) startSplash(ctx context.Context) {
-	d.mu.Lock()
-	on := d.on
-	d.mu.Unlock()
-	if d.dev == nil || !on {
-		return
-	}
-	playStart(ctx, d.dev.Canvas(), d.dev.Present, func() bool { return ringingNow(time.Now()).any() })
+// startSplash is the mark the boot left standing, moving for startFor from the first frame of the
+// daemon's and never again: not after something else has been on the screen, nor when a restarted service
+// runs the loop anew.
+type startSplash struct {
+	from time.Time
+	done bool
+	draw func(elapsed time.Duration)
 }
 
-func playStart(ctx context.Context, dst *image.RGBA, show func() error, ringing func() bool) {
-	frame := loadingFrame(dst)
-	for began := time.Now(); time.Since(began) < startFor && ctx.Err() == nil && !ringing(); {
-		at := time.Now()
-		frame(at.Sub(began))
-		if show() != nil {
-			return
+// begin is every frame's start, whatever it goes on to show.
+func (s *startSplash) begin(now time.Time) {
+	if s.from.IsZero() {
+		s.from = now
+	}
+}
+
+// up is whether this frame is the mark's, free being that the plain clock is all there is to show.
+func (s *startSplash) up(now time.Time, free bool) bool {
+	if !free || now.Sub(s.from) >= startFor {
+		s.done, s.draw = true, nil
+	}
+	return !s.done
+}
+
+// startFrame draws the moving mark in place of the clock, in its own colors under any skin.
+func (d *Display) startFrame(now, began time.Time) time.Duration {
+	if d.start.draw == nil {
+		d.start.draw = loadingFrame(d.dev.Canvas())
+	}
+	d.start.draw(now.Sub(d.start.from))
+	unskinned(d.dev, true)
+	if err := d.dev.Present(); err != nil {
+		slog.Warn("presenting the frame failed", "err", err)
+	}
+	for {
+		select {
+		case reply := <-d.shots:
+			reply <- skinnedCopy(d.dev.Canvas(), true)
+		default:
+			return max(startEvery-time.Since(began), startEvery/8)
 		}
-		time.Sleep(max(loadingEvery/2-time.Since(at), loadingEvery/8))
 	}
 }
