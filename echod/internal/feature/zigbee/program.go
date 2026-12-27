@@ -218,6 +218,9 @@ func relay(ctx context.Context, conn net.Conn, path string) ending {
 	_ = conn.Close()
 	_ = in.Close()
 
+	// Wait closes the program's output, read to its end or not. When the program ended this it has been read
+	// (or has had drainWithin). When the client did, nobody wants the rest; and something the program left
+	// behind may hold the output open, so waiting for its end first could be for ever.
 	e.reaped = make(chan struct{})
 	waited := make(chan error, 1)
 	go wait(cmd, waited, e.reaped)

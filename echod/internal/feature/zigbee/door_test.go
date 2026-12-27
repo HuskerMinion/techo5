@@ -1,10 +1,12 @@
 package zigbee
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,8 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hapeers"
 )
+
+// errAbsent is what a real iptables -C ends with for a rule that is not there: exit code 1.
+var errAbsent = exec.Command("sh", "-c", "exit 1").Run()
 
 // tables is a stand-in for iptables: the rules it has, one string each. The whole package's tests run with
 // one, so none ever touches the machine's own firewall.
@@ -44,7 +51,7 @@ func (f *tables) run(tool string, args ...string) error {
 	case op == "-I":
 		f.rules = append(f.rules, rule)
 	case i < 0:
-		return errors.New("no such rule")
+		return errAbsent
 	case op == "-D":
 		f.rules = slices.Delete(f.rules, i, i+1)
 	}
@@ -163,6 +170,46 @@ func TestARuleThatWillNotGo(t *testing.T) {
 	f.want(t, "tried again")
 }
 
+// Not being able to look is not the same as the rule being gone: the lock held, or the tool too slow.
+func TestARuleThatCannotBeLookedAt(t *testing.T) {
+	busy := exec.Command("sh", "-c", "exit 4").Run()
+	for name, err := range map[string]error{"busy": busy, "too slow": context.DeadlineExceeded, "killed": exec.Command("sh", "-c", "kill -9 $$").Run()} {
+		t.Run(name, func(t *testing.T) {
+			f := useTables(t)
+			var d doors
+			d.leftovers()
+			d.set([]netip.Addr{addr7})
+			f.before = func(string) error { return err }
+			for range 6 {
+				if d.set([]netip.Addr{addr7}) {
+					t.Error("said to be let in, and nobody knows")
+				}
+			}
+			d.set(nil)
+			f.want(t, "while it can't be looked at", door7)
+			f.before = nil
+			if b, _ := os.ReadFile(doorRecord); !strings.Contains(string(b), addr7.String()) {
+				t.Errorf("the rule is there and the record is %q", b)
+			}
+			d.set(nil)
+			f.want(t, "afterward")
+		})
+	}
+	// A look that fails once must not add the rule a second time.
+	f := useTables(t)
+	var d doors
+	d.leftovers()
+	d.set([]netip.Addr{addr7})
+	f.before = func(op string) error {
+		if op == "-C" {
+			return busy
+		}
+		return nil
+	}
+	d.set([]netip.Addr{addr7})
+	f.want(t, "looked at in vain", door7)
+}
+
 // The rules follow the switch and who may connect, and an earlier daemon's go even with the radio off.
 func TestTheDoorsFollow(t *testing.T) {
 	quickTimes(t)
@@ -216,4 +263,53 @@ func TestTheDoorsFollow(t *testing.T) {
 	z.on.OnCommand(false)
 	z.shows(t, stateOff)
 	until("off again")
+}
+
+// A tailnet's addresses get no rule: the server would only turn them away.
+func TestNoDoorForATailnet(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	up, nets := web.TailscaleUp, web.LocalNets
+	web.TailscaleUp = func() bool { return true }
+	web.LocalNets = func() (bool, []netip.Prefix) { return true, nil }
+	t.Cleanup(func() { web.TailscaleUp, web.LocalNets = up, nets })
+	t.Cleanup(hapeers.Default.Forget)
+	hapeers.Default.Joined(&net.TCPAddr{IP: net.ParseIP("100.64.0.10")})
+	hapeers.Default.Joined(&net.TCPAddr{IP: net.IP(addr7.AsSlice())})
+	if err := config.Set().Zigbee().Address("100.64.0.11"); err != nil {
+		t.Fatal(err)
+	}
+	if got := addresses(); !slices.Equal(got, []netip.Addr{addr7}) {
+		t.Errorf("rules for %v, want %v alone", got, addr7)
+	}
+}
+
+// The device left its Home Assistant (feature/api, leave.go): the setting is off and the addresses are
+// forgotten, and the radio is off and shut with no restart.
+func TestLeavingHomeAssistantShutsTheRadio(t *testing.T) {
+	quickTimes(t)
+	f := useTables(t)
+	t.Cleanup(hapeers.Default.Forget)
+	path, _ := program(t, "", echoes)
+	z, addr := feature(t, path)
+	left := hapeers.Default.Joined(&net.TCPAddr{IP: net.ParseIP("127.0.0.1")})
+	defer left()
+	z.on.OnCommand(true)
+	z.shows(t, stateWaiting)
+	c, err := net.Dial("tcp", addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	z.shows(t, stateInUse)
+	_ = config.Set().Zigbee().On(false)
+	hapeers.Default.Forget()
+	z.shows(t, stateOff)
+	eventually(t, "no rule left", func() bool { return len(f.now()) == 0 })
+	if z.on.Get() {
+		t.Error("the switch still says on")
+	}
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
+		t.Errorf("the client still has the radio: %v", err)
+	}
 }

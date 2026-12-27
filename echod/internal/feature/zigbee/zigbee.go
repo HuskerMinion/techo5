@@ -128,13 +128,14 @@ func allowed(ip netip.Addr) bool {
 	return ip == config.Get().Zigbee.Allowed() || hapeers.Default.Known(ip, grace)
 }
 
-// addresses is every address allowed says yes to, for the firewall.
+// addresses is every address allowed says yes to, for the firewall, but for those of a tailnet: the server
+// turns them away however they come (web.AwayConn).
 func addresses() []netip.Addr {
 	out := hapeers.Default.List(grace)
 	if a := config.Get().Zigbee.Allowed(); a.IsValid() && !slices.Contains(out, a) {
 		out = append(out, a)
 	}
-	return out
+	return slices.DeleteFunc(out, func(a netip.Addr) bool { return web.Away(a.String()) })
 }
 
 func (f *Feature) Name() string { return "zigbee and thread radio" }
@@ -207,8 +208,13 @@ func (f *Feature) pokeDoors() {
 
 // Run has the radio served while the switch is on, and tells Home Assistant how it stands.
 func (f *Feature) Run(ctx context.Context) error {
-	// A key thrown away takes the Home Assistant that had it off the radio too.
-	defer hapeers.Default.Forgotten.Listen(func(struct{}) { f.srv.drop() })()
+	// A key thrown away takes the Home Assistant that had it off the radio too. So does leaving it, which has
+	// turned the setting off by now (feature/api, leave.go).
+	defer hapeers.Default.Forgotten.Listen(func(struct{}) {
+		f.srv.drop()
+		f.on.Set(config.Get().Zigbee.On)
+		f.poke()
+	})()
 	defer hapeers.Default.Changed.Listen(func(struct{}) { f.pokeDoors() })()
 
 	// Whatever a daemon that was killed left open, whether the radio is to be on now or not.

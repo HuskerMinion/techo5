@@ -2,6 +2,7 @@ package zigbee
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"net/netip"
@@ -24,6 +25,15 @@ var iptables = func(tool string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return exec.CommandContext(ctx, tool, append([]string{"-w"}, args...)...).Run()
+}
+
+// there asks whether a rule is in the firewall. known is false when that could not be found out: iptables ends
+// with 1 for a rule that is not there, and with something else, or not in time, when it could not look (the
+// tables' lock held, 4).
+func there(tool string, rule []string) (is, known bool) {
+	err := iptables(tool, append([]string{"-C"}, rule...)...)
+	var exit *exec.ExitError
+	return err == nil, err == nil || errors.As(err, &exit) && exit.ExitCode() == 1
 }
 
 // doorRecord names the addresses with a rule, one a line, so that a daemon that ended without taking them
@@ -62,7 +72,8 @@ func (d *doors) leftovers() {
 }
 
 // set has the port let in from want and nobody else, putting back any rule that is gone. It answers whether
-// everyone in want is let in.
+// everyone in want is let in. A rule that could not be looked at is taken to be there: it stays in the
+// record, and is not added a second time.
 func (d *doors) set(want []netip.Addr) bool {
 	was := slices.SortedFunc(maps.Keys(d.open), netip.Addr.Compare)
 	all := map[netip.Addr]bool{}
@@ -82,7 +93,7 @@ func (d *doors) set(want []netip.Addr) bool {
 					break
 				}
 			}
-			if iptables(tool, append([]string{"-C"}, rule...)...) == nil {
+			if is, known := there(tool, rule); is || !known {
 				slog.Warn("zigbee: a rule of the firewall could not be taken away, trying again later")
 				continue
 			}
@@ -92,7 +103,11 @@ func (d *doors) set(want []netip.Addr) bool {
 	ok := true
 	for _, a := range want {
 		tool, rule := doorRule(a)
-		if iptables(tool, append([]string{"-C"}, rule...)...) != nil {
+		switch is, known := there(tool, rule); {
+		case is:
+		case !known:
+			ok = false
+		default:
 			if err := iptables(tool, append([]string{"-I", rule[0], "1"}, rule[1:]...)...); err != nil {
 				if ok {
 					slog.Debug("zigbee: letting an address in failed", "tool", tool, "err", err)

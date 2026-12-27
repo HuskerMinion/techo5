@@ -43,6 +43,11 @@ func ParseZigbeeAddress(s string) (netip.Addr, error) {
 
 type ZigbeeWriter struct{ st *Store }
 
+// Clear is the radio as on a new device: off, and nobody's address let in.
+func (w ZigbeeWriter) Clear() error {
+	return w.st.Update(func(c *Config) { c.Zigbee = Zigbee{} })
+}
+
 func (w ZigbeeWriter) On(v bool) error {
 	return w.st.Update(func(c *Config) { c.Zigbee.On = v })
 }
