@@ -499,6 +499,15 @@ type Display struct {
 	picturesDrawn bool
 	calmNext      time.Duration
 	poked         bool
+	// A page's sliding lines (marquee.go) move alone after a frame drawn whole at marqWhole, which
+	// asked of itself for its next frame in marqWait (before its lines' own pace): marqMay is the last
+	// frame having been that one, or one that moved only the lines after it. marqDrew is the frame under
+	// way having been drawn whole with lines that can so move, for the loop to take its wait. marqCalm is
+	// that frame having been calm but for its lines (calmNext before they shortened its wait): only then
+	// is a clock with the same key the same for as long as it keeps a frame (artStep).
+	marqWhole                   time.Time
+	marqWait                    time.Duration
+	marqMay, marqDrew, marqCalm bool
 	// clockKey is clockFrameKey as worked out at the Unix second clockKeyAt.
 	clockKey   string
 	clockKeyAt int64
@@ -3273,7 +3282,12 @@ func (d *Display) Run(ctx context.Context) error {
 		d.calmNext = -1
 		n := d.frameStarts.Add(1) // before the frame reads anything (Demo)
 		d.r.marq.next = 0         // a frame that draws nothing leaves no line sliding
+		d.marqDrew = false
 		wait := d.frame()
+		if d.marqDrew {
+			d.marqWait = wait // the page's own, its lines' pace not yet in it
+			d.marqCalm = wait == d.calmNext
+		}
 		if next := d.r.marq.next; next > 0 && next < wait {
 			// A line too long for its room sliding (marquee.go): the page moves, so it is not one kept
 			// as it was (clockCalm).
@@ -3368,8 +3382,50 @@ func (d *Display) clockKept(ckey string, now time.Time, dev wanter) bool {
 	return ckey != "" && ckey == d.clockDrawn && d.clockCalm && now.Sub(d.clockDrawnAt) < artStep && !dev.Wants()
 }
 
+// linesAlone is whether this frame moves only the sliding lines of the page drawn whole last (frame):
+// may is the last frame having been that one or one that did so, ckey the clock's key. kept is the
+// calm clock, the same for as long as it keeps a frame (artStep); any other page, the clock with
+// something else moving on it too (a photo's crossfade, the C64 cursor, an add-on's pictures), is the
+// same only until something wakes the loop, the second turns or its own next frame is due.
+func (d *Display) linesAlone(may bool, ckey string, now time.Time, dev wanter) (ok, kept bool) {
+	if !may || d.r.skyKept || dev.Wants() || ckey != d.clockDrawn {
+		return false, false
+	}
+	if ckey != "" && d.marqCalm {
+		return now.Sub(d.clockDrawnAt) < artStep, true
+	}
+	return !d.poked && now.Unix() == d.marqWhole.Unix() && now.Before(d.marqWhole.Add(d.marqWait)), false
+}
+
+// linesWait is how long after a frame that moved only the sliding lines the next is due: when the
+// first line next moves a pixel (next), but no later than the page's own next frame. For the calm clock
+// (kept) that is the next whole second, when what counts the seconds (a timer's chip) or turns the
+// minute changes its key, and not the end of a line's rest at either end (marqueeRest). For any other
+// page it is the frame the page asked for, drawn whole, which is due at once when moving the lines took
+// it past its time.
+func (d *Display) linesWait(kept bool, next time.Duration) time.Duration {
+	now := time.Now()
+	second := time.Until(now.Truncate(idleFrame).Add(idleFrame))
+	if kept {
+		if next > 0 {
+			return min(next, second)
+		}
+		return second
+	}
+	own := time.Until(d.marqWhole.Add(d.marqWait))
+	if own <= 0 {
+		return 0
+	}
+	if next > 0 {
+		return min(next, own)
+	}
+	return min(own, second)
+}
+
 func (d *Display) frame() (next time.Duration) {
 	began := time.Now()
+	marqMay := d.marqMay // the last frame's, for this one's lines to move alone (marquee.go)
+	d.marqMay = false
 	// PANEL PORTRAIT SEAM: a Panel turned since the last frame is sized again here. Nothing elsewhere.
 	d.portraitBegin()
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
@@ -4099,17 +4155,21 @@ func (d *Display) frame() (next time.Duration) {
 	} else {
 		d.clockKeyAt = 0
 	}
-	if ckey != "" && ckey == d.clockDrawn && now.Sub(d.clockDrawnAt) < artStep && !d.r.skyKept && !d.dev.Wants() && d.r.marqueeAgain(now) {
-		// The clock as the last frame drew it, but for a line of the music strip sliding: only the line
-		// moves (marquee.go).
-		if err := d.dev.Present(); err != nil {
-			slog.Warn("presenting the frame failed", "err", err)
+	// The page as the last frame drew it whole, but for its lines too long for their room, sliding: only
+	// the lines move (marquee.go). The clock knows its page is the same by its key, for as long as it
+	// keeps a frame (artStep); any other (Now Playing) by nothing having woken the loop since, within the
+	// second the page was drawn in, and before the page's own next frame.
+	if alone, kept := d.linesAlone(marqMay, ckey, now, d.dev); alone {
+		if ok, moved := d.r.marqueeAgain(now); ok {
+			d.marqMay = true
+			if moved {
+				if err := d.dev.Present(); err != nil {
+					slog.Warn("presenting the frame failed", "err", err)
+				}
+			}
+			d.answerShots()
+			return d.linesWait(kept, d.r.marq.next)
 		}
-		d.answerShots()
-		if next := d.r.marq.next; next > 0 {
-			return next
-		}
-		return time.Until(now.Truncate(idleFrame).Add(idleFrame))
 	}
 	if d.clockKept(ckey, now, d.dev) {
 		if !d.r.skyKept {
@@ -4147,8 +4207,11 @@ func (d *Display) frame() (next time.Duration) {
 		d.clockDrawn = "" // something drew instead of the clock: its frames are not the clock's to keep
 	}
 	d.r.marqueeSettle()
-	if d.clockDrawn != "" && d.r.marq.settled && d.r.marq.next == marqueeFrame {
-		d.r.marq.next = marqueeQuick // the next frames move only the strip's line (marqueeAgain)
+	if d.r.marq.settled && !d.r.skyKept {
+		// The next frames move only the sliding lines (marqueeAgain), as each pixel comes due. Not under
+		// the sky kept in front of the clock (skyAgain), whose frames would put back the lines' old place.
+		d.r.marq.quick()
+		d.marqMay, d.marqDrew, d.marqWhole = true, true, now
 	}
 	beside := false // something of a turn moves over the page: only whole frames move it
 	if every, ok := d.r.packOverEvery(s); ok {

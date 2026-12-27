@@ -5,6 +5,8 @@ package display
 import (
 	"bytes"
 	"image"
+	"image/draw"
+	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -20,9 +22,9 @@ func TestMarqueeAtRestsSlidesAndComesBack(t *testing.T) {
 	}{
 		{0, 0, marqueeRest},
 		{marqueeRest - time.Second, 0, time.Second},
-		{marqueeRest + time.Second, 50, marqueeFrame},
+		{marqueeRest + time.Second, 50, time.Second / speed},
 		{marqueeRest + 2*time.Second + time.Second, over, marqueeRest},
-		{2*marqueeRest + 2*time.Second + time.Second, 50, marqueeFrame},
+		{2*marqueeRest + 2*time.Second + time.Second, 50, time.Second / speed},
 		{2 * (marqueeRest + 2*time.Second), 0, marqueeRest}, // round again
 	} {
 		off, next := marqueeAt(over, over, c.at, speed)
@@ -195,11 +197,11 @@ func TestTheStripsLinesMovedAloneAreTheWholeFrame(t *testing.T) {
 		}
 		for _, after := range []time.Duration{16, 160, 400} {
 			now := whole.now.Add(after * time.Millisecond)
-			if !a.marqueeAgain(now) {
+			if ok, _ := a.marqueeAgain(now); !ok {
 				t.Fatalf("skin %q: the lines were not moved alone", skin)
 			}
-			if a.marq.next != marqueeQuick {
-				t.Fatalf("skin %q: sliding alone, next frame %v, want %v", skin, a.marq.next, marqueeQuick)
+			if a.marq.next < marqueeQuick || a.marq.next > marqueeFrame {
+				t.Fatalf("skin %q: sliding alone, next frame %v, want %v to %v", skin, a.marq.next, marqueeQuick, marqueeFrame)
 			}
 			same := long
 			same.now = now
@@ -212,9 +214,171 @@ func TestTheStripsLinesMovedAloneAreTheWholeFrame(t *testing.T) {
 		under.showDrawer = true
 		a.draw(under)
 		a.marqueeSettle()
-		if a.marq.settled || a.marqueeAgain(under.now) {
+		if ok, _ := a.marqueeAgain(under.now); a.marq.settled || ok {
 			t.Fatalf("skin %q: under the drawer the lines were kept to move", skin)
 		}
 		skinPreview = oldPreview
+	}
+}
+
+// A frame of the lines alone in which none of them has moved a pixel draws nothing, and says so: it
+// is not shown. Its next frame is at the first line's next pixel, no sooner than marqueeQuick.
+func TestLinesAloneThatHaveNotMovedAreNotDrawn(t *testing.T) {
+	at := time.Date(2026, 12, 25, 15, 0, 0, 0, time.UTC)
+	s := nowPlayingTimerScene(at, false)
+	s.radio.Title = "Wonderful Christmastime (Remastered 2011 Version With A Rather Long Name)"
+	s.radio.Artist = "Paul McCartney, Wings, The London Symphony Orchestra and Choir of Somewhere"
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	r.draw(s)
+	s.now = at.Add(marqueeRest + 500*time.Millisecond)
+	r.draw(s)
+	r.marqueeSettle()
+	if !r.marq.settled {
+		t.Fatal("the Now Playing page's lines were not kept to move alone")
+	}
+	before := bytes.Clone(r.dst.Pix)
+	if ok, moved := r.marqueeAgain(s.now); !ok || moved || !bytes.Equal(before, r.dst.Pix) {
+		t.Fatalf("at the frame's own time: ok %v moved %v, changed %v", ok, moved, !bytes.Equal(before, r.dst.Pix))
+	}
+	step := r.marq.next
+	if step < marqueeQuick || step > marqueeFrame {
+		t.Fatalf("next frame %v, want %v to %v", step, marqueeQuick, marqueeFrame)
+	}
+	if ok, moved := r.marqueeAgain(s.now.Add(step)); !ok || !moved || bytes.Equal(before, r.dst.Pix) {
+		t.Fatalf("a pixel later: ok %v moved %v", ok, moved)
+	}
+}
+
+// Now Playing's lines moved alone are the frame drawn whole at that moment, as the strip's are.
+func TestNowPlayingsLinesMovedAloneAreTheWholeFrame(t *testing.T) {
+	for _, modern := range []bool{false, true} {
+		at := time.Date(2026, 12, 25, 15, 0, 0, 0, time.UTC)
+		s := nowPlayingTimerScene(at, modern)
+		s.radio.Title = "Wonderful Christmastime (Remastered 2011 Version With A Rather Long Name)"
+		s.radio.Artist = "Paul McCartney, Wings, The London Symphony Orchestra and Choir of Somewhere"
+		a := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+		b := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+		a.draw(s)
+		b.draw(s)
+		s.now = at.Add(marqueeRest + 300*time.Millisecond)
+		a.draw(s)
+		a.marqueeSettle()
+		if !a.marq.settled {
+			t.Fatalf("modern %v: the lines were not kept to move alone", modern)
+		}
+		for _, after := range []time.Duration{20, 200, 600} {
+			now := s.now.Add(after * time.Millisecond)
+			if ok, _ := a.marqueeAgain(now); !ok {
+				t.Fatalf("modern %v: the lines were not moved alone", modern)
+			}
+			same := s
+			same.now = now
+			b.draw(same)
+			if !bytes.Equal(a.dst.Pix, b.dst.Pix) {
+				t.Fatalf("modern %v +%v: the lines moved alone are not the frame drawn whole", modern, after)
+			}
+		}
+	}
+}
+
+// Which frames move the lines alone: after one that drew them whole or moved them, with nothing in
+// front of the clock's sky and the screen not wanting a frame of its own; on the clock while its key is
+// the one drawn, elsewhere while nothing woke the loop, within the second the page was drawn in and
+// before its own next frame.
+func TestWhichFramesMoveTheLinesAlone(t *testing.T) {
+	whole := time.Date(2026, 12, 25, 15, 0, 0, 100*int(time.Millisecond), time.UTC)
+	d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, 8, 8))), clockDrawn: "clock", clockDrawnAt: whole,
+		marqWhole: whole, marqWait: 900 * time.Millisecond}
+	dev := &fakeWanter{}
+	soon := whole.Add(100 * time.Millisecond)
+	for _, c := range []struct {
+		name string
+		set  func()
+		may  bool
+		ckey string
+		now  time.Time
+		want bool
+	}{
+		{"clock", nil, true, "clock", soon, true},
+		{"clock, a second on", nil, true, "clock", whole.Add(3 * time.Second), true},
+		{"clock with a photo fading", func() { d.marqCalm = false }, true, "clock", soon, true},
+		{"clock with a photo fading, a second on", func() { d.marqCalm = false }, true, "clock", whole.Add(3 * time.Second), false},
+		{"clock with a photo fading, its frame due", func() { d.marqCalm, d.marqWait = false, 50*time.Millisecond }, true, "clock", soon, false},
+		{"clock changed", nil, true, "other", soon, false},
+		{"after a frame of something else", nil, false, "clock", soon, false},
+		{"now playing", func() { d.clockDrawn = "" }, true, "", soon, true},
+		{"now playing, the next second", func() { d.clockDrawn = "" }, true, "", whole.Add(900 * time.Millisecond), false},
+		{"now playing, its own frame due", func() { d.clockDrawn, d.marqWait = "", 50*time.Millisecond }, true, "", soon, false},
+		{"now playing, poked", func() { d.clockDrawn, d.poked = "", true }, true, "", soon, false},
+		{"now playing after the clock", nil, true, "", soon, false},
+		{"the sky kept in front", func() { d.r.skyKept = true }, true, "clock", soon, false},
+		{"the screen wants a frame", func() { dev.wants = true }, true, "clock", soon, false},
+	} {
+		d.poked, d.r.skyKept, dev.wants, d.marqWait, d.marqCalm, d.clockDrawn = false, false, false, 900*time.Millisecond, true, "clock"
+		if c.set != nil {
+			c.set()
+		}
+		if got, _ := d.linesAlone(c.may, c.ckey, c.now, dev); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestOverOntoLaysALineAsDrawOverDoes(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 8))
+	b := image.Rect(3, 2, 40, 19)
+	src := image.NewRGBA(b)
+	for i := 0; i < len(src.Pix); i += 4 {
+		var a uint8
+		switch rng.IntN(4) {
+		case 0: // nothing: most of a line
+		case 1:
+			a = 0xff
+		default:
+			a = uint8(rng.IntN(256))
+		}
+		for c := range 3 {
+			src.Pix[i+c] = uint8(rng.IntN(int(a) + 1))
+		}
+		src.Pix[i+3] = a
+	}
+	want := image.NewRGBA(image.Rect(0, 0, 50, 30))
+	for i := range want.Pix {
+		want.Pix[i] = uint8(rng.IntN(256))
+	}
+	got := image.NewRGBA(want.Rect)
+	copy(got.Pix, want.Pix)
+	draw.Draw(want, b, src, b.Min, draw.Over)
+	overOnto(got, b, src)
+	if !bytes.Equal(got.Pix, want.Pix) {
+		t.Fatal("overOnto laid the line differently from draw.Over")
+	}
+}
+
+func TestAPagesOwnFrameOverdueAfterItsLinesComesAtOnce(t *testing.T) {
+	d := &Display{marqWhole: time.Now().Add(-time.Second), marqWait: 500 * time.Millisecond}
+	if got := d.linesWait(false, 16*time.Millisecond); got != 0 {
+		t.Errorf("the page's own frame overdue: next in %v, want at once", got)
+	}
+	if got := d.linesWait(true, 16*time.Millisecond); got > 16*time.Millisecond {
+		t.Errorf("the calm clock: next in %v, want the line's 16ms at most", got)
+	}
+	d.marqWhole = time.Now()
+	if got := d.linesWait(false, 16*time.Millisecond); got != 16*time.Millisecond {
+		t.Errorf("the page's own frame not due: next in %v, want the line's 16ms", got)
+	}
+	if got := d.linesWait(false, 2*time.Second); got > 500*time.Millisecond {
+		t.Errorf("a line slower than the page's own frame: next in %v, want the page's", got)
+	}
+}
+
+func TestTheCalmClocksLinesNeverSleepPastTheSecond(t *testing.T) {
+	d := &Display{marqWhole: time.Now(), marqWait: time.Hour}
+	// A line resting at either end asks for its next pixel marqueeRest away; the clock's next second
+	// (a timer counting down, the minute turning) comes first.
+	for _, next := range []time.Duration{marqueeRest, 0} {
+		if got := d.linesWait(true, next); got > idleFrame || got <= 0 {
+			t.Errorf("the calm clock, its line next moving in %v: next frame in %v, want by the next second", next, got)
+		}
 	}
 }
