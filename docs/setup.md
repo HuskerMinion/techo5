@@ -1866,6 +1866,13 @@ Assistant, as with any other effect. It points over music too, since the directi
 device's own speaker taken out. Where the device cannot tell, it glows evenly. On a ring set to another
 color, the ring and the arc follow that color.
 
+**Reactor** plays a whole request as one light. A spark runs from the front round both sides and closes
+at the back, the ring breathes while it listens and brightens as you talk, two arcs turn against each
+other while it thinks, the words of the reply roll round from the front as they are heard, and at the end
+the ring goes out one light after another. Choose it as the **Wake word effect** and leave Thinking and
+Replying on **Default**; chosen as one of those, it plays that part. It follows the reply itself, not the
+volume, and takes the ring's color. On a Bluetooth speaker it can run a little ahead of the sound.
+
 **Send wake word direction** (a switch under the device's microphone settings in Home Assistant, off
 by default) fills **Wake word direction**: where the wake word that opened the last request came from,
 in degrees clockwise from the back of the device (the power socket) seen from above. It is set as the

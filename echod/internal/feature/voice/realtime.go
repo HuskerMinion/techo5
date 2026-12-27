@@ -186,6 +186,10 @@ type rtTurn struct {
 	ends   time.Time // when cap ends it
 	saying strings.Builder
 	spoke  bool // audio of the answer has gone to the reply
+	// rater brings the answer's audio, which arrives in pieces at from, to the rate it plays at, to. Only
+	// the pump touches them; nil between answers.
+	rater    *media.VoiceRater
+	from, to int
 	// late is how calls answered as still running finished, under the backend's mu: told to the model
 	// with the next end of speech in this session (End).
 	late []string
@@ -530,15 +534,7 @@ func (r *rtBackend) pump(t *rtTurn) {
 			t.saying.WriteString(e.Text)
 			r.mu.Unlock()
 		case realtime.Audio:
-			pcm := media.ToVoiceRate(e.PCM, e.Rate)
-			out := make([]byte, 2*len(pcm))
-			for i, s := range pcm {
-				binary.LittleEndian.PutUint16(out[2*i:], uint16(s))
-			}
-			r.mu.Lock()
-			t.spoke = true
-			r.mu.Unlock()
-			r.postFor(t, event{kind: evStreamAudio, audio: out})
+			r.speak(t, t.voice(e.PCM, e.Rate))
 		case realtime.Call:
 			out := r.call(t, e.Name, e.Args)
 			t.send.Lock()
@@ -570,6 +566,7 @@ func (r *rtBackend) pump(t *rtTurn) {
 // finish is an answer done: its words, and its end. The conversation ends the turn, and the session with
 // it.
 func (r *rtBackend) finish(t *rtTurn) {
+	r.speak(t, t.voiceEnd())
 	r.mu.Lock()
 	said := strings.TrimSpace(t.saying.String())
 	t.saying.Reset()
@@ -587,6 +584,48 @@ func (r *rtBackend) finish(t *rtTurn) {
 		r.postFor(t, event{kind: evStreamEnd})
 	}
 	r.postFor(t, event{kind: evRunEnd})
+}
+
+// voice is the next piece of the answer's audio at the rate it plays at. One filter runs through all the
+// pieces, as for the text-to-speech server's (speech): drawing straight lines down to the voice rate folded
+// everything above 8 kHz back into the band, heard as a hiss on every s.
+func (t *rtTurn) voice(in []int16, rate int) []int16 {
+	var out []int16
+	if t.rater == nil || rate != t.from {
+		out = t.voiceEnd()
+		v, err := media.NewVoiceRater(rate, t.to)
+		if err != nil {
+			slog.Warn("realtime: the answer's audio cannot be played", "rate", rate, "err", err)
+			return out
+		}
+		t.rater, t.from, t.to = v, rate, v.Rate()
+	}
+	return append(out, t.rater.Run(in)...)
+}
+
+// voiceEnd is what the filter still held of an answer that has ended.
+func (t *rtTurn) voiceEnd() []int16 {
+	if t.rater == nil {
+		return nil
+	}
+	out := t.rater.Finish()
+	t.rater = nil
+	return out
+}
+
+// speak hands a piece of the answer to the reply.
+func (r *rtBackend) speak(t *rtTurn, pcm []int16) {
+	if len(pcm) == 0 {
+		return
+	}
+	out := make([]byte, 2*len(pcm))
+	for i, s := range pcm {
+		binary.LittleEndian.PutUint16(out[2*i:], uint16(s))
+	}
+	r.mu.Lock()
+	t.spoke = true
+	r.mu.Unlock()
+	r.postFor(t, event{kind: evStreamAudio, audio: out, rate: t.to})
 }
 
 // postFor posts a turn's event, unless another turn has taken its place. The lock is not held across the
