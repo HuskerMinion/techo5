@@ -1636,7 +1636,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	begin := func() error { return nil }
 	if !n.continued {
 		asked := phrase
-		if n.afterWatch && slot == 0 {
+		if slot == 0 && (n.afterWatch || n.unspoken()) {
 			asked = ""
 		}
 		if rt, ok := be.(*rtBackend); ok {
@@ -1888,6 +1888,14 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	}
 	return true
 }
+
+// unspoken is a turn nobody said a wake word for: a tap, a button, or Home Assistant asking. Home Assistant
+// refuses a phrase it was sent within the last 2 s, by this device or another, as a second device hearing
+// the same word, so a tap soon after any turn ended as answered elsewhere (#1242). The first slot's turn
+// reports no phrase instead, which runs the first pipeline. A hold for the second assistant still has to
+// report its phrase, the only way to reach that pipeline, and a follow-up reports the one that chose the
+// assistant it goes on with.
+func (n nextTurn) unspoken() bool { return !n.woke && !n.followUp }
 
 // trigger is what opened the turn, for the event it ends with. A run Home Assistant's engine heard the
 // word in is a wake word as much as one the device heard.
