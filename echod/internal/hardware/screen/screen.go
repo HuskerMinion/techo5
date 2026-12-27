@@ -143,9 +143,13 @@ type Device struct {
 
 	// yieldMu serializes Yield, Reclaim, SuspendForVideo, ResumeFromVideo, Present and PresentFrame
 	// when an add-on takes the panel.
-	yieldMu        sync.Mutex
-	yielded        bool
-	yieldedFB      bool // a framebuffer client can change the virtual height under our mapping
+	yieldMu   sync.Mutex
+	yielded   bool
+	yieldedFB bool // a framebuffer client can change the virtual height under our mapping
+	// yields counts Yield, so a frame of Waiting's from before the last one is refused; waitShown is
+	// whether this one's first is up.
+	yields         int
+	waitShown      bool
 	videoSuspended bool // true while an add-on's DRM lease is suspended for echod hardware video
 	revoked        bool
 	granted        []savedNode
