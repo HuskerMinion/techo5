@@ -408,8 +408,8 @@ Linux kernel for the Echo Show 5 1st gen on 6.18, tools/linux/mt8163/kernel
   shipped: each unit's own are used.
 
 Bluetooth modules for the Lenovo Smart Clock, tools/linux/sparrow/bt-modules
-  compat-4.4.95.h is taken word for word from the CIP 4.4 kernel, and vmacache-seqnum-64bit.patch changes
-  Linux: both GPL-2.0. stock-symvers.txt lists the symbols of the clock's own kernel. No release ships the
+  compat-4.4.95.h is taken word for word from the CIP 4.4 kernel, and the patches change Linux: all
+  GPL-2.0. stock-symvers-2020.txt and -2021.txt list symbols of the clock's own two kernels. No release ships the
   modules: tools/linux/sparrow/build-bt-modules.sh builds them on your computer.
 
 Bluetooth modules for the Lenovo Smart Display 7, tools/linux/ivy/build-bt-modules.sh

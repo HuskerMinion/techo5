@@ -95,14 +95,25 @@ plays a table over I2C as the OEM app does.
 
 The stock kernel has no Bluetooth stack, only MediaTek's driver for the chip's Bluetooth half
 (`btmtksdio.ko`, `/dev/stpbt`). `build-bt-modules.sh` builds the stack for it as modules, as the Echo
-Dot 3's; `rootfs-from-release.sh` puts them in `/lib/modules/4.4.95+/extra` from
+Dot 3's; `rootfs-from-release.sh` puts them in `/lib/modules/4.4.95+` from
 `build/sparrow-bt-modules`, and `t5_bt_stack_modules` loads them once `wlan0` is up. `btbridge` then
 puts the chip behind `hci0`.
 
 This kernel has MODVERSIONS, so a module loads only if every symbol it imports has the kernel's own
-version. Lenovo's published source is older than the kernel on the clock: with the clock's configuration
-and `bt-modules/vmacache-seqnum-64bit.patch` all of them agree, and the build stops if one does not
-(`check-modules.py`, against `bt-modules/stock-symvers.txt`, read from `boot_a`). The Bluetooth code
+version. Two stock kernels are known, both 4.4.95+, and 135 of the 244 versions listed for the modules differ
+between them, so each has a set of its own:
+
+| Set | Kernel built (`/proc/version`) | Patches in `bt-modules/` | Loaded on a clock |
+| --- | --- | --- | --- |
+| `2020` | Dec 13 06:40:10 UTC 2020 | `all-vmacache-seqnum-64bit.patch` | yes |
+| `2021` | Oct 5 18:35:18 UTC 2021 | the same, and `2021-inode-i-sequence.patch` | not yet, only checked |
+
+`device.conf` picks the set by that date. On any other kernel nothing loads, and the log says
+`bt: no bluetooth.ko in /lib/modules/4.4.95+/unknown-kernel/extra`.
+
+Lenovo's published source is older than both kernels: with the clock's configuration and these patches every
+version agrees, and the build stops if one does not (`check-modules.py`, against
+`bt-modules/stock-symvers-<set>.txt`, read from the two boot images). The Bluetooth code
 itself is CIP's 4.4 tree's, which still gets security fixes, as on the Dot 3s. The kernel is 64-bit,
 the root filesystem 32-bit.
 

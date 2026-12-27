@@ -303,11 +303,41 @@ class ModuleCheck(unittest.TestCase):
         self.mods['b.ko'] = ('4.4.22+ SMP',) + self.mods['b.ko'][1:]
         self.assertIn('vermagic', self.check()[0])
 
-    def test_the_stock_list_reads(self):
-        with open(os.path.join(SP, 'bt-modules', 'stock-symvers.txt')) as f:
-            rows = [line.split() for line in f]
-        self.assertIn('module_layout', [name for _, name in rows])
-        self.assertTrue(all(len(crc) == 10 and int(crc, 16) for crc, _ in rows))
+    def test_the_stock_lists_read(self):
+        lists = {}
+        for kernel in ('2020', '2021'):
+            with open(os.path.join(SP, 'bt-modules', 'stock-symvers-%s.txt' % kernel)) as f:
+                rows = [line.split() for line in f]
+            self.assertTrue(all(len(crc) == 10 and int(crc, 16) for crc, _ in rows))
+            lists[kernel] = {name: crc for crc, name in rows}
+        self.assertEqual(set(lists['2020']), set(lists['2021']))
+        # What keeps one kernel's modules off the other.
+        self.assertNotEqual(lists['2020']['module_layout'], lists['2021']['module_layout'])
+
+
+class ModuleChoice(unittest.TestCase):
+    """device.conf: the Bluetooth modules built for the kernel that runs."""
+
+    def picked(self, version):
+        with tempfile.TemporaryDirectory() as d:
+            proc = os.path.join(d, 'version')
+            if version is not None:
+                with open(proc, 'w') as f:
+                    f.write(version)
+            conf = os.path.join(SP, 'overlay', 'etc', 'techo5', 'device.conf')
+            r = subprocess.run(['sh', '-ec', '. "$1"; echo "$T5_MODULES $BT_STACK"', 'sh', conf], check=True,
+                               env=dict(os.environ, T5_PROC_VERSION=proc), stdout=subprocess.PIPE)
+            return r.stdout.decode().split()
+
+    BANNER = 'Linux version 4.4.95+ (android-build@host) (gcc version 4.9.x 20150123 (prerelease) (GCC) ) #1 SMP PREEMPT %s\n'
+
+    def test_each_known_kernel_gets_its_own(self):
+        for built, kernel in (('Sun Dec 13 06:40:10 UTC 2020', '2020'), ('Tue Oct 5 18:35:18 UTC 2021', '2021')):
+            self.assertEqual(self.picked(self.BANNER % built), ['/lib/modules/4.4.95+/' + kernel, 'modules'])
+
+    def test_another_kernel_gets_none(self):
+        for text in (self.BANNER % 'Mon Mar 1 10:00:00 UTC 2021', self.BANNER % 'Mon Mar 1 10:00:00 UTC 2020', '', None):
+            self.assertEqual(self.picked(text)[0], '/lib/modules/4.4.95+/unknown-kernel', text)
 
 
 class AbRecord(unittest.TestCase):

@@ -9,7 +9,7 @@
 # filesystem is the clock's but for what deploy-rootfs.sh adds with DEVICE_OVERLAY=tools/linux/sparrow/overlay
 # EXTRA_PACKAGES=busybox-extras: overlay/ (etc/techo5/device.conf, T5_BOARD=sparrow, which mkstore.sh
 # and slotctl check) laid over it, busybox-extras (udhcpd, for the setup hotspot) added with apk, and the
-# Bluetooth modules for the clock's kernel when build-bt-modules.sh has left them in
+# Bluetooth modules for the clock's two kernels when build-bt-modules.sh has left them in
 # build/sparrow-bt-modules (or -b <dir>); without them the clock runs without Bluetooth.
 # Nothing else in it changes. Linux (WSL) with what mkstore.sh needs: qemu-user-static + binfmt for arm,
 # Alpine's static apk (inputs/apk.static, tools/fetch-inputs.py), uidmap; network for apk.
@@ -60,12 +60,14 @@ rm -f "$R/etc/resolv.conf"
 [ -e "$W/resolv.conf" ] || [ -L "$W/resolv.conf" ] && mv "$W/resolv.conf" "$R/etc/resolv.conf"
 cp -r "$HERE/overlay/." "$R/"
 find "$HERE/overlay" -type f | sed "s|^$HERE/overlay/||" | while read -r f; do sed -i 's/\r$//' "$R/$f"; done
-if [ -s "$BTMODS/bluetooth.ko" ]; then
-	install -d -m 755 "$R/lib/modules/4.4.95+/extra"
-	install -m 644 "$BTMODS"/{bluetooth,hci_vhci,rfcomm}.ko "$R/lib/modules/4.4.95+/extra/"
-	say "Bluetooth modules from $BTMODS"
-else
-	say "no Bluetooth modules in $BTMODS (build-bt-modules.sh): no Bluetooth"
-fi
+for set in 2020 2021; do # one for each of Lenovo's kernels; device.conf picks
+	if [ -s "$BTMODS/$set/bluetooth.ko" ]; then
+		install -d -m 755 "$R/lib/modules/4.4.95+/$set/extra"
+		install -m 644 "$BTMODS/$set"/{bluetooth,hci_vhci,rfcomm}.ko "$R/lib/modules/4.4.95+/$set/extra/"
+		say "Bluetooth modules from $BTMODS/$set"
+	else
+		say "no Bluetooth modules in $BTMODS/$set (build-bt-modules.sh): no Bluetooth with the $set kernel"
+	fi
+done
 (cd "$R" && tar --numeric-owner -czf "$OUT" .)
 say "done: $OUT"
