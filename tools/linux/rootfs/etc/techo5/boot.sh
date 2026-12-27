@@ -303,8 +303,11 @@ if [ "${BOOT_SPLASH:-0}" = 1 ]; then
 		[ -z "$stop" ] || { kill -9 $p 2>/dev/null; wait $p 2>/dev/null; exit 0; }
 		n=0; while [ $n -lt 10 ] && kill -0 $p 2>/dev/null; do sleep 1; n=$((n+1)); done
 		kill -9 $p 2>/dev/null
-		if wait $p; then
+		wait $p; rc=$?
+		if [ $rc = 0 ]; then
 			log "screen: the boot mark is up, seen at $(cut -d' ' -f1 /proc/uptime) s"
+		elif [ $rc = 137 ]; then
+			log "screen: the boot mark's program was stopped after $n s: $(tail -n 1 /run/boot-splash.out 2>/dev/null)"
 		else
 			log "screen: the boot mark could not be shown: $(tail -n 1 /run/boot-splash.out 2>/dev/null)"
 		fi

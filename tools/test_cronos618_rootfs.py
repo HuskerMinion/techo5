@@ -356,14 +356,16 @@ class BootSplash(unittest.TestCase):
             return took, pid, alive, log
 
     def test_a_running_program_is_killed_at_the_end(self):
-        took, pid, alive, _ = self.run_blocks("exec sleep 20", "sleep 1")
+        took, pid, alive, log = self.run_blocks("exec sleep 20", "sleep 1")
         self.assertTrue(pid)
         self.assertFalse(alive)
+        self.assertNotIn("did not stop", log)
         self.assertLess(took, 6)
 
     def test_waiting_for_the_framebuffer_is_stopped_too(self):
-        took, pid, _, _ = self.run_blocks("exit 0", ":", fb=False)
+        took, pid, _, log = self.run_blocks("exit 0", "sleep 1", fb=False)
         self.assertEqual(pid, "")
+        self.assertNotIn("did not stop", log)
         self.assertLess(took, 5)
 
     def test_a_program_that_is_done_is_left_alone(self):
@@ -371,6 +373,15 @@ class BootSplash(unittest.TestCase):
         self.assertTrue(pid)
         self.assertFalse(alive)
         self.assertIn("the boot mark is up", log)
+        self.assertNotIn("did not stop", log)
+
+    def test_a_program_that_hangs_is_stopped_and_logged(self):
+        took, pid, alive, log = self.run_blocks("echo opening the screen; exec sleep 40", "sleep 13")
+        self.assertTrue(pid)
+        self.assertFalse(alive)
+        self.assertIn("was stopped after 10 s: opening the screen", log)
+        self.assertNotIn("did not stop", log)
+        self.assertLess(took, 20)
 
     def test_a_failure_says_why(self):
         _, _, _, log = self.run_blocks("echo no screen >&2; exit 1", "sleep 3")
