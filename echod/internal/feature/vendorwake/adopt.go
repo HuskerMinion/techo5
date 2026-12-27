@@ -718,7 +718,21 @@ func planLinker(realSystem, systemDir string, inspector ELFInspector) (plannedFi
 	}, nil
 }
 
-// planLibraryClosure walks DT_NEEDED recursively from lib/libpryon.so within <system>/lib.
+// resolveLibrary finds a library in <system>/lib or, as on the Echo 4th gen, in <system>/vendor/lib. When
+// neither has it, the error is the one for lib.
+func resolveLibrary(realSystem, systemDir, name string) (string, error) {
+	realLib, err := resolveWithin(realSystem, filepath.Join(systemDir, "lib", name))
+	if errors.Is(err, os.ErrNotExist) {
+		realVendor, vendorErr := resolveWithin(realSystem, filepath.Join(systemDir, "vendor", "lib", name))
+		if !errors.Is(vendorErr, os.ErrNotExist) {
+			return realVendor, vendorErr
+		}
+	}
+	return realLib, err
+}
+
+// planLibraryClosure walks DT_NEEDED recursively from lib/libpryon.so within <system>/lib and
+// <system>/vendor/lib. All are stored in system/lib.
 func planLibraryClosure(realSystem, systemDir string, inspector ELFInspector) ([]plannedFile, error) {
 	queue := []string{"libpryon.so"}
 	seen := map[string]bool{"libpryon.so": true}
@@ -733,8 +747,7 @@ func planLibraryClosure(realSystem, systemDir string, inspector ELFInspector) ([
 			return nil, fmt.Errorf("invalid library name %q", name)
 		}
 
-		libPath := filepath.Join(systemDir, "lib", name)
-		realLib, err := resolveWithin(realSystem, libPath)
+		realLib, err := resolveLibrary(realSystem, systemDir, name)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				if parent := neededBy[name]; parent != "" {
