@@ -213,7 +213,9 @@ func (b *Bridge) flush() {
 		raw := b.pending
 		b.pending = nil
 		b.pendMu.Unlock()
-		_, _ = b.toHost.Write(raw) // a host that has gone is noticed by the session
+		if len(raw) > 0 {
+			_, _ = b.toHost.Write(raw) // a host that has gone is noticed by the session
+		}
 		b.hostMu.Unlock()
 	}
 }

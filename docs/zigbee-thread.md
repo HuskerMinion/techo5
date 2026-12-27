@@ -3,9 +3,9 @@
 The round Echo 4th gen has a radio inside for Zigbee and Thread. Amazon used it for Alexa. TECHO5 can hand
 it to your Home Assistant, so you don't need a separate USB stick.
 
-This is new. So far the radio has started and heard other devices on one Echo. It hasn't run a home yet,
-and nobody has tried it for long. Don't move a Zigbee or Thread network you depend on over to it. Try it
-with a bulb or a plug you can spare.
+This is new. So far one Echo has run one Zigbee relay, for a short test. Thread hasn't been tried on an Echo
+yet. Don't move a Zigbee or Thread network you depend on over to it. Try it with a bulb or a plug you can
+spare.
 
 Only the Echo 4th gen has this. No other device shows the switch.
 
@@ -15,8 +15,8 @@ Only the Echo 4th gen has this. No other device shows the switch.
   TECHO5 doesn't ship them. It copies them from your Echo's own Fire OS the first time a program connects.
 - Home Assistant, already connected to the Echo with its encryption key. That's how TECHO5 devices are set
   up, so you most likely have this.
-- Something in Home Assistant to run the network: Zigbee2MQTT for Zigbee, or an OpenThread border router for
-  Thread. It's one or the other. The radio can't do both at once.
+- Something in Home Assistant to run the network: ZHA with Ziggurat for Zigbee, or an OpenThread border router
+  for Thread. It's one or the other. The radio can't do both at once.
 
 ## Turn it on
 
@@ -36,20 +36,73 @@ First, give the Echo a fixed address in your router, so it doesn't move. The ste
 The very first connection takes longer, maybe half a minute. The Echo is copying the radio's files, and that
 happens once.
 
-> **Not proven on a real Echo yet.** I ran these apps against a simulated radio, and they worked. The Echo's
-> own radio has listened, but it hasn't sent anything for us yet. I didn't click through every screen in Home
-> Assistant either, so a label may be a little different.
+> **What I've tried.** On a real Echo, Ziggurat and the Zigbee library ZHA uses ran a Shelly 1PM Mini Gen4
+> with its Zigbee firmware. It joined, answered all 160 times I asked for its state, and switched on and off six
+> times. That test reached the radio over SSH, not through port 6638. The port and Thread have only run against
+> a simulated radio. I didn't click through every screen in Home Assistant either, so a label may be a little
+> different.
 
 The steps are for Home Assistant OS. Pick one of the three. Only one app can use the radio, so stop one before
 you start another.
 
 | You want | Use | Good for |
 | --- | --- | --- |
-| Thread, for Matter devices | OpenThread Border Router | Plugs, bulbs and most sensors |
-| Zigbee | Zigbee2MQTT | Plugs and bulbs. Battery devices mostly won't join |
-| Zigbee in ZHA | Ziggurat, which is marked experimental | The same as Zigbee2MQTT |
+| Zigbee | ZHA with Ziggurat, which is marked experimental. Start with this one | Plugs, relays and bulbs. Battery devices mostly won't join |
+| Zigbee in Zigbee2MQTT | Zigbee2MQTT | The same, but some devices join and leave again |
+| Thread, for Matter devices | OpenThread Border Router | Plugs, bulbs and most sensors. Not tried on an Echo yet |
+
+### Zigbee with ZHA
+
+ZHA gets to the radio through an app called Ziggurat. Use it for things that plug in or are wired in.
+
+Battery devices are a different story. They listen for a few hundredths of a second, and the answer has to come
+all the way from Home Assistant. With an ordinary Wi-Fi delay, most tries to join failed in my simulated tests.
+If you mainly have battery sensors, get a USB stick.
+
+1. Go to **Settings > Apps > Install app**. Open the menu, choose **Repositories** and add
+   `https://github.com/zigpy/addons`.
+2. Install **Ziggurat Zigbee Server**. Turn on **Show unused optional configuration options** and set
+   **Network Address** to `tcp://198.51.100.10:6638`. Save, turn on **Watchdog**, and start it.
+3. Go to **Settings > Devices & services > Add integration** and pick **Zigbee Home Automation**.
+4. Under **Serial device path**, type `ws://3ccd9485-ziggurat:9999` instead of picking a port.
+5. When it asks for the **Adapter type**, pick the one that starts with **Ziggurat**.
+
+Is a Shelly Gen4 relay slow? Turn off its Wi-Fi once it has joined. It has one radio for Wi-Fi and Zigbee. With
+Wi-Fi on, about 45 messages in 60 reads went unanswered and were sent again, and the usual answer took 175 ms.
+With Wi-Fi off, none in 100 did, and it took 23 ms. Shelly says holding its button for 5 seconds brings its
+setup Wi-Fi back.
+
+### Zigbee with Zigbee2MQTT
+
+Some devices join and leave again, the Shelly Gen4 relays for one. Mine did it every time, and with Ziggurat it
+stayed. The likely reason is the key. Zigbee2MQTT's `zoh` adapter gives every device the same well-known one,
+and Ziggurat makes a new one for each device. I haven't proven that's why.
+
+Simulated plug-in devices joined every time, even with a slow link. Battery devices have the same trouble as
+with ZHA.
+
+1. You need an MQTT broker first, such as the **Mosquitto broker** app.
+2. Go to **Settings > Apps > Install app**. Open the menu, choose **Repositories** and add
+   `https://github.com/zigbee2mqtt/hassio-zigbee2mqtt`.
+3. Install **Zigbee2MQTT**. Leave `serial` empty on the **Configuration** tab. That page refuses `zoh`, the
+   adapter you need.
+4. On the **Info** tab, turn on **Watchdog**. When the link to the Echo drops, Zigbee2MQTT stops, and Watchdog
+   starts it again. Your devices are still there.
+5. Choose **Start**, then **Open Web UI**. The first start shows a setup page.
+6. On its **Serial** tab, set **Port** to `tcp://198.51.100.10:6638` and **Adapter** to `zoh`. Pick a channel
+   and choose **Submit**.
+
+Already past the setup page? Put this in Zigbee2MQTT's `configuration.yaml` and restart the app:
+
+```yaml
+serial:
+  port: tcp://198.51.100.10:6638
+  adapter: zoh
+```
 
 ### Thread
+
+I've only run this against a simulated radio, not on an Echo yet.
 
 1. Already have a Thread network, from a HomePod for example? Join that one, so your devices share it. In the
    Home Assistant app on your phone, go to **Settings > Connectivity > Thread** and choose **Send credentials
@@ -72,48 +125,8 @@ you start another.
 Then add your Matter devices from your phone, the usual way.
 
 Some battery devices only listen at set moments. Thread calls them synchronized sleepy devices. The Echo
-can't hit those moments over Wi-Fi, so messages to them come late or get lost. In my test, pings to one all
-got lost. Battery devices that ask for their messages, the ordinary kind, worked fine.
-
-### Zigbee with Zigbee2MQTT
-
-Use it for things that plug in. In my tests they joined every time, even with a slow link.
-
-Battery devices are a different story. They listen for a few hundredths of a second, and the answer has to come
-all the way from Home Assistant. With an ordinary Wi-Fi delay, most tries to join failed. If you mainly have
-battery sensors, get a USB stick.
-
-1. You need an MQTT broker first, such as the **Mosquitto broker** app.
-2. Go to **Settings > Apps > Install app**. Open the menu, choose **Repositories** and add
-   `https://github.com/zigbee2mqtt/hassio-zigbee2mqtt`.
-3. Install **Zigbee2MQTT**. Leave `serial` empty on the **Configuration** tab. That page refuses `zoh`, the
-   adapter you need.
-4. On the **Info** tab, turn on **Watchdog**. When the link to the Echo drops, Zigbee2MQTT stops, and Watchdog
-   starts it again. Your devices are still there.
-5. Choose **Start**, then **Open Web UI**. The first start shows a setup page.
-6. On its **Serial** tab, set **Port** to `tcp://198.51.100.10:6638` and **Adapter** to `zoh`. Pick a channel
-   and choose **Submit**.
-
-Already past the setup page? Put this in Zigbee2MQTT's `configuration.yaml` and restart the app:
-
-```yaml
-serial:
-  port: tcp://198.51.100.10:6638
-  adapter: zoh
-```
-
-### Zigbee with ZHA
-
-ZHA gets to the radio through an app called Ziggurat. It has the same trouble with battery devices. I tried
-the app, but not ZHA's own screens.
-
-1. Go to **Settings > Apps > Install app**. Open the menu, choose **Repositories** and add
-   `https://github.com/zigpy/addons`.
-2. Install **Ziggurat Zigbee Server**. Turn on **Show unused optional configuration options** and set
-   **Network Address** to `tcp://198.51.100.10:6638`. Save, turn on **Watchdog**, and start it.
-3. Go to **Settings > Devices & services > Add integration** and pick **Zigbee Home Automation**.
-4. Under **Serial device path**, type `ws://3ccd9485-ziggurat:9999` instead of picking a port.
-5. When it asks for the **Adapter type**, pick the one that starts with **Ziggurat**.
+can't hit those moments over Wi-Fi, so messages to them come late or get lost. In my simulated test, pings to
+one all got lost. Battery devices that ask for their messages, the ordinary kind, worked fine.
 
 ## Who can reach it
 
@@ -123,8 +136,8 @@ network. So the Echo is picky about who may connect:
 - The address your Home Assistant is connected from. The Echo knows it, because Home Assistant has the
   Echo's key. If Home Assistant goes away, its address still works for 10 minutes, so a restart or an
   update doesn't cut you off.
-- One more address, if you add it on the setup page. You only need it when Zigbee2MQTT or the border
-  router runs on a different machine than Home Assistant.
+- One more address, if you add it on the setup page. You only need it when Ziggurat, Zigbee2MQTT or
+  the border router runs on a different machine than Home Assistant.
 
 The Echo's firewall keeps the port closed to everyone else, and only opens it while the switch is on. TECHO5
 checks the address again itself. Connections over Tailscale or NetBird are refused too.
@@ -142,7 +155,7 @@ about five seconds.
 
 | What you see | What to do |
 | --- | --- |
-| Waiting for Home Assistant | The Echo is ready, but nothing has connected. Check the address and the port. If Home Assistant can't get in, use the Echo's IPv4 address, not a name. If Zigbee2MQTT runs on another machine, add that machine's IP address on the setup page. |
+| Waiting for Home Assistant | The Echo is ready, but nothing has connected. Check the address and the port. If Home Assistant can't get in, use the Echo's IPv4 address, not a name. If Ziggurat or Zigbee2MQTT runs on another machine, add that machine's IP address on the setup page. |
 | In use, but it's not yours | Another program got there first. Stop the one you don't want, or turn the switch off and on. |
 | Something about Fire OS or the radio's files | The radio can't work without Amazon's files, and this Echo doesn't have them any more, or can't read them. |
 | Something about the driver | Restart the Echo and turn the switch off and on. If it says the same, open an issue. |
@@ -152,9 +165,10 @@ about five seconds.
 | The radio stops as soon as it starts. | The Echo waits a little longer each time before it tries again. Turn the switch off and on to try right away. |
 | This version of the device's system has no radio program. | Update the Echo. |
 | The radio does not stop. Restart the device. | Pull the plug, wait a few seconds and plug it back in. |
-| The border router or Zigbee2MQTT stays stopped | Watchdog gives up after five failed tries. Start the app by hand. |
+| Ziggurat, the border router or Zigbee2MQTT stays stopped | Watchdog gives up after five failed tries. Start the app by hand. |
 | "RCP is missing required capabilities" in the border router's log | Update the Echo. |
 | Zigbee2MQTT refuses the settings on its Configuration tab | Remove `adapter` there, and set it on the setup page. |
+| A Zigbee device joins Zigbee2MQTT and leaves again | Use ZHA with Ziggurat. |
 | A battery Zigbee device won't join | Try a few more times, with better Wi-Fi at the Echo. It may never join. |
 
 Stuck on something else? Open an issue on GitHub. Say what you see and what you're connecting from.
