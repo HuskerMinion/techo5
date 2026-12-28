@@ -6,7 +6,7 @@
  * SYM827 CPU DVFS, Mali-T720 GPU, MT6323 PMIC, AUXADC/TMP103 thermal zones,
  * eMMC HS200 (mmc0), MT7668S SDIO Wi-Fi/BT (mmc2 + GPIO 28 WIFI_PWR + GPIO 32
  * PMU_EN), UART0, USB0 peripheral gadget, 800x1280 Jadard JD936x MIPI-DSI
- * panel + TPS65132 +/-5.8 V LCD bias + DISP_PWM0 backlight, FocalTech FT5426
+ * panel + TPS65132 LCD bias + DISP_PWM0 backlight, FocalTech FT5426
  * touchscreen, Solteam JSA1214 ambient light sensor, volume keys, camera
  * shutter switch, amazon-gating hardware mute latch, MT8163 AFE + Lattice SPI
  * 6-mic FPGA + dual TLV320AIC3101 ADCs (0x18/0x19) + RT5616 DAC, and
@@ -389,24 +389,25 @@
 		};
 	};
 
+	/*
+	 * No voltage here: Amazon's kernel and bootloader never set one, for any of the panels, so the chip keeps its
+	 * own (5.2 V on the one unit read). Until 2026-12-28 this node raised it to 5.8 V.
+	 */
 	lcd_bias: regulator@3e {
 		compatible = "ti,tps65132";
 		reg = <0x3e>;
+		ti,tablet-mode;
 		pinctrl-names = "default";
 		pinctrl-0 = <&lcd_bias_pins>;
 
 		tps65132_pos: outp {
 			regulator-name = "outp";
-			regulator-min-microvolt = <5800000>;
-			regulator-max-microvolt = <5800000>;
 			enable-gpios = <&pio 8 GPIO_ACTIVE_HIGH>;
 			regulator-boot-on;
 		};
 
 		tps65132_neg: outn {
 			regulator-name = "outn";
-			regulator-min-microvolt = <5800000>;
-			regulator-max-microvolt = <5800000>;
 			enable-gpios = <&pio 9 GPIO_ACTIVE_HIGH>;
 			regulator-boot-on;
 		};
