@@ -476,7 +476,9 @@ func (r *rtBackend) stand(t *rtTurn) {
 // a refused one answers, both are logged, since the one that answered may cost more.
 func (r *rtBackend) answering(t *rtTurn) {
 	r.mu.Lock()
-	r.stand(t)
+	if r.turn == t { // or what is kept by now is the next turn's
+		r.stand(t)
+	}
 	r.mu.Unlock()
 	if t.refused != "" {
 		slog.Warn("realtime: the provider's own model answered, not the chosen one", "answered", t.model(), "refused", t.refused)

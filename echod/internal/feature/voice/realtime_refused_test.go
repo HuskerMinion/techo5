@@ -365,3 +365,17 @@ func TestAWriteThatFailsAsTheModelIsRefused(t *testing.T) {
 		waitUntilT(t, g.waitDial(t).has(c.want[0], c.want[1]))
 	}
 }
+
+// An answer's event that comes as the next turn starts leaves what that turn has kept so far alone.
+func TestALateAnswerLeavesTheNextTurnsSpeechAlone(t *testing.T) {
+	old := &rtTurn{chosen: true}
+	r := &rtBackend{turn: &rtTurn{chosen: true}, preroll: []int16{1, 2}, ended: true}
+	r.answering(old)
+	if len(r.preroll) != 2 || !r.ended {
+		t.Errorf("kept %d, ended %v", r.preroll, r.ended)
+	}
+	r.answering(r.turn)
+	if r.preroll != nil || r.ended || r.turn.chosen {
+		t.Errorf("the turn's own answer: kept %d, ended %v", r.preroll, r.ended)
+	}
+}
