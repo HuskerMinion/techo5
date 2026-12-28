@@ -17,8 +17,8 @@ const logLimit = 5_000_000
 // moveLogAside starts the log at path again once it is over limit: what there is becomes path.1, in place of
 // the last one, and fds, the daemon's output and errors, go on in a new file. It is renamed, not copied, so
 // it costs no writes. Only the fds that are that very file are moved: under Fire OS or in the Panel's app
-// they are something else, and nothing happens. A helper the daemon started earlier keeps the file it was
-// given.
+// they are something else, and nothing happens. The helpers that run on write through the daemon
+// (lib/helperlog), so they move with it.
 func moveLogAside(path string, limit int64, fds ...int) (bool, error) {
 	var log unix.Stat_t
 	if err := unix.Lstat(path, &log); err != nil || log.Mode&unix.S_IFMT != unix.S_IFREG || log.Size <= limit {
