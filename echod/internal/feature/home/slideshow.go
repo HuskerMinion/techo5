@@ -1399,16 +1399,16 @@ func (f *Feature) SetSlideshowMemories(on bool) {
 func (f *Feature) SlideshowMemories() bool { return config.Get().Home.Slideshow.Memories }
 
 // SlideshowCollageTitle returns the localized title strip for the current collage slide (e.g.
-// "On this day · 2018 · 2015"), or empty when a regular photo is showing.
+// "On this day · 2018 · 2015"), or empty when a regular photo is showing or a slide is fading in.
 func (f *Feature) SlideshowCollageTitle(lang string) string {
 	h := config.Get().Home.Slideshow
 	if (h.Mode != config.SlideshowBackground && h.Mode != config.SlideshowScreensaver) || f.SlideshowArtActive() {
 		return ""
 	}
 	f.mu.Lock()
-	years := slices.Clone(f.slideshow.collageYears)
+	years, fading := slices.Clone(f.slideshow.collageYears), f.slideshowFading()
 	f.mu.Unlock()
-	if len(years) == 0 {
+	if len(years) == 0 || fading {
 		return ""
 	}
 	return CollageTitle(lang, years)
@@ -2597,7 +2597,8 @@ func slideshowCaptions(h config.Slideshow, ids []string) []PhotoCaption {
 }
 
 // SlideshowCaptions is when and where the photos up were taken, for Screensaver mode to write over
-// them; none in any other mode. Single memory photos still return their YearsAgo line even when
+// them; none in any other mode, and none while a photo fades in: the last one's words go as the fade
+// starts, and the new one's come once it is up (discussion 1351). Single memory photos still return their YearsAgo line even when
 // regular captions are turned off.
 func (f *Feature) SlideshowCaptions() []PhotoCaption {
 	h := config.Get().Home.Slideshow
@@ -2605,8 +2606,11 @@ func (f *Feature) SlideshowCaptions() []PhotoCaption {
 		return nil
 	}
 	f.mu.Lock()
-	caps := slices.Clone(f.slideshow.captions)
+	caps, fading := slices.Clone(f.slideshow.captions), f.slideshowFading()
 	f.mu.Unlock()
+	if fading {
+		return nil
+	}
 	if h.Caption {
 		return caps
 	}
@@ -3419,6 +3423,11 @@ func (f *Feature) SlideshowTransitioning() bool {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.slideshowFading()
+}
+
+// slideshowFading is whether the photo up is still fading in over the last one. Called with f.mu held.
+func (f *Feature) slideshowFading() bool {
 	return f.slideshow.prev != nil && time.Since(f.slideshow.at) < f.slideshowFadeNow()
 }
 

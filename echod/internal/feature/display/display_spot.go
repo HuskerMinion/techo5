@@ -2162,6 +2162,9 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	s.missed = missedNote(now, true)
 
+	// Asked before the photo is: a fade that ends while this frame is drawn still gets the frame after it,
+	// which has the whole photo and its date and place (home.SlideshowCaptions).
+	photoFading := home.Get().SlideshowTransitioning()
 	if boring {
 		s.sunrise, s.sunriseFace = sunriseProgress(now), config.Get().Alarms.SunriseFace
 		// The weather art only where it will be seen: not under the night clock or the light before an
@@ -2394,7 +2397,7 @@ func (d *Display) frame() (next time.Duration) {
 		// its own pace.
 		defer func() { next = min(next, cueFrame) }()
 	}
-	if (s.slideshow != nil || s.slideshowScreensaver != nil) && home.Get().SlideshowTransitioning() {
+	if (s.slideshow != nil || s.slideshowScreensaver != nil) && (photoFading || home.Get().SlideshowTransitioning()) {
 		// A new photo fading in over the last: drawn at the fade's pace, not the idle second, or the fade
 		// is a jump or two.
 		defer func() { next = min(next, home.SlideshowFrame) }()
