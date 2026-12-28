@@ -255,3 +255,24 @@ func TestIvyAmpWatchLeavesAHealthyOneAlone(t *testing.T) {
 		t.Errorf("%d setups, %d writes, want 1 and %d", f.setups, f.n, want)
 	}
 }
+
+// A setup louder than the factory firmware's comes down to its level by the analog gain alone, and one that
+// is not is left as it is. The numbers are made up but for the level.
+func TestIvyAmpLevel(t *testing.T) {
+	for name, c := range map[string]struct{ gain, volume, want uint8 }{
+		"at the level":            {0x12, 0x46, 0x12},
+		"louder":                  {0x02, 0x40, 0x18},
+		"quieter":                 {0x14, 0x50, 0x14},
+		"other bits are kept":     {0xe2, 0x40, 0xf8},
+		"no further than it goes": {0x00, 0x30, 0x1f},
+	} {
+		// The same register number on another page and in another book is something else.
+		in := []byte{0, 1, 0x54, 1, 0, 0, 0x7f, 0x8c, 0x54, 1, 0x7f, 0, 0x54, c.gain, 0x4c, ivyMuted, 3, 3}
+		got := append([]byte{}, in...)
+		ivyAmpLevelGain(got, c.volume)
+		in[13] = c.want
+		if string(got) != string(in) {
+			t.Errorf("%s: % x, want % x", name, got, in)
+		}
+	}
+}
