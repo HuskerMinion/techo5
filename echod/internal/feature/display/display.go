@@ -998,10 +998,10 @@ func (d *Display) Restore(c config.Config) {
 	d.apply(c.Screen.On, c.Screen.Brightness, false)
 }
 
-// command is Home Assistant changing the light. A bare "on" carries no brightness; the last one stays.
+// command is Home Assistant changing the light. Without a brightness, on or off, the last one stays.
 func (d *Display) command(s esphome.LightState) {
 	pct := int(math.Round(float64(s.Brightness) * 100))
-	if s.On && s.Brightness == 0 {
+	if s.Brightness == 0 {
 		pct = int(math.Round(float64(d.light.Get().Brightness) * 100))
 		if pct == 0 {
 			pct = config.DefaultScreenBrightness
@@ -1012,8 +1012,8 @@ func (d *Display) command(s esphome.LightState) {
 
 // apply sets the light's state: the ceiling, and whether the panel is lit at all.
 func (d *Display) apply(on bool, pct int, save bool) {
-	presence.Hush() // the screen's own light is about to change; the camera is not to take it for somebody
-	pct = min(max(pct, 0), 100)
+	presence.Hush()             // the screen's own light is about to change; the camera is not to take it for somebody
+	pct = min(max(pct, 1), 100) // not 0, which reads as no brightness set (ceilingOrDefault)
 	d.mu.Lock()
 	d.on, d.ceiling = on, pct
 	d.usedAt = time.Now() // turned on or its brightness set: in use, for Dim after idle

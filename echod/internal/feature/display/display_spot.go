@@ -648,7 +648,7 @@ func (d *Display) Restore(c config.Config) {
 
 func (d *Display) command(s esphome.LightState) {
 	pct := int(math.Round(float64(s.Brightness) * 100))
-	if s.On && s.Brightness == 0 {
+	if s.Brightness == 0 {
 		pct = int(math.Round(float64(d.light.Get().Brightness) * 100))
 		if pct == 0 {
 			pct = config.DefaultScreenBrightness
@@ -661,8 +661,8 @@ func (d *Display) command(s esphome.LightState) {
 func (d *Display) wakeLight(now time.Time) float64 { return sunriseProgress(now) }
 
 func (d *Display) apply(on bool, pct int, save bool) {
-	presence.Hush() // the screen's own light is about to change; the camera is not to take it for somebody
-	pct = min(max(pct, 0), 100)
+	presence.Hush()             // the screen's own light is about to change; the camera is not to take it for somebody
+	pct = min(max(pct, 1), 100) // not 0, which reads as no brightness set (ceilingOrDefault)
 	d.mu.Lock()
 	d.on, d.ceiling = on, pct
 	// Somebody chose this, so the night no longer owns the face: a face put to sleep in the night stays
