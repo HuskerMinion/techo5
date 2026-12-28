@@ -3,7 +3,6 @@
 package speaker
 
 import (
-	"math"
 	"os"
 	"slices"
 	"strings"
@@ -202,24 +201,6 @@ var dotCurves = map[Output][VolumeSteps + 1]float64{
 		-25, -24, -23, -21, -20, -19, -18, -17, -15, -14,
 		-13, -12, -11, -9, -8, -7, -6, -4, -3, -2, 0,
 	},
-}
-
-// mute is the attenuation the curves use for step 0.
-const mute = -90
-
-// gainForStep converts a volume step to a linear gain using the output's curve.
-func gainForStep(out Output, step int) float32 {
-	curve, ok := volumeCurves[out]
-	if !ok {
-		curve = volumeCurves[OutputSpeaker]
-	}
-	step = max(0, min(step, VolumeSteps))
-
-	db := curve[step]
-	if db <= mute {
-		return 0
-	}
-	return float32(math.Pow(10, db/20))
 }
 
 // The playback ring on the Dot.
