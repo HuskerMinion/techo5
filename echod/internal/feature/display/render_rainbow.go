@@ -131,3 +131,20 @@ func (r *renderer) rainbowTurn(s scene) {
 		r.rainbowPageOK = false
 	}
 }
+
+// running is whether a card has a fade under way, also before the frame being drawn has come to the page.
+func (w *picWeather) running() bool {
+	for _, f := range w.fades {
+		if f.to != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// stay keeps what the cards showed over a frame that put the page back as it was rather than draw it.
+func (w *picWeather) stay() {
+	for _, f := range w.fades {
+		f.used = true
+	}
+}
