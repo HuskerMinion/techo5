@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -105,5 +106,53 @@ func TestTalkEventsAndMarks(t *testing.T) {
 	}
 	if (MicFlagSpeakerPlaying|MicFlagVoiceTurn)&(TalkFlagNearKnown|TalkFlagNearSpeech) != 0 {
 		t.Error("the marks share a bit with room audio's")
+	}
+}
+
+// A turn's socket is its own, and nothing is said once the turn was ended.
+func TestTalkJoinsItsOwnTurn(t *testing.T) {
+	dir := t.TempDir()
+	l, err := net.Listen("unix", filepath.Join(dir, "talk-2.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	c := &Client{}
+	for _, name := range []string{"", "talk-1.sock", "../talk-2.sock"} {
+		if _, err := c.DialTalk(t.Context(), TalkStart{Turn: 1, Socket: name}, dir); err == nil {
+			t.Errorf("joined by %q", name)
+		}
+	}
+	tk, err := c.DialTalk(t.Context(), TalkStart{Turn: 2, Socket: "talk-2.sock"}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tk.Close()
+	far, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer far.Close()
+	if err := tk.Say([]int16{1}, 16000, true); err != nil {
+		t.Fatal(err)
+	}
+	tk.mu.Lock()
+	tk.ended = true
+	_ = tk.conn.(*net.UnixConn).CloseWrite()
+	tk.mu.Unlock()
+	if err := tk.Say([]int16{2}, 16000, true); err == nil {
+		t.Error("said something after the end")
+	}
+	if v, err := ReadTalkVoice(far); err != nil || !v.Last {
+		t.Errorf("%+v, %v", v, err)
+	}
+	if _, err := ReadTalkVoice(far); !errors.Is(err, io.EOF) {
+		t.Errorf("after the last: %v, want the end", err)
+	}
+	if err := WriteMicFrame(far, 1, 0, make([]int16, MicFrameSamples)); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := tk.Hear(nil); err != nil || f.Seq != 1 {
+		t.Errorf("%+v, %v", f, err)
 	}
 }

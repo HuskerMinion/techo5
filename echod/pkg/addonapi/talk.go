@@ -17,9 +17,12 @@ import (
 // assistant of its own. The device opens every turn, and only a person in the room can: with the wake word
 // or a button. The add-on hears the room from then until the turn ends, and speaks back while it hears.
 //
-// A turn is one connection to TalkSocketName, which is there only while a turn is. Up come TalkFrames, down
-// go TalkVoices. What the two say about the turn (talk.state, talk.flush, talk.end) goes over the API
-// socket, with the turn's number in it, so a word about a turn already over changes nothing.
+// A turn is one connection to a socket of its own (TalkStart.Socket). Up come MicFrames, down go TalkVoices.
+// What the two say about the turn (talk.state, talk.flush, talk.end) goes over the API socket, with the
+// turn's number in it, so a word about a turn already over changes nothing.
+//
+// The add-on hears the room only while the turn is open. It stops at once with talk.end, and with whatever
+// else ends the turn, also while voice sent before is still being played.
 
 // LevelTalk1 is the catalog requires level for live voice (talk).
 const LevelTalk1 = "talk1"
@@ -42,10 +45,6 @@ const (
 	EventTalkEnded = "talk.ended" // it is over, whoever ended it: TalkEnded
 )
 
-// TalkSocketName is the Unix stream socket in an add-on's folder a turn's sound goes over, both ways. It is
-// made just before talk.start is sent and removed when the turn ends.
-const TalkSocketName = "talk.sock"
-
 // TalkReady is talk.ready: whether the add-on can take a turn now. Until it says so it can't, and a new API
 // connection starts over. A turn asked for meanwhile fails with the device's own tone, and no sound leaves.
 type TalkReady struct {
@@ -56,7 +55,11 @@ type TalkReady struct {
 
 // TalkStart is a turn that opened.
 type TalkStart struct {
-	Turn uint32 `json:"turn"`
+	Turn uint32 `json:"turn"` // from 1 up
+	// Socket is the name of the turn's Unix stream socket, in the folder of TECHO5_ADDON_API. It is there
+	// before this event is sent, takes one connection, and is never used for another turn, so an add-on slow
+	// to connect can't join the next one.
+	Socket string `json:"socket"`
 	// Language is the device's, as in "en-US".
 	Language string `json:"language"`
 	// Seconds is the longest the turn may last: the device's own limit, or what is left of the day's.
@@ -72,10 +75,17 @@ const (
 	TalkSpeaking  = "speaking"
 )
 
-// TalkState is talk.state.
+// TalkState is talk.state. The device shows TalkSpeaking for as long as voice is being heard, whatever is
+// said here, and the state said last once it is done.
 type TalkState struct {
 	Turn  uint32 `json:"turn"`
 	State string `json:"state"`
+}
+
+// TalkStated is its answer: how the answer being played is getting on.
+type TalkStated struct {
+	PlayedMS   int `json:"played_ms"`
+	BufferedMS int `json:"buffered_ms"` // read by the device and not heard yet
 }
 
 // TalkFlush is talk.flush: the voice not played yet is dropped, and the conversation goes on.
@@ -85,31 +95,34 @@ type TalkFlush struct {
 
 // TalkFlushed is its answer.
 type TalkFlushed struct {
-	// PlayedMS is how much of the voice sent since the last flush was heard, and DroppedMS how much was not:
-	// where to tell the model it was cut off.
-	PlayedMS  int `json:"played_ms"`
+	// PlayedMS is how much of the answer was heard: where to tell the model it was cut off. An answer goes
+	// from its first TalkVoice to the one marked last; asked between two, this is about the one before.
+	PlayedMS int `json:"played_ms"`
+	// DroppedMS is how much the device had read and will not play. What was still on its way is not in it.
 	DroppedMS int `json:"dropped_ms"`
-	// Epoch goes on every TalkVoice from here on. Voice still on its way when the flush was asked for has the
-	// one before it, and is dropped.
+	// Epoch goes on every TalkVoice from here on. One with an epoch before it is dropped unlooked at, and one
+	// with an epoch not given out yet ends the turn (TalkEndError).
 	Epoch uint32 `json:"epoch"`
 }
 
-// TalkEnd is talk.end: the add-on is done with the turn. Voice already sent is still played.
+// TalkEnd is talk.end: the add-on is done with the turn. The room's sound stops at once. Voice already sent
+// is still played: the device reads the turn's socket to its end, for a few seconds at most. It is answered
+// right away, and talk.ended follows once the voice has been heard.
 type TalkEnd struct {
 	Turn   uint32 `json:"turn"`
 	Reason string `json:"reason,omitempty"` // for the log, in a few words
-	// Failed has the device play its failure tone in place of what is left.
+	// Failed has the device drop the voice and play its failure tone, and the turn ends as TalkEndError.
 	Failed bool `json:"failed,omitempty"`
 }
 
 // Why a turn ended (TalkEnded).
 const (
-	TalkEndDone    = "done"    // the add-on's own talk.end
+	TalkEndDone    = "done"    // the add-on's own talk.end, not Failed
 	TalkEndStopped = "stopped" // the person: the stop word, a button, another wake word
 	TalkEndTaken   = "taken"   // a call, an alarm, a timer or an announcement
 	TalkEndMuted   = "muted"
 	TalkEndTime    = "time"  // TalkStart.Seconds are used up
-	TalkEndError   = "error" // the add-on hung, broke the format or never connected
+	TalkEndError   = "error" // the add-on failed, hung, broke the format or never connected
 )
 
 // TalkEnded is a turn that is over.
@@ -123,7 +136,8 @@ const (
 	// TalkHeaderSize is the header in front of each TalkVoice, big-endian:
 	//
 	//	epoch   uint32  bytes 0..3   TalkFlushed.Epoch, 0 before the turn's first flush
-	//	rate    uint32  bytes 4..7   the samples' rate, one of TalkRates and the same all through an epoch
+	//	rate    uint32  bytes 4..7   the samples' rate, one of TalkRates; another one within an epoch ends the
+	//	                             turn (TalkEndError)
 	//	flags   uint16  bytes 8..9   TalkFlagLast
 	//	samples uint16  bytes 10..11 how many 16-bit little-endian mono samples follow, TalkMaxSamples at most
 	TalkHeaderSize = 12
@@ -226,7 +240,8 @@ func ReadTalkVoice(r io.Reader) (TalkVoice, error) {
 	return v, nil
 }
 
-// Talk is the add-on's end of one turn. One goroutine may read while others send.
+// Talk is the add-on's end of one turn. One goroutine may Hear while one other Says; Flush, State, End and
+// Fail may be called from any.
 type Talk struct {
 	Turn uint32
 
@@ -234,23 +249,26 @@ type Talk struct {
 	conn net.Conn
 	mic  *MicReader
 
-	mu    sync.Mutex // epoch, and a voice going out whole
+	mu    sync.Mutex // epoch and ended, and a voice going out whole
 	epoch uint32
+	ended bool
 }
 
-// DialTalk joins the turn a talk.start event opened. path is empty but in a test: TalkSocketName beside
-// TECHO5_ADDON_API.
-func (c *Client) DialTalk(ctx context.Context, st TalkStart, path string) (*Talk, error) {
-	if path == "" {
-		if api := os.Getenv(EnvSocket); api != "" {
-			path = filepath.Join(filepath.Dir(api), TalkSocketName)
+// DialTalk joins the turn a talk.start event opened. dir is the folder its socket is in, empty for
+// that of TECHO5_ADDON_API.
+func (c *Client) DialTalk(ctx context.Context, st TalkStart, dir string) (*Talk, error) {
+	if dir == "" {
+		api := os.Getenv(EnvSocket)
+		if api == "" {
+			return nil, fmt.Errorf("addonapi: %s is not set and no folder was given", EnvSocket)
 		}
+		dir = filepath.Dir(api)
 	}
-	if path == "" {
-		return nil, fmt.Errorf("addonapi: %s is not set and no talk socket path was given", EnvSocket)
+	if st.Socket == "" || st.Socket != filepath.Base(st.Socket) {
+		return nil, fmt.Errorf("addonapi: turn %d names no socket", st.Turn)
 	}
 	var d net.Dialer
-	conn, err := d.DialContext(ctx, "unix", path)
+	conn, err := d.DialContext(ctx, "unix", filepath.Join(dir, st.Socket))
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +279,7 @@ func (c *Client) DialTalk(ctx context.Context, st TalkStart, path string) (*Talk
 func (t *Talk) Hear(dst []int16) (MicFrame, error) { return t.mic.ReadFrameInto(dst) }
 
 // Say sends some of the answer, of any length, and with last its end. The device keeps a few seconds and
-// then makes the sender wait, so a Flush asked for meanwhile waits for one piece at most.
+// then makes the sender wait. At a flush it reads on and drops, so a Say waiting then comes back.
 func (t *Talk) Say(samples []int16, rate int, last bool) error {
 	t.mu.Lock()
 	epoch := t.epoch
@@ -273,6 +291,10 @@ func (t *Talk) Say(samples []int16, rate int, last bool) error {
 			return nil
 		}
 		t.mu.Lock()
+		if t.ended {
+			t.mu.Unlock()
+			return net.ErrClosed
+		}
 		if t.epoch != epoch { // flushed meanwhile: the rest is not wanted
 			t.mu.Unlock()
 			return nil
@@ -293,19 +315,33 @@ func (t *Talk) Flush(ctx context.Context) (TalkFlushed, error) {
 		return out, err
 	}
 	t.mu.Lock()
-	t.epoch = out.Epoch
+	t.epoch = max(t.epoch, out.Epoch) // two flushes at once may be answered in either order
 	t.mu.Unlock()
 	return out, nil
 }
 
 // State says what the add-on is doing: TalkListening, TalkThinking or TalkSpeaking.
-func (t *Talk) State(ctx context.Context, state string) error {
-	return t.c.Call(ctx, OpTalkState, TalkState{t.Turn, state}, nil)
+func (t *Talk) State(ctx context.Context, state string) (TalkStated, error) {
+	var out TalkStated
+	err := t.c.Call(ctx, OpTalkState, TalkState{t.Turn, state}, &out)
+	return out, err
 }
 
-// End ends the turn once what was sent has been heard.
+// End ends the turn once what was sent has been heard. Nothing can be said after it.
 func (t *Talk) End(ctx context.Context, reason string) error {
+	// The sound's end goes out before the word that there is no more of it: they are two sockets.
+	t.mu.Lock()
+	t.ended = true
+	if w, ok := t.conn.(interface{ CloseWrite() error }); ok {
+		_ = w.CloseWrite()
+	}
+	t.mu.Unlock()
 	return t.c.Call(ctx, OpTalkEnd, TalkEnd{Turn: t.Turn, Reason: reason}, nil)
+}
+
+// Fail ends the turn at once with the device's failure tone, whatever was left to say.
+func (t *Talk) Fail(ctx context.Context, reason string) error {
+	return t.c.Call(ctx, OpTalkEnd, TalkEnd{Turn: t.Turn, Reason: reason, Failed: true}, nil)
 }
 
 // Close leaves the turn, which ends it if it is still open.
