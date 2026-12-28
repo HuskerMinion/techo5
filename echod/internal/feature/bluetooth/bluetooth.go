@@ -421,9 +421,33 @@ func (b *Proxy) apply() {
 	}
 }
 
+// The Pop starts echod and techo5-bt concurrently. Starting the raw BLE scan
+// during controller power cycling can leave BlueZ unable to finish setting up
+// incoming connections. Wait only on the proxy worker, before its first tune.
+// Requests coalesce in wanted, so a hold or disable during boot still wins.
+func waitForController(board, marker string) {
+	if board != "churro" {
+		return
+	}
+	const limit = 60 * time.Second
+	deadline := time.Now().Add(limit)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			// Older system images may not signal completion.
+			slog.Warn("ble: Bluetooth startup marker missing, proceeding with normal retries")
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
 // settle serializes radio changes on one goroutine. Requests react immediately to proxy state, and
 // the iBeacon payload is fixed from the factory MAC.
 func (b *Proxy) settle() {
+	waitForController(layout.Board, "/run/techo5/bt-settled")
 	settleRadio(b.wanted, func() bool { return b.tune(b.beacon) }, time.After)
 }
 
