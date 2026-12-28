@@ -3,6 +3,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"fmt"
 	"image/color"
 	"regexp"
@@ -260,7 +261,7 @@ func (e element) at(l look) (Element, bool) {
 		t := describeIn(st, "", l.precision, l.ha)
 		out.On, out.Gone = t.On, t.Gone
 		if e.kind == "state-icon" {
-			out.Icon = orIcon(e.icon, t.Icon)
+			out.Icon = cmp.Or(e.icon, t.Icon)
 			break
 		}
 		v := t.Value
