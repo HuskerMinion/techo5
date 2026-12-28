@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -682,17 +683,63 @@ func newPairedCaptureFor(k *athenaKernel, micRate int) *pairedCapture {
 	return c
 }
 
-// start runs both streams, the reference first.
+// start runs both streams, the reference first, and lines them up.
 func (c *pairedCapture) start() error {
 	if c.ref != nil {
 		if err := c.ref.Start(); err != nil {
 			return err
 		}
 	}
-	return c.mics.Start()
+	if err := c.mics.Start(); err != nil {
+		return err
+	}
+	if c.ref == nil {
+		return nil
+	}
+	return c.lineUp()
 }
 
-// restart starts both over together after either lost audio, so the two stay lined up.
+// The two streams start with a call each, so a stall between them leaves the reference the longer one: the
+// echo then comes that much earlier against it, for as long as the streams run, and the canceller reaches
+// only back. On a 2019 Dot 3 the reference is 4 or 5 frames behind after most starts, and was 8 and 47 frames
+// ahead after 2 of 40 (2026-12-28, techo5-dot#212). It is read off before anything is, and dropped.
+const (
+	pairLooks = 5 // readings of the two positions, the middle one taken
+	pairSlack = 2 // frames ahead that are left: the readings' own spread
+)
+
+func (c *pairedCapture) lineUp() error {
+	ahead, ok := pairAhead(c.ref.Delay, c.mics.Delay, c.k.refRate, c.micRate)
+	if !ok {
+		slog.Debug("athena: where the two captures started could not be read")
+		return nil
+	}
+	if ahead <= pairSlack {
+		return nil
+	}
+	slog.Info("athena: the reference started ahead of the microphones, lined up", "frames", ahead, "rate", c.k.refRate)
+	return readFull(c.ref, make([]byte, ahead*c.ref.FrameBytes()))
+}
+
+// pairAhead is how many of its own frames the reference has more than the microphones, from what each has
+// captured and nobody has read yet. The reference is read on both sides of the microphones, which takes out
+// the time between the calls.
+func pairAhead(ref, mics func() (int, error), refRate, micRate int) (int, bool) {
+	var ahead []int
+	for range pairLooks {
+		r1, err1 := ref()
+		m, err2 := mics()
+		r2, err3 := ref()
+		if err1 != nil || err2 != nil || err3 != nil {
+			return 0, false
+		}
+		ahead = append(ahead, (r1+r2)/2-m*refRate/micRate)
+	}
+	slices.Sort(ahead)
+	return ahead[len(ahead)/2], true
+}
+
+// restart starts both over together after either lost audio, and start lines them up again.
 func (c *pairedCapture) restart() error {
 	if c.ref != nil {
 		if err := c.ref.Rewind(); err != nil {
