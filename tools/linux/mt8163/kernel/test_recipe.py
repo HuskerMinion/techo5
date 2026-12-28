@@ -238,13 +238,13 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 100, (
-        "Expected 100 MT8163 patches (80 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
-        f"diagnostic build, 0130..0135 for checkers, 0136..0138 for crown, 0140 with 0133..0135 for the Spot's screen trial), found {len(patches)}"
+    assert len(patches) == 101, (
+        "Expected 101 MT8163 patches (80 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
+        f"diagnostic build, 0130..0135 for checkers, 0136..0139 for crown, 0140 with 0133..0135 for the Spot's screen trial), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 81) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135", "0136", "0137", "0138", "0140"], f"unexpected patch numbering: {nums}"
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135", "0136", "0137", "0138", "0139", "0140"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -3600,6 +3600,108 @@ def test_crown_lcd_power(ktree: Path, patched: Path) -> None:
     print("PASS: crown panel supply (no voltage set, 0x43 to 0x03 at each power-on)")
 
 
+DSI_BURST_PORCH_HARNESS = r"""
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef uint32_t u32;
+typedef unsigned int uint;
+
+#define MIPI_DSI_FMT_RGB565 1
+#define MIPI_DSI_FMT_RGB888 0
+#define MIPI_DSI_MODE_VIDEO_BURST        (1UL << 1)
+#define MIPI_DSI_MODE_VIDEO_SYNC_PULSE   (1UL << 2)
+#define MIPI_DSI_MODE_NO_EOT_PACKET      (1UL << 9)
+#define MIPI_DSI_CLOCK_NON_CONTINUOUS    (1UL << 10)
+#define MIPI_DSI_HS_PKT_END_ALIGNED      (1UL << 12)
+
+#define DSI_HSA_WC 0x50
+#define DSI_HBP_WC 0x54
+#define DSI_HFP_WC 0x58
+
+#define round_up(x, y)   ((((x) - 1) | ((y) - 1)) + 1)
+#define roundup(x, y)    ((((x) + ((y) - 1)) / (y)) * (y))
+#define DRM_WARN(fmt, ...) ((void)0)
+
+struct mtk_dsi_driver_data { bool bypass_rack; };
+struct mtk_phy_timing { u32 lpx, da_hs_prepare, da_hs_zero, da_hs_exit; };
+struct videomode { u32 hactive, hfront_porch, hback_porch, hsync_len; };
+struct mtk_dsi {
+	const struct mtk_dsi_driver_data *driver_data;
+	u32 format;
+	unsigned long mode_flags;
+	u32 lanes;
+	struct mtk_phy_timing phy_timing;
+	struct videomode vm;
+	char *regs;
+};
+
+static u32 got_hsa, got_hbp, got_hfp;
+static void writel(u32 val, void *addr) {
+	uintptr_t off = (uintptr_t)addr;
+	if (off == DSI_HSA_WC) got_hsa = val;
+	else if (off == DSI_HBP_WC) got_hbp = val;
+	else if (off == DSI_HFP_WC) got_hfp = val;
+}
+
+@FUNCTION@
+
+int main(int argc, char **argv) {
+	struct mtk_dsi_driver_data dd = { .bypass_rack = atoi(argv[1]) != 0 };
+	struct mtk_dsi dsi = {
+		.driver_data = &dd,
+		.format = MIPI_DSI_FMT_RGB888,
+		.mode_flags = strtoul(argv[2], NULL, 0),
+		.lanes = 4,
+		/* 450 Mbps/lane mainline mtk_dsi_phy_timconfig values */
+		.phy_timing = { .lpx = 4, .da_hs_prepare = 5, .da_hs_zero = 6, .da_hs_exit = 9 },
+		.vm = { .hactive = 800, .hsync_len = atoi(argv[3]), .hback_porch = atoi(argv[4]), .hfront_porch = atoi(argv[5]) },
+		.regs = NULL,
+	};
+	mtk_dsi_config_vdo_timing_per_line_lp(&dsi);
+	printf("%u %u %u\n", got_hsa, got_hbp, got_hfp);
+	return 0;
+}
+"""
+
+
+def test_crown_dsi_burst_porches(ktree: Path, patched: Path) -> None:
+    """crown continuous-clock burst panels (e.g. st_inx) keep full 4-byte-aligned HSA/HBP/HFP without per-line LP
+    subtraction, while non-continuous-clock panels (st_kd_inx), sync-pulse panels and non-MT8163 SoCs are unchanged."""
+    src = (patched / "drivers/gpu/drm/mediatek/mtk_dsi.c").read_text()
+    fn = c_function(src, "mtk_dsi_config_vdo_timing_per_line_lp")
+    assert "MIPI_DSI_CLOCK_NON_CONTINUOUS" in fn and "MIPI_DSI_MODE_VIDEO_BURST" in fn and "round_up(" in fn
+    cc = shutil.which("cc")
+    if cc is None:
+        print("SKIP: crown DSI burst porch harness (no C compiler on this host)")
+        return
+    with tempfile.TemporaryDirectory() as td:
+        c, exe = Path(td) / "dsi.c", Path(td) / "dsi"
+        c.write_text(DSI_BURST_PORCH_HARNESS.replace("@FUNCTION@", fn))
+        subprocess.run([cc, "-Wall", "-Werror", "-Wno-unused-function", "-o", str(exe), str(c)], check=True,
+                       capture_output=True, text=True)
+
+        def run(bypass: int, flags: int, hsa: int, hbp: int, hfp: int) -> str:
+            return subprocess.run([str(exe), str(bypass), hex(flags), str(hsa), str(hbp), str(hfp)],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+
+        BURST = 1 << 1
+        SYNC_PULSE = 1 << 2
+        NON_CONT = 1 << 10
+        # crown st_inx (20/20/20, continuous clock burst): exact 4.9 DSI_Config_VDO_Timing values 52/112/48
+        assert run(1, BURST, 20, 20, 20) == "52 112 48"
+        # crown st_boe (20/20/32, continuous clock burst): 52/112/84
+        assert run(1, BURST, 20, 20, 32) == "52 112 84"
+        # crown st_kd_inx (18/18/18, non-continuous clock): keeps per-line LP subtraction (44/16/9)
+        assert run(1, BURST | NON_CONT, 18, 18, 18) == "44 16 9"
+        # sync-pulse panel (e.g. Echo Spot) and non-MT8163 (bypass_rack=0): unchanged
+        assert run(1, SYNC_PULSE, 20, 20, 20) == "50 50 60"
+        assert run(0, BURST, 20, 20, 20) == "50 28 15"
+    print("PASS: crown DSI continuous-clock burst porches (st_inx 52/112/48; non-continuous/sync-pulse/other SoCs unchanged)")
+
+
 def test_checkers_lineout(ktree: Path, patched: Path) -> None:
     """checkers: the RT5616 drives the speaker as Amazon's 4.9 does (hw_mode 1): differential line-out, and
     -6 dB on each input of the stereo DAC mixer while the line-out plays, 0 dB for headphones."""
@@ -3613,8 +3715,8 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
         for num in ("0130-", "0131-", "0133-", "0134-"):
             want = has or (board == "crown" and num != "0130-")
             assert any(n.startswith(num) for n in got.stdout.split()) == want, (num, board, diag, got.stdout)
-        # the touch axes, the codec's GPIO1 and the panel supply's tablet mode are crown's alone
-        for num in ("0136-", "0137-", "0138-"):
+        # the touch axes, the codec's GPIO1, the panel supply's tablet mode and the continuous-clock burst porches are crown's alone
+        for num in ("0136-", "0137-", "0138-", "0139-"):
             assert any(n.startswith(num) for n in got.stdout.split()) == (board == "crown"), (num, board, diag, got.stdout)
 
     src = (patched / "sound/soc/codecs/rt5616.c").read_text()
@@ -3853,7 +3955,7 @@ def test_pin_report(patched: Path) -> None:
         assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == patched_in, (board, diag, got)
         for b in ("checkers", "crown"):
             assert ("mt8163-trial-%s.config" % b in got) == (board == b), (board, got)
-        want13 = {"checkers": {"0130", "0131", "0133", "0134"}, "crown": {"0131", "0133", "0134", "0136", "0137", "0138"}}.get(board, set())
+        want13 = {"checkers": {"0130", "0131", "0133", "0134"}, "crown": {"0131", "0133", "0134", "0136", "0137", "0138", "0139"}}.get(board, set())
         assert {n[:4] for n in got if n.startswith("013")} == want13, (board, got)
         assert not any(n.startswith("014") for n in got), (board, got)
     # the screen trial's patches (recorder, DSI reset, late mutex) are in the Spot's SCREEN_TRIAL=1 build only
@@ -3926,6 +4028,7 @@ def main() -> int:
         test_crown_patches(ktree)
         test_crown_touch_axes(ktree, patched)
         test_crown_lcd_power(ktree, patched)
+        test_crown_dsi_burst_porches(ktree, patched)
         test_checkers_trial_patches(ktree)
         test_checkers_mute_latch(ktree, patched)
         test_checkers_display_start(ktree, patched)

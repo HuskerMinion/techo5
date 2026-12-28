@@ -1,0 +1,61 @@
+From: TECHO5 contributor <contributor@example.com>
+Date: Mon, 28 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/mediatek: dsi: MT8163: keep full burst porches with continuous clock
+
+On MediaTek MT8163 without support_per_frame_lp, mtk_dsi always runs
+mtk_dsi_config_vdo_timing_per_line_lp(), which subtracts data_phy_cycles_byte
+(128 bytes at 450 Mbps/4 lanes) from HBP + HFP. For Echo Show 8 1st gen
+("crown") panels with continuous HS clock (clk_lp_per_line_enable = 0 in
+Amazon's 4.9 ddp_dsi.c, such as jd936x_wxga_dsi_vdo_crown_st_inx with
+hsa=20, hbp=20, hfp=20), that cuts DSI_HBP_WC from 112 to 28 bytes and
+DSI_HFP_WC from 48 to 15 bytes, causing continuous fast horizontal jitter
+across the screen.
+
+Amazon's 4.9 DSI_Config_VDO_Timing() keeps the full 4-byte-aligned porch
+word counts without per-line LP subtraction when clk_lp_per_line_enable is 0:
+  DSI_HSA_WC = round_up(hsa * bpp - 10, 4)
+  DSI_HBP_WC = round_up((hbp + hsa) * bpp - 10, 4)
+  DSI_HFP_WC = round_up(hfp * bpp - 12, 4)
+
+Preserve those exact values on MT8163 (bypass_rack) burst-mode panels running
+with continuous HS clock (!(mode_flags & MIPI_DSI_CLOCK_NON_CONTINUOUS)).
+Non-continuous-clock panels (such as st_kd_inx), sync-pulse panels (Echo Spot)
+and non-MT8163 SoCs are unchanged.
+
+Verified by A/B testing on an Echo Show 8 1st gen (pvt) with
+jd936x_wxga_dsi_vdo_crown_st_inx on Linux 6.18.56: eliminates the jitter
+without needing MIPI_DSI_MODE_NO_EOT_PACKET or custom PHY TIMECON overrides.
+
+Origin: TECHO5 crown 6.18, from Amazon's 4.9 ddp_dsi.c DSI_Config_VDO_Timing()
+Signed-off-by: TECHO5 contributor <contributor@example.com>
+---
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -563,6 +563,27 @@
+ 			(vm->hactive * dsi_tmp_buf_bpp + 2) % dsi->lanes;
+ 	}
+ 
++	if (dsi->driver_data->bypass_rack &&
++	    (dsi->mode_flags & MIPI_DSI_MODE_VIDEO_BURST) &&
++	    !(dsi->mode_flags & MIPI_DSI_CLOCK_NON_CONTINUOUS) &&
++	    vm->hsync_len * dsi_tmp_buf_bpp > 10 &&
++	    (vm->hback_porch + vm->hsync_len) * dsi_tmp_buf_bpp > 10 &&
++	    vm->hfront_porch * dsi_tmp_buf_bpp > 12) {
++		/*
++		 * Match MT8163 4.9 DSI_Config_VDO_Timing() for continuous-clock
++		 * burst panels (clk_lp_per_line_enable = 0): keep full
++		 * 4-byte-aligned HSA/HBP/HFP instead of subtracting per-line LP
++		 * transition cycles, which starves short porches (e.g. crown
++		 * st_inx 20/20/20 shrinks to 50/28/15 vs 52/112/48).
++		 */
++		horizontal_sync_active_byte =
++			round_up(vm->hsync_len * dsi_tmp_buf_bpp - 10, 4);
++		horizontal_backporch_byte =
++			round_up((vm->hback_porch + vm->hsync_len) * dsi_tmp_buf_bpp - 10, 4);
++		horizontal_frontporch_byte =
++			round_up(vm->hfront_porch * dsi_tmp_buf_bpp - 12, 4);
++	}
++
+ 	writel(horizontal_sync_active_byte, dsi->regs + DSI_HSA_WC);
+ 	writel(horizontal_backporch_byte, dsi->regs + DSI_HBP_WC);
+ 	writel(horizontal_frontporch_byte, dsi->regs + DSI_HFP_WC);

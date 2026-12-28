@@ -372,8 +372,9 @@ if [ "$BOARD" = crown ]; then
 	# The microphones after a muted start (the same latch and enable line, GPIO 46, as checkers), and the display's
 	# mutex and DSI reset, which are in the MT8163's display driver whatever the panel. The touch axes. And the
 	# RT5616's GPIO1, high while the line-out plays (amzn,lineout-amp-gpio1 on the codec node).
-	# The panel supply's tablet mode (ti,tablet-mode on the TPS65132 node).
-	PATCHES+=("$HERE"/patches/013[134678]-*.patch)
+	# The panel supply's tablet mode (ti,tablet-mode on the TPS65132 node) and full burst-mode DSI porches for
+	# continuous-clock panels (e.g. crown st_inx).
+	PATCHES+=("$HERE"/patches/013[1346789]-*.patch)
 	TRIAL_PATCHES_LATE=("$HERE"/patches/0120-*.patch "$HERE"/patches/0132-*.patch "$HERE"/patches/0135-*.patch)
 fi
 if [ "$BOARD" = rook ] && [ "${SCREEN_TRIAL:-0}" = 1 ]; then
