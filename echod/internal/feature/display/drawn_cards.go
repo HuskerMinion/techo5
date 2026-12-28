@@ -927,7 +927,7 @@ func (r *paint) pictureCard(b image.Rectangle, p dashboard.Picture, pal dashPal)
 		r.text(fc.sub, msg, b.Min.X+(b.Dx()-r.width(fc.sub, msg))/2, b.Min.Y+b.Dy()/2, pal.sub)
 	} else {
 		inner := b.Inset(r.s(cardPicIn))
-		fading = r.fadeOf(p, inner, inner, true)
+		fading = r.fadeOf(p, inner, inner, true, pal)
 		if clip := inner.Intersect(r.dst.Rect); fading != nil && !clip.Empty() {
 			r.picSky.drawn = append(r.picSky.drawn, movingPicture{frame: b, pic: inner, clip: clip, p: p, pal: pal, card: true, fade: fading})
 		}

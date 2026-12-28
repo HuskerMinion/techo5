@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/draw"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
@@ -66,7 +67,7 @@ func (f *picFade) area(frame, pic image.Rectangle) image.Rectangle {
 
 // fadeOf is p's fade as a whole frame draws it, or nil when it is drawn as it is: at pic, all of it lying
 // in frame, or with crop filling pic, cut to its shape.
-func (r *paint) fadeOf(p dashboard.Picture, frame, pic image.Rectangle, crop bool) *picFade {
+func (r *paint) fadeOf(p dashboard.Picture, frame, pic image.Rectangle, crop bool, pal dashPal) *picFade {
 	if p.Fade == 0 || pic.Empty() {
 		return nil
 	}
@@ -94,7 +95,7 @@ func (r *paint) fadeOf(p dashboard.Picture, frame, pic image.Rectangle, crop boo
 		f.from, f.to, running = nil, nil, false // laid out anew: the new picture, at its new size
 	}
 	if f.img != p.Image {
-		running = r.fadeTo(f, p.Image, frame, pic, crop, running)
+		running = r.fadeTo(f, p.Image, frame, pic, crop, running, pal)
 	}
 	if !running {
 		return nil
@@ -104,11 +105,11 @@ func (r *paint) fadeOf(p dashboard.Picture, frame, pic image.Rectangle, crop boo
 
 // fadeTo begins the fade from what f's card shows, which is a blend when another fade was running, to
 // img. It says whether there is one: the same picture fetched again is not a change.
-func (r *paint) fadeTo(f *picFade, img image.Image, frame, pic image.Rectangle, crop, running bool) bool {
+func (r *paint) fadeTo(f *picFade, img image.Image, frame, pic image.Rectangle, crop, running bool, pal dashPal) bool {
 	was := f.img
 	f.img = img
 	if running {
-		if same := r.fadeLay(img, f.area(frame, pic), crop, f.framed); samePicture(same, f.to) {
+		if same := r.fadeLay(img, f.area(frame, pic), crop, f.framed, pal); samePicture(same, f.to) {
 			return true // the picture it is fading to, fetched again
 		}
 		mid := image.NewRGBA(image.Rectangle{Max: f.to.Rect.Size()})
@@ -121,7 +122,7 @@ func (r *paint) fadeTo(f *picFade, img image.Image, frame, pic image.Rectangle, 
 	}
 	f.framed = !crop && fit(was.Bounds(), frame) != pic
 	area := f.area(frame, pic)
-	from, to := r.fadeLay(was, area, crop, f.framed), r.fadeLay(img, area, crop, f.framed)
+	from, to := r.fadeLay(was, area, crop, f.framed, pal), r.fadeLay(img, area, crop, f.framed, pal)
 	if samePicture(from, to) {
 		return false
 	}
@@ -132,7 +133,7 @@ func (r *paint) fadeTo(f *picFade, img image.Image, frame, pic image.Rectangle, 
 // fadeLay is img as it is drawn at area: scaled to it, cut to its shape with crop, or framed, whole in the
 // middle of what is on the screen there now, which is what the picture lies on. An image that is its size
 // already is itself.
-func (r *paint) fadeLay(img image.Image, area image.Rectangle, crop, framed bool) *image.RGBA {
+func (r *paint) fadeLay(img image.Image, area image.Rectangle, crop, framed bool, pal dashPal) *image.RGBA {
 	src := img.Bounds()
 	if crop {
 		src = cover(src, area)
@@ -144,7 +145,7 @@ func (r *paint) fadeLay(img image.Image, area image.Rectangle, crop, framed bool
 	at := out.Rect
 	if framed {
 		if !area.In(r.dst.Rect) {
-			fillCanvas(out, walnut) // what is off the screen's edge, should the page be scrolled meanwhile
+			fillCanvas(out, pal.card) // the card, off the screen's edge, should the page be scrolled meanwhile
 		}
 		draw.Draw(out, out.Rect, r.dst, area.Min, draw.Src)
 		at = fit(src, out.Rect)
@@ -181,13 +182,31 @@ func (w *picWeather) fading() bool {
 	return false
 }
 
+// running is whether a card has a fade under way, also before the frame being drawn has come to the page.
+func (w *picWeather) running() bool {
+	for _, f := range w.fades {
+		if f.to != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// stay keeps what the cards showed over a frame that put the page back as it was rather than draw it.
+func (w *picWeather) stay() {
+	for _, f := range w.fades {
+		f.used = true
+	}
+}
+
 // next is how soon the page's pictures want another frame, the last having taken took, and false when
 // nothing on them moves. A fade is paced from one frame's start to the next's and goes by the clock, so
 // slow frames are fewer of them and not a longer fade. With something over its picture each frame is the
-// whole page, and it gets the weather's few.
-func (w *picWeather) next(took time.Duration) (time.Duration, bool) {
+// whole page, and it gets the weather's few; so it does with something else moving beside the pictures,
+// which then sets the pace.
+func (w *picWeather) next(took time.Duration, beside bool) (time.Duration, bool) {
 	switch fading := w.fading(); {
-	case fading && w.moving:
+	case fading && w.moving && !beside:
 		return max(xfade.Frame-took, turnBreath), true
 	case fading || w.moving:
 		return skyPace(artFxFrame, took), true
@@ -195,12 +214,23 @@ func (w *picWeather) next(took time.Duration) (time.Duration, bool) {
 	return 0, false
 }
 
-// picturesForget is for a frame that draws no page, which nothing else would tell the pictures.
-func (d *Display) picturesForget() {
+// picturesDone ends every frame, whichever way it returned. One that got as far as a page counted it
+// (fadeFrame). Any other showed none - the screen dark, an add-on's or a video's, a deck kept - and what
+// the cards showed last is let go, and a fade with it, uncounted.
+func (d *Display) picturesDone() {
+	if d.picturesDrawn {
+		return
+	}
 	if d.r != nil {
 		d.r.picSky.forget()
 	}
 	d.fades.cut()
+}
+
+// fadeFrame counts a frame that drew a page and was presented (fadeTally.frame).
+func (d *Display) fadeFrame(dash, alone bool, began time.Time, draw time.Duration) {
+	d.picturesDrawn = true
+	d.fades.frame(&d.r.picSky, dash, alone, began, draw, d.dev.UsingGPU)
 }
 
 // forget lets every card's last picture go, and the fades with them: the screen is dark or another's.
@@ -226,6 +256,7 @@ type fadeTally struct {
 	draw         time.Duration // drawing the canvas, of all
 	sum, worst   time.Duration // the whole of each frame, from its start to its being handed to the panel
 	cards        int           // how many pictures faded
+	card         uint64        // one of them (picFade.card)
 	size         image.Point   // what of the largest is drawn
 	said         time.Time     // the last line
 	sinceSkipped int           // the fades since then that had none
@@ -239,8 +270,8 @@ func (t *fadeTally) frame(w *picWeather, dash, alone bool, began time.Time, draw
 	if !fading && !t.on {
 		return
 	}
-	if !dash {
-		t.cut()
+	if !dash || !fading && !slices.ContainsFunc(w.fades, func(f *picFade) bool { return f.card == t.card }) {
+		t.cut() // another page, or one over the dashboard: the fade did not end, it went
 		return
 	}
 	if !t.on {
@@ -260,6 +291,7 @@ func (t *fadeTally) frame(w *picWeather, dash, alone bool, began time.Time, draw
 				continue
 			}
 			cards++
+			t.card = k.fade.card
 			if s := k.clip.Size(); s.X*s.Y > t.size.X*t.size.Y {
 				t.size = s
 			}

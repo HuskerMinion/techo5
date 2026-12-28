@@ -112,7 +112,7 @@ func (r *paint) wholePicture(frame image.Rectangle, p dashboard.Picture, pal das
 		}
 	} else {
 		clip, weather := pic, p.Weather && r.picSky.fx != fxNone
-		if fading = r.fadeOf(p, frame, pic, false); fading != nil {
+		if fading = r.fadeOf(p, frame, pic, false, pal); fading != nil {
 			clip = fading.area(frame, pic)
 		}
 		if clip = clip.Intersect(r.dst.Rect); (weather || fading != nil) && !clip.Empty() {

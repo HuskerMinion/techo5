@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/xfade"
 )
@@ -103,7 +104,7 @@ func (g *fadeRig) still(what string, page dashboard.Drawn) {
 	if !bytes.Equal(img.Pix, g.dst.Pix) {
 		g.t.Errorf("%s: not the page as it is", what)
 	}
-	if wait, ok := g.picSky.next(0); ok || g.picSky.fading() || g.picSky.moving {
+	if wait, ok := g.picSky.next(0, false); ok || g.picSky.fading() || g.picSky.moving {
 		g.t.Errorf("%s: another frame is wanted in %v", what, wait)
 	}
 	if g.picturesAgain(fadeStart.Add(g.at+xfade.Frame), func() {}) {
@@ -130,7 +131,7 @@ func TestAChangedPictureFadesIn(t *testing.T) {
 				if shape == "same" && !bytes.Equal(before, g.dst.Pix) {
 					t.Error("the fade does not begin at the old picture")
 				}
-				if wait, ok := g.picSky.next(10 * time.Millisecond); !ok || wait != xfade.Frame-10*time.Millisecond {
+				if wait, ok := g.picSky.next(10*time.Millisecond, false); !ok || wait != xfade.Frame-10*time.Millisecond {
 					t.Errorf("the next frame in %v, %v", wait, ok)
 				}
 				start := g.pix()
@@ -211,7 +212,7 @@ func TestWhatDoesNotFade(t *testing.T) {
 	g := newFadeRig(t, page(redPhoto))
 	g.show(fadeForget+time.Second, page(greenPhoto))
 	g.still("after a while", page(greenPhoto))
-	(&Display{r: g.renderer}).picturesForget()
+	(&Display{r: g.renderer}).picturesDone()
 	g.show(time.Second, page(redPhoto))
 	g.still("after the dark", page(redPhoto))
 	g.show(time.Second, page(greenPhoto))
@@ -273,7 +274,7 @@ func TestAFadeUnderTheWeather(t *testing.T) {
 	if !r.picturesAgain(now.Add(xfade.Time), func() {}) || r.picSky.fading() || !r.picSky.moving {
 		t.Error("the weather stops with the fade")
 	}
-	if wait, ok := r.picSky.next(0); !ok || wait != artFxFrame {
+	if wait, ok := r.picSky.next(0, false); !ok || wait != artFxFrame {
 		t.Errorf("then the next frame in %v, %v", wait, ok)
 	}
 	if !r.picturesAgain(now.Add(2*time.Second), func() {}) {
@@ -292,12 +293,12 @@ func TestAFadeUnderWhatIsOverIt(t *testing.T) {
 	if g.picturesAgain(s.now.Add(xfade.Frame), func() {}) {
 		t.Error("a frame of the picture alone wiped the volume away")
 	}
-	if wait, ok := g.picSky.next(0); !ok || wait != artFxFrame {
+	if wait, ok := g.picSky.next(0, false); !ok || wait != artFxFrame {
 		t.Errorf("the next frame in %v, %v", wait, ok)
 	}
 	s.now = s.now.Add(xfade.Time)
 	g.draw(s)
-	if _, ok := g.picSky.next(0); ok {
+	if _, ok := g.picSky.next(0, false); ok {
 		t.Error("the fade goes on under it")
 	}
 }
@@ -388,5 +389,97 @@ func TestAFadeIsLoggedOnce(t *testing.T) {
 	count(true, false)
 	if logs.Len() != 0 || tally.on {
 		t.Errorf("the page gone mid-fade: %s", &logs)
+	}
+}
+
+// With the cue's light, Rainbow or an add-on's pictures moving beside a fade, the next frame is a whole
+// one, however fast the fade would go, and the page is not drawn whole at the fade's pace for them.
+func TestAFadeBesideATurn(t *testing.T) {
+	page := fadePages["a card"]
+	g := newFadeRig(t, page(redPhoto))
+	g.show(time.Second, page(greenPhoto))
+	d := &Display{r: g.renderer}
+	for _, took := range []time.Duration{0, 30 * time.Millisecond, 200 * time.Millisecond} {
+		began := time.Now().Add(-took)
+		d.calmNext = -1
+		if wait := d.dashNext(g.s, g.s.now, began, false); wait != d.calmNext || wait > xfade.Frame {
+			t.Errorf("alone after %v: %v, calm at %v", took, wait, d.calmNext)
+		}
+		d.calmNext = -1
+		wait := d.dashNext(g.s, g.s.now, began, true)
+		if d.calmNext != -1 {
+			t.Errorf("beside a turn after %v: a frame of the picture alone is next", took)
+		}
+		if wait <= cueFrame || wait <= rainbowFrame {
+			t.Errorf("beside a turn after %v: the fade sets the pace, %v", took, wait)
+		}
+	}
+}
+
+// Under Rainbow the page is kept from frame to frame, but not while a picture on it fades, and a picture
+// that changes after frames of the page kept still fades.
+func TestAFadeUnderRainbow(t *testing.T) {
+	if !hasRainbow {
+		t.Skip("no Rainbow on this device")
+	}
+	skipState(t)
+	if err := config.Set().Screen().TurnStyle("rainbow"); err != nil {
+		t.Fatal(err)
+	}
+	page := fadePages["a card"]
+	noon := time.Date(2026, time.October, 31, 12, 0, 0, 0, time.Local)
+	r := newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
+	draw := func(ms int, img image.Image) {
+		s := pictureScene(noon.Add(time.Duration(ms)*time.Millisecond), page(img), fxNone)
+		s.cue, s.since = "listening", noon
+		r.draw(s)
+	}
+	draw(0, redPhoto)
+	draw(66, redPhoto)
+	if !r.rainbowPageOK || r.picSky.running() {
+		t.Fatal("the page is not kept with nothing fading")
+	}
+	draw(132, greenPhoto) // the page kept: the picture is drawn in the next second
+	draw(1000, greenPhoto)
+	if !r.picSky.running() || r.rainbowPageOK {
+		t.Fatal("no fade after frames of the page kept, or its first frame is kept")
+	}
+	draw(1066, greenPhoto)
+	if !r.picSky.running() || r.rainbowPageOK || r.picSky.fades[0].weight == 0 {
+		t.Error("the fade stands still under Rainbow")
+	}
+	draw(1950, greenPhoto)
+	if r.picSky.running() || !r.rainbowPageOK {
+		t.Error("the page is not kept again once the fade is over")
+	}
+}
+
+// Every frame that drew no page lets the last pictures go, and the count with them; one that did keeps
+// them.
+func TestFramesWithNoPageForgetTheFade(t *testing.T) {
+	page := fadePages["a card"]
+	g := newFadeRig(t, page(redPhoto))
+	g.show(time.Second, page(greenPhoto))
+	d := &Display{r: g.renderer, picturesDrawn: true}
+	d.fades.frame(&g.picSky, true, false, time.Now(), 0, func() bool { return false })
+	d.picturesDone()
+	if !d.fades.on || !g.picSky.running() {
+		t.Fatal("a frame of the page forgot the fade")
+	}
+	d.picturesDrawn = false
+	d.picturesDone()
+	if d.fades.on || len(g.picSky.fades) != 0 || g.picSky.fading() {
+		t.Error("the fade is kept with no page drawn")
+	}
+	(&Display{}).picturesDone() // before the screen is open
+}
+
+// What a framed fade lies on is the card, also where that is off the screen when it begins.
+func TestAFadeOffTheScreensEdge(t *testing.T) {
+	g := newFadeRig(t, fadePages["a card"](redPhoto))
+	pal := g.palette(dashboard.Theme{})
+	out := g.fadeLay(tallPhoto, image.Rect(100, showHigh-50, 500, showHigh+150), false, true, pal)
+	if got := out.RGBAAt(2, 190); got != pal.card {
+		t.Errorf("beside the picture it is %v, want the card's %v", got, pal.card)
 	}
 }

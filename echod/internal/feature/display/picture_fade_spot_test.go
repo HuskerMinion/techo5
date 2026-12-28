@@ -32,20 +32,20 @@ func TestSpotPictureFades(t *testing.T) {
 		return r.dst.RGBAAt(240, 240)
 	}
 	show(r, 0, red)
-	if _, ok := r.picSky.next(0); ok {
+	if _, ok := r.picSky.next(0, false); ok {
 		t.Error("the first picture fades")
 	}
 	if got := show(r, time.Second, green); got != (color.RGBA{200, 0, 0, 255}) {
 		t.Errorf("begins at %v", got)
 	}
-	if wait, ok := r.picSky.next(0); !ok || wait != xfade.Frame {
+	if wait, ok := r.picSky.next(0, false); !ok || wait != xfade.Frame {
 		t.Errorf("the next frame in %v, %v", wait, ok)
 	}
 	if got := show(r, time.Second+xfade.Time/2, green); got != (color.RGBA{100, 100, 0, 255}) {
 		t.Errorf("half way it is %v", got)
 	}
 	show(r, time.Second+xfade.Time, green)
-	if _, ok := r.picSky.next(0); ok {
+	if _, ok := r.picSky.next(0, false); ok {
 		t.Error("the fade does not end")
 	}
 	fresh := newRoundRenderer(image.NewRGBA(image.Rect(0, 0, 480, 480)))
