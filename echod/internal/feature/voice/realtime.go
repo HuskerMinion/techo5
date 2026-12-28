@@ -146,8 +146,20 @@ var (
 	addonTool = slowTool{"add-on command", addonRunning}
 )
 
-// readOnlyTools are Home Assistant's tools known to only look things up.
-var readOnlyTools = map[string]bool{"GetLiveContext": true, "GetDateTime": true}
+// readOnlyTools are Home Assistant's tools known to only look things up, by their names up to 2026.11 and
+// from 2026.12 on, which puts the integration a tool comes from in front of it (#1335).
+var readOnlyTools = map[string]bool{"GetLiveContext": true, "GetDateTime": true,
+	"homeassistant__GetLiveContext": true, "llm__GetDateTime": true}
+
+// intentPrefixes are the integrations of Home Assistant's own whose tools are its own intents, as they stand
+// in front of the name from 2026.12 on (light__HassLightSet). Only these: a script (script__), a sentence of
+// the user's own (intent_script__), an integration from elsewhere and another MCP server's tools have a
+// prefix too, and any of them could call a tool of theirs Hass something.
+var intentPrefixes = map[string]bool{"climate": true, "fan": true, "humidifier": true, "intent": true,
+	"lawn_mower": true, "light": true, "media_player": true, "todo": true, "vacuum": true}
+
+// broadcastTool is HassBroadcast's name from 2026.12 on: it is no longer one of the intents.
+const broadcastTool = "assist_satellite__broadcast"
 
 // outsideWords is part of a tool's name that says it brings outside words into a turn, whatever else is
 // true of it.
@@ -984,15 +996,20 @@ func (r *rtBackend) late(t *rtTurn, k slowTool, name, args string, h toolAnswer)
 // bringsOutsideWords is whether a Home Assistant tool can bring outside words into a turn: any that is not
 // one of Home Assistant's own intents (Hass..., which act on the house and say what they did), or that
 // looks up what the house knows (the date, the house's own state), is taken to; and any whose name says
-// it reads something from outside is, whatever it is.
+// it reads something from outside is, whatever it is. An intent of Home Assistant's own is judged by its
+// name without the integration in front (intentPrefixes), so todo__HassListAddItem is what HassListAddItem
+// was; any other name is judged whole.
 func bringsOutsideWords(name string) bool {
+	if from, tool, ok := strings.Cut(name, "__"); ok && intentPrefixes[from] && strings.HasPrefix(tool, "Hass") {
+		name = tool
+	}
 	n := strings.ToLower(name)
 	for _, w := range outsideWords {
 		if strings.Contains(n, w) {
 			return true
 		}
 	}
-	if readOnlyTools[name] {
+	if readOnlyTools[name] || name == broadcastTool {
 		return false
 	}
 	return !strings.HasPrefix(name, "Hass")

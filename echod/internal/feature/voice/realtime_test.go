@@ -316,12 +316,54 @@ func TestOutsideWords(t *testing.T) {
 	for name, want := range map[string]bool{
 		"HassTurnOn": false, "HassLightSet": false, "GetLiveContext": false, "GetDateTime": false,
 		"HassGetWeather": true, "get_headlines": true, "read_inbox_summary": true, "calendar_get_events": true,
-		"script_morning": true,
+		"script_morning": true, "HassListAddItem": false, "HassBroadcast": false,
+		// From Home Assistant 2026.12 on, with the integration in front (#1335).
+		"intent__HassTurnOn": false, "light__HassLightSet": false, "homeassistant__GetLiveContext": false,
+		"llm__GetDateTime": false, "climate__HassClimateSetTemperature": false, "todo__HassListAddItem": false,
+		"assist_satellite__broadcast": false, "media_player__HassMediaSearchAndPlay": true,
+		"todo__get_items": true, "calendar__get_events": true, "homeassistant__render_template": true,
+		"intent__schedule_command": true,
+		// Not Home Assistant's own, whatever they are called after the prefix.
+		"script__HassTurnOn": true, "intent_script__HassTurnOn": true, "my-server__HassTurnOn": true,
+		"my-server__GetLiveContext": true, "light__GetLiveContext": true, "my-server__light__HassLightSet": true,
+		"light__other__HassLightSet": true, "__HassTurnOn": true,
 	} {
 		if got := bringsOutsideWords(name); got != want {
 			t.Errorf("%s: %v, want %v", name, got, want)
 		}
 	}
+}
+
+// Home Assistant 2026.12's names (#1335): reading the house's state holds nothing back, a calendar does, and
+// the state is still read after it.
+func TestRealtimeCallsWithTheIntegrationInFront(t *testing.T) {
+	g := newRTRig(t)
+	g.r.mcpFor = func(string) mcpClient { return prefixedMCP{g.mcp} }
+	_ = g.r.Start("")
+	s := g.waitDial(t)
+	names := []string{"homeassistant__GetLiveContext", "light__HassLightSet", "calendar__get_events",
+		"light__HassLightSet", "homeassistant__GetLiveContext"}
+	for _, n := range names {
+		s.events <- realtime.Event{Kind: realtime.Call, CallID: "c", Name: n, Args: `{}`}
+	}
+	waitUntilT(t, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.results) == len(names) })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, n := range names {
+		want := n + "=done " + n
+		if i == 3 {
+			want = n + "=refused"
+		}
+		if s.results[i] != want {
+			t.Fatalf("%v: %d is not %s", s.results, i, want)
+		}
+	}
+}
+
+type prefixedMCP struct{ mcpClient }
+
+func (prefixedMCP) Tools(context.Context) ([]mcp.Tool, error) {
+	return []mcp.Tool{{Name: "homeassistant__GetLiveContext"}, {Name: "light__HassLightSet"}, {Name: "calendar__get_events"}}, nil
 }
 
 // A Home Assistant tool with the name of one of the device's own is left out, not offered twice.
