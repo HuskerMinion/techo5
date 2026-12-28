@@ -116,8 +116,8 @@ func ivyAmpTables() (hiz, setup []byte, volume uint8, err error) {
 // same level, so that a volume step means the same on every display. It never makes one louder, and
 // leaves the volume alone.
 //
-// This is worked out from the two firmwares' tables and TI's datasheet, not heard: no display with the retail
-// firmware has been listened to. It takes both to have the same speaker and amplifier supply.
+// This is worked out from the two firmwares' tables and TI's datasheet. The retail table sounded clear on a
+// display, but nobody compared its level. It takes both to have the same speaker and amplifier supply.
 func ivyAmpLevelGain(setup []byte, volume uint8) {
 	var page, book uint8
 	for i := 0; i < len(setup); i += 2 {

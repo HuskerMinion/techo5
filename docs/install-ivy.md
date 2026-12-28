@@ -6,8 +6,13 @@
 > yours has it, you would be the first: keep the backup the installer makes, and please say how it went in
 > [#1241](https://github.com/HuskerMinion/techo5/issues/1241).
 
+> **Lenovo's old kernel, 4.4.95, stays on the display, and it lacks security fixes.** TECHO5's updates don't
+> replace it. The retail firmware's kernel lacks at least one fix that the factory one has (CVE-2018-17182), and
+> probably a second (CVE-2018-13405). As far as we know, both need code already running on the display. The two
+> kernels were only compared with each other, so more may be missing from both.
+
 This page is for the Lenovo Smart Display 7, model **CD-17302F**, also called `ivy`. TECHO5 replaces its
-Android Things system with TECHO5's own Linux, which talks to Home Assistant. Lenovo's own kernel stays.
+Android Things system with TECHO5's own Linux, which talks to Home Assistant.
 
 What is known about the retail firmware, and what isn't:
 

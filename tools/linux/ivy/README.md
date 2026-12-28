@@ -44,8 +44,8 @@ before anything is written. They are Lenovo's: never in this repository, and nev
 
 The two firmwares set the microphones' converter up differently: the factory one for 16-bit DSP frames, the
 retail one for 32-bit I2S, as on the Smart Clock. echod reads which from the table (`ivyMicBits` in
-`mic/ivy.go`). Only the factory one has been heard on a display. Each firmware's Wi-Fi and Bluetooth drivers fit
-only its own kernel.
+`mic/ivy.go`). Both have been heard on a display, the retail one in the short test above. Each firmware's Wi-Fi
+and Bluetooth drivers fit only its own kernel.
 
 The Smart Clock's amplifier is wired differently, so its tables must not be used here.
 
