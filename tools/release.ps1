@@ -712,7 +712,7 @@ if ($Lenovo) {
     $lenovoDir = Join-Path ([System.IO.Path]::GetTempPath()) "techo5-lenovo-$PID"
     New-Item -ItemType Directory -Force $lenovoDir | Out-Null
     & gh release download $Version --repo $lenovoRepo -p manifest.json -p manifest.json.sig -D $lenovoDir --clobber
-    if ($LASTEXITCODE -ne 0) { throw "$lenovoRepo has no release $Version with a signed manifest: publish it first, or leave -Lenovo out" }
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $lenovoDir 'manifest.json.sig'))) { throw "$lenovoRepo has no release $Version with a signed manifest: publish it first, or leave -Lenovo out" }
     $lenovoManifest = Join-Path $lenovoDir 'manifest.json'
     $lenovoRelease = (& gh release view $Version --repo $lenovoRepo --json isDraft,assets) -join "`n" | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $lenovoRelease.isDraft) { throw "$lenovoRepo's release $Version is not published" }
@@ -721,7 +721,7 @@ if ($Lenovo) {
         $n = Split-Path -Leaf $e.Value.url
         if ($e.Value.url -ne "https://github.com/$lenovoRepo/releases/download/$Version/$n") { throw "$lenovoRepo's manifest names $n at $($e.Value.url), which is not its release $Version" }
         $there = $lenovoRelease.assets | Where-Object { $_.name -eq $n }
-        if (-not $there -or $there.size -ne $e.Value.size) { throw "$lenovoRepo's release $Version does not hold $n as its manifest names it" }
+        if (-not $there -or $there.size -ne $e.Value.size -or ($there.digest -and $there.digest -ne "sha256:$($e.Value.sha256)")) { throw "$lenovoRepo's release $Version does not hold $n as its manifest names it" }
     }
     Write-Host "== ThinkSmart View: from $lenovoRepo $Version"
 } elseif (-not $ThinkSmartRootfs) {

@@ -310,6 +310,11 @@ func includeRelease(m *update.Manifest, path, keyFile string) error {
 			return fmt.Errorf("mkmanifest: -include %s: its %s rootfs has no usable address, hash or size", path, key)
 		}
 	}
+	for name, b := range other.Assets { // Valid has checked the hash and the size
+		if !strings.HasPrefix(b.URL, "https://") {
+			return fmt.Errorf("mkmanifest: -include %s: %s has no usable address", path, name)
+		}
+	}
 	m.Rootfs, m.Assets = other.Rootfs, other.Assets
 	return nil
 }
