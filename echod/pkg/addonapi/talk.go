@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 )
 
 // Live voice ("talk1"): an add-on with the talk capability answers a wake word the owner gave it, as an
@@ -276,7 +277,13 @@ func (c *Client) DialTalk(ctx context.Context, st TalkStart, dir string) (*Talk,
 }
 
 // Hear is the next 20 ms of the room, into dst as MicReader.ReadFrameInto has it. The turn's end is io.EOF.
-func (t *Talk) Hear(dst []int16) (MicFrame, error) { return t.mic.ReadFrameInto(dst) }
+func (t *Talk) Hear(dst []int16) (MicFrame, error) {
+	f, err := t.mic.ReadFrameInto(dst)
+	if errors.Is(err, syscall.ECONNRESET) { // it ended with some of the voice unread
+		err = io.EOF
+	}
+	return f, err
+}
 
 // Say sends some of the answer, of any length, and with last its end. The device keeps a few seconds and
 // then makes the sender wait. At a flush it reads on and drops, so a Say waiting then comes back.
