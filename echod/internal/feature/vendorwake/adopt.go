@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -358,6 +359,14 @@ func adopt(opts Options) (Result, error) {
 	}
 	if totalBytes > maxBytes {
 		return Result{}, fmt.Errorf("adopted files total %d bytes, exceeding %d-byte limit", totalBytes, maxBytes)
+	}
+
+	if extra := planModelLibraries(realSystem, systemDir, libFiles, maxBytes-totalBytes, inspector); len(extra) > 0 {
+		planned = append(planned, extra...)
+		for _, f := range extra {
+			totalBytes += f.size
+		}
+		sort.Slice(planned, func(i, j int) bool { return planned[i].rel < planned[j].rel })
 	}
 
 	prevPryonSHA, prevLinkerSHA := readPreviousBinaryHashes(dstDir)
@@ -731,26 +740,59 @@ func resolveLibrary(realSystem, systemDir, name string) (string, error) {
 	return realLib, err
 }
 
-// planLibraryClosure walks DT_NEEDED recursively from lib/libpryon.so, and from the libraries a model set has
-// it open (keywords.ModelLib), within <system>/lib and <system>/vendor/lib. All are stored in system/lib.
+// planLibraryClosure walks DT_NEEDED recursively from lib/libpryon.so within <system>/lib and
+// <system>/vendor/lib. All are stored in system/lib.
 func planLibraryClosure(realSystem, systemDir string, inspector ELFInspector) ([]plannedFile, error) {
-	queue := []string{"libpryon.so"}
-	seen := map[string]bool{"libpryon.so": true}
-	neededBy := map[string]string{}
-	realLibDir, err := resolveWithin(realSystem, filepath.Join(systemDir, "lib"))
+	return planLibrary(realSystem, systemDir, "libpryon.so", map[string]bool{}, inspector)
+}
+
+// planModelLibraries is the libraries a model set has the engine open (keywords.ModelLib), each with what only
+// it needs, besides the engine's own closure and within budget bytes. One that can't be taken is left out:
+// the engine was copied without them before, and most words need none.
+func planModelLibraries(realSystem, systemDir string, engine []plannedFile, budget int64, inspector ELFInspector) []plannedFile {
+	dir, err := resolveWithin(realSystem, filepath.Join(systemDir, "lib"))
 	if err != nil {
-		return nil, fmt.Errorf("lib: %w", err)
+		return nil
 	}
-	entries, err := os.ReadDir(realLibDir)
+	entries, err := os.ReadDir(dir) // sorted
 	if err != nil {
-		return nil, fmt.Errorf("lib: %w", err)
+		return nil
 	}
+	seen := map[string]bool{}
+	for _, f := range engine {
+		seen[path.Base(f.rel)] = true
+	}
+	var out []plannedFile
 	for _, e := range entries {
-		if name := e.Name(); keywords.ModelLib(name) {
-			seen[name] = true
-			queue = append(queue, name)
+		name := e.Name()
+		if !keywords.ModelLib(name) || seen[name] {
+			continue
 		}
+		with := maps.Clone(seen)
+		files, err := planLibrary(realSystem, systemDir, name, with, inspector)
+		var size int64
+		for _, f := range files {
+			size += f.size
+		}
+		if err == nil && size > budget {
+			err = fmt.Errorf("%d bytes, and %d left of the copy limit", size, budget)
+		}
+		if err != nil {
+			slog.Warn("vendor wake: a library a wake word may need was left out", "library", name, "err", err)
+			continue
+		}
+		seen = with
+		budget -= size
+		out = append(out, files...)
 	}
+	return out
+}
+
+// planLibrary walks DT_NEEDED recursively from a library, leaving out those in seen, to which it adds the rest.
+func planLibrary(realSystem, systemDir, start string, seen map[string]bool, inspector ELFInspector) ([]plannedFile, error) {
+	queue := []string{start}
+	seen[start] = true
+	neededBy := map[string]string{}
 	var planned []plannedFile
 
 	for len(queue) > 0 {
