@@ -2,6 +2,7 @@ package voice
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	esphome "github.com/ygelfand/go-esphome-device"
@@ -162,5 +163,61 @@ func TestFallbackSkipsTheVendorWord(t *testing.T) {
 	}
 	if got := activeWakeWords([]wake.Model{vendor}, wakeword.Slots); len(got) != 0 {
 		t.Errorf("fallback with only the vendor word = %v, want none", got)
+	}
+}
+
+// Choosing the second slot's word on the device has the two change places: the first is still listened for,
+// rather than gone from the device and from Home Assistant (#1326).
+func TestChoosingTheSecondWakeWordKeepsTheFirst(t *testing.T) {
+	both := []string{"hey_jarvis", "okay_nabu"}
+	for name, tc := range map[string]struct {
+		saved, active []string
+		calls         string
+		choose        string
+		want          []string
+	}{
+		"the second word":                        {both, both, "", "okay_nabu", []string{"okay_nabu", "hey_jarvis"}},
+		"the second word, whose slot calls":      {both, both, "Anna", "okay_nabu", []string{"okay_nabu"}},
+		"the second word, not running":           {both, both[:1], "", "okay_nabu", []string{"okay_nabu"}},
+		"the second word, neither running":       {both, nil, "", "okay_nabu", []string{"okay_nabu"}},
+		"the second word, beside a stand-in":     {[]string{"addon_gone_x", "okay_nabu"}, both, "", "okay_nabu", []string{"okay_nabu"}},
+		"the second word, the first an add-on's": {[]string{"addon_w_alexa", "okay_nabu"}, []string{"addon_w_alexa", "okay_nabu"}, "", "okay_nabu", []string{"okay_nabu", "addon_w_alexa"}},
+		"the second word, an add-on's":           {[]string{"okay_nabu", "addon_w_alexa"}, []string{"okay_nabu", "addon_w_alexa"}, "", "addon_w_alexa", []string{"addon_w_alexa", "okay_nabu"}},
+		"the word in both slots":                 {[]string{"okay_nabu", "okay_nabu"}, []string{"okay_nabu", "okay_nabu"}, "", "okay_nabu", []string{"okay_nabu"}},
+		"the first word again":                   {both, both, "", "hey_jarvis", both},
+		"a third word":                           {both, both, "", "alexa", []string{"alexa", "okay_nabu"}},
+		"another word, with one":                 {both[:1], both[:1], "", "okay_nabu", []string{"okay_nabu"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config.Use(filepath.Join(t.TempDir(), "state.json"))
+			wake.Lib().SetAddonWords([]wake.Model{{ID: "addon_w_alexa", Phrase: "Alexa (W)", Kind: wake.KindAddon, Addon: "w"}})
+			t.Cleanup(func() { wake.Lib().SetAddonWords(nil) })
+			owner := map[string]string{"addon_w_alexa": "w", "addon_gone_x": "gone"}
+			for slot, id := range tc.saved {
+				if err := config.Set().Wake(slot).Choice(id, owner[id]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := config.Set().Wake(1).CallContact(tc.calls); err != nil {
+				t.Fatal(err)
+			}
+			v := &Voice{vs: &esphome.VoiceSatellite{ActiveWakeWords: tc.active}}
+			v.OnWakeWord(func(ids []string) []string { return ids }, func() {})
+
+			v.ChooseWakeWord(tc.choose)
+
+			var saved []string
+			for _, w := range config.Get().Wake.Slots(wakeword.Slots) {
+				if w.ID != "" {
+					saved = append(saved, w.ID)
+				}
+				if w.Addon != owner[w.ID] {
+					t.Errorf("%s saved as the word of add-on %q, want %q", w.ID, w.Addon, owner[w.ID])
+				}
+			}
+			if got := v.ActiveWakeWords(); !slices.Equal(got, tc.want) || !slices.Equal(saved, tc.want) {
+				t.Errorf("listening for %v and saved %v, want %v", got, saved, tc.want)
+			}
+		})
 	}
 }
