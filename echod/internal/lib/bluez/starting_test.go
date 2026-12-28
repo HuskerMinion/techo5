@@ -36,8 +36,14 @@ func TestNothingOpensTheAdapterWhileTheBootHasIt(t *testing.T) {
 	if err := ClearPairable(context.Background()); !errors.Is(err, ErrStarting) {
 		t.Errorf("ClearPairable: %v", err)
 	}
+	if !Starting() {
+		t.Error("Starting: false while the boot has it")
+	}
 	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)
+	}
+	if Starting() {
+		t.Error("Starting: true with the marker gone")
 	}
 	if err := starting(time.Now()); err != nil {
 		t.Errorf("with the marker gone: %v", err)
@@ -61,6 +67,9 @@ func TestAMarkerLeftBehindDoesNotKeepBluetoothOff(t *testing.T) {
 
 func TestTheMarkerHoldsUpNothingOnOtherBoards(t *testing.T) {
 	startingAt(t, false)
+	if Starting() {
+		t.Error("Starting: true on a board that sets Bluetooth up before the daemon")
+	}
 	if err := starting(time.Now()); err != nil {
 		t.Error(err)
 	}

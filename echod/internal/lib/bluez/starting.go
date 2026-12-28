@@ -29,6 +29,11 @@ var (
 	startingSince time.Time
 )
 
+// Starting is whether the boot script still has the controller to itself, for what reaches it without this
+// package (the wall clock's RFCOMM link and raw HCI socket): it waits and asks again. Always false where
+// Bluetooth is up before the daemon, and never true for longer than startingFor.
+func Starting() bool { return starting(time.Now()) != nil }
+
 // starting is ErrStarting while the boot script has the controller to itself, else nil: it powers the
 // controller off and on once (t5_bt_stack), which would end a scan or a pairing begun before that.
 func starting(now time.Time) error {
