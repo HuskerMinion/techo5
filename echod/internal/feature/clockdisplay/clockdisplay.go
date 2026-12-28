@@ -78,7 +78,9 @@ type Display struct {
 	changes func(func()) func()
 	// asked listens for questions about the weather, and returns what stops listening; outside is the
 	// temperature outside as the weather has it ("9.4°", "75°"), empty when it is not known.
-	asked   func(func()) func()
+	asked func(func()) func()
+	// volume listens for the volume being changed, and returns what stops listening; for the dot matrix.
+	volume  func(func(int)) func()
 	outside func() string
 	// findLux is the light sensor as a read, nil where there is none; asked once, when Run starts.
 	findLux func() func() (float64, bool)
@@ -94,6 +96,8 @@ type Display struct {
 	cfg settings
 	// tempUntil is when the temperature shown after a weather question gives the readout back.
 	tempUntil time.Time
+	// words is what the dot matrix shows besides the time (matrix.go).
+	words matrixWords
 
 	// Run's alone, and draw's, which it calls.
 	//
@@ -170,6 +174,7 @@ func New() *Display {
 		alarms:       alarmsNow,
 		changes:      listen,
 		asked:        listenWeather,
+		volume:       listenVolume,
 		outside:      func() string { return home.Get().Weather().Temp },
 		findLux:      findLux,
 		saveOn:       func(on bool) error { return config.Set().ClockDisplay().On(on) },
@@ -291,6 +296,9 @@ func (d *Display) Run(ctx context.Context) error {
 	}
 	defer d.changes(d.poke)()
 	defer d.asked(d.weatherAsked)()
+	if c.Matrix() {
+		defer d.volume(d.volumeChanged)()
+	}
 	defer func() {
 		if err := c.Off(); err != nil {
 			slog.Warn("clock display: could not darken the readout", "err", err)
@@ -361,6 +369,9 @@ func (d *Display) draw(c *segclock.Clock) time.Duration {
 		frac, known := d.light.fraction()
 		adaptive := s.adaptive && known
 		ringing := tm.ringing || al.ringing
+		if c.Matrix() {
+			f, wait = d.overlay(now, f, wait, ringing)
+		}
 		var fading bool
 		v, fading = d.fade.level(level(s.level, c.MinLevel(), d.quiet(now), adaptive, frac, ringing), now, ringing)
 		if fading {

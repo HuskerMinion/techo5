@@ -114,6 +114,11 @@ type Face struct {
 
 	// Timer and Alarm are the two dots.
 	Timer, Alarm bool
+
+	// Message is words shown in place of Text and the colon, and Shift how far a long one has scrolled.
+	// Only the dot matrix shows them (message.go).
+	Message string
+	Shift   int
 }
 
 // Frame is the face with every lit LED at level. A character the readout has no shape for is left dark:
@@ -175,6 +180,11 @@ type Clock struct {
 	// lastSegments the value the lit segments were last given with it.
 	lastBrightness *byte
 	lastSegments   byte
+
+	// matrix is the dot matrix's three driver directories (matrix.go), nil on the four-digit readout, and
+	// lastMatrix what was last written to them.
+	matrix     []string
+	lastMatrix *matrixFrames
 }
 
 // New is the readout written through the frame attribute at path: for the tests, and the tools'
@@ -193,6 +203,9 @@ func (c *Clock) Path() string { return c.path }
 
 // Show writes f, unless it is what the readout already shows.
 func (c *Clock) Show(f Frame) error {
+	if c.matrix != nil {
+		return errors.New("segclock: the dot matrix takes a face, not a frame of the four-digit readout")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.showLocked(f)
@@ -200,6 +213,9 @@ func (c *Clock) Show(f Frame) error {
 
 // MinLevel is the least level ShowFace lights the readout at that is sure to be seen in a dark room.
 func (c *Clock) MinLevel() int {
+	if c.matrix != nil {
+		return 1
+	}
 	if c.brightnessPath == "" {
 		return minFrame
 	}
@@ -218,6 +234,11 @@ func drive(level byte) (segments, module byte) {
 // ShowFace shows f with its lit LEDs at level: 0 dark, 1 very dim, 255 the driver's full scale. A readout
 // with no module brightness is dimmed by the frame alone.
 func (c *Clock) ShowFace(f Face, level byte) error {
+	if c.matrix != nil {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.showMatrixLocked(matrixFace(f, level))
+	}
 	if c.brightnessPath == "" || level == 0 {
 		return c.Show(f.Frame(level))
 	}
@@ -273,6 +294,9 @@ func (c *Clock) showLocked(f Frame) error {
 func (c *Clock) Off() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.matrix != nil {
+		return c.showMatrixLocked(matrixFrames{})
+	}
 	if err := c.showLocked(Frame{}); err != nil {
 		return err
 	}
@@ -283,7 +307,14 @@ func (c *Clock) Off() error {
 }
 
 // Find is the readout this device has, nil on a device with none this package drives.
-func Find() *Clock { return find(DevicesDir) }
+func Find() *Clock {
+	// The matrix first: its drivers may be LP5036s too, which the search by I2C device would take for the
+	// four-digit readout.
+	if c := findMatrix(ledsDir); c != nil {
+		return c
+	}
+	return find(DevicesDir)
+}
 
 func find(devices string) *Clock {
 	dirs, _ := filepath.Glob(filepath.Join(devices, "[0-9]*-*"))
