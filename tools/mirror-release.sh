@@ -9,11 +9,13 @@
 #
 # Uses `gh release download` when gh is installed, and curl against the releases API otherwise. When the
 # release has a SHA256SUMS file, every file listed in it is checked, and the script fails if one differs.
+# A file the release's manifest names in another repository's release (the ThinkSmart View's, in techo5-lenovo) is
+# downloaded too, and checked against the manifest: a device looks for every file in the one folder.
 # The device checks the release signature itself either way; this only catches a bad download early.
 set -euo pipefail
 
 if [ $# -lt 2 ] || [ $# -gt 3 ]; then
-  sed -n 2,12p "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n 2,14p "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 fi
 tag=$1
@@ -39,5 +41,19 @@ if [ -f "$dir/SHA256SUMS" ]; then
   (cd "$dir" && sha256sum -c SHA256SUMS)
 else
   echo "mirror-release: this release has no SHA256SUMS; nothing to check the files against" >&2
+fi
+if [ -f "$dir/manifest.json" ]; then
+  # Each file is an object with "url" and then "sha256", as echod/cmd/mkmanifest writes it, one to a line. Both are
+  # empty at the top of a list without a build of the default kind (the Dots', the Spot's).
+  sed -nE 's/^ *"(url|sha256)": "([^"]*)",?$/\2/p' "$dir/manifest.json" | paste -d ' ' - - |
+    { grep '^https://' || true; } | { grep -v "^https://github.com/$repo/releases/download/$tag/" || true; } |
+    while read -r url sum; do
+      name=${url##*/}
+      if ! printf '%s  %s\n' "$sum" "$dir/$name" | sha256sum -c >/dev/null 2>&1; then
+        echo "downloading $name from ${url%/*}"
+        curl -fSL --retry 3 -o "$dir/$name" "$url"
+      fi
+      printf '%s  %s\n' "$sum" "$dir/$name" | sha256sum -c
+    done
 fi
 echo "mirror-release: $tag is in $dir"
