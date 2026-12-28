@@ -67,6 +67,32 @@ func assistTar(t *testing.T, base string, sets []assistSet, edit func(list map[s
 	return buf.Bytes()
 }
 
+func assistTarHeaders(t *testing.T, hdrs ...tar.Header) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, h := range hdrs {
+		if err := tw.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// Bodies passed over are skipped, not read: a budget smaller than the file is enough to list its words.
+func TestAssistModelsSkipsBodies(t *testing.T) {
+	sets := []assistSet{{"wake:computer-en-US", []assistFile{{"pryon.manifest", "m"}, {"tvm_weights.params", strings.Repeat("w", 8<<20)}}}}
+	b := assistTar(t, "", sets, nil)
+	cr := &CountingReaderAt{R: bytes.NewReader(b), Max: 64 << 10}
+	fsys, _, ok, err := openAssistModels(cr, int64(len(b)), DefaultLimits(), nil)
+	if err != nil || !ok || !slices.Equal(stageFoundWords(fsys, []string{"en-US"}, DefaultStageLimits()), []string{"COMPUTER"}) {
+		t.Fatalf("listing: %v, %v", ok, err)
+	}
+}
+
 func openAssist(b []byte, words ...string) (FS, SourceInfo, error) {
 	return OpenSystemWords(bytes.NewReader(b), int64(len(b)), DefaultLimits(), nil, words)
 }
@@ -125,6 +151,18 @@ func TestAssistModelsUSEnglish(t *testing.T) {
 	}
 }
 
+// A US English entry with no set in it does not keep the British words from an English device.
+func TestAssistModelsEmptyUSEnglish(t *testing.T) {
+	sets := []assistSet{{"wake:echo-en-US", nil}, {"wake:echo-en-GB", []assistFile{{"pryon.manifest", "GB"}}}}
+	fsys, _, err := openAssist(assistTar(t, "", sets, nil), "ECHO")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found := stageFoundWords(fsys, []string{"en-US"}, DefaultStageLimits()); !slices.Equal(found, []string{"ECHO"}) {
+		t.Fatalf("found %v", found)
+	}
+}
+
 // What the list says must be what the file holds, by safe names.
 func TestAssistModelsRefused(t *testing.T) {
 	setName := func(list map[string]any, name string) {
@@ -146,6 +184,21 @@ func TestAssistModelsRefused(t *testing.T) {
 	whole := assistTar(t, "", assistSets(), nil)
 	if _, _, err := openAssist(whole[:len(whole)/2], "COMPUTER"); !errors.Is(err, ErrFormat) {
 		t.Errorf("cut short: %v", err)
+	}
+	// A header larger than any name needs is refused as over the limit, and not read again as a backup.
+	big := assistTarHeaders(t, tar.Header{Typeflag: tar.TypeReg, Name: assistModelsName, PAXRecords: map[string]string{"T5.x": strings.Repeat("x", 200<<10)}})
+	if _, _, err := openAssist(big); !errors.Is(err, ErrLimit) {
+		t.Errorf("a header of 200 KB: %v", err)
+	}
+	// Folders without end before the list: not taken for a models file, and left alone after a few.
+	var dirs []tar.Header
+	for range 5000 {
+		dirs = append(dirs, tar.Header{Typeflag: tar.TypeDir, Name: "d/"})
+	}
+	b := assistTarHeaders(t, dirs...)
+	cr := &CountingReaderAt{R: bytes.NewReader(b), Max: 64 << 10}
+	if _, _, ok, err := openAssistModels(cr, int64(len(b)), DefaultLimits(), nil); ok || err != nil {
+		t.Errorf("folders without end: %v, %v", ok, err)
 	}
 	// A word whose id is no plain word is not offered.
 	fsys, _, err := openAssist(assistTar(t, "", []assistSet{{"wake:../x-en-US", []assistFile{{"pryon.manifest", "m"}}}, {"wake:stop-en-US", []assistFile{{"pryon.manifest", "m"}}}}, nil))

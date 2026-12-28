@@ -134,6 +134,7 @@ func handle(req js.Value) {
 		info      extract.SourceInfo
 		wordsOnly bool
 		cached    *extract.Recording
+		ahead     = amazonWords // what a list stages ahead
 	)
 	listID := req.Get("list")
 	fromList := op == "stream" && listed.id != 0 && listID.Type() == js.TypeNumber && listID.Int() == listed.id &&
@@ -153,6 +154,11 @@ func handle(req js.Value) {
 		src := newBlobReader(file)
 		var err error
 		fsys, info, err = extract.OpenSystemWords(src, src.size, extract.DefaultLimits(), nil, openWords)
+		if op == "list" && info.Kind == extract.SourceAssistModels && errors.Is(err, extract.ErrLimit) {
+			// More sets than are held at once (several languages): only listed, and read when ticked.
+			ahead = nil
+			fsys, info, err = extract.OpenSystemWords(src, src.size, extract.DefaultLimits(), nil, nil)
+		}
 		if err != nil {
 			postError(err)
 			return
@@ -184,7 +190,7 @@ func handle(req js.Value) {
 		if full && !wordsOnly {
 			stage = extract.StageStreamWords
 		}
-		staged, err := stage(fsys, rec, locales, amazonWords, recordLimits())
+		staged, err := stage(fsys, rec, locales, ahead, recordLimits())
 		if err != nil {
 			// Staging ahead is a speedup only: the words are still listed, and read when ticked.
 			rec = nil

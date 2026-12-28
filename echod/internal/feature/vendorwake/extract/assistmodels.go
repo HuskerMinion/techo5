@@ -26,6 +26,10 @@ const (
 	assistMaxEntries = 4096
 	// The export of every Amazon word is about 55 MB; a file this much larger is something else.
 	assistMaxFile = 1 << 30
+	// Folders that may come before the list: "./" and the one folder it may sit in, with room to spare.
+	assistMaxLeadingDirs = 8
+	// What one entry's header may take: a long name at most, never a block of attributes to fill memory.
+	assistMaxHeader = 64 << 10
 )
 
 var (
@@ -34,16 +38,45 @@ var (
 	assistModel    = regexp.MustCompile(`\(([a-z0-9_]{1,32})\)$`)
 )
 
+// assistTarReader is a tar whose headers are held to assistMaxHeader each. Seek passes through, so that the bodies
+// passed over are skipped rather than read.
+type assistTarReader struct {
+	*tar.Reader
+	lim *assistHeaderReader
+}
+
+type assistHeaderReader struct {
+	*io.SectionReader
+	twrpHeaderLimitReader
+}
+
+func (h *assistHeaderReader) Read(p []byte) (int, error) { return h.twrpHeaderLimitReader.Read(p) }
+
+func newAssistTarReader(r io.ReaderAt, size int64) *assistTarReader {
+	sr := io.NewSectionReader(r, 0, size)
+	h := &assistHeaderReader{SectionReader: sr, twrpHeaderLimitReader: twrpHeaderLimitReader{r: sr}}
+	return &assistTarReader{Reader: tar.NewReader(h), lim: h}
+}
+
+func (t *assistTarReader) next() (*tar.Header, error) {
+	t.lim.active, t.lim.rem = true, assistMaxHeader
+	hdr, err := t.Reader.Next()
+	t.lim.active = false
+	return hdr, err
+}
+
 type assistList struct {
 	Version   int    `json:"hassmic_models"`
 	Model     string `json:"model"`
 	Artifacts []struct {
-		ID    string `json:"id"`
-		Files []struct {
-			Name string `json:"name"`
-			Size int64  `json:"size"`
-		} `json:"files"`
+		ID    string           `json:"id"`
+		Files []assistListFile `json:"files"`
 	} `json:"artifacts"`
+}
+
+type assistListFile struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
 }
 
 // openAssistModels reads r as an echo-dot-assist models file into the layout of a Fire OS system, holding
@@ -53,22 +86,29 @@ func openAssistModels(r io.ReaderAt, size int64, lim Limits, words []string) (fs
 		return nil, SourceInfo{}, false, nil
 	}
 	// The list is the first file as saved. A file unpacked and packed again may hold it in a folder.
-	tr := tar.NewReader(io.NewSectionReader(r, 0, size))
+	tr := newAssistTarReader(r, size)
+	left := lim.MaxMetadata
 	var base string
 	var list assistList
-	for {
-		hdr, err := tr.Next()
+	for dirs := 0; ; {
+		hdr, err := tr.next()
+		if errors.Is(err, ErrLimit) {
+			return nil, SourceInfo{}, true, err
+		}
 		if err != nil {
 			return nil, SourceInfo{}, false, nil
 		}
 		if hdr.Typeflag == tar.TypeDir {
+			if dirs++; dirs > assistMaxLeadingDirs {
+				return nil, SourceInfo{}, false, nil
+			}
 			continue
 		}
 		norm, comps, err := twrpNormalizePath(hdr.Name, lim.MaxDepth)
 		if err != nil || hdr.Typeflag != tar.TypeReg || len(comps) == 0 || len(comps) > 2 || comps[len(comps)-1] != assistModelsName {
 			return nil, SourceInfo{}, false, nil
 		}
-		if hdr.Size > assistMaxList {
+		if left -= hdr.Size; left < 0 || hdr.Size > min(assistMaxList, lim.MaxFileSize) {
 			return nil, SourceInfo{}, true, fmt.Errorf("%w: %s is %d bytes", ErrLimit, assistModelsName, hdr.Size)
 		}
 		data, err := twrpReadExact(tr, hdr.Size)
@@ -102,6 +142,9 @@ func openAssistModels(r io.ReaderAt, size int64, lim Limits, words []string) (fs
 		word, locale := strings.ToUpper(m[1]), m[2]
 		if word == keywords.Alexa || !keywords.ValidWord(word) || slices.Contains(locales[word], locale) {
 			continue
+		}
+		if !slices.ContainsFunc(a.Files, func(f assistListFile) bool { return f.Name == "pryon.manifest" }) {
+			continue // no set of a word's: it must not stand for its language either
 		}
 		dir := base + strings.Replace(a.ID, ":", "/", 1) + "/"
 		for _, f := range a.Files {
@@ -138,11 +181,13 @@ func openAssistModels(r io.ReaderAt, size int64, lim Limits, words []string) (fs
 		return nil
 	}
 
-	left := lim.MaxMetadata
 	for entries := 0; len(want) > 0; entries++ {
-		hdr, err := tr.Next()
+		hdr, err := tr.next()
 		if errors.Is(err, io.EOF) {
 			break
+		}
+		if errors.Is(err, ErrLimit) {
+			return nil, info, true, err
 		}
 		if err != nil {
 			return nil, info, true, fmt.Errorf("%w: the models file is damaged or cut short", ErrFormat)
