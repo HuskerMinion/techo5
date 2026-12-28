@@ -18,19 +18,25 @@ func TestTheDot5BuildIsTheDot5(t *testing.T) {
 }
 
 func TestWithClock(t *testing.T) {
+	const (
+		id   = "/proc/idme/device_type_id"
+		tree = "/proc/device-tree/compatible"
+	)
 	for _, test := range []struct {
-		name, tree string
-		want       bool
+		name  string
+		files map[string]string
+		want  bool
 	}{
-		{"the clock's device tree", "amzn,cheesecake-dvt\x00mediatek,mt8519\x00", true},
-		{"the Dot without a clock", "amzn,cannoli-dvt-aluminum\x00mediatek,mt8519\x00", false},
-		{"nothing to read", "", false},
+		{"the clock's product id", map[string]string{id: "A2DS1Q2TPDJ48U\x00"}, true},
+		{"the clock's device tree", map[string]string{tree: "amzn,cheesecake-dvt\x00mediatek,mt8519\x00"}, true},
+		{"the Dot without a clock", map[string]string{id: "A4ZXE0RM7LQ7A", tree: "amzn,cannoli-dvt\x00mediatek,mt8519\x00"}, false},
+		{"nothing to read", nil, false},
 	} {
-		got := withClock(func(string) ([]byte, error) {
-			if test.tree == "" {
-				return nil, os.ErrNotExist
+		got := withClock(func(path string) ([]byte, error) {
+			if s, ok := test.files[path]; ok {
+				return []byte(s), nil
 			}
-			return []byte(test.tree), nil
+			return nil, os.ErrNotExist
 		})
 		if got != test.want {
 			t.Errorf("%s: %v, want %v", test.name, got, test.want)

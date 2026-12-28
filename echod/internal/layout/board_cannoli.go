@@ -10,7 +10,8 @@ import (
 const (
 	boardCannoli = "cannoli"
 
-	// cheesecakeTree is how the device tree's compatible begins on the Echo Dot 5th gen with clock.
+	// The Echo Dot 5th gen with clock's product id, and how its device tree's compatible begins.
+	cheesecakeType = "A2DS1Q2TPDJ48U"
 	cheesecakeTree = "amzn,cheesecake"
 )
 
@@ -19,6 +20,9 @@ const (
 func WithClock() bool { return withClock(os.ReadFile) }
 
 func withClock(readFile func(string) ([]byte, error)) bool {
+	if id, err := readIDME("device_type_id", readFile); err == nil && strings.TrimRight(string(id), "\x00\n") == cheesecakeType {
+		return true
+	}
 	tree, _ := readFile("/proc/device-tree/compatible")
 	for _, name := range strings.Split(string(tree), "\x00") {
 		if strings.HasPrefix(name, cheesecakeTree) {

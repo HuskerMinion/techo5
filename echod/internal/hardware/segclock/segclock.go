@@ -3,6 +3,8 @@
 // the right-hand end are LEDs of one 36-LED frame, which the unit's stock kernel takes whole through the
 // frame attribute of its lp5036 frame driver's I2C device. The LED ids and the frame's format below are
 // as measured on one unit. A clock on any other chip is not found, and stays dark.
+//
+// The Echo Dot 5th gen with clock's dot matrix is driven here too, and shows the same Face (matrix.go).
 package segclock
 
 import (

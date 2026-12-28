@@ -497,6 +497,11 @@ pack-uboot.py, tools/linux/athena/uboot/pack-uboot.py
   Copied unchanged but for the two comment lines naming where it comes from (build.sh there checks
   it). The MIT License's text is as above, under EchoLocal.
 
+techo5-cheesecake, https://github.com/graetzu/techo5-cheesecake
+  MIT License, Copyright (c) 2026 techo5-cheesecake contributors
+  The LED wiring and the digit and letter shapes of the Echo Dot 5th gen with clock's dot matrix, by
+  graetzu, in echod/internal/hardware/segclock. The MIT License's text is as above, under EchoLocal.
+
 U-Boot, https://u-boot.org (GPL-2.0-or-later), with the boot layer of u-boot-amazon-echo
   The Echo Show 8 2nd gen's boot layer (opt-in): upstream U-Boot v2026.10 (commit 5508406), with
   abboot, its patches and the athena board from https://github.com/nuno407/u-boot-amazon-echo at
