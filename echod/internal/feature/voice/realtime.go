@@ -212,6 +212,9 @@ type rtTurn struct {
 	// the pump touches them; nil between answers.
 	rater    *media.VoiceRater
 	from, to int
+	// repeat holds what may be the answer said again after a tool call (realtime_repeat.go); only the pump
+	// touches it.
+	repeat *repeat
 	// late is how calls answered as still running finished, under the backend's mu: told to the model
 	// with the next end of speech in this session (End).
 	late []string
@@ -668,17 +671,27 @@ func (r *rtBackend) pump(t *rtTurn) {
 			t.heard = true
 			r.postFor(t, event{kind: evHeard, text: strings.TrimSpace(e.Text)})
 		case realtime.Saying:
+			if r.holdWords(t, e.Text, false) {
+				continue
+			}
 			r.mu.Lock()
 			t.saying.WriteString(e.Text)
 			r.mu.Unlock()
 		case realtime.Said:
+			if r.holdWords(t, e.Text, true) {
+				continue
+			}
 			r.mu.Lock()
 			t.saying.Reset()
 			t.saying.WriteString(e.Text)
 			r.mu.Unlock()
 		case realtime.Audio:
+			if r.holdAudio(t, e.PCM, e.Rate) {
+				continue
+			}
 			r.speak(t, t.voice(e.PCM, e.Rate))
 		case realtime.Call:
+			r.calling(t)
 			out := r.call(t, e.Name, e.Args)
 			t.send.Lock()
 			_ = t.sess.ToolResult(e.CallID, e.Name, out)
@@ -713,6 +726,7 @@ func (r *rtBackend) pump(t *rtTurn) {
 // it.
 func (r *rtBackend) finish(t *rtTurn) {
 	t.again = false // what is heard from here on is a follow-up
+	r.settle(t)
 	r.speak(t, t.voiceEnd())
 	r.mu.Lock()
 	said := strings.TrimSpace(t.saying.String())
