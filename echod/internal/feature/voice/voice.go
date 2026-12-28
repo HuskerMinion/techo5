@@ -229,7 +229,7 @@ func build() *Voice {
 	// package, so it is handed the answer.
 	announce.SetQuietSince(v.QuietSince)
 
-	wakeword.Requested.Listen(v.Start)
+	wakeword.Requested.Listen(func(slot int) { v.request(slot) })
 	wakeword.CancelRequested.Listen(func(struct{}) { v.CancelRequest() })
 
 	// The action button is the only one where a hold means something different from a press, and what
@@ -358,6 +358,19 @@ func (v *Voice) Start(slot int) {
 	v.open(slot, false, time.Time{}, wakeClarity{}, time.Time{}, false, 0)
 }
 
+// request is Start for a button in Home Assistant, which opens no add-on's live turn: somebody has to be in
+// the room for that. The slot's request goes to the device's own assistant.
+func (v *Voice) request(slot int) {
+	if talkAddon(slot) == "" {
+		v.Start(slot)
+		return
+	}
+	if ring.IsSounding() && ring.Silence() {
+		slog.Info("a request over a ring, silencing it")
+	}
+	v.turn.post(event{kind: evStart, slot: slot, at: time.Now(), remote: true})
+}
+
 // CancelRequest is the Cancel request button: it ends a request that is running, whichever
 // assistant it is for and whatever step it is at, as a tap on the action button ends one, and like
 // that tap it silences what holds the speaker then: an announcement or a call ring that came in
@@ -453,7 +466,7 @@ func (v *Voice) ChimeNow(slot int) time.Time {
 // else (a talk through a camera, takes being recorded), and the slot has a wake word Home Assistant
 // knows it by. A slot chosen for realtime voice is
 // answered by it alone (backendFor): set up and with minutes left today, whatever Home Assistant is
-// doing. A slot chosen to call a contact, with the phone idle, can when the call can be placed
+// doing. One an add-on answers (live.go) alike. A slot chosen to call a contact, with the phone idle, can when the call can be placed
 // (wakecall.go). A device that could not answer must not claim a wake word over the others
 // (feature/nearest).
 func (v *Voice) CanAnswer(slot int) bool {
@@ -465,6 +478,9 @@ func (v *Voice) CanAnswer(slot int) bool {
 	}
 	if w := config.Get().Wake.Words; slot >= 0 && slot < len(w) && w[slot].Realtime {
 		return v.turn != nil && v.turn.realtime.Ready()
+	}
+	if addon := talkAddon(slot); addon != "" {
+		return v.turn != nil && (&liveBackend{c: v.turn, addon: addon}).Ready()
 	}
 	if !v.Ready() {
 		return false
@@ -521,15 +537,15 @@ func (v *Voice) Replying() bool { return v.turn.Phase() == phaseReplying }
 
 // Listening reports whether a voice turn is currently listening to the microphone. While listening,
 // a reported add-on wake word is part of the user's command and is ignored rather than interrupting.
-// Not longer listening (longer.go), which one takes over.
-func (v *Voice) Listening() bool { return v.turn.Phase() == phaseListening && !v.turn.inLonger.Load() }
+// Not longer listening (longer.go) nor an add-on's live turn (live.go), which one takes over.
+func (v *Voice) Listening() bool { return v.turn.Phase() == phaseListening && !v.turn.givesWay() }
 
 // Interruptible reports whether a wake word heard now takes the turn over: thinking or replying. While
 // listening, one is part of what is being said and is ignored (conversation.start), but in longer
-// listening.
+// listening and an add-on's live turn.
 func (v *Voice) Interruptible() bool {
 	p := v.turn.Phase()
-	return p == phaseThinking || p == phaseReplying || (p == phaseListening && v.turn.inLonger.Load())
+	return p == phaseThinking || p == phaseReplying || (p == phaseListening && v.turn.givesWay())
 }
 
 // Cancel stops a turn that is running, for a gesture that turned out to mean something else: the
@@ -593,6 +609,13 @@ func SetShownHere(fn func(heard string) bool) { shownHere = fn }
 // would be worse than not listening for it at all. Nothing is playing then, so there is nothing the word
 // could sensibly mean.
 func (v *Voice) Interrupt() {
+	// In an add-on's live turn "stop" ends the turn at any step of it, sounding or not: the microphones are
+	// open to the add-on all the while, and there is always a word that shuts them.
+	if v.turn.inLive.Load() && !ring.IsSounding() {
+		slog.Info("stop word: ending the live turn")
+		v.turn.Cancel()
+		return
+	}
 	// In longer listening (listen1) "stop" ends the listening, and nothing else: the music under a recipe
 	// was playing all along, and nobody has said a wake word to stop it.
 	if v.turn.Phase() == phaseListening && v.turn.inLonger.Load() && !ring.IsSounding() {
@@ -637,11 +660,11 @@ func (v *Voice) Interrupt() {
 }
 
 // Sounding reports whether the stop word has something to stop: a ring, the device's own speech or
-// another sound of its own, a video, or music. An add-on's "<word>, stop" (wake.report with stop,
+// another sound of its own, a video, music, or an add-on's live turn. An add-on's "<word>, stop" (wake.report with stop,
 // docs/addon-api.md) is refused without it, so "Alexa, stop the timer" said with nothing sounding
 // stays a request to Home Assistant.
 func (v *Voice) Sounding() bool {
-	return ring.IsSounding() || speaker.Sound().Busy() || speaker.Get().VoiceSounding() || videoRunning() || musicPlaying()
+	return v.turn.inLive.Load() || ring.IsSounding() || speaker.Sound().Busy() || speaker.Get().VoiceSounding() || videoRunning() || musicPlaying()
 }
 
 // LookHere says the answer being given put something on the screen, so it is not followed by

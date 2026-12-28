@@ -48,6 +48,7 @@ type talkAnswer struct {
 	claim  *speaker.Claim
 	ended  bool        // all of it was given; Play's own
 	unsaid atomic.Bool // flushed or stopped: its end is told to nobody
+	sounds atomic.Bool // some of it has reached the speaker
 	speech media.SpeechStream
 	rater  *media.VoiceRater // the errand's
 	p      *speaker.Player
@@ -152,7 +153,7 @@ func (v *talkVoice) open(ctx context.Context) (*talkAnswer, error) {
 		}
 	}
 	a = &talkAnswer{pieces: make(chan talkPiece), p: v.p}
-	a.speech = media.SpeechStream{Buffer: talkCushion, Gain: true, Louder: true, Started: v.audible, Say: func(out []int16) {
+	a.speech = media.SpeechStream{Buffer: talkCushion, Gain: true, Louder: true, Started: func() { a.sounds.Store(true); v.audible() }, Say: func(out []int16) {
 		if phone.RepliesIntoCall() {
 			phone.Get().Say(out)
 		}
@@ -211,6 +212,40 @@ func (v *talkVoice) Play(ctx context.Context, samples []int16, rate int, last bo
 		close(a.pieces)
 	}
 	return nil
+}
+
+// finish is no more voice coming, whether or not the last of it was marked so. Never at once with Play.
+func (v *talkVoice) finish() {
+	v.mu.Lock()
+	a := v.answer
+	v.mu.Unlock()
+	if a != nil && !a.ended {
+		a.ended = true
+		close(a.pieces)
+	}
+}
+
+// saying is whether an answer is being heard now, and waits whether one is still to be heard to its end.
+func (v *talkVoice) saying() (saying, waits bool) {
+	v.mu.Lock()
+	a := v.answer
+	v.mu.Unlock()
+	if a == nil {
+		return false, false
+	}
+	select {
+	case <-a.claim.Done():
+		return false, false
+	default:
+		return a.sounds.Load(), true
+	}
+}
+
+// taken is whether another sound took the speaker from the answer, rather than it being silenced.
+func (v *talkVoice) taken() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.answer != nil && v.answer.claim.Preempted()
 }
 
 // Flush drops what was not heard yet, and says how much of the answer was, and how much was not.

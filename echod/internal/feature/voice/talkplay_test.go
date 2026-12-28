@@ -91,7 +91,7 @@ func TestTalkVoiceHoldsBackAndFlushes(t *testing.T) {
 func TestTalkVoiceAnswersFollowOneAnother(t *testing.T) {
 	r := newTalkVoiceRig(t)
 	defer r.stop()
-	r.say(t, 40*time.Millisecond, true) // shorter than the cushion, and still said
+	r.say(t, 40*time.Millisecond, true)  // shorter than the cushion, and still said
 	r.say(t, 40*time.Millisecond, false) // waits for the first to be heard rather than cutting it off
 	select {
 	case cut := <-r.overs:
