@@ -1248,6 +1248,18 @@ t5_bt_up() {
 	t5_bt_stack "$logdir"
 }
 
+# t5_bt_early: t5_bt_up in the background, so the daemon starts meanwhile (BT_EARLY=1, device.conf: the
+# ThinkSmart View, whose Bluetooth has a UART of its own and holds the boot up about 5 s, #1348). Not for
+# the MediaTek boards, whose Bluetooth shares a chip with Wi-Fi. The marker is t5_bt_again's: until it is
+# gone the daemon keeps off the controller (lib/bluez starting.go), since a scan or a pairing started now
+# would be lost in t5_bt_stack's power off and on. It is there before this returns, so before the daemon.
+t5_bt_early() {
+	echo boot > /run/techo5-bt-again.busy
+	(t5_bt_up "$@"
+	[ "$(cat /run/techo5-bt-again.busy 2>/dev/null)" = boot ] && rm -f /run/techo5-bt-again.busy) &
+	return 0
+}
+
 # A guard for Bluetooth modules built for a stock kernel (BT_STACK=modules): one that takes the kernel down
 # as it loads would do it again at every start, with nobody able to reach the unit for long. So a marker goes
 # on userdata right before the first module (t5_bt_guard_set), and comes off once the daemon has run
@@ -1412,6 +1424,11 @@ t5_bt_stack() {
 				sleep 1
 			fi
 		fi
+	fi
+	# Beside the daemon (t5_bt_early) the bus can be one it has only just started, and bluetoothd ends at
+	# once without its socket.
+	if [ "${BT_EARLY:-}" = 1 ]; then
+		n=0; while [ $n -lt 5 ] && [ ! -S /run/dbus/system_bus_socket ]; do sleep 1; n=$((n+1)); done
 	fi
 	# On the 4.9 Shows (Echo Show 5, Echo Show 8 1st gen) hid-core keeps a DualShock 4, and
 	# pads that say they are one (an 8BitDo Pro 2 in A mode), for the Sony driver, which first asks the
