@@ -472,6 +472,12 @@ if [ -n "$KERNEL_IMAGE" ]; then
 		"$PY" "$kdir/check-boot.py" --board "$kname" --system --baseline "$kdir/hardening-baseline-$kname-llvm.json" "$KERNEL_IMAGE" ||
 			"$PY" "$kdir/check-boot.py" --board "$kname" --system --baseline "$kdir/hardening-baseline-$kname.json" "$KERNEL_IMAGE" ||
 			{ echo "KERNEL_IMAGE is not a released $kname 6.18 boot image" >&2; exit 1; }
+		# The Wi-Fi guard forces a restart, which on a kernel without patch 0080 can hang for good (techo5-lib.sh,
+		# t5_wifi_guarded). The text is that patch's own message.
+		if grep -qx 'WIFI_GUARD=1' "$STAGE/overlay/etc/techo5/device.conf"; then
+			"$PY" "$ROOT/tools/linux/mt8163/kernel/kernel-build-id.py" --has 'watchdog armed for the restart' "$KERNEL_IMAGE" ||
+				{ echo "device.conf has WIFI_GUARD=1 but KERNEL_IMAGE lacks patch 0080 (the watchdog armed across a restart)" >&2; exit 1; }
+		fi
 	else
 		"$PY" "$check" $how "$KERNEL_IMAGE" || { echo "KERNEL_IMAGE is not a released $kboard boot image" >&2; exit 1; }
 	fi
