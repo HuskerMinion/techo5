@@ -76,3 +76,24 @@ func TestARestoreKeepsWhoAnswers(t *testing.T) {
 		t.Errorf("restored: %+v", w)
 	}
 }
+
+// An add-on never answers a wake word it listens for itself, whichever is chosen second.
+func TestAnAddonDoesNotAnswerItsOwnWord(t *testing.T) {
+	st, err := Load(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := st.Set().Wake(0)
+	if err := w.Choice("word", "chat"); err != nil {
+		t.Fatal(err)
+	}
+	if w.Talk("chat") == nil || st.Get().Wake.Slot(0).Talk != "" {
+		t.Error("it answers its own word")
+	}
+	if err := w.Talk("other"); err != nil {
+		t.Errorf("another add-on's word: %v", err)
+	}
+	if err := w.Choice("theirs", "other"); err != nil || st.Get().Wake.Slot(0).Talk != "" {
+		t.Errorf("still answered by %q, %v", st.Get().Wake.Slot(0).Talk, err)
+	}
+}

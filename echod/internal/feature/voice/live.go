@@ -91,6 +91,12 @@ func talkAddon(slot int) string {
 type liveBackend struct {
 	c     *conversation
 	addon string
+	own   bool // the slot's word is one the add-on listens for itself (wake1)
+}
+
+// liveBackendFor is the backend of a slot addon answers.
+func (c *conversation) liveBackendFor(slot int, addon string) *liveBackend {
+	return &liveBackend{c: c, addon: addon, own: config.Get().Wake.Slot(slot).Addon == addon}
 }
 
 func (*liveBackend) Start(string) error { return nil }
@@ -102,6 +108,10 @@ func (*liveBackend) Name() string       { return "live voice" }
 // Ready is whether the add-on can take a turn, the day has minutes left, and nothing bars it.
 func (l *liveBackend) Ready() bool {
 	h := liveHost.Load()
+	if l.own { // the config refuses it too, but a settings file can bring the word: it could open its own turns
+		slog.Warn("an add-on can't answer a wake word it listens for itself", "addon", l.addon)
+		return false
+	}
 	if h == nil || config.Get().Realtime.SecondsLeft(l.c.now()) <= 0 {
 		return false
 	}

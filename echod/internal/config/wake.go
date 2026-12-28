@@ -5,6 +5,9 @@ import (
 	"slices"
 )
 
+// errOwnWord is an add-on asked to answer a wake word it listens for itself: it would open its own turns.
+var errOwnWord = errors.New("wake word: this add-on listens for that word itself, so it can't answer it too")
+
 var errWakeMode = errors.New("wake word: choose one of a wake call, realtime voice and an add-on")
 
 // Wake is the wake word configuration, indexed by Home Assistant's wake word slot.
@@ -478,7 +481,7 @@ func (w WakeWriter) CallContact(v string) error {
 }
 
 // Talk chooses the add-on that answers the slot with live voice, or none with "". Refused for a slot with
-// no wake word, and for one set for realtime voice or a wake call.
+// no wake word, for one set for realtime voice or a wake call, and for a word that add-on listens for.
 func (w WakeWriter) Talk(addon string) error {
 	if w.slot < 0 {
 		return errSlot(w.slot)
@@ -496,6 +499,8 @@ func (w WakeWriter) Talk(addon string) error {
 		switch {
 		case addon != "" && (word.Realtime || word.CallContact != ""):
 			refused = errWakeMode
+		case addon != "" && word.Addon == addon:
+			refused = errOwnWord
 		case addon != "" && w.slot > 0 && word.ID == "":
 			refused = errSlot(w.slot)
 		default:
@@ -528,11 +533,14 @@ func (w WakeWriter) ID(v string) error {
 }
 
 // Choice sets the slot's wake word ID and owning add-on ID (empty for non-add-on words) in one
-// write to state.json.
+// write to state.json. An add-on that answered the slot no longer does once the word is its own.
 func (w WakeWriter) Choice(id, addon string) error {
 	return w.word(func(word *WakeWord) {
 		word.ID = id
 		word.Addon = addon
+		if addon != "" && word.Talk == addon {
+			word.Talk = ""
+		}
 	})
 }
 

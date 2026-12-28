@@ -480,7 +480,7 @@ func (v *Voice) CanAnswer(slot int) bool {
 		return v.turn != nil && v.turn.realtime.Ready()
 	}
 	if addon := talkAddon(slot); addon != "" {
-		return v.turn != nil && (&liveBackend{c: v.turn, addon: addon}).Ready()
+		return v.turn != nil && v.turn.liveBackendFor(slot, addon).Ready()
 	}
 	if !v.Ready() {
 		return false

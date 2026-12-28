@@ -106,7 +106,7 @@ func (c *conversation) backendFor(slot int) backend {
 	}
 	// One an add-on answers alike (live.go).
 	if addon := talkAddon(slot); addon != "" {
-		return &liveBackend{c: c, addon: addon}
+		return c.liveBackendFor(slot, addon)
 	}
 	return c.usualBackend()
 }
