@@ -41,7 +41,7 @@ func TestAdoptWords(t *testing.T) {
 	if len(res.Words) != 0 || storeHas(store, "system/local/models/keyword/en-US/ECHO/pryon.manifest") {
 		t.Fatalf("a word was copied without being asked for: %v", res.Words)
 	}
-	if want := []string{"COMPUTER", "ECHO"}; !slices.Equal(res.FoundWords, want) {
+	if want := []string{"COMPUTER", "ECHO"}; !slices.Equal(res.FoundWords.Words(), want) {
 		t.Fatalf("FoundWords = %v, want %v", res.FoundWords, want)
 	}
 
@@ -97,5 +97,48 @@ func TestAdoptWords(t *testing.T) {
 	}
 	if _, err := Adopt(Options{SystemDir: sys, StoreDir: store, Words: []string{"../ALEXA"}, Inspector: wordsInspector()}); err == nil {
 		t.Fatal("Adopt accepted a word that is not a folder name")
+	}
+}
+
+// A word the source has only in a language that is neither the device's nor US English is listed and copied in
+// it, and a later copy leaves a word the store holds in the language it is in.
+func TestAdoptWordInAnotherLanguage(t *testing.T) {
+	kwIn := func(dir string) string { return filepath.Join(dir, "local", "models", "keyword") }
+	sys := makeFakeSystem(t, "B1")
+	writeFile(t, filepath.Join(kwIn(sys), "de-DE", "ZIGGY", "pryon.manifest"), "ziggy-de")
+	writeFile(t, filepath.Join(kwIn(sys), "fr-FR", "ZIGGY", "pryon.manifest"), "ziggy-fr")
+	german := "system/local/models/keyword/de-DE/ZIGGY/pryon.manifest"
+
+	store := t.TempDir()
+	res, err := Adopt(Options{SystemDir: sys, StoreDir: store, Words: []string{"ZIGGY"}, Inspector: wordsInspector()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(res.FoundWords["ZIGGY"], []string{"de-DE", "fr-FR"}) || !slices.Equal(res.Words, []string{"ZIGGY"}) || !storeHas(store, german) {
+		t.Fatalf("%+v", res)
+	}
+	if got := WordLocale(store, "en-US", "ZIGGY"); got != "de-DE" {
+		t.Errorf("the word runs in %q", got)
+	}
+	if res, err = Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: wordsInspector()}); err != nil || !res.UpToDate || !storeHas(store, german) {
+		t.Fatalf("again: %+v, %v", res, err)
+	}
+
+	// Another Echo's US English word stays, though this unit's own Fire OS has it in German.
+	store = t.TempDir()
+	if _, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: wordsInspector()}); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	writeFile(t, filepath.Join(kwIn(other), "en-US", "ZIGGY", "pryon.manifest"), "ziggy-us")
+	if _, err := AdoptWords(WordsOptions{WordsDir: other, StoreDir: store, Words: []string{"ZIGGY"}}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(sys, "build.prop"), "ro.build.display.id=B2\n")
+	if res, err = Adopt(Options{SystemDir: sys, StoreDir: store, Words: []string{"ZIGGY"}, Inspector: wordsInspector()}); err != nil {
+		t.Fatal(err)
+	}
+	if storeHas(store, german) || storeFile(t, store, "system/local/models/keyword/en-US/ZIGGY/pryon.manifest") != "ziggy-us" {
+		t.Fatalf("the word changed language: %+v", res)
 	}
 }

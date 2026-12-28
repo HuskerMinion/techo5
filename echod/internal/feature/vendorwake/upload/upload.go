@@ -350,7 +350,7 @@ func RunWithHooks(ctx context.Context, job *rangefeed.Job, board, store string, 
 	var (
 		devLabel   string
 		buildLabel string
-		found      []string
+		found      keywords.Found
 		wordsOnly  bool
 	)
 	if testInProcessExtract {
@@ -746,7 +746,7 @@ func runSubprocessExtract(
 	budget MemoryBudget,
 	emit func(ProgressEvent),
 	fetched func() int64,
-) (dev string, build string, found []string, wordsOnly bool, err error) {
+) (dev string, build string, found keywords.Found, wordsOnly bool, err error) {
 	var startCfg sandbox.ExtractStartConfig
 	if extractStartConfigOverride != nil {
 		startCfg = extractStartConfigOverride()
@@ -992,7 +992,7 @@ func runSubprocessExtract(
 			return "", "", nil, false, err
 		}
 	}
-	return devLabel, buildLabel, stageRes.End.FoundWords, stageRes.End.WordsOnly, nil
+	return devLabel, buildLabel, stageRes.End.Found, stageRes.End.WordsOnly, nil
 }
 
 // runInProcessExtract is retained ONLY behind the unexported testInProcessExtract
@@ -1008,7 +1008,7 @@ func runInProcessExtract(
 	stagingDir string,
 	emit func(ProgressEvent),
 	fetched func() int64,
-) (string, string, []string, bool, error) {
+) (string, string, keywords.Found, bool, error) {
 	fsys, info, err := extract.OpenSystemWords(reader, totalSize, extract.DefaultLimits(), nil, words)
 	if err != nil {
 		return "", "", nil, false, preferTransportErr(ctx, reader.transportErr(), err)
@@ -1081,7 +1081,7 @@ func runInProcessExtract(
 		return "", "", nil, false, err
 	}
 
-	return devLabel, buildLabel, staged.FoundWords, wordsOnly, nil
+	return devLabel, buildLabel, staged.Found, wordsOnly, nil
 }
 
 func formatExtractorErr(op string, err, waitErr error, stderrTail string) error {

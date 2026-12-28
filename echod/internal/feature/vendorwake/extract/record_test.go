@@ -59,7 +59,7 @@ func TestRecordingReplay(t *testing.T) {
 			}
 			if gotStaged.Files != wantStaged.Files || gotStaged.Libs != wantStaged.Libs ||
 				gotStaged.ModelFiles != wantStaged.ModelFiles || gotStaged.Bytes != wantStaged.Bytes ||
-				!slices.Equal(gotStaged.Words, wantStaged.Words) || !slices.Equal(gotStaged.FoundWords, wantStaged.FoundWords) ||
+				!slices.Equal(gotStaged.Words, wantStaged.Words) || !reflect.DeepEqual(gotStaged.Found, wantStaged.Found) ||
 				!slices.Equal(gotStaged.Locales, wantStaged.Locales) {
 				t.Errorf("wordsOnly %v words %v: replay reports %+v, a stage %+v", wordsOnly, words, gotStaged, wantStaged)
 			}

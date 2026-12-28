@@ -27,6 +27,23 @@ The real risks:
 
 ## Step 1: Unlock it
 
+### Before you unlock
+
+**Keep the Show off Wi-Fi.** After a factory reset, stop at the Wi-Fi screen. On a network, Fire OS can
+update itself to a version the unlock doesn't support.
+
+The XDA thread says which versions are supported. To see which one you have:
+
+- **Already set up:** look in Settings → Device Options → About.
+- **Factory reset:** the unlock tool prints it soon after it connects, for example
+  `Fire OS 7.5.6.4 (PS7564/4315)`.
+
+The tool doesn't wait for you after that. In one user's log it started writing about 30 seconds later. If
+your version isn't supported, press Ctrl+C right away. Once you see `Flashing`, don't interrupt it or
+unplug anything.
+
+### The unlock
+
 The unlock isn't my work. It's saiyaku-athena and kaeru, by R0rt1z2 with bengris32 and FieryFlames
 (jackmthws), with thanks to nuno407 for the META mode idea. Follow the XDA thread:
 [[UNLOCK][ROOT][TWRP][UNBRICK] Amazon Echo Show 8 2nd Gen - 2021 (athena)](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-8-2nd-gen-2021-athena.4804958/).
