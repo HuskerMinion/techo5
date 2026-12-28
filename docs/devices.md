@@ -103,7 +103,7 @@ The Echo 4th gen (`laser`) has no column of its own. Its own build is based on t
 | Clock display (LED readout) | `✗` (the time is on the screen) | `✗` | `✗` | `✗` | `✗` | `✗` | `✗` | `✗` | `✓` on `ganache` (Dot 4 with clock) only | `✗` | `echod/internal/feature/clockdisplay/clockdisplay.go`, `build_dot.go`, `echod/internal/hardware/segclock/segclock.go` |
 | Internal stereo speaker switch | `✗` | `✓` (mono default) | `✗` | `✗` | `✗` | `✗` | `✗` | `✗` | `✗` | `✗` | `echod/internal/hardware/speaker/speaker.go` |
 | 3.5 mm jack & dual output (`HasBoth`) | `✓` on `checkers` & `crown` (`HasBoth`); `✗` on `cronos` | `✗` | `✗` | `✗` | `✗` | `✓` (exclusive) | `✓` (exclusive; mono on `radar`) | `✓` (exclusive; line-out only on `cupcake`) | `✓` on `brownie` (`HasBoth` on 6.18; exclusive on 4.9); no jack on `cannoli` | `✗` | `echod/internal/hardware/speaker/paths_*.go`, `speaker.go` |
-| Bluetooth Secure Connections toggle | `✓` | `✗` on both kernels (fixed off on mainline via `BT_SC=off`; no BT at all on Amazon 4.4) | `✓` | `✓` | `✓` | `✓` | `✓` | `✓` | `✓` (`cannoli`; fixed off on `brownie` on 6.18) | `✗` | `echod/internal/feature/btaudio/secureconn.go` (`secureConnHere = !isAthena() && !OnAndroid()`) |
+| Bluetooth Secure Connections toggle | `✓` | `✗` on both kernels (fixed off on mainline via `BT_SC=off`; no BT at all on Amazon 4.4) | `✓` | `✓` | `✗` (fixed off, `BT_SC=off`) | `✓` | `✓` | `✓` | `✓` (`cannoli`; fixed off on `brownie` on 6.18) | `✗` | `echod/internal/feature/btaudio/secureconn.go` (`secureConnHere`, `secureConnFixedOff`) |
 
 ## Where the Wi-Fi and Bluetooth drivers come from
 

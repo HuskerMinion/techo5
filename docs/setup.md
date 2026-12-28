@@ -918,7 +918,8 @@ HTTP.
   classic Bluetooth only, so none of them uses LE pairing. The Bluetooth proxy's pairing of other
   devices at Home Assistant's request is separate and not affected. Changing it turns Bluetooth off and on again: whatever is connected drops for a moment and
   may need connecting again. It is this device's own, never shared with the other devices or carried
-  by a settings file. The 2nd gen Show 8 on TECHO5's own kernel has it off already, and no switch.
+  by a settings file. The 2nd gen Show 8 on TECHO5's own kernel and the Lenovo Smart Clock
+  have it off already, and no switch.
 - **Radio.** The Radio drawer and its favorites are set with
   [the radio actions](actions.md#wire-up-the-radio-page). While a station plays, the **Radio station**,
   **Radio artist** and **Radio title** sensors say what's on (the artist and title when the station's
