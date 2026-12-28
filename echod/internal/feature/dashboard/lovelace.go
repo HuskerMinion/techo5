@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -434,20 +435,24 @@ func (c *compiler) cardItself(card raw) node {
 		if w.camera == "" && w.url == "" {
 			return nil
 		}
+		fades := uint64(0)
+		if on, _ := card["techo5_fade"].(bool); on && w.still() { // TECHO5's own option, as techo5_weather is
+			fades = fadeCards.Add(1)
+		}
 		if kind == "picture-elements" {
 			// Its picture is often the whole page, drawn as wide as the screen: kept that wide.
 			w.wide = true
 			// No band with its title across the foot, either: that is where its buttons may be.
 			c.need.pictures = append(c.need.pictures, w)
 			weather, _ := card["techo5_weather"].(bool) // TECHO5's own option: Home Assistant leaves it alone
-			return pictureNode{want: w, tap: pictureTap(card, e), elements: c.elements(card["elements"], nil), weather: weather}
+			return pictureNode{want: w, tap: pictureTap(card, e), elements: c.elements(card["elements"], nil), weather: weather, fade: fades}
 		}
 		c.need.pictures = append(c.need.pictures, w)
 		name := str(card, "title")
 		if name == "" {
 			name = str(card, "name")
 		}
-		return pictureNode{want: w, name: name, tap: pictureTap(card, e)}
+		return pictureNode{want: w, name: name, tap: pictureTap(card, e), fade: fades}
 
 	case entityCards[kind]:
 		e := str(card, "entity")
@@ -1028,11 +1033,15 @@ type pictureNode struct {
 	tap      *Action
 	elements []element // a picture-elements card's
 	weather  bool      // and its asking for the weather over the picture
+	fade     uint64    // Picture.Fade
 }
+
+// fadeCards numbers the cards that ask for a fade (Picture.Fade), each time a dashboard is read.
+var fadeCards atomic.Uint64
 
 func (p pictureNode) picture(l look) Picture {
 	sh := l.pictures[p.want.key()]
-	pic := Picture{Name: p.name, Image: sh.img, TooLarge: sh.tooLarge, Failed: sh.failed, Tap: p.tap, Weather: p.weather}
+	pic := Picture{Name: p.name, Image: sh.img, TooLarge: sh.tooLarge, Failed: sh.failed, Tap: p.tap, Weather: p.weather, Fade: p.fade}
 	if sh.img == nil {
 		pic.Shape = sh.size
 	}

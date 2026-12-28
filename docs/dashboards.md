@@ -400,6 +400,23 @@ It shows the weather the device shows, from the same source. **Weather animation
 rest. A storm is rain without lightning, and a clear or cloudy sky leaves the picture as it is. The weather
 stands still while something is over the picture, such as a light's card or the volume.
 
+### Fade to a new picture
+
+A picture card can fade from the old picture to the new one when its picture changes, as the photo slideshow
+does. Add `techo5_fade: true` to the card in its YAML:
+
+```yaml
+type: picture
+image: /local/photo-of-the-day.jpg
+techo5_fade: true
+```
+
+It works on Picture, Picture entity, Picture glance and Picture elements cards, and on pictures in a grid. The
+fade takes just under a second. It is off unless you add it.
+
+Cameras never fade. The first picture on a page doesn't either, nor one that is fetched again and is the same.
+The device looks for a new picture when the image's server says to, or every ten minutes when it says nothing.
+
 ### Card colors
 
 A tile card's `color` (and Mushroom's `icon_color`) is used: Home Assistant's names (`red`, `amber`,

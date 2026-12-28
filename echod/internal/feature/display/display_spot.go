@@ -402,7 +402,10 @@ type Display struct {
 	// shots are screenshot requests, answered with a copy of the next frame once it is drawn whole.
 	shots chan chan *image.RGBA
 	dev   *screen.Device
-	r     *roundRenderer
+	// fades and picturesDrawn are the frame loop's own (picture_fade.go), as the Show's.
+	fades         fadeTally
+	picturesDrawn bool
+	r             *roundRenderer
 
 	// The video face (video_spot.go), as the Show's display holds its page.
 	videoUntil      time.Time
@@ -1785,6 +1788,8 @@ func (d *Display) frame() (next time.Duration) {
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
 	d.addonFrameBegin()
 	defer d.addonSettle()
+	d.picturesDrawn = false
+	defer d.picturesDone()
 	d.videoPainting, d.vp.dark, d.vp.keep = false, false, false
 	if d.handBack.Swap(false) {
 		d.vp.drop() // the panel went back to the add-on: what it showed is not the video's any more
@@ -2361,6 +2366,7 @@ func (d *Display) frame() (next time.Duration) {
 	if err := d.dev.Present(); err != nil {
 		slog.Warn("presenting the frame failed", "err", err)
 	}
+	d.fadeFrame(s.showDash, false, began, painted.Sub(drawn))
 	if took := time.Since(drawn); took > slowFrame && time.Since(d.slowSaid) > time.Minute {
 		d.slowSaid = time.Now()
 		slog.Info("screen: slow frame", "took", took.Round(time.Millisecond), "draw", painted.Sub(drawn).Round(time.Millisecond),
@@ -2416,9 +2422,10 @@ func (d *Display) frame() (next time.Duration) {
 		return time.Second // Home Assistant connecting moves it on by itself
 	case s.showDash && !s.menuOpen && s.rooms.sliding(now):
 		return roomSlideFrame // a big tile or a row of small ones sliding into place
-	case s.showDash && !s.menuOpen && d.r.picSky.moving:
-		return skyPace(artFxFrame, time.Since(began)) // the weather over a picture on it
 	case s.showDash && !s.menuOpen:
+		if wait, ok := d.r.picSky.next(time.Since(began), false); ok {
+			return wait // the weather over a picture on it, or a picture's fade
+		}
 		return time.Second // what arrives for it wakes the loop itself
 	case d.r.artDrawn:
 		return skyPace(artFxFrame, time.Since(began)) // rain or snow is falling over the weather art on the screen
