@@ -10,6 +10,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/picscale"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/xfade"
 )
 
 // A picture drawn whole: a picture-elements card's, whose elements are places on it to tap, and a
@@ -99,6 +100,7 @@ func shapeOf(p dashboard.Picture) image.Rectangle {
 // on the whole frame when not, so a page of buttons still works.
 func (r *paint) wholePicture(frame image.Rectangle, p dashboard.Picture, pal dashPal, tiles *[]dashTile) {
 	pic := fit(shapeOf(p), frame)
+	var fading *picFade
 	if msg, ok := pictureNote(p); ok {
 		fc := r.faces()
 		if p.TooLarge || p.Failed {
@@ -109,11 +111,15 @@ func (r *paint) wholePicture(frame image.Rectangle, p dashboard.Picture, pal das
 			return
 		}
 	} else {
-		if clip := pic.Intersect(r.dst.Rect); p.Weather && r.picSky.fx != fxNone && !clip.Empty() {
-			r.picSky.drawn = append(r.picSky.drawn, skyPicture{pic: pic, clip: clip, p: p, pal: pal})
+		clip, weather := pic, p.Weather && r.picSky.fx != fxNone
+		if fading = r.fadeOf(p, frame, pic, false, pal); fading != nil {
+			clip = fading.area(frame, pic)
+		}
+		if clip = clip.Intersect(r.dst.Rect); (weather || fading != nil) && !clip.Empty() {
+			r.picSky.drawn = append(r.picSky.drawn, movingPicture{frame: frame, pic: pic, clip: clip, p: p, pal: pal, weather: weather, fade: fading})
 		}
 	}
-	r.pictureFace(pic, p, pal)
+	r.pictureFace(frame, pic, p, pal, fading)
 	for i := len(p.Elements) - 1; i >= 0; i-- {
 		// Only what is on the picture: an element running off its edge is tapped on the part on it.
 		if box := elementBox(p.Elements[i], pic, r.s(elementSide)).Intersect(pic); !box.Empty() {
@@ -124,12 +130,19 @@ func (r *paint) wholePicture(frame image.Rectangle, p dashboard.Picture, pal das
 }
 
 // pictureFace is the picture, when there is one to draw, with the weather over it when it asks for that,
-// its elements and its name.
-func (r *paint) pictureFace(pic image.Rectangle, p dashboard.Picture, pal dashPal) {
+// its elements and its name. Fading, it is what the fade has come to; pic lies in frame.
+func (r *paint) pictureFace(frame, pic image.Rectangle, p dashboard.Picture, pal dashPal, fading *picFade) {
 	if _, ok := pictureNote(p); !ok {
-		if p.Weather && r.picSky.fx != fxNone {
+		weather := p.Weather && r.picSky.fx != fxNone
+		switch {
+		case fading != nil:
+			xfade.Draw(r.dst, fading.area(frame, pic).Min, fading.from, fading.to, fading.weight)
+			if weather {
+				r.weatherOn(pic)
+			}
+		case weather:
 			r.skyOnPicture(pic, p)
-		} else {
+		default:
 			picscale.CatmullRom.Scale(r.dst, pic, p.Image, p.Image.Bounds(), draw.Src)
 		}
 	}

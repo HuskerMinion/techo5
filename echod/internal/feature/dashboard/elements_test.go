@@ -295,3 +295,62 @@ func TestAPictureAsksForTheWeather(t *testing.T) {
 		}
 	}
 }
+
+// A fade is the card's own to ask for, with a plain true, on every kind of picture card and in a gallery,
+// and a camera never has one, whichever way the card asks for it.
+func TestAPictureAsksToFade(t *testing.T) {
+	compile := func(cards string) []Picture {
+		t.Helper()
+		var list []any
+		if err := json.Unmarshal([]byte("["+cards+"]"), &list); err != nil {
+			t.Fatal(err)
+		}
+		c := &compiler{seen: map[string]bool{}, need: needs{graphs: map[string]int{}}}
+		var out []Picture
+		for _, n := range c.cards(list) {
+			for _, b := range n.blocks(look{}) {
+				if b.Picture != nil {
+					out = append(out, *b.Picture)
+				}
+				out = append(out, b.Pictures...)
+			}
+		}
+		return out
+	}
+	for card, want := range map[string]bool{
+		`"type": "picture", "image": "/local/p.png", "techo5_fade": true`:                                                      true,
+		`"type": "picture", "image": "/local/p.png"`:                                                                           false,
+		`"type": "picture", "image": "/local/p.png", "techo5_fade": false`:                                                     false,
+		`"type": "picture", "image": "/local/p.png", "techo5_fade": "true"`:                                                    false,
+		`"type": "picture", "image": {"media_content_id": "media-source://image_upload/1"}, "techo5_fade": true`:               true,
+		`"type": "picture-entity", "entity": "light.a", "image": "/local/p.png", "techo5_fade": true`:                          true,
+		`"type": "picture-glance", "entities": [], "image": "/local/p.png", "techo5_fade": true`:                               true,
+		`"type": "picture-elements", "elements": [], "image": "/local/p.png", "techo5_fade": true`:                             true,
+		`"type": "picture-entity", "entity": "camera.a", "techo5_fade": true`:                                                  false,
+		`"type": "picture-glance", "entities": [], "camera_image": "camera.a", "techo5_fade": true`:                            false,
+		`"type": "picture-elements", "elements": [], "camera_image": "camera.a", "image": "/local/p.png", "techo5_fade": true`: false,
+		`"type": "picture", "image": "/api/camera_proxy/camera.a?token=x", "techo5_fade": true`:                                false,
+		`"type": "picture", "image": {"media_content_id": "media-source://camera/camera.a"}, "techo5_fade": true`:              false,
+	} {
+		got := compile("{" + card + "}")
+		if len(got) != 1 || (got[0].Fade != 0) != want {
+			t.Errorf("%s: %+v, want a fade %v", card, got, want)
+		}
+	}
+	// Each card has a number of its own, a gallery's too, and another each time the page is read.
+	photo := `{"type": "picture", "image": "/local/p.png", "techo5_fade": true}`
+	grid := `{"type": "grid", "columns": 2, "cards": [` + photo + `,` + photo + `]}`
+	seen := map[uint64]bool{0: true}
+	for range 2 {
+		got := compile(grid)
+		if len(got) != 2 {
+			t.Fatalf("%d pictures in the gallery", len(got))
+		}
+		for _, p := range got {
+			if seen[p.Fade] {
+				t.Errorf("fade %d is not the card's own", p.Fade)
+			}
+			seen[p.Fade] = true
+		}
+	}
+}

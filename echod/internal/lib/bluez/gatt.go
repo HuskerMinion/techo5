@@ -90,6 +90,9 @@ type attribute struct {
 // device that disconnects without Disconnect being asked. Both are called on the bus's goroutines
 // and must not block.
 func OpenCentral(value func(address string, handle uint16, data []byte), lost func(address string)) (*Central, error) {
+	if err := starting(time.Now()); err != nil {
+		return nil, err
+	}
 	conn, err := SystemBus()
 	if err != nil {
 		return nil, fmt.Errorf("system bus: %w", err)

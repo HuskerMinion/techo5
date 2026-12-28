@@ -76,6 +76,9 @@ var (
 	reconnectDelayMax = 15 * time.Minute
 )
 
+// startingPollDefault is how often a Bluetooth the boot is still setting up is looked at again.
+const startingPollDefault = time.Second
+
 const (
 	// sniffAfterDefault is how long to let the link settle after connecting before asking for
 	// sniff mode: the Discover handshake and the first timeinfo are traffic, and the kernel leaves
@@ -121,6 +124,13 @@ type Feature struct {
 	// tests do not need a Bluetooth adapter.
 	requestSniff func(context.Context, string) error
 
+	// btStarting is whether the boot still has the controller to itself (the ThinkSmart View, #1348):
+	// it powers it off and on, which would drop a link made before that. The clock's link and its sniff
+	// request go to the kernel and not through lib/bluez, so they ask here. startingPoll is how often.
+	// Fields for the same reason as sniffTrafficDelay.
+	btStarting   func() bool
+	startingPoll time.Duration
+
 	// gate is the radio: held by the loop while it dials and looks after a link, and by a pairing
 	// attempt while it searches. One at a time, so a reconnect cannot take the adapter from a
 	// pairing and a pairing cannot search with a live link up.
@@ -155,6 +165,8 @@ func build() *Feature {
 		sniffEvery:        sniffEveryDefault,
 		sniffTrafficDelay: sniffTrafficDelayDefault,
 		requestSniff:      sniffClock,
+		btStarting:        bluez.Starting,
+		startingPoll:      startingPollDefault,
 		sw: &esphome.Switch{Base: esphome.Base{
 			ObjectID: "wall_clock", Name: "Wall clock", Icon: "mdi:clock-outline",
 			Category: esphome.CategoryConfig,
@@ -282,6 +294,14 @@ func (f *Feature) Pair() error {
 
 	safe.Go("wall clock pairing", func() {
 		defer f.wakeLoop()
+		// The search, and its two minutes, start once Bluetooth is up.
+		for f.btStarting() {
+			if !f.Enabled() {
+				f.failed("Off") // turned off meanwhile
+				return
+			}
+			time.Sleep(f.startingPoll)
+		}
 		f.gate.Lock()
 		defer f.gate.Unlock()
 		pairClock(f)
@@ -631,6 +651,16 @@ func (f *Feature) Run(ctx context.Context) error {
 			continue
 		}
 
+		// Bluetooth still being set up is not a clock that did not answer: nothing is logged and the
+		// back-off does not grow.
+		if f.btStarting() {
+			f.gate.Unlock()
+			if f.waitWoken(ctx, f.startingPoll) {
+				delay, fails = reconnectDelay, 0
+			}
+			continue
+		}
+
 		c, err := dialClock(ctx, cfg.Address, connectTimeout, handshakeTimeout)
 		if err != nil {
 			f.gate.Unlock()
@@ -785,6 +815,9 @@ func (f *Feature) keepSniffing(ctx context.Context, address string, sent <-chan 
 	}
 	warned := false
 	sniff := func() {
+		if f.btStarting() {
+			return // asked for again after the next write, or at the next tick
+		}
 		err := ask(ctx, address)
 		if err == nil {
 			return
