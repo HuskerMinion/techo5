@@ -88,7 +88,7 @@ func TestAssistModelsSkipsBodies(t *testing.T) {
 	b := assistTar(t, "", sets, nil)
 	cr := &CountingReaderAt{R: bytes.NewReader(b), Max: 64 << 10}
 	fsys, _, ok, err := openAssistModels(cr, int64(len(b)), DefaultLimits(), nil)
-	if err != nil || !ok || !slices.Equal(stageFoundWords(fsys, []string{"en-US"}, DefaultStageLimits()), []string{"COMPUTER"}) {
+	if err != nil || !ok || !slices.Equal(stageFoundWords(fsys, []string{"en-US"}, DefaultStageLimits()).Words(), []string{"COMPUTER"}) {
 		t.Fatalf("listing: %v, %v", ok, err)
 	}
 }
@@ -117,15 +117,15 @@ func TestAssistModels(t *testing.T) {
 				t.Fatalf("%s: a full copy gave %v", board, err)
 			}
 		}
-		// An English device lists the British words, a German one also its own.
+		// Every word is listed whatever the device's language.
 		for _, tc := range []struct{ locales, found []string }{
-			{[]string{"en-US"}, []string{"COMPUTER", "ZIGGY"}},
-			{[]string{"en-GB", "en-US"}, []string{"COMPUTER", "ZIGGY"}},
+			{[]string{"en-US"}, []string{"COMPUTER", "ECHO", "ZIGGY"}},
+			{[]string{"en-GB", "en-US"}, []string{"COMPUTER", "ECHO", "ZIGGY"}},
 			{[]string{"de-DE", "de-AT"}, []string{"COMPUTER", "ECHO", "ZIGGY"}},
 		} {
 			dst := filepath.Join(t.TempDir(), "s")
 			staged, err := StageWordsOnly(fsys, dst, tc.locales, []string{"ZIGGY"}, DefaultStageLimits())
-			if err != nil || !slices.Equal(staged.FoundWords, tc.found) || !slices.Equal(staged.Words, []string{"ZIGGY"}) || staged.ModelFiles != 4 || staged.Libs != 0 {
+			if err != nil || !slices.Equal(staged.Found.Words(), tc.found) || !slices.Equal(staged.Words, []string{"ZIGGY"}) || staged.ModelFiles != 4 || staged.Libs != 0 {
 				t.Fatalf("%q %v: %+v, %v", base, tc.locales, staged, err)
 			}
 			if deep, _ := filepath.Glob(filepath.Join(dst, "local/models/keyword/en-*/ZIGGY/nttfusionconfig/ntt_visatt/fusion_model.onnx")); len(deep) != 1 {
@@ -135,31 +135,30 @@ func TestAssistModels(t *testing.T) {
 	}
 }
 
-// A device in US English gets the file's US English where it has one, not the stand-in.
-func TestAssistModelsUSEnglish(t *testing.T) {
-	sets := []assistSet{{"wake:echo-en-GB", []assistFile{{"pryon.manifest", "GB"}}}, {"wake:echo-en-US", []assistFile{{"pryon.manifest", "US"}}}}
-	fsys, _, err := openAssist(assistTar(t, "", sets, nil), "ECHO")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := fsys.Open("local/models/keyword/en-US/ECHO/pryon.manifest")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := io.ReadAll(r); string(b) != "US" {
-		t.Fatalf("US English holds %q", b)
-	}
-}
-
-// A US English entry with no set in it does not keep the British words from an English device.
-func TestAssistModelsEmptyUSEnglish(t *testing.T) {
-	sets := []assistSet{{"wake:echo-en-US", nil}, {"wake:echo-en-GB", []assistFile{{"pryon.manifest", "GB"}}}}
-	fsys, _, err := openAssist(assistTar(t, "", sets, nil), "ECHO")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if found := stageFoundWords(fsys, []string{"en-US"}, DefaultStageLimits()); !slices.Equal(found, []string{"ECHO"}) {
-		t.Fatalf("found %v", found)
+// A device in US English gets the file's US English where it has one, and else its other English.
+func TestAssistModelsEnglish(t *testing.T) {
+	set := func(locale string, files ...assistFile) assistSet { return assistSet{"wake:echo-" + locale, files} }
+	gb, us, de := assistFile{"pryon.manifest", "GB"}, assistFile{"pryon.manifest", "US"}, assistFile{"pryon.manifest", "DE"}
+	for name, tc := range map[string]struct {
+		sets []assistSet
+		want []string
+	}{
+		"both":                        {[]assistSet{set("en-GB", gb), set("en-US", us)}, []string{"en-US", "en-GB"}},
+		"a US English with no set":    {[]assistSet{set("en-US"), set("de-DE", de), set("en-GB", gb)}, []string{"en-GB", "de-DE"}},
+		"another language alone, too": {[]assistSet{set("de-DE", de)}, []string{"de-DE"}},
+	} {
+		fsys, _, err := openAssist(assistTar(t, "", tc.sets, nil), "ECHO")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dst := t.TempDir()
+		staged, err := StageWordsOnly(fsys, dst, []string{"en-US"}, []string{"ECHO"}, DefaultStageLimits())
+		if err != nil || !slices.Equal(staged.Found["ECHO"], tc.want) {
+			t.Fatalf("%s: %+v, %v", name, staged, err)
+		}
+		if got, _ := filepath.Glob(filepath.Join(dst, "local/models/keyword/*/ECHO")); len(got) != 1 || filepath.Base(filepath.Dir(got[0])) != tc.want[0] {
+			t.Errorf("%s: copied %v", name, got)
+		}
 	}
 }
 

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -281,6 +283,49 @@ func TestOpenSystemTWRPNarrowClosureFallback(t *testing.T) {
 	}
 	if _, err := fsys.Lstat("lib/libunused_huge.so"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected huge unused lib skipped, got err = %v", err)
+	}
+}
+
+// The narrow pass keeps the libraries a model set may open, and does without them when they don't fit.
+func TestOpenSystemTWRPNarrowModelLibraries(t *testing.T) {
+	const lib = "lib/libtvm_modelops_ww_v5_cnet.so"
+	for name, tc := range map[string]struct {
+		size int
+		kept bool
+	}{"fits": {0, true}, "too large": {18 << 10, false}} {
+		t.Run(name, func(t *testing.T) {
+			tarBytes := twrpTestBuildTar(t, []struct {
+				hdr  tar.Header
+				body []byte
+			}{
+				{hdr: tar.Header{Name: "system/build.prop", Mode: 0o644}, body: []byte("ro.product.device=cronos\nro.build.display.id=PS7000/1\n")},
+				{hdr: tar.Header{Name: "system/bin/linker", Mode: 0o755}, body: stageTestBuildARM32ELF(nil, 0)},
+				{hdr: tar.Header{Name: "system/lib/libpryon.so", Mode: 0o644}, body: stageTestBuildARM32ELF([]string{"libdep.so"}, 0)},
+				{hdr: tar.Header{Name: "system/lib/libdep.so", Mode: 0o644}, body: stageTestBuildARM32ELF(nil, 0)},
+				{hdr: tar.Header{Name: "system/lib/libm.so", Mode: 0o644}, body: stageTestBuildARM32ELF(nil, 0)},
+				{hdr: tar.Header{Name: "system/" + lib, Mode: 0o644}, body: stageTestBuildARM32ELF([]string{"libm.so"}, tc.size)},
+				{hdr: tar.Header{Name: "system/lib/libunused_huge.so", Mode: 0o644}, body: bytes.Repeat([]byte("A"), 32<<10)},
+				{hdr: tar.Header{Name: "system/local/models/keyword/en-US/ALEXA/pryon.manifest", Mode: 0o644}, body: []byte("manifest")},
+			}, true)
+			lim := DefaultLimits()
+			lim.MaxMetadata = 20 << 10
+			fsys, _, err := OpenSystem(bytes.NewReader(tarBytes), int64(len(tarBytes)), lim, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dst := t.TempDir()
+			if _, err := Stage(fsys, dst, nil, DefaultStageLimits()); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range []string{lib, "lib/libm.so"} {
+				if _, err := os.Stat(filepath.Join(dst, f)); (err == nil) != tc.kept {
+					t.Errorf("%s: %v, want it kept: %v", f, err, tc.kept)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(dst, "lib/libdep.so")); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }
 

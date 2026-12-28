@@ -49,8 +49,8 @@ func TestStageWordsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StageWordsOnly: %v", err)
 	}
-	if !slices.Equal(staged.Words, []string{"COMPUTER"}) || !slices.Equal(staged.FoundWords, []string{"AMAZON", "COMPUTER"}) {
-		t.Fatalf("Words %v FoundWords %v", staged.Words, staged.FoundWords)
+	if !slices.Equal(staged.Words, []string{"COMPUTER"}) || !slices.Equal(staged.Found.Words(), []string{"AMAZON", "COMPUTER"}) {
+		t.Fatalf("Words %v FoundWords %v", staged.Words, staged.Found)
 	}
 	files := assertStageTreeCleanModes(t, dst)
 	for _, f := range files {
@@ -63,7 +63,7 @@ func TestStageWordsOnly(t *testing.T) {
 	}
 	// The list pass on a file holding no other words stages nothing and finds nothing.
 	staged, err = StageWordsOnly(makeValidStageMemFS(), t.TempDir(), nil, nil, DefaultStageLimits())
-	if err != nil || len(staged.Words) != 0 || len(staged.FoundWords) != 0 {
+	if err != nil || len(staged.Words) != 0 || len(staged.Found) != 0 {
 		t.Fatalf("empty: %+v %v", staged, err)
 	}
 }

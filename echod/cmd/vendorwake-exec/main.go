@@ -134,7 +134,7 @@ func runAdopt(args []string, out io.Writer) error {
 		action = "dry-run (would adopt)"
 	}
 	fmt.Fprintf(out, "vendor-wake: %s: %d files, %d bytes, locales %s, words %s, found words %s, build %s, pryon_sha256 %s, linker_sha256 %s\n",
-		action, res.Files, res.Bytes, strings.Join(res.Locales, ","), strings.Join(res.Words, ","), strings.Join(res.FoundWords, ","), res.BuildID, res.PryonSHA256, res.LinkerSHA256)
+		action, res.Files, res.Bytes, strings.Join(res.Locales, ","), strings.Join(res.Words, ","), strings.Join(res.FoundWords.Words(), ","), res.BuildID, res.PryonSHA256, res.LinkerSHA256)
 	if res.UnseenBuild {
 		fmt.Fprintf(out, "vendor-wake: warning: libpryon.so/linker build not seen before (pryon_sha256=%s linker_sha256=%s)\n",
 			res.PryonSHA256, res.LinkerSHA256)

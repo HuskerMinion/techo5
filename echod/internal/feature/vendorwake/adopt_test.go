@@ -122,6 +122,49 @@ func TestAdoptClosureAndArch(t *testing.T) {
 			wantLibs: []string{"liba.so", "libc.so", "libpryon.so"},
 		},
 		{
+			name: "libraries a model set has the engine open",
+			setup: func(t *testing.T, sys string) ELFInspector {
+				writeFile(t, filepath.Join(sys, "lib", "libtvm_modelops.so"), "t")
+				writeFile(t, filepath.Join(sys, "lib", "libtvm_modelops_ww_v5_cnet.so"), "v5")
+				return fakeInspector{byName: map[string]ELFInfo{
+					"linker":                        arm32(),
+					"libpryon.so":                   arm32("libc.so"),
+					"libtvm_modelops.so":            arm32("libc.so"),
+					"libtvm_modelops_ww_v5_cnet.so": arm32("libm.so"),
+					"libc.so":                       arm32(),
+					"libm.so":                       arm32(),
+				}}
+			},
+			wantLibs: []string{"libc.so", "libm.so", "libpryon.so", "libtvm_modelops.so", "libtvm_modelops_ww_v5_cnet.so"},
+		},
+		{
+			name: "a library a model set may open never stops the copy",
+			setup: func(t *testing.T, sys string) ELFInspector {
+				for _, n := range []string{"64bit", "gone", "good", "odd"} {
+					writeFile(t, filepath.Join(sys, "lib", "libtvm_modelops_"+n+".so"), n)
+				}
+				writeFile(t, filepath.Join(sys, "lib", "libonly.so"), "needed by one left out")
+				if err := os.Symlink("nowhere.so", filepath.Join(sys, "lib", "libtvm_modelops_link.so")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(filepath.Join(sys, "lib", "libtvm_modelops_dir.so"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				return fakeInspector{byName: map[string]ELFInfo{
+					"linker":                   arm32(),
+					"libpryon.so":              arm32("libc.so"),
+					"libc.so":                  arm32(),
+					"libm.so":                  arm32(),
+					"libonly.so":               arm32(),
+					"libtvm_modelops_64bit.so": {Class: elf.ELFCLASS64, Machine: elf.EM_AARCH64},
+					"libtvm_modelops_gone.so":  arm32("libonly.so", "libgone.so"),
+					"libtvm_modelops_good.so":  arm32("libc.so", "libm.so"),
+					"libtvm_modelops_odd.so":   arm32("../libc.so"),
+				}}
+			},
+			wantLibs: []string{"libc.so", "libm.so", "libpryon.so", "libtvm_modelops_good.so"},
+		},
+		{
 			name: "direct missing dependency",
 			setup: func(t *testing.T, sys string) ELFInspector {
 				return fakeInspector{byName: map[string]ELFInfo{

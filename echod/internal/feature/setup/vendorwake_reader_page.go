@@ -62,7 +62,7 @@ func vendorWakeReaderBlock(w http.ResponseWriter, token string) {
 	   const list = document.getElementById('vwrlist');
 	   const held = %s, locales = %s, labels = %s, board = %s, token = %s, hasEngine = %t, offerable = %t;
 	   const heldNote = %s, reading = %s, errs = {wrong_board: %s, incremental: %s, unreadable: %s, no_engine: %s, encrypted: %s, lost: %s};
-	   const copyWords = %s, copyEngine = %s, tooMany = %s;
+%s	   const copyWords = %s, copyEngine = %s, tooMany = %s;
 	   // The device-read upload comes after this section on the page: found once the page is read.
 	   const device = () => document.getElementById('vwdevice');
 	   const reader = document.getElementById('vwreader');
@@ -106,14 +106,14 @@ func vendorWakeReaderBlock(w http.ResponseWriter, token string) {
 	       copy.textContent = full ? copyEngine : copyWords;
 	       document.getElementById('vwrfound').hidden = !m.found.length;
 	       list.textContent = '';
-	       for (const word of m.found) {
+	       for (const {word, locales} of m.found) {
 	         const label = document.createElement('label');
 	         label.style.display = 'block';
 	         const b = document.createElement('input');
 	         b.type = 'checkbox'; b.value = word;
 	         const isHeld = held.includes(word);
 	         if (isHeld) { b.checked = true; b.disabled = true; }
-	         label.append(b, ' ' + (labels[word] || word) + (isHeld ? ' ' + heldNote : ''));
+	         label.append(b, ' ' + (labels[word] || word) + inLangs(locales) + (isHeld ? ' ' + heldNote : ''));
 	         list.append(label);
 	       }
 	       say.textContent = '';
@@ -155,6 +155,7 @@ func vendorWakeReaderBlock(w http.ResponseWriter, token string) {
 		trJS("web_vw_words_held"), trJS("web_vw_pc_reading"),
 		trJS("web_vw_err_wrong_board"), trJS("web_vw_err_incremental"), trJS("web_vw_err_unreadable"),
 		trJS("web_vw_err_no_engine"), trJS("web_vw_err_encrypted"), trJS("web_vw_err_lost"),
+		vendorWakeLanguagesJS,
 		trJS("web_vw_words_copy"), trJS("web_vw_pc_engine_copy"), trJS("web_vw_err_too_many_words"),
 		trJS("web_vw_choose_file"),
 		trJS("web_vw_pc_need_engine"),

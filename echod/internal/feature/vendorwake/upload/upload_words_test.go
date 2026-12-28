@@ -50,7 +50,7 @@ func runWordsChosen(t *testing.T, inProcess bool) {
 	}
 
 	res := run(nil)
-	if want := []string{"COMPUTER", "ECHO"}; !slices.Equal(res.FoundWords, want) {
+	if want := []string{"COMPUTER", "ECHO"}; !slices.Equal(res.FoundWords.Words(), want) {
 		t.Fatalf("FoundWords = %v, want %v", res.FoundWords, want)
 	}
 	if len(res.Words) != 0 || len(vendorwake.HeldWords(storeDir)) != 0 {

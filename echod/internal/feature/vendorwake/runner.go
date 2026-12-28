@@ -736,7 +736,7 @@ func (r *Runner) wordSets(active string) []WordSet {
 			continue
 		}
 		if loc != active {
-			slog.Info("vendor wake: word not in this language; using the en-US model", "word", w, "locale", active)
+			slog.Info("vendor wake: word not in this language; using another's model", "word", w, "locale", active, "from", loc)
 		}
 		ws := WordSet{Word: w, Locale: loc}
 		if f := WordFolder(r.store, loc, w); f != w {

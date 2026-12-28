@@ -288,3 +288,26 @@ func TestHeyDisneyInTheAlexaSet(t *testing.T) {
 		t.Fatal("Hey Disney heard though not chosen")
 	}
 }
+
+// A word held in one other language alone is offered and runs in it, whatever the device speaks
+// (techo5-dot#127: a German Ziggy beside an engine copy that lists no German).
+func TestAWordHeldInAnotherLanguageIsOffered(t *testing.T) {
+	swap(t, &adoptScript, filepath.Join(t.TempDir(), "none"))
+	store := t.TempDir()
+	for _, w := range []string{"ALEXA", "ECHO"} {
+		writeWord(t, store, Locale, w)
+	}
+	writeWord(t, store, "de-DE", "ECHO")
+	writeWord(t, store, "de-DE", "ZIGGY")
+	for _, active := range []string{Locale, "fr-FR", "de-DE"} {
+		if got := OfferedWords(store, active); !slices.Equal(got, []string{"ALEXA", "ECHO", "ZIGGY"}) {
+			t.Errorf("OfferedWords(%s) = %v", active, got)
+		}
+		if got := WordLocale(store, active, "ZIGGY"); got != "de-DE" {
+			t.Errorf("WordLocale(%s, ZIGGY) = %q", active, got)
+		}
+	}
+	if got := WordLocale(store, "fr-FR", "ECHO"); got != Locale {
+		t.Errorf("WordLocale(fr-FR, ECHO) = %q, want en-US before any other", got)
+	}
+}

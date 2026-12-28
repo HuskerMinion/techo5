@@ -28,8 +28,8 @@ func TestStageWords(t *testing.T) {
 	if len(staged.Words) != 0 {
 		t.Fatalf("words staged without being asked for: %v", staged.Words)
 	}
-	if want := []string{"COMPUTER", "ECHO"}; !slices.Equal(staged.FoundWords, want) {
-		t.Fatalf("FoundWords = %v, want %v", staged.FoundWords, want)
+	if want := []string{"COMPUTER", "ECHO"}; !slices.Equal(staged.Found.Words(), want) || !slices.Equal(staged.Found["ECHO"], []string{"de-DE", "en-US"}) {
+		t.Fatalf("Found = %v, want %v", staged.Found, want)
 	}
 	for _, f := range assertStageTreeCleanModes(t, dst) {
 		if f == "local/models/keyword/en-US/ECHO/pryon.manifest" {

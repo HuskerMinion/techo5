@@ -3,7 +3,11 @@
 // update file (extract.Stage), so both copy exactly the same folders.
 package keywords
 
-import "strings"
+import (
+	"maps"
+	"slices"
+	"strings"
+)
 
 const (
 	// Required is the locale whose Alexa set every copy must hold: it proves the engine is complete.
@@ -14,6 +18,8 @@ const (
 	Stop = "STOP"
 	// MaxWords bounds the words one copy takes besides Alexa.
 	MaxWords = 16
+	// MaxLocales bounds the languages a word is listed in.
+	MaxLocales = 64
 )
 
 // Dir is one keyword model folder: local/models/keyword/<Locale>/<Word>.
@@ -63,15 +69,68 @@ func Words(words []string) (out []string, ok bool) {
 	return out, true
 }
 
+// ValidLocale is whether a folder name can be a language: [A-Za-z0-9-], at most 32 bytes, no - at either end.
+func ValidLocale(l string) bool {
+	if l == "" || len(l) > 32 || l[0] == '-' || l[len(l)-1] == '-' {
+		return false
+	}
+	for i := 0; i < len(l); i++ {
+		c := l[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// Order is the languages a word is looked for in, the first that has it being the one it is copied in: the
+// requested ones in their order, US English, then the others held, English ones first.
+func Order(requested, held []string) []string {
+	var out []string
+	add := func(l string) {
+		if !slices.Contains(out, l) {
+			out = append(out, l)
+		}
+	}
+	for _, l := range requested {
+		if l = strings.TrimSpace(l); l != "" && l != Required {
+			add(l)
+		}
+	}
+	add(Required)
+	rest := slices.Sorted(slices.Values(held))
+	for _, english := range []bool{true, false} {
+		for _, l := range rest {
+			if ValidLocale(l) && strings.HasPrefix(l, "en-") == english {
+				add(l)
+			}
+		}
+	}
+	return out
+}
+
+// Found is the words besides Alexa a source holds, and the languages it holds each in, in Order.
+type Found map[string][]string
+
+// Add notes that the source holds word in locale. Languages are added in Order.
+func (f Found) Add(word, locale string) {
+	if word != Alexa && ValidWord(word) && ValidLocale(locale) && len(f[word]) < MaxLocales && !slices.Contains(f[word], locale) {
+		f[word] = append(f[word], locale)
+	}
+}
+
+// Words is the words, sorted.
+func (f Found) Words() []string { return slices.Sorted(maps.Keys(f)) }
+
 // Pick is the folders a copy takes, given the requested locales in order of preference (en-US need not
-// be among them) and has(locale, word), whether the source holds that folder:
+// be among them), the locales the source holds, and has(locale, word), whether the source holds that folder:
 //   - Alexa from en-US (required; the caller reports its absence) and from every requested locale that
 //     has it, as before;
 //   - each other word once (owner, 2026-12-18): from the first requested locale other than en-US that
-//     has it, else from en-US, else not at all.
+//     has it, else from en-US, else from another language the source holds it in (Order), else not at all.
 //
 // words must already be cleaned by Words.
-func Pick(words, locales []string, has func(locale, word string) bool) []Dir {
+func Pick(words, locales, held []string, has func(locale, word string) bool) []Dir {
 	var out []Dir
 	seenLoc := map[string]bool{Required: true}
 	out = append(out, Dir{Required, Alexa})
@@ -90,17 +149,19 @@ func Pick(words, locales []string, has func(locale, word string) bool) []Dir {
 		}
 	}
 	for _, w := range words {
-		picked := false
-		for _, l := range order {
+		for _, l := range Order(locales, held) {
 			if has(l, w) {
 				out = append(out, Dir{l, w})
-				picked = true
 				break
 			}
 		}
-		if !picked && has(Required, w) {
-			out = append(out, Dir{Required, w})
-		}
 	}
 	return out
+}
+
+// ModelLib is whether a library of /system/lib is one the engine opens by name when a model set asks for it.
+// No library's DT_NEEDED names these, and which set asks for which isn't known, so a copy takes them all: about
+// 1 MB (techo5-dot#127).
+func ModelLib(name string) bool {
+	return strings.HasPrefix(name, "libtvm_modelops") && strings.HasSuffix(name, ".so")
 }

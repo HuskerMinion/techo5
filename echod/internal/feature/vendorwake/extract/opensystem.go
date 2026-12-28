@@ -546,7 +546,11 @@ func openTWRPRandomAccess(r io.ReaderAt, size int64, lim Limits, words []string)
 	// narrow closure scan that keeps only build.prop, bin/linker*, ALEXA models, and the Pryon
 	// libraries plus their DT_NEEDED closure.
 	if errors.Is(err, ErrLimit) && strings.Contains(err.Error(), "MaxMetadata") {
-		rawFS, narrowErr := openTWRPNarrow(openPart, lim, words)
+		rawFS, narrowErr := openTWRPNarrow(openPart, lim, words, isStartLibName)
+		if errors.Is(narrowErr, ErrLimit) {
+			// Without the libraries only a model set may need: they never cost the engine its copy.
+			rawFS, narrowErr = openTWRPNarrow(openPart, lim, words, isSeedLibName)
+		}
 		if narrowErr != nil {
 			return nil, SourceInfo{}, narrowErr
 		}
@@ -556,7 +560,7 @@ func openTWRPRandomAccess(r io.ReaderAt, size int64, lim Limits, words []string)
 	return nil, SourceInfo{}, err
 }
 
-func openTWRPNarrow(openPart func() (io.Reader, error), lim Limits, words []string) (FS, error) {
+func openTWRPNarrow(openPart func() (io.Reader, error), lim Limits, words []string, start func(name string) bool) (FS, error) {
 	wantedLibs := make(map[string]bool)
 	isTWRPModelPath := twrpModelPath(words)
 	parts := []func() (io.Reader, error){openPart}
@@ -572,7 +576,7 @@ func openTWRPNarrow(openPart func() (io.Reader, error), lim Limits, words []stri
 		if strings.HasPrefix(p, "lib/") {
 			base := strings.TrimPrefix(p, "lib/")
 			if !strings.Contains(base, "/") {
-				if isSeedLibName(base) || wantedLibs[base] {
+				if start(base) || wantedLibs[base] {
 					return true
 				}
 			}
@@ -603,7 +607,7 @@ func openTWRPNarrow(openPart func() (io.Reader, error), lim Limits, words []stri
 		// Discover any symlink targets or DT_NEEDED dependencies missing from the retained set.
 		added := false
 		for _, e := range entries {
-			if !isSeedLibName(e.Name) && !wantedLibs[e.Name] {
+			if !start(e.Name) && !wantedLibs[e.Name] {
 				continue
 			}
 			libRel := path.Join("lib", e.Name)
@@ -655,6 +659,12 @@ func openTWRPNarrow(openPart func() (io.Reader, error), lim Limits, words []stri
 	}
 
 	return nil, fmt.Errorf("%w: TWRP library closure exceeded %d passes", ErrLimit, openSystemTWRPMaxClosurePasses)
+}
+
+// isStartLibName is whether a library in lib/ is copied without another's DT_NEEDED naming it: the engine's
+// own, and those a model set has it open (keywords.ModelLib).
+func isStartLibName(name string) bool {
+	return isSeedLibName(name) || isSafeStageBaseName(name) && keywords.ModelLib(name)
 }
 
 func isSeedLibName(name string) bool {
