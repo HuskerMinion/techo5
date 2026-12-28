@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/helperlog"
 )
 
 // WebRTCHelper is the helper that runs WebRTC's echo canceller (tools/aec/techo5-aec.cpp); the
@@ -67,7 +69,7 @@ func startExternal(args ...string) (*external, error) {
 		return nil, fmt.Errorf("%s: not found", WebRTCHelper)
 	}
 	cmd := exec.Command(path, args...)
-	cmd.Stderr = os.Stderr
+	helperlog.Attach(cmd)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

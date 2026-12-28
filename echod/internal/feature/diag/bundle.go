@@ -520,14 +520,23 @@ func tail(path string, n int) string {
 // readLog goes through the log at path once, line by line, so that a log grown large over weeks is
 // never held whole: it keeps its last n lines, and its last wakeN wake word detections and near misses
 // with their scores. Only the wake engine's own lines count, as it writes them - not a song title, an
-// announcement or anything else in the log that happens to say the same words.
+// announcement or anything else in the log that happens to say the same words. The part moved aside when it
+// got too long (path.1) is read before it: right after that, the log itself holds next to nothing.
 func readLog(path string, n, wakeN int) (last, wakes string) {
+	s := newLogScan(n, wakeN)
+	for _, p := range []string{path + ".1", path} {
+		s.file(p)
+	}
+	return s.lines.String(), s.found.String()
+}
+
+// file adds a file's lines, none when it cannot be read.
+func (s logScan) file(path string) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", ""
+		return
 	}
 	defer f.Close()
-	s := newLogScan(n, wakeN)
 	r := bufio.NewReaderSize(f, 64<<10)
 	for {
 		line, err := r.ReadString('\n')
@@ -535,10 +544,9 @@ func readLog(path string, n, wakeN int) (last, wakes string) {
 			s.add(strings.TrimRight(line, "\r\n"))
 		}
 		if err != nil {
-			break
+			return
 		}
 	}
-	return s.lines.String(), s.found.String()
 }
 
 // logScan is the two rings a log is read into: the last n lines, and the last wakeN of the wake
