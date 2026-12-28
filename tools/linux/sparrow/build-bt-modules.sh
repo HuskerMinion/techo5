@@ -1,5 +1,5 @@
 #!/bin/bash
-# build-bt-modules.sh — the Smart Clock's Bluetooth stack as kernel modules, for its stock kernel.
+# build-bt-modules.sh — the Smart Clock's Bluetooth stack as kernel modules, for its stock kernels.
 #
 #   tools/linux/sparrow/build-bt-modules.sh [--source-tarball OUT.tar.xz]
 #
@@ -9,22 +9,26 @@
 # rfcomm.ko, left in build/sparrow-bt-modules, where rootfs-from-release.sh takes them. CMAC is in the
 # kernel already.
 #
+# Two stock kernels are known, both 4.4.95+: one built on Dec 13 2020, one on Oct 5 2021. Each refuses the
+# other's modules, so each gets a set of its own, in 2020/ and 2021/. etc/techo5/device.conf picks one by the
+# running kernel's build date.
+#
 # Unlike the Dot's, this kernel checks a version of every symbol a module imports (MODVERSIONS), which
 # stands for the types behind it. The kernel source here is Lenovo's published one (201904, a public copy),
-# older than the clock's kernel, with one later fix the modules can see (bt-modules/*.patch) and the clock's
-# own configuration. The build fails unless each imported symbol has the stock kernel's version
-# (bt-modules/stock-symvers.txt, read from boot_a). Don't get past that check another way: a module with
-# other structures than the kernel's corrupts its memory.
+# older than the clock's kernels, with the later fixes the modules can see (bt-modules/all-*.patch, and
+# 2021-*.patch for the later kernel) and the clock's own configuration. The build fails unless each imported
+# symbol has the stock kernel's version (bt-modules/stock-symvers-<set>.txt, read from the two boot images).
+# Don't get past that check another way: a module with other structures than the kernel's corrupts its memory.
 #
 # The Bluetooth code itself is not Lenovo's, which is from 2017: net/bluetooth, include/net/bluetooth and
 # hci_vhci.c are the Civil Infrastructure Platform's 4.4 (CIP), kernel.org's still maintained 4.4 tree, taken
 # whole, as for both Dot 3s (techo5-dot's build-bt-modules.sh, build-crumpet-bt-modules.sh), with the same three
 # small helpers (bt-modules/compat-4.4.95.h). To bring it up to date, name a newer CIP tag and its commit
-# here, and the same one there. A symbol it newly imports is not in stock-symvers.txt: the check names it.
+# here, and the same one there. A symbol it newly imports is not in stock-symvers-<set>.txt: the check names it.
 #
 # Runs in WSL or Linux (x86_64), with gcc-9-aarch64-linux-gnu, bc, bison, flex and python3. CC names
-# another compiler, CIP another mirror of that tree (https://gitlab.com/cip-project/cip-kernel/linux-cip.git
-# is the project's own); the commit is checked either way.
+# another compiler (gcc 15 builds both sets too), CIP another mirror of that tree
+# (https://gitlab.com/cip-project/cip-kernel/linux-cip.git is the project's own); the commit is checked either way.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -45,8 +49,9 @@ CIP_COMMIT=e5b7cf3a31a3280485ecbd28e460139ce327210e
 OUT=$REPO/build/sparrow-bt-modules
 VERMAGIC='4.4.95+ SMP preempt mod_unload modversions aarch64'
 
-# Always this directory: the modules' warnings name their sources by the path they were built at.
-W=/tmp/techo5-sparrow-kernel
+# Always this directory: the modules' warnings name their sources by the path they were built at. Not /tmp, which
+# is often kept in memory (WSL's is): this takes several GB.
+W=/var/tmp/techo5-sparrow-kernel
 CROSS=aarch64-linux-gnu-
 CC=${CC:-${CROSS}gcc-9}
 command -v "$CC" >/dev/null || { echo "build-bt-modules: no $CC (gcc-9-aarch64-linux-gnu)" >&2; exit 1; }
@@ -60,7 +65,7 @@ if [ "$(git -C src rev-parse -q --verify "$COMMIT^{commit}" 2>/dev/null)" != "$C
 fi
 git -C src checkout -qf "$COMMIT"
 git -C src clean -fdxq
-for p in "$HERE"/bt-modules/*.patch; do
+for p in "$HERE"/bt-modules/all-*.patch; do
 	patch -s -d src -p1 < "$p"
 done
 # The Bluetooth code, all of it CIP's; the Kconfig files stay.
@@ -86,7 +91,11 @@ echo "+" > src/.scmversion
 
 rm -rf out
 mkdir out
-mk() { make -C src O=../out ARCH=arm64 CROSS_COMPILE="$CROSS" CC="$CC" HOSTCFLAGS=-fcommon KCFLAGS="${KCFLAGS--w}" "$@"; }
+# Newer compilers: the C this tree is written in, and no calls to libgcc's atomics, which a kernel does not have.
+ATOMICS=
+if "$CC" -mno-outline-atomics -E -x c /dev/null >/dev/null 2>&1; then ATOMICS=-mno-outline-atomics; fi
+mk() { make -C src O=../out ARCH=arm64 CROSS_COMPILE="$CROSS" CC="$CC" HOSTCFLAGS="-fcommon -std=gnu89 -w -O2" \
+	KCFLAGS="${WARN--w} -std=gnu89 $ATOMICS" "$@"; }
 mk mt8167s_som_defconfig >/dev/null
 # From the defconfig to what the clock's kernel was built with (its /proc/config.gz), but for the
 # touchscreen drivers whose firmware is not in the source. Then the Bluetooth stack.
@@ -119,19 +128,28 @@ if [ -n "$SRCTAR" ]; then
 	ls -l "$SRCTAR"
 fi
 
-# The Bluetooth code first by itself, with the compiler's warnings and errors: -w, for the noise of the rest
-# of this tree with a newer gcc, would let a call to a function this kernel does not have through.
-KCFLAGS='' mk -j"$(nproc)" net/bluetooth/ drivers/bluetooth/hci_vhci.o > bluetooth.log 2>&1 || { tail -n 30 bluetooth.log >&2; exit 1; }
-# The whole kernel: the symbols' versions come from building what exports them.
-mk -j"$(nproc)" vmlinux modules > build.log 2>&1 || { tail -n 30 build.log >&2; exit 1; }
+# One set after the other, in the same tree: the later kernel's patches go on top of the earlier one's.
+rm -rf "$OUT"
+for set in 2020 2021; do
+	for p in "$HERE/bt-modules/$set"-*.patch; do
+		[ ! -e "$p" ] || patch -s -d src -p1 < "$p"
+	done
+	# The Bluetooth code first by itself, with the compiler's warnings and errors: -w, for the noise of the
+	# rest of this tree with a newer gcc, would let a call to a function this kernel does not have through.
+	WARN='' mk -j"$(nproc)" net/bluetooth/ drivers/bluetooth/hci_vhci.o > "bluetooth-$set.log" 2>&1 || { tail -n 30 "bluetooth-$set.log" >&2; exit 1; }
+	if grep 'implicit declaration' "bluetooth-$set.log" >&2; then exit 1; fi
+	# The whole kernel: the symbols' versions come from building what exports them.
+	mk -j"$(nproc)" vmlinux modules > "build-$set.log" 2>&1 || { tail -n 30 "build-$set.log" >&2; exit 1; }
 
-rm -rf modules
-mkdir modules
-for m in net/bluetooth/bluetooth.ko drivers/bluetooth/hci_vhci.ko net/bluetooth/rfcomm/rfcomm.ko; do
-	cp "out/$m" modules/
-	"${CROSS}strip" --strip-debug "modules/${m##*/}"
+	rm -rf modules
+	mkdir modules
+	for m in net/bluetooth/bluetooth.ko drivers/bluetooth/hci_vhci.ko net/bluetooth/rfcomm/rfcomm.ko; do
+		cp "out/$m" modules/
+		"${CROSS}strip" --strip-debug "modules/${m##*/}"
+	done
+	python3 "$HERE/check-modules.py" "$HERE/bt-modules/stock-symvers-$set.txt" "$VERMAGIC" modules/*.ko
+	if "${CROSS}nm" modules/*.ko | grep ' C '; then echo "build-bt-modules: common symbols: the kernel refuses these" >&2; exit 1; fi
+	mkdir -p "$OUT/$set"
+	cp modules/*.ko "$OUT/$set/"
+	ls -l "$OUT/$set"
 done
-python3 "$HERE/check-modules.py" "$HERE/bt-modules/stock-symvers.txt" "$VERMAGIC" modules/*.ko
-mkdir -p "$OUT"
-cp modules/*.ko "$OUT/"
-ls -l "$OUT"

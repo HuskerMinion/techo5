@@ -172,7 +172,8 @@ sudo apt install gcc-9-aarch64-linux-gnu bc bison flex python3
 tools/linux/sparrow/build-bt-modules.sh
 ```
 
-The build then picks it up from `build/sparrow-bt-modules`. Without it the clock runs without Bluetooth. A
+It builds one set of modules for each of Lenovo's two known kernels, from Dec 2020 and Oct 2021. The clock picks
+its own at every start. The build then picks them up from `build/sparrow-bt-modules`. Without them the clock runs without Bluetooth. A
 clock installed by an older copy of the installer lacks a driver too, and needs
 [installing again](#installing-again).
 
