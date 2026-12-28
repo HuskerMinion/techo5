@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -282,5 +283,70 @@ func TestTalkNeedsItsCapability(t *testing.T) {
 	}
 	if _, err := r.s.OpenTalk("plain", addonapi.TalkStart{}, newStubTalk()); !errors.Is(err, ErrTalkNotReady) {
 		t.Errorf("a turn without talk: %v", err)
+	}
+}
+
+// A turn whose add-on goes while its socket is being made never was: nobody is told of it.
+func TestTalkTheAddonGoesWhileATurnOpens(t *testing.T) {
+	r := newTalkRig(t)
+	if err := r.c.TalkReady(ctx(t), true, ""); err != nil {
+		t.Fatal(err)
+	}
+	var sock string
+	r.s.Chown = func(p string, _ int) error {
+		sock = p
+		r.c.Close()
+		soon(t, "it is still ready", func() bool { ok, _ := r.s.TalkReady("talker"); return !ok })
+		return nil
+	}
+	if _, err := r.s.OpenTalk("talker", addonapi.TalkStart{}, r.sink); !errors.Is(err, ErrTalkNotReady) {
+		t.Fatalf("opened: %v", err)
+	}
+	if len(r.sink.done) != 0 {
+		t.Error("the sink was told of a turn that never opened")
+	}
+	if _, err := os.Stat(sock); !os.IsNotExist(err) {
+		t.Errorf("the socket is still there: %v", err)
+	}
+}
+
+// What waits to be sent when the microphones are muted, or a call starts, is never sent.
+func TestTalkMuteAndDrainDropWhatWaits(t *testing.T) {
+	r := newTalkRig(t)
+	turn, st := r.open()
+	turn.Hear(makeFrame(1), 0)
+	r.s.MicMuted(true)
+	r.s.MicMuted(false)
+	turn.Hear(makeFrame(2), 0)
+	r.s.MicDrain()
+	turn.Hear(makeFrame(3), 0)
+	if f, err := r.join(st).Hear(nil); err != nil || f.Samples[0] != 3 {
+		t.Errorf("heard frame %d, %v", f.Samples[0], err)
+	}
+}
+
+// An add-on that connects, speaks and ends at once is heard, though the device sees the connection last.
+func TestTalkEndOvertakesTheConnection(t *testing.T) {
+	r := newTalkRig(t)
+	_, st := r.open()
+	asked := make(chan struct{})
+	r.mu.Lock()
+	peer := r.peer
+	r.peer = func(c net.Conn) (uint32, error) { <-asked; return peer(c) }
+	r.mu.Unlock()
+	tk := r.join(st)
+	if err := tk.Say(make([]int16, 800), 16000, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := tk.End(ctx(t), ""); err != nil {
+		t.Fatal(err)
+	}
+	close(asked)
+	r.finished(addonapi.TalkEndDone)
+	if r.sink.got() != 800 {
+		t.Errorf("%d samples played, want 800", r.sink.got())
+	}
+	if _, err := tk.State(ctx(t), addonapi.TalkThinking); addonapi.CodeOf(err) != addonapi.CodeBadRequest {
+		t.Errorf("a state after the end: %v", err)
 	}
 }

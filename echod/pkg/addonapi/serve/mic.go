@@ -292,6 +292,9 @@ func (s *Server) MicMuted(muted bool) {
 	for _, a := range s.addons {
 		if muted {
 			a.mic.seqRing.clear()
+			if a.talk.turn != nil {
+				a.talk.turn.ring.drain()
+			}
 		}
 		if !a.mic.wanted {
 			continue
@@ -327,6 +330,9 @@ func (s *Server) MicDrain() {
 	for _, a := range s.addons {
 		if a.mic.ring != nil {
 			a.mic.ring.drain()
+		}
+		if a.talk.turn != nil {
+			a.talk.turn.ring.drain()
 		}
 		a.mic.seqRing.clear()
 	}

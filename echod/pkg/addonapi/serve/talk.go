@@ -31,7 +31,8 @@ type TalkSink interface {
 	// State is what the add-on says it does: one of addonapi.TalkListening, TalkThinking and TalkSpeaking.
 	State(state string)
 	// Done is the add-on's side being over, once: TalkEndDone, when the device plays what it took and then
-	// calls TalkTurn.End, or TalkEndError, when it drops it. Not called for a turn the device ended.
+	// calls TalkTurn.End, or TalkEndError, when it drops it. Not called for a turn the device ended, but one
+	// ended at the same moment may still get it: the device ignores it then.
 	Done(reason string)
 }
 
@@ -41,6 +42,8 @@ var (
 	talkJoin  = 5 * time.Second
 	talkDrain = 5 * time.Second
 	talkLast  = 2 * time.Second
+	// talkLate is how long a connection made just before talk.end may take to be seen.
+	talkLate = 500 * time.Millisecond
 )
 
 // maxTalkReason is the most characters of an add-on's reason that are kept, for the log and the setup page.
@@ -70,12 +73,14 @@ type TalkTurn struct {
 	sink TalkSink
 	ring *micRing
 	last time.Duration // talkLast as it was when the turn opened
+	ln   net.Listener
+	gone chan struct{} // closed when the turn is over
 
 	// playing is held over the sink's Play and Flush.
 	playing sync.Mutex
 
+	// mu is taken before the server's mu, never after it.
 	mu     sync.Mutex
-	ln     net.Listener
 	conn   net.Conn
 	seq    uint64
 	epoch  uint32
@@ -104,13 +109,9 @@ func (s *Server) TalkReady(id string) (bool, string) {
 func (s *Server) OpenTalk(id string, st addonapi.TalkStart, sink TalkSink) (*TalkTurn, error) {
 	s.mu.Lock()
 	a := s.addons[id]
-	switch {
-	case a == nil || a.dir == "" || a.ctx.Err() != nil || !a.grant.Has(addonapi.CapTalk) || !a.talk.ready || s.micMuted:
+	if err := s.talkFreeLocked(id, a); err != nil {
 		s.mu.Unlock()
-		return nil, ErrTalkNotReady
-	case a.talk.turn != nil:
-		s.mu.Unlock()
-		return nil, ErrTalkBusy
+		return nil, err
 	}
 	a.talk.last++
 	if a.talk.last == 0 {
@@ -118,28 +119,41 @@ func (s *Server) OpenTalk(id string, st addonapi.TalkStart, sink TalkSink) (*Tal
 	}
 	st.Turn = a.talk.last
 	st.Socket = fmt.Sprintf("talk-%d.sock", st.Turn)
-	t := &TalkTurn{s: s, a: a, n: st.Turn, path: filepath.Join(a.dir, st.Socket), sink: sink, ring: newMicRing(), last: talkLast, ending: make(chan struct{})}
+	t := &TalkTurn{s: s, a: a, n: st.Turn, path: filepath.Join(a.dir, st.Socket), sink: sink, ring: newMicRing(), last: talkLast, ending: make(chan struct{}), gone: make(chan struct{})}
+	s.mu.Unlock()
+
+	// The turn is the add-on's only once its socket is there: nothing can end one that never started.
+	ln, err := s.openTalkSocket(t.path, a.grant.UID)
+	if err != nil {
+		return nil, err
+	}
+	t.ln = ln
+	t.listenUntil(talkJoin)
+	t.mu.Lock() // until talk.start is sent, so that talk.ended comes after it
+	defer t.mu.Unlock()
+	s.mu.Lock()
+	if err := s.talkFreeLocked(id, a); err != nil { // it went, or the microphones were muted, meanwhile
+		s.mu.Unlock()
+		_ = ln.Close()
+		return nil, err
+	}
 	t.wanted, t.unwant = context.WithCancel(a.ctx)
 	a.talk.turn = t
 	s.mu.Unlock()
-
-	ln, err := s.openTalkSocket(t.path, a.grant.UID)
-	if err != nil {
-		t.finish()
-		return nil, err
-	}
-	t.mu.Lock()
-	if t.over { // the add-on went meanwhile
-		t.mu.Unlock()
-		ln.Close()
-		_ = os.Remove(t.path)
-		return nil, ErrTalkNotReady
-	}
-	t.ln = ln
-	t.mu.Unlock()
-	go t.accept(ln, talkJoin)
+	go t.accept()
 	s.Emit(id, addonapi.EventTalkStart, st)
 	return t, nil
+}
+
+// talkFreeLocked is why a can't take a turn now, or nil. The caller holds s.mu.
+func (s *Server) talkFreeLocked(id string, a *addon) error {
+	switch {
+	case a == nil || s.addons[id] != a || a.dir == "" || a.ctx.Err() != nil || !a.grant.Has(addonapi.CapTalk) || !a.talk.ready || s.micMuted:
+		return ErrTalkNotReady
+	case a.talk.turn != nil:
+		return ErrTalkBusy
+	}
+	return nil
 }
 
 func (s *Server) openTalkSocket(path string, uid uint32) (net.Listener, error) {
@@ -159,16 +173,25 @@ func (s *Server) openTalkSocket(path string, uid uint32) (net.Listener, error) {
 	return ln, nil
 }
 
-// accept takes the turn's one connection.
-func (t *TalkTurn) accept(ln net.Listener, join time.Duration) {
-	defer ln.Close() // which removes the socket
-	if u, ok := ln.(*net.UnixListener); ok {
-		_ = u.SetDeadline(time.Now().Add(join))
+// listenUntil is how much longer the add-on may take to connect.
+func (t *TalkTurn) listenUntil(d time.Duration) {
+	if u, ok := t.ln.(*net.UnixListener); ok {
+		_ = u.SetDeadline(time.Now().Add(d))
 	}
+}
+
+// accept takes the turn's one connection. One that comes with talk.end is still read to its end.
+func (t *TalkTurn) accept() {
+	defer t.ln.Close() // which removes the socket
 	for {
-		nc, err := ln.Accept()
+		nc, err := t.ln.Accept()
 		if err != nil {
-			t.fail("never connected")
+			select {
+			case <-t.ending: // it never joined, and has nothing to say
+				t.tell(addonapi.TalkEndDone)
+			default:
+				t.fail("never connected")
+			}
 			return
 		}
 		uid, err := t.s.PeerUID(nc)
@@ -201,15 +224,15 @@ func (t *TalkTurn) Hear(samples []int16, flags uint16) {
 	if len(samples) != addonapi.MicFrameSamples {
 		return
 	}
-	t.s.mu.Lock()
-	muted := t.s.micMuted
-	t.s.mu.Unlock()
-	if muted {
-		return
-	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.over || t.asked {
+		return
+	}
+	// Held over the push, so that a mute comes before it, or drains it.
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	if t.s.micMuted {
 		return
 	}
 	t.seq++
@@ -234,6 +257,7 @@ func (t *TalkTurn) write(nc net.Conn) {
 		if _, err := nc.Write(pkt[:]); err != nil {
 			select {
 			case <-t.ending:
+			case <-t.gone:
 			case <-time.After(t.last): // an add-on that ends closes its side too
 				t.fail("stopped listening")
 			}
@@ -254,6 +278,7 @@ func (t *TalkTurn) read(nc net.Conn) {
 			select {
 			case <-t.ending:
 				t.tell(addonapi.TalkEndDone)
+			case <-t.gone:
 			case <-time.After(t.last):
 				t.fail("hung up")
 			}
@@ -318,14 +343,15 @@ func (t *TalkTurn) flush() (addonapi.TalkFlushed, error) {
 
 // askEnd is talk.end: the room's sound stops now, and the voice on its way is read to its end.
 func (t *TalkTurn) askEnd(failed bool, reason string) error {
-	if failed {
-		t.fail("it said so: " + reason)
-		return nil
-	}
 	t.mu.Lock()
 	if t.over || t.done {
 		t.mu.Unlock()
 		return errTurnOver(t.n)
+	}
+	if failed {
+		t.mu.Unlock()
+		t.fail("it said so: " + reason)
+		return nil
 	}
 	if t.asked {
 		t.mu.Unlock()
@@ -333,15 +359,13 @@ func (t *TalkTurn) askEnd(failed bool, reason string) error {
 	}
 	t.asked = true
 	close(t.ending)
-	conn := t.conn
-	if conn != nil {
-		_ = conn.SetReadDeadline(time.Now().Add(talkDrain))
+	if t.conn != nil {
+		_ = t.conn.SetReadDeadline(time.Now().Add(talkDrain))
+	} else { // it may have connected and not been seen yet
+		t.listenUntil(talkLate)
 	}
 	t.mu.Unlock()
 	t.ring.close()
-	if conn == nil { // it never joined, and has nothing to say
-		t.tell(addonapi.TalkEndDone)
-	}
 	return nil
 }
 
@@ -384,13 +408,12 @@ func (t *TalkTurn) finish() bool {
 		return false
 	}
 	t.over = true
-	ln, conn := t.ln, t.conn
+	close(t.gone)
+	conn := t.conn
 	t.unwant()
 	t.mu.Unlock()
 	t.ring.close()
-	if ln != nil {
-		_ = ln.Close()
-	}
+	_ = t.ln.Close()
 	if conn != nil {
 		_ = conn.Close()
 	}
@@ -456,6 +479,12 @@ func (s *Server) talkOp(c *conn, req addonapi.Request) (any, error) {
 	case addonapi.TalkListening, addonapi.TalkThinking, addonapi.TalkSpeaking:
 	default:
 		return nil, bad("a turn's state is %s, %s or %s", addonapi.TalkListening, addonapi.TalkThinking, addonapi.TalkSpeaking)
+	}
+	t.mu.Lock()
+	past := t.over || t.done || t.asked
+	t.mu.Unlock()
+	if past {
+		return nil, errTurnOver(t.n)
 	}
 	t.sink.State(st.State)
 	played, buffered := t.sink.Status()
