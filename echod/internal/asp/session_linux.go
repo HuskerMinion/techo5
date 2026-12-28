@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/helperlog"
 )
 
 const (
@@ -235,7 +237,8 @@ func startPinned(ctx, startup context.Context, p *pinnedLaunch, d Descriptor, wi
 	defer outW.Close()
 	cmd := exec.Command("/proc/self/fd/3")
 	cmd.ExtraFiles = []*os.File{p.executable, p.assets}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, os.Stderr
+	cmd.Stdin, cmd.Stdout = inR, outW
+	helperlog.Attach(cmd)
 	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	if e := startup.Err(); e != nil {

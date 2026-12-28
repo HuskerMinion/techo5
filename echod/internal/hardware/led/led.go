@@ -204,8 +204,7 @@ func newClassRing(prefix string) (*Ring, bool) {
 
 // The Echo Pop's light is a bar of barModules RGB LEDs on an LP5018 or AW21018.
 // Everything still draws twelve segments, and classFrame
-// turns them into the bar's LEDs. Which end of the bar index 0 is on the enclosure has not been
-// looked at: the LEDs are kept in index order.
+// turns them into the bar's LEDs. Index 0 is the leftmost seen from the front (techo5-dot#219).
 const (
 	barModules = 5
 	barChip    = "lp5018"
@@ -247,6 +246,22 @@ func present(path string) bool {
 	return err == nil
 }
 
+// share is the segments LED k of n covers: from, up to but not including to.
+func share(k, n int) (from, to int) { return k * Segments / n, (k + 1) * Segments / n }
+
+// Spread is a frame of twelve segments for colors given one per light (Lights): each light's color on
+// every segment its LED covers. Where a light is a segment, that is the colors themselves.
+func Spread(lights []Color) []Color {
+	out := make([]Color, Segments)
+	for k, c := range lights {
+		from, to := share(k, len(lights))
+		for seg := from; seg < to; seg++ {
+			out[seg] = c
+		}
+	}
+	return out
+}
+
 // classFrame is the frame the class devices show for twelve segments: the segments themselves on a
 // ring of twelve, the Echo 4th gen's twenty-four as laserFrame places them, and on the bar each LED's
 // share of them (LED k takes segments k*12/5 up to (k+1)*12/5), each
@@ -262,7 +277,7 @@ func (r *Ring) classFrame(vals []byte) []byte {
 	}
 	out := make([]byte, 3*n)
 	for k := range n {
-		from, to := k*Segments/n, (k+1)*Segments/n
+		from, to := share(k, n)
 		for seg := from; seg < to; seg++ {
 			for c := range 3 {
 				out[3*k+c] = max(out[3*k+c], vals[3*seg+c])

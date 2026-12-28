@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/helperlog"
 )
 
 // A capture provider is a helper that takes the place of the board's capture device, for a front end
@@ -95,7 +97,7 @@ func providerCommand(args ...string) (*exec.Cmd, *pinnedLaunch, error) {
 	}
 	cmd := exec.Command("/proc/self/fd/3", args...)
 	cmd.ExtraFiles = []*os.File{p.executable, p.assets}
-	cmd.Stderr = os.Stderr
+	helperlog.Attach(cmd)
 	cmd.Env = []string{"LANG=C", "LC_ALL=C"}
 	return cmd, p, nil
 }
