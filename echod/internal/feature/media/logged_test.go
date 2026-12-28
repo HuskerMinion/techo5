@@ -66,3 +66,33 @@ func TestAHoldWithinAReadIsSeen(t *testing.T) {
 		t.Fatal("a hold over before the count was taken was counted")
 	}
 }
+
+// The line for a gap says the longest wait for audio since the line before, and none from a hold.
+func TestRanShortSaysTheLongestWait(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	at := time.Unix(1_000_000, 0)
+	r := &ranShort{item: "AirPlay"}
+	r.waited(640, 3*time.Second)
+	r.look(0, true, at)
+	r.waited(640, 700*time.Millisecond)
+	r.waited(640, 20*time.Millisecond)
+	r.look(1, false, at)
+	r.waited(640, 40*time.Millisecond)
+	r.look(2, false, at.Add(ranShortEvery))
+	r.waited(640, 90*time.Millisecond)
+	r.look(3, false, at.Add(ranShortEvery+time.Second))
+	r.waited(0, receiveQuiet) // the sender stopping: no audio came late
+	r.done()
+	var got []string
+	for _, f := range strings.Fields(buf.String()) {
+		if w, ok := strings.CutPrefix(f, "longest_wait_ms="); ok {
+			got = append(got, w)
+		}
+	}
+	if want := "700 40 90"; strings.Join(got, " ") != want {
+		t.Fatalf("waits logged %v, want %s:\n%s", got, want, buf.String())
+	}
+}

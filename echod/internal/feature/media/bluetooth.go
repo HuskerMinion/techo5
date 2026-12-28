@@ -237,7 +237,9 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 		// Held before the read, after it, or at any time between: a hold that ended while the read
 		// waited, or began and ended within it, emptied the queue on purpose too.
 		heldBefore, holds := m.holdState()
+		asked := time.Now()
 		n, err := src.Read(buf)
+		short.waited(n, time.Since(asked))
 		var samples []int16
 		in, whole := carry, 0
 		if n > 0 {
@@ -306,37 +308,51 @@ const ranShortEvery = 30 * time.Second
 // (speaker.Bed.Splices) while it plays, which is audio arriving later than it plays out. Without it a
 // stutter left nothing in the log (techo5-dot#96). The first is logged at once, so it can be lined up
 // with what the sender's receiver said around it, then at most once in ranShortEvery, and the count
-// for the whole track as it ends.
+// for the whole track as it ends. Each line has the longest the track waited for audio since the line
+// before: a sender or a network that stopped shows as one long wait, a receiver that hands audio over
+// too slowly as gaps with only short ones.
 type ranShort struct {
 	item   string
-	seams  uint64    // the speaker's count when last looked at
-	times  int       // gaps in this track so far
-	logged time.Time // when one was last logged
-	told   int       // times as last logged
+	seams  uint64        // the speaker's count when last looked at
+	times  int           // gaps in this track so far
+	logged time.Time     // when one was last logged
+	told   int           // times as last logged
+	wait   time.Duration // the longest wait for audio since then
 }
 
 // from starts counting from the speaker's count seams: whatever came before is not this read's.
 func (r *ranShort) from(seams uint64) { r.seams = seams }
+
+// waited takes how long one read waited, and the n bytes it brought. One that brought none is a sender that
+// stopped or paused, not audio that came late: the last read of every track waits out receiveQuiet.
+func (r *ranShort) waited(n int, d time.Duration) {
+	if n > 0 {
+		r.wait = max(r.wait, d)
+	}
+}
 
 // look takes the speaker's count of seams after a read was queued, and whether the track is held up,
 // which empties its queue on purpose and is not counted.
 func (r *ranShort) look(seams uint64, held bool, now time.Time) {
 	n := seams - r.seams
 	r.seams = seams
+	if held {
+		r.wait = 0
+	}
 	if held || n == 0 {
 		return
 	}
 	r.times += int(n)
 	if r.logged.IsZero() || now.Sub(r.logged) >= ranShortEvery {
-		slog.Warn("received audio ran short", "item", logged(r.item), "times", r.times)
-		r.logged, r.told = now, r.times
+		slog.Warn("received audio ran short", "item", logged(r.item), "times", r.times, "longest_wait_ms", r.wait.Milliseconds())
+		r.logged, r.told, r.wait = now, r.times, 0
 	}
 }
 
 // done logs the count for the track as it ends, if there were gaps since the last line said so.
 func (r *ranShort) done() {
 	if r.times > r.told {
-		slog.Warn("received audio ran short", "item", logged(r.item), "times", r.times, "track", "ended")
+		slog.Warn("received audio ran short", "item", logged(r.item), "times", r.times, "longest_wait_ms", r.wait.Milliseconds(), "track", "ended")
 	}
 }
 
