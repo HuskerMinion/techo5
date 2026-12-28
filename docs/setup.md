@@ -4035,6 +4035,13 @@ direct voice it goes on for as long as you keep asking. Realtime voice needs the
 minutes, and counts its minutes while it waits. Nothing is sent until somebody speaks, but then anybody
 talking near the device is heard, not only you. It doesn't work with Home Assistant's own voice assistant.
 
+Some add-ons can answer a wake word themselves, with a voice service of their own. Tick the wake word under
+**Wake words it answers** on the add-on's card. Everything said near the device then goes to the add-on, from
+the wake word until the conversation ends. The consent screen says where it sends the sound. You can talk
+over its answers. Say "stop" to end it, or press the action button on a Dot. A conversation lasts 5 minutes at most and
+counts toward the minutes a day under [Realtime voice](#realtime-voice), 30 unless you changed them. To give
+the wake word back to your assistant, untick it. Removing the add-on does that too.
+
 An add-on is a program on the device, so TECHO5 trusts it as it trusts itself: a video it sends to the
 device's own DLNA renderer plays without the question on the screen, for example. That is what "access
 to … your Home Assistant connection" in the warning means.

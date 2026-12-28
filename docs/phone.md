@@ -263,7 +263,7 @@ sound, the encryption setting and **Hang up** are the same as for any other call
   `line_busy`, `busy` (the assistant is answering), `muted`, `unknown_contact` (the contact is no
   longer in the phone book) or `dial_failed`.
 - A wake word chosen for realtime voice can't call, and one chosen to call can't be chosen for realtime
-  voice: clear one first.
+  voice: clear one first. The same goes for a wake word an add-on answers.
 - The choice is the device's own, as realtime voice is: a settings file never carries it, and
   restoring one leaves each wake word's choice as it was on the device. The device's remote API can
   read it but not change it.

@@ -65,15 +65,19 @@ func realtimeSection(w http.ResponseWriter, token string) {
 		tr("web_realtime_mcp_note"))
 	fmt.Fprintf(w, `<p>%s</p>`, tr("web_realtime_answer_with"))
 	for _, i := range realtimeChoices(c) {
-		on, name := false, trf("web_realtime_wake_word_d", i+1)
+		on, addons, name := false, false, trf("web_realtime_wake_word_d", i+1)
 		if i < len(c.Wake.Words) {
-			on = c.Wake.Words[i].Realtime
+			on, addons = c.Wake.Words[i].Realtime, c.Wake.Words[i].Talk != ""
 			if id := c.Wake.Words[i].ID; id != "" {
 				name = trf("web_realtime_wake_word_d_s", i+1, id)
 			}
 		}
-		fmt.Fprintf(w, `<label><input type="checkbox" name="slot%d" value="yes" style="width:auto"%s> %s</label><br>`,
-			i, checkedIf(on), html.EscapeString(name))
+		disabled, why := "", ""
+		if addons {
+			disabled, why = " disabled", ` <span class="note">`+tr("web_wakecall_addon")+`</span>`
+		}
+		fmt.Fprintf(w, `<label><input type="checkbox" name="slot%d" value="yes" style="width:auto"%s%s> %s</label>%s<br>`,
+			i, checkedIf(on), disabled, html.EscapeString(name), why)
 	}
 	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)

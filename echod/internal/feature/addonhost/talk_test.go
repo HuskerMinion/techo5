@@ -41,8 +41,8 @@ func TestAnAddonsTurn(t *testing.T) {
 	r := newHostRig(t)
 	caps := []string{addonapi.CapTalk}
 	r.g = addons.APIGrant{ID: "talker", Name: "Talker", UID: uint32(os.Getuid()),
-		Man:    catalog.Manifest{ID: "talker", Version: "0.1.0", Command: []string{"talker"}, MemoryMB: 40, API: 1, Capabilities: caps},
-		Agreed: catalog.Asks{Capabilities: caps}, Requires: []string{addonapi.LevelAPI1, addonapi.LevelTalk1},
+		Man:    catalog.Manifest{ID: "talker", Version: "0.1.0", Command: []string{"talker"}, MemoryMB: 40, API: 1, Capabilities: caps, Talk: &addonapi.TalkTerms{Sends: "Nowhere"}},
+		Agreed: catalog.Asks{Capabilities: caps, TalkSends: "Nowhere"}, Requires: []string{addonapi.LevelAPI1, addonapi.LevelTalk1},
 		BinDir: filepath.Join(r.root, "meals", "bin")}
 	r.h.names = func() map[string]string { return map[string]string{"talker": "Talker"} }
 	var mute func(bool)

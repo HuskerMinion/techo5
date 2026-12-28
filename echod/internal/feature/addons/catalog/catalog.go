@@ -78,10 +78,11 @@ const (
 // assistant may call (assistant), and "answer1", the entities an answer is about (answer.entities,
 // answer.control), on every device, and "camera1", showing the cameras the owner ticks for it
 // (camera.view), on the Shows and the Spot, and "listen1", listening on after an answer it gives the
-// voice assistant (listen.longer), on every device. A version that
+// voice assistant (listen.longer), on every device, and "talk1", answering a wake word with live voice
+// (talk), on every device with microphones. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1, addonapi.LevelListen1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1, addonapi.LevelListen1, addonapi.LevelTalk1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -213,6 +214,10 @@ type Version struct {
 	// addon.json says (requires "assistant1"), named on the consent screen. A reviewer checks what it
 	// says of what is sent out against what the add-on does.
 	Assistant *addonapi.Assistant `json:"assistant,omitempty"`
+
+	// Talk is where the sound of a live voice turn goes, as its addon.json says (requires "talk1"), named
+	// and reviewed alike.
+	Talk *addonapi.TalkTerms `json:"talk,omitempty"`
 
 	// Icon is the add-on's mark on the device's screen (its tile under the Add-ons tab, its item on the
 	// Spot's dial, its page's name bar and its card's label), a Material Design Icons name as Home
@@ -803,6 +808,9 @@ func (v Version) uses() []string {
 	if slices.Contains(v.Capabilities, addonapi.CapListenLonger) {
 		f = append(f, addonapi.LevelListen1)
 	}
+	if slices.Contains(v.Capabilities, addonapi.CapTalk) || v.Talk != nil {
+		f = append(f, addonapi.LevelTalk1)
+	}
 	if slices.Contains(v.Capabilities, addonapi.CapSoundUpload) {
 		f = append(f, addonapi.LevelUpload1)
 	}
@@ -964,7 +972,7 @@ var refPattern = regexp.MustCompile(`^[a-z_]+\.[a-z][a-z0-9_]{0,31}$`)
 // the capabilities, and the commands and entities there exactly when their capabilities are.
 func (v Version) validAPI() error {
 	declares := len(v.Capabilities) > 0 || len(v.Commands) > 0 || len(v.Entities) > 0 || len(v.HARead) > 0 || len(v.HACall) > 0 ||
-		len(v.Libraries) > 0 || v.Assistant != nil
+		len(v.Libraries) > 0 || v.Assistant != nil || v.Talk != nil
 	switch {
 	case v.API == 0 && declares:
 		return errors.New("it lists capabilities, commands or entities without an api level")
@@ -996,6 +1004,11 @@ func (v Version) validAPI() error {
 		return errors.New("libraries are listed with the library.read capability, and only with it")
 	case has(addonapi.CapAssistant) != (v.Assistant != nil):
 		return errors.New("assistant is listed with the assistant capability, and only with it")
+	case has(addonapi.CapTalk) != (v.Talk != nil):
+		return errors.New("talk is listed with the talk capability, and only with it")
+	}
+	if err := v.Talk.Valid(); err != nil {
+		return err
 	}
 	if err := v.Assistant.Valid(v.Commands); err != nil {
 		return err
@@ -1290,6 +1303,8 @@ type Asks struct {
 	// other words for it ask again, whatever they say.
 	Assistant []string `json:"assistant,omitempty"`
 	Sends     string   `json:"sends,omitempty"`
+	// TalkSends is where the sound of a live voice turn goes; other words for it ask again too.
+	TalkSends string `json:"talk_sends,omitempty"`
 }
 
 // FilePin is an extra file as it was agreed to.
@@ -1305,6 +1320,9 @@ func (v Version) Asks(arch string) Asks {
 		HARead: slices.Clone(v.HARead), HACall: slices.Clone(v.HACall), Assistant: v.Assistant.Names()}
 	if v.Assistant != nil {
 		a.Sends = v.Assistant.Sends
+	}
+	if v.Talk != nil {
+		a.TalkSends = v.Talk.Sends
 	}
 	for _, u := range v.Libraries {
 		a.Libraries = append(a.Libraries, u.ID+": "+u.For)
@@ -1381,6 +1399,9 @@ func (a Asks) More(before Asks) []string {
 	}
 	if a.Sends != "" && a.Sends != before.Sends {
 		more = append(more, "what it sends out: "+a.Sends)
+	}
+	if a.TalkSends != "" && a.TalkSends != before.TalkSends {
+		more = append(more, "where the sound goes: "+a.TalkSends)
 	}
 	return more
 }

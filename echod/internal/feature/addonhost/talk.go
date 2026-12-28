@@ -69,3 +69,6 @@ func talkForget(id string) {
 		slog.Warn("addonhost: the wake words an add-on answered could not be given back", "addon", id, "err", err)
 	}
 }
+
+// TalkReady is whether an add-on can take a turn now, and if not why, in its own words, for its card.
+func (h *Host) TalkReady(id string) (bool, string) { return h.srv.TalkReady(id) }

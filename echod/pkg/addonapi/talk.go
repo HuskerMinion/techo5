@@ -32,6 +32,23 @@ const LevelTalk1 = "talk1"
 // the device. Its consent line is drawn in bold.
 const CapTalk = "talk"
 
+// TalkTerms is addon.json's "talk": where the sound of a turn goes, every service it can be sent to by name,
+// which the consent screen shows in the author's words.
+type TalkTerms struct {
+	Sends string `json:"sends"`
+}
+
+// Valid checks the author's words, as the assistant's "sends" is checked.
+func (t *TalkTerms) Valid() error {
+	if t == nil {
+		return nil
+	}
+	if err := assistantWords(t.Sends, MaxAssistantSends); err != nil {
+		return fmt.Errorf(`talk's "sends", where what it hears goes, %w`, err)
+	}
+	return nil
+}
+
 // Ops, with talk.
 const (
 	OpTalkReady = "talk.ready"

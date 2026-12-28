@@ -96,6 +96,10 @@ type Manifest struct {
 	// does for the model, and what they send out of the house; the same in its catalog entry, and on the
 	// consent screen.
 	Assistant *addonapi.Assistant `json:"assistant,omitempty"`
+
+	// Talk is where the sound of a live voice turn goes (talk1); the same in its catalog entry, and on the
+	// consent screen.
+	Talk *addonapi.TalkTerms `json:"talk,omitempty"`
 }
 
 // maxManifest is a sanity bound on addon.json: a few hundred bytes for most, a few kilobytes for one
@@ -261,6 +265,8 @@ func (m Manifest) Matches(id string, v Version, arch string) error {
 		return errors.New("addon.json asks for other library folders than the catalog lists")
 	case !reflect.DeepEqual(m.Assistant, v.Assistant):
 		return errors.New("addon.json and the catalog differ on what it gives the assistant")
+	case !reflect.DeepEqual(m.Talk, v.Talk):
+		return errors.New("addon.json and the catalog differ on where the sound of a conversation goes (talk)")
 	}
 	names := slices.Sorted(slices.Values(m.Files))
 	if pinned := FileNames(v.FilesFor(arch)); !slices.Equal(names, pinned) {
@@ -301,7 +307,7 @@ func (m Manifest) PageFor(host string) string {
 // it is refused; a capability without its declaration would be a consent line for nothing.
 func (m Manifest) validAPI() error {
 	declares := len(m.Capabilities) > 0 || len(m.Commands) > 0 || m.Settings != nil || len(m.Entities) > 0 ||
-		len(m.HARead) > 0 || len(m.HACall) > 0 || len(m.Libraries) > 0 || m.Assistant != nil
+		len(m.HARead) > 0 || len(m.HACall) > 0 || len(m.Libraries) > 0 || m.Assistant != nil || m.Talk != nil
 	switch {
 	case m.API == 0 && declares:
 		return errors.New("addon.json: it declares capabilities, commands, settings or entities without \"api\"")
@@ -332,6 +338,11 @@ func (m Manifest) validAPI() error {
 		return errors.New("addon.json: libraries are listed with the library.read capability, and only with it")
 	case has(addonapi.CapAssistant) != (m.Assistant != nil):
 		return errors.New("addon.json: assistant is declared with the assistant capability, and only with it")
+	case has(addonapi.CapTalk) != (m.Talk != nil):
+		return errors.New("addon.json: talk is declared with the talk capability, and only with it")
+	}
+	if err := m.Talk.Valid(); err != nil {
+		return fmt.Errorf("addon.json: %w", err)
 	}
 	if err := m.Assistant.Valid(addonapi.CommandNames(m.Commands)); err != nil {
 		return fmt.Errorf("addon.json: %w", err)
