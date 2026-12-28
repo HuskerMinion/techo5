@@ -3520,6 +3520,9 @@ LCD_POWER_HARNESS = r"""
 #define dev_warn(dev, ...) printf("warn\n")
 #define dev_err(dev, ...) printf("err\n")
 struct device { int x; };
+struct mutex { int held; };
+static void mutex_lock(struct mutex *m) { if (m->held++) printf("deadlock\\n"); }
+static void mutex_unlock(struct mutex *m) { if (--m->held) printf("unlocked twice\\n"); }
 struct regmap { int fail; };
 struct gpio_desc { int id; };
 struct constraints { int active_discharge; };
