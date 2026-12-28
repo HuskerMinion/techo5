@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"slices"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/llm"
@@ -92,6 +93,12 @@ func (g *TurnGate) Saw(outside bool) {
 		g.readFrom(elsewhere)
 		g.web.moreNow = true
 	}
+}
+
+// LooksUp is whether a tool the device runs only looks something up. What an add-on's command does is not
+// known here, so each is taken to.
+func (g *TurnGate) LooksUp(name string) bool {
+	return allowedAfterWeb[name] || !slices.ContainsFunc(g.ts, func(t tool) bool { return t.Name == name })
 }
 
 // EndRound is a round of calls done: what it read holds from the next round on.

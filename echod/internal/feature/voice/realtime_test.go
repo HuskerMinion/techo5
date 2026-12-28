@@ -101,8 +101,9 @@ func (g *fakeGate) Allow(readOnly bool) (bool, string) {
 	}
 	return true, ""
 }
-func (g *fakeGate) Saw(outside bool) { g.read = g.read || outside }
-func (g *fakeGate) EndRound()        { g.from = g.from || g.read }
+func (g *fakeGate) Saw(outside bool)         { g.read = g.read || outside }
+func (g *fakeGate) LooksUp(name string) bool { return name != "set_timer" }
+func (g *fakeGate) EndRound()                { g.from = g.from || g.read }
 
 type fakeMCP struct {
 	mu    sync.Mutex

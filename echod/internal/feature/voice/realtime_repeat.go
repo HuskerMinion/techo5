@@ -2,6 +2,7 @@ package voice
 
 import (
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -22,11 +23,23 @@ const (
 
 // repeat is what is held of an answer that may be a repeat. Only the pump touches it.
 type repeat struct {
-	said    []string // what was said before the call, from each of its sentences on (sentencesOn)
+	said []sentences // what was said before the call, from each of its sentences on
+	// acted is that every call since did something and worked. What comes then is the confirmation once more,
+	// and one cut short is a repeat too ("I stopped all that was playing." and then "I stopped."). After a
+	// tool that looks something up, or a call that failed, the same few words can be the answer itself
+	// ("Not yet, let me check." and then "Not yet."), so only whole sentences are a repeat there.
+	acted   bool
 	words   strings.Builder
 	audio   []repeatAudio
 	samples int
 	from    time.Time // when the first piece of audio was held
+}
+
+// sentences is some of what was said, from one of its sentences to the end: its words (plain), and how long
+// they are at the end of each sentence.
+type sentences struct {
+	words string
+	ends  []int
 }
 
 type repeatAudio struct {
@@ -44,36 +57,77 @@ func plain(s string) string {
 	}, s)), " ")
 }
 
-// sentencesOn is s from each of its sentences to its end, plain: a repeat need not begin where the first
-// answer did ("One moment. The light is on." and then "The light is on.").
-func sentencesOn(s string) []string {
+// split is s's sentences, each plain. A point between two digits (21.5) ends none.
+func split(s string) []string {
 	var out []string
-	for s != "" {
-		if p := plain(s); p != "" {
+	rs, from := []rune(s), 0
+	add := func(to int) {
+		if p := plain(string(rs[from:to])); p != "" {
 			out = append(out, p)
 		}
-		i := strings.IndexFunc(s, func(r rune) bool { return strings.ContainsRune(".!?。！？", r) })
-		if i < 0 {
-			break
+		from = to
+	}
+	for i, r := range rs {
+		if !strings.ContainsRune(".!?。！？\n", r) {
+			continue
 		}
-		s = strings.TrimLeftFunc(s[i:], func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		if r == '.' && i > 0 && i+1 < len(rs) && unicode.IsDigit(rs[i-1]) && unicode.IsDigit(rs[i+1]) {
+			continue
+		}
+		add(i + 1)
+	}
+	add(len(rs))
+	return out
+}
+
+// sentencesOn is s from each of its sentences on: a repeat need not begin where the first answer did ("One
+// moment. The light is on." and then "The light is on.").
+func sentencesOn(s string) []sentences {
+	all := split(s)
+	out := make([]sentences, 0, len(all))
+	for i := range all {
+		var on sentences
+		for _, p := range all[i:] {
+			if on.words != "" {
+				on.words += " "
+			}
+			on.words += p
+			on.ends = append(on.ends, len(on.words))
+		}
+		out = append(out, on)
 	}
 	return out
 }
 
-// repeats is whether the words held so far only say again what was said before the call: up to the middle of
-// a word while more may come, up to the end of one when they are all there.
-func (p *repeat) repeats(all bool) bool {
+// mayRepeat is whether the words so far, which can stop inside one, say again what was said before the call.
+func (p *repeat) mayRepeat() bool {
 	w := plain(p.words.String())
-	if all {
-		w += " "
-	}
-	for _, s := range p.said {
-		if strings.HasPrefix(s+" ", w) {
-			return true
+	return slices.ContainsFunc(p.said, func(s sentences) bool { return strings.HasPrefix(s.words, w) })
+}
+
+// repeats is the same for all the words there are.
+func (p *repeat) repeats() bool {
+	w := plain(p.words.String())
+	cut := p.acted && strings.Contains(w, " ") // one word is too little to tell by
+	return slices.ContainsFunc(p.said, func(s sentences) bool {
+		return strings.HasPrefix(s.words, w) && slices.Contains(s.ends, len(w)) || cut && strings.HasPrefix(s.words, w+" ")
+	})
+}
+
+// acts is whether a call is one that does something rather than looks something up, and worked. One of the
+// device's own tools looks up when the gate says so; of Home Assistant's only its own intents are known to act.
+func (t *rtTurn) acts(name, out string) bool {
+	for _, no := range []string{"error", "refused", "still running"} {
+		if strings.HasPrefix(out, no) {
+			return false
 		}
 	}
-	return false
+	ht, fromHA := t.tools[name]
+	if !fromHA {
+		return !t.gate.LooksUp(name)
+	}
+	return !ht.ReadOnly() && !readOnlyTools[name] && !bringsOutsideWords(name) &&
+		!strings.Contains(name, "HassGet") && !strings.Contains(name, "Status") && !strings.Contains(name, "GetTemperature")
 }
 
 // calling is a call coming in: what the model has said by then is what it may say again.
@@ -83,7 +137,17 @@ func (r *rtBackend) calling(t *rtTurn) {
 	said, spoke := t.saying.String(), t.spoke
 	r.mu.Unlock()
 	if s := sentencesOn(said); spoke && len(s) > 0 {
-		t.repeat = &repeat{said: s}
+		t.repeat = &repeat{said: s, acted: !t.looked}
+	}
+}
+
+// called is the call answered: whether it acted decides what counts as a repeat from here on.
+func (t *rtTurn) called(name, out string) {
+	if !t.acts(name, out) {
+		t.looked = true
+	}
+	if t.repeat != nil {
+		t.repeat.acted = !t.looked
 	}
 }
 
@@ -98,7 +162,7 @@ func (r *rtBackend) holdWords(t *rtTurn, text string, whole bool) bool {
 		p.words.Reset()
 	}
 	p.words.WriteString(text)
-	if !p.repeats(false) {
+	if whole && !p.repeats() || !p.mayRepeat() {
 		r.letOut(t)
 	}
 	return true
@@ -128,19 +192,26 @@ func (r *rtBackend) letOut(t *rtTurn) {
 	r.mu.Lock()
 	t.saying.WriteString(p.words.String())
 	r.mu.Unlock()
+	// In one piece: each piece takes a place in the reply's queue (chunkQueue), and what finds none is lost.
+	var out []int16
 	for _, a := range p.audio {
-		r.speak(t, t.voice(a.pcm, a.rate))
+		if t.rater != nil && a.rate != t.from {
+			r.speak(t, append(out, t.voiceEnd()...)) // what comes next may play at another rate
+			out = nil
+		}
+		out = append(out, t.voice(a.pcm, a.rate)...)
 	}
+	r.speak(t, out)
 }
 
 // settle is what was held at the end of what the model had to say: dropped as the repeat it is, or played
-// when it came with no words to tell it by, or stopped inside a word.
+// when it came with no words to tell it by, or is an answer of its own after all.
 func (r *rtBackend) settle(t *rtTurn) {
 	p := t.repeat
 	if p == nil {
 		return
 	}
-	if plain(p.words.String()) == "" || !p.repeats(true) {
+	if plain(p.words.String()) == "" || !p.repeats() {
 		r.letOut(t)
 		return
 	}
