@@ -186,14 +186,14 @@ func adoptedFolders(store, locale string) []string {
 	return out
 }
 
-// heldElsewhere is the first locale, sorted, whose folder of the word the store holds. A word added from
+// heldElsewhere is the first locale, in keywords.Order, whose folder of the word the store holds. A word added from
 // another device's file can be in a language this unit's own Fire OS has nothing for (techo5-dot#127). Never
 // Alexa: every whole copy has that in en-US.
 func heldElsewhere(store, word string) string {
 	if word == wordKeyword {
 		return ""
 	}
-	for _, loc := range heldLocales(store) {
+	for _, loc := range keywords.Order(nil, heldLocales(store)) {
 		if WordAdopted(store, loc, word) {
 			return loc
 		}

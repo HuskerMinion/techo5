@@ -1405,15 +1405,23 @@ func TestStageTakesModelLibraries(t *testing.T) {
 	}
 }
 
+// stageTestBuild64 is a library for another machine.
+func stageTestBuild64() []byte {
+	b := stageTestBuildARM32ELF(nil, 0)
+	binary.LittleEndian.PutUint16(b[18:], uint16(elf.EM_386))
+	return b
+}
+
 // A library a model set may open that is damaged, or needs what isn't there, is left out, and so is what only
 // it needs; the copy goes on.
 func TestStageLeavesOutABadModelLibrary(t *testing.T) {
 	files := map[string][]byte{
-		"libtvm_modelops_bad.so":  []byte("not a library"),
-		"libtvm_modelops_gone.so": stageTestBuildARM32ELF([]string{"libonly.so", "libgone.so"}, 0),
-		"libtvm_modelops_good.so": stageTestBuildARM32ELF([]string{"libextra.so"}, 0),
-		"libonly.so":              stageTestBuildARM32ELF(nil, 0),
-		"libextra.so":             stageTestBuildARM32ELF([]string{"libc.so"}, 0),
+		"libtvm_modelops_bad.so":   []byte("not a library"),
+		"libtvm_modelops_64bit.so": stageTestBuild64(),
+		"libtvm_modelops_gone.so":  stageTestBuildARM32ELF([]string{"libonly.so", "libgone.so"}, 0),
+		"libtvm_modelops_good.so":  stageTestBuildARM32ELF([]string{"libextra.so"}, 0),
+		"libonly.so":               stageTestBuildARM32ELF(nil, 0),
+		"libextra.so":              stageTestBuildARM32ELF([]string{"libc.so"}, 0),
 	}
 	check := func(t *testing.T, fsys FS, lim StageLimits, want ...string) {
 		t.Helper()
@@ -1445,6 +1453,28 @@ func TestStageLeavesOutABadModelLibrary(t *testing.T) {
 	few := DefaultStageLimits()
 	few.MaxLibs = len(engine) + 1 // room for the good one, not for what it needs
 	check(t, fsys, few, engine...)
+
+	// More of them than are held at once are not read, whatever their number; the copy goes on.
+	many := makeValidStageMemFS()
+	big := stageTestBuildARM32ELF(nil, 3<<20)
+	for i := range 40 {
+		many.addFile(fmt.Sprintf("lib/libtvm_modelops_%02d.so", i), big)
+	}
+	entries, err := many.ReadDir("lib")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModelLibs(many, DefaultStageLimits(), entries)
+	if n := len(m.unread()); n != maxModelLibs/len(big) || m.bytes > maxModelLibs {
+		t.Errorf("%d of them, %d bytes, would be read", n, m.bytes)
+	}
+	check(t, many, DefaultStageLimits(), "libc.so", "libdl.so", "libm.so", "libpryon.so",
+		"libtvm_modelops_00.so", "libtvm_modelops_01.so", "libtvm_modelops_02.so", "libtvm_modelops_03.so", "libtvm_modelops_04.so")
+	small := DefaultStageLimits()
+	small.MaxLibs = 6
+	if m := newModelLibs(many, small, entries); len(m.found) != small.MaxLibs {
+		t.Errorf("%d of them looked at, the limit is %d", len(m.found), small.MaxLibs)
+	}
 
 	ext := []stageTestExt4File{
 		{path: "build.prop", data: []byte("ro.product.device=laser\nro.build.version.incremental=7654\nro.build.display.id=PS7654/100\n")},

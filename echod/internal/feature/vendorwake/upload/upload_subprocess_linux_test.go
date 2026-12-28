@@ -170,7 +170,7 @@ func runTestHelperExtract(args []string) error {
 		Bytes:      staged.Bytes,
 		Locales:    staged.Locales,
 		Words:      staged.Words,
-		FoundWords: staged.FoundWords,
+		Found:      staged.Found,
 	})
 }
 

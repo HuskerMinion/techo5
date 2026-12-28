@@ -221,31 +221,9 @@ func openAssistModels(r io.ReaderAt, size int64, lim Limits, words []string) (fs
 		if err := put(w, blob); err != nil {
 			return nil, info, true, err
 		}
-		// Every device looks for a word in its own language and then in US English. Such a file holds the
-		// one English its Echo had, so that one stands in where it has no US English of the word.
-		if strings.HasPrefix(w.locale, "en-") && w.locale == firstEnglish(locales[w.word]) {
-			w.locale = keywords.Required
-			if err := put(w, blob); err != nil {
-				return nil, info, true, err
-			}
-		}
 	}
 	for p := range want {
 		return nil, info, true, fmt.Errorf("%w: the models file lacks %s", ErrFormat, safeDisplayValue(p))
 	}
 	return &twrpFS{root: root, lim: lim}, info, true, nil
-}
-
-// firstEnglish is the locale that stands in for US English among a word's: the first other English one, or ""
-// when US English is there.
-func firstEnglish(locales []string) string {
-	if slices.Contains(locales, keywords.Required) {
-		return ""
-	}
-	for _, l := range locales {
-		if strings.HasPrefix(l, "en-") {
-			return l
-		}
-	}
-	return ""
 }

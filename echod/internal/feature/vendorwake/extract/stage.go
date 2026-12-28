@@ -60,14 +60,14 @@ func normalizeStageLimits(lim StageLimits) (StageLimits, error) {
 
 // Staged summarizes the files Stage wrote into dst.
 type Staged struct {
-	Files      int      // total regular files written (build.prop, bin/linker, libs, models)
-	Libs       int      // libraries written under lib/
-	ModelFiles int      // model files written under local/models/keyword/*/ALEXA/
-	Bytes      int64    // total bytes written across all staged files
-	Locales    []string // locales Alexa was staged from (always includes "en-US")
-	Dropped    []string // sorted regional variants left out because they would not fit the byte limit
-	Words      []string // sorted words besides Alexa staged
-	FoundWords []string // sorted words besides Alexa the source holds in en-US or a requested locale
+	Files      int            // total regular files written (build.prop, bin/linker, libs, models)
+	Libs       int            // libraries written under lib/
+	ModelFiles int            // model files written under local/models/keyword/*/ALEXA/
+	Bytes      int64          // total bytes written across all staged files
+	Locales    []string       // locales Alexa was staged from (always includes "en-US")
+	Dropped    []string       // sorted regional variants left out because they would not fit the byte limit
+	Words      []string       // sorted words besides Alexa staged
+	Found      keywords.Found // the words besides Alexa the source holds, with their languages
 }
 
 type stagePlannedModel struct {
@@ -250,7 +250,7 @@ func StageWords(fsys FS, dst string, locales, words []string, lim StageLimits) (
 }
 
 // StageWordsOnly is StageWords for a file made for another Echo model: only the words asked for, each
-// once, and no engine, linker or Alexa (the unit keeps its own); FoundWords lists the words it holds.
+// once, and no engine, linker or Alexa (the unit keeps its own); Found lists the words it holds.
 func StageWordsOnly(fsys FS, dst string, locales, words []string, lim StageLimits) (Staged, error) {
 	return stageWords(fsys, dst, locales, words, true, lim)
 }
@@ -1004,7 +1004,7 @@ func walkStageModels(fsys FS, req stageModelRequest, lim StageLimits, staged *St
 		d := keywords.Dir{Locale: loc, Word: word}
 		src, ent, err := resolveInFS(fsys, d.Path(), lim.MaxDepth, lim.MaxSymlinks)
 		if err != nil {
-			if !errors.Is(err, ErrNotFound) && walkErr == nil {
+			if !errors.Is(err, ErrNotFound) && walkErr == nil && (loc == stageRequiredLocale || slices.Contains(order, loc)) {
 				walkErr = fmt.Errorf("locale %s: %w", loc, err)
 			}
 			return false
@@ -1038,7 +1038,8 @@ func walkStageModels(fsys FS, req stageModelRequest, lim StageLimits, staged *St
 		has(stageRequiredLocale, stageKeywordWord)
 	}
 
-	dirs := keywords.Pick(req.words, order, has)
+	held := stageLocales(fsys, lim)
+	dirs := keywords.Pick(req.words, order, held, has)
 	if walkErr != nil {
 		return nil, walkErr
 	}
@@ -1063,14 +1064,34 @@ func walkStageModels(fsys FS, req stageModelRequest, lim StageLimits, staged *St
 		}
 		planned = append(planned, pd)
 	}
-	staged.FoundWords = stageFoundWords(fsys, append([]string{stageRequiredLocale}, order...), lim)
+	staged.Found = stageFoundWords(fsys, keywords.Order(order, held), lim)
 	return planned, nil
+}
+
+// stageLocales lists the languages the source has a keyword folder for. Best effort.
+func stageLocales(fsys FS, lim StageLimits) []string {
+	src, ent, err := resolveInFS(fsys, "local/models/keyword", lim.MaxDepth, lim.MaxSymlinks)
+	if err != nil || !ent.Mode.IsDir() {
+		return nil
+	}
+	entries, err := fsys.ReadDir(src)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if keywords.ValidLocale(e.Name) {
+			out = append(out, e.Name)
+		}
+	}
+	sort.Strings(out)
+	return out[:min(len(out), keywords.MaxLocales)]
 }
 
 // stageFoundWords lists the words besides Alexa the source holds (a folder with a pryon.manifest) in
 // any of locales: what the owner may choose to copy. Best effort: an unreadable folder lists nothing.
-func stageFoundWords(fsys FS, locales []string, lim StageLimits) []string {
-	var out []string
+func stageFoundWords(fsys FS, locales []string, lim StageLimits) keywords.Found {
+	out := keywords.Found{}
 	for _, loc := range locales {
 		src, ent, err := resolveInFS(fsys, path.Join("local/models/keyword", loc), lim.MaxDepth, lim.MaxSymlinks)
 		if err != nil || !ent.Mode.IsDir() {
@@ -1082,15 +1103,14 @@ func stageFoundWords(fsys FS, locales []string, lim StageLimits) []string {
 		}
 		for _, e := range entries {
 			w := e.Name
-			if w == stageKeywordWord || !keywords.ValidWord(w) || slices.Contains(out, w) {
+			if w == stageKeywordWord || !keywords.ValidWord(w) {
 				continue
 			}
 			if _, mEnt, err := resolveInFS(fsys, path.Join("local/models/keyword", loc, w, "pryon.manifest"), lim.MaxDepth, lim.MaxSymlinks); err == nil && mEnt.Mode.IsRegular() {
-				out = append(out, w)
+				out.Add(w, loc)
 			}
 		}
 	}
-	sort.Strings(out)
 	return out
 }
 

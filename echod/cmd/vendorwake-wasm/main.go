@@ -204,9 +204,13 @@ func handle(req js.Value) {
 			listed.id, listed.file, listed.board, listed.locales, listed.full, listed.info, listed.rec =
 				lists, file, board, localesKey, full && !wordsOnly, info, rec
 		}
-		found := make([]any, len(staged.FoundWords))
-		for i, w := range staged.FoundWords {
-			found[i] = w
+		found := []any{} // each word and the languages the file has it in, the one it is copied in first
+		for _, w := range staged.Found.Words() {
+			locales := []any{}
+			for _, l := range staged.Found[w] {
+				locales = append(locales, l)
+			}
+			found = append(found, map[string]any{"word": w, "locales": locales})
 		}
 		post(map[string]any{"op": "list", "list": listed.id, "device": info.Device, "build": info.Build, "found": found, "own": !wordsOnly, "engine": !wordsOnly})
 	case "stream":
@@ -264,7 +268,7 @@ func handle(req js.Value) {
 			Bytes:      staged.Bytes,
 			Locales:    staged.Locales,
 			Words:      staged.Words,
-			FoundWords: staged.FoundWords,
+			Found:      staged.Found,
 			WordsOnly:  !full,
 		}); err != nil {
 			postError(err)

@@ -169,20 +169,20 @@ type ManifestFile struct {
 
 // Result summarizes what Adopt found and did.
 type Result struct {
-	Found            bool     // false when lib/libpryon.so is absent from SystemDir
-	UpToDate         bool     // true when the existing store already matches and nothing was written
-	DryRun           bool     // true when Options.DryRun was set
-	BuildID          string   // ro.build.display.id from SystemDir/build.prop
-	PryonSHA256      string   // SHA-256 hex digest of adopted system/lib/libpryon.so
-	LinkerSHA256     string   // SHA-256 hex digest of adopted system/bin/linker
-	UnseenBuild      bool     // true when the (libpryon.so, linker) SHA-256 pair was not previously seen (warning only)
-	Locales          []string // sorted list of locales adopted (or planned)
-	AvailableLocales []string // sorted list of ALEXA keyword locales present in SystemDir
-	Words            []string // sorted words besides Alexa adopted (or planned)
-	FoundWords       []string // sorted words besides Alexa the source holds in en-US or a requested locale: what an owner can choose to copy
-	WordsOnly        bool     // AdoptWords: only words were taken, from a file made for another Echo model
-	Files            int      // number of adopted files (excluding manifest.json)
-	Bytes            int64    // total bytes of adopted files (excluding manifest.json)
+	Found            bool           // false when lib/libpryon.so is absent from SystemDir
+	UpToDate         bool           // true when the existing store already matches and nothing was written
+	DryRun           bool           // true when Options.DryRun was set
+	BuildID          string         // ro.build.display.id from SystemDir/build.prop
+	PryonSHA256      string         // SHA-256 hex digest of adopted system/lib/libpryon.so
+	LinkerSHA256     string         // SHA-256 hex digest of adopted system/bin/linker
+	UnseenBuild      bool           // true when the (libpryon.so, linker) SHA-256 pair was not previously seen (warning only)
+	Locales          []string       // sorted list of locales adopted (or planned)
+	AvailableLocales []string       // sorted list of ALEXA keyword locales present in SystemDir
+	Words            []string       // sorted words besides Alexa adopted (or planned)
+	FoundWords       keywords.Found // the words besides Alexa the source holds, with their languages: what an owner can choose to copy
+	WordsOnly        bool           // AdoptWords: only words were taken, from a file made for another Echo model
+	Files            int            // number of adopted files (excluding manifest.json)
+	Bytes            int64          // total bytes of adopted files (excluding manifest.json)
 }
 
 type plannedFile struct {
@@ -319,11 +319,11 @@ func adopt(opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	modelFiles, adoptedLocales, adoptedWords, err := planModels(realSystem, systemDir, opts.Locales, words)
+	modelFiles, adoptedLocales, adoptedWords, err := planModels(realSystem, systemDir, opts.Locales, words, dstDir)
 	if err != nil {
 		return Result{}, err
 	}
-	foundWords := discoverWords(realSystem, systemDir, opts.Locales)
+	found := discoverWords(realSystem, systemDir, opts.Locales)
 	planned = append(planned, modelFiles...)
 	// A word the store holds that this source does not (one copied from another model's file, or
 	// from another build) is kept as the store has it.
@@ -386,7 +386,7 @@ func adopt(opts Options) (Result, error) {
 			Locales:          adoptedLocales,
 			AvailableLocales: availableLocales,
 			Words:            adoptedWords,
-			FoundWords:       foundWords,
+			FoundWords:       found,
 			Files:            len(planned),
 			Bytes:            totalBytes,
 		}, nil
@@ -414,7 +414,7 @@ func adopt(opts Options) (Result, error) {
 			Locales:          adoptedLocales,
 			AvailableLocales: availableLocales,
 			Words:            adoptedWords,
-			FoundWords:       foundWords,
+			FoundWords:       found,
 			Files:            len(planned),
 			Bytes:            totalBytes,
 		}, nil
@@ -435,7 +435,7 @@ func adopt(opts Options) (Result, error) {
 			Locales:          adoptedLocales,
 			AvailableLocales: availableLocales,
 			Words:            adoptedWords,
-			FoundWords:       foundWords,
+			FoundWords:       found,
 			Files:            len(planned),
 			Bytes:            totalBytes,
 		}, nil
@@ -463,7 +463,7 @@ func adopt(opts Options) (Result, error) {
 		Locales:          adoptedLocales,
 		AvailableLocales: availableLocales,
 		Words:            adoptedWords,
-		FoundWords:       foundWords,
+		FoundWords:       found,
 		Files:            len(planned),
 		Bytes:            writtenBytes,
 	}
@@ -1064,7 +1064,7 @@ func AdoptWords(opts WordsOptions) (Result, error) {
 		newWords  []string
 		fileCount int
 	)
-	for _, d := range keywords.Pick(asked, opts.Locales, has) {
+	for _, d := range keywords.Pick(asked, opts.Locales, keywordLocales(realWords, wordsDir), has) {
 		if d.Word == keywordWord {
 			continue
 		}
@@ -1178,12 +1178,11 @@ func keywordDirIn(realSystem, systemDir, loc, word string) (string, bool) {
 	return real, true
 }
 
-// discoverWords lists the words besides Alexa the source holds in en-US or one of locales: what the owner
-// may choose to copy.
-func discoverWords(realSystem, systemDir string, locales []string) []string {
-	var out []string
-	for _, loc := range append([]string{requiredLocale}, locales...) {
-		loc = strings.TrimSpace(loc)
+// discoverWords lists the words besides Alexa the source holds, with their languages, locales first: what the
+// owner may choose to copy.
+func discoverWords(realSystem, systemDir string, locales []string) keywords.Found {
+	out := keywords.Found{}
+	for _, loc := range keywords.Order(locales, keywordLocales(realSystem, systemDir)) {
 		if !isValidWantLocale(loc) {
 			continue
 		}
@@ -1197,16 +1196,43 @@ func discoverWords(realSystem, systemDir string, locales []string) []string {
 		}
 		for _, e := range entries {
 			w := e.Name()
-			if w == keywordWord || !keywords.ValidWord(w) || slices.Contains(out, w) {
+			if w == keywordWord || !keywords.ValidWord(w) {
 				continue
 			}
 			if _, ok := keywordDirIn(realSystem, systemDir, loc, w); ok {
-				out = append(out, w)
+				out.Add(w, loc)
 			}
 		}
 	}
-	sort.Strings(out)
 	return out
+}
+
+// keywordLocales lists the languages a source has a keyword folder for, sorted. Best effort.
+func keywordLocales(realSystem, systemDir string) []string {
+	real, err := resolveWithin(realSystem, filepath.Join(systemDir, "local", "models", "keyword"))
+	if err != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(real) // sorted
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if isValidWantLocale(e.Name()) && keywords.ValidLocale(e.Name()) && len(out) < keywords.MaxLocales {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+// holdsOnlyElsewhere is whether the store's copy in dstDir holds a word, but not in locale: a new copy then
+// leaves it as it is rather than changing its language.
+func holdsOnlyElsewhere(dstDir, locale, word string) bool {
+	if st, err := os.Stat(filepath.Join(dstDir, "system", "local", "models", "keyword", locale, word)); err == nil && st.IsDir() {
+		return false
+	}
+	return slices.Contains(storeWords(dstDir), word)
 }
 
 // dropVariantsToFit leaves regional variants of Alexa out of planned, the least preferred first (in the
@@ -1243,7 +1269,7 @@ func dropVariantsToFit(planned []plannedFile, locales, requested []string, total
 // planModels collects the keyword model files keywords.Pick chooses: Alexa for en-US (required) and the
 // requested locales, and each word once. It returns the files, the locales Alexa was taken from, and the
 // words (besides Alexa) taken.
-func planModels(realSystem, systemDir string, extraLocales, words []string) ([]plannedFile, []string, []string, error) {
+func planModels(realSystem, systemDir string, extraLocales, words []string, dstDir string) ([]plannedFile, []string, []string, error) {
 	for _, raw := range extraLocales {
 		if loc := strings.TrimSpace(raw); loc != "" && !isSafeBaseName(loc) {
 			return nil, nil, nil, fmt.Errorf("invalid locale name %q", loc)
@@ -1264,6 +1290,7 @@ func planModels(realSystem, systemDir string, extraLocales, words []string) ([]p
 		return nil, nil, nil, fmt.Errorf("required %s %s model path is not a directory", requiredLocale, keywordWord)
 	}
 
+	chosen := keywords.Order(extraLocales, nil)
 	has := func(loc, word string) bool {
 		if loc == requiredLocale && word == keywordWord {
 			return true
@@ -1280,6 +1307,9 @@ func planModels(realSystem, systemDir string, extraLocales, words []string) ([]p
 			st, err := os.Stat(real)
 			return err == nil && st.IsDir()
 		}
+		if !slices.Contains(chosen, loc) && holdsOnlyElsewhere(dstDir, loc, word) {
+			return false
+		}
 		_, ok := keywordDirIn(realSystem, systemDir, loc, word)
 		return ok
 	}
@@ -1290,7 +1320,7 @@ func planModels(realSystem, systemDir string, extraLocales, words []string) ([]p
 		adoptedWords   []string
 		fileCount      int
 	)
-	for _, d := range keywords.Pick(words, extraLocales, has) {
+	for _, d := range keywords.Pick(words, extraLocales, keywordLocales(realSystem, systemDir), has) {
 		real, err := resolveWithin(realSystem, filepath.Join(systemDir, filepath.FromSlash(d.Path())))
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("locale %s %s: %w", d.Locale, d.Word, err)

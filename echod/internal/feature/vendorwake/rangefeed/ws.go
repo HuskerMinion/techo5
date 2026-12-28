@@ -82,6 +82,8 @@ type DoneWord struct {
 	Word  string `json:"word"`
 	Label string `json:"label"`
 	Held  bool   `json:"held,omitempty"`
+	// Locales is the languages the file has it in, the one it is copied in first.
+	Locales []string `json:"locales,omitempty"`
 }
 
 // ErrorMsg is sent from the device to the browser as {"op":"error",...} when a job fails.

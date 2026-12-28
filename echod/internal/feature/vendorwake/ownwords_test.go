@@ -7,12 +7,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/keywords"
 )
 
 // The words a copy from the unit's own Fire OS found are kept for its build only.
 func TestOwnFoundWords(t *testing.T) {
 	store := t.TempDir()
-	if err := RecordFoundWords(store, []string{"ECHO"}); err == nil {
+	if err := RecordFoundWords(store, keywords.Found{"ECHO": {"en-US"}}); err == nil {
 		t.Fatal("recorded words with no copy")
 	}
 	writeManifest(t, store, Locale)
@@ -20,10 +22,10 @@ func TestOwnFoundWords(t *testing.T) {
 	if _, ok := OwnFoundWords(store); ok {
 		t.Fatal("a list before any was recorded")
 	}
-	if err := RecordFoundWords(store, []string{"ECHO", "ALEXA", "COMPUTER", "bad/x"}); err != nil {
+	if err := RecordFoundWords(store, keywords.Found{"ECHO": {"en-US", "de-DE", "../x"}, "ALEXA": {"en-US"}, "COMPUTER": {"en-US"}, "bad/x": {"en-US"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := OwnFoundWords(store); !ok || !slices.Equal(got, []string{"COMPUTER", "ECHO"}) {
+	if got, ok := OwnFoundWords(store); !ok || !slices.Equal(got.Words(), []string{"COMPUTER", "ECHO"}) || !slices.Equal(got["ECHO"], []string{"en-US", "de-DE"}) {
 		t.Fatalf("OwnFoundWords = %v, %v", got, ok)
 	}
 	if err := RecordFoundWords(store, nil); err != nil {
@@ -31,6 +33,16 @@ func TestOwnFoundWords(t *testing.T) {
 	}
 	if got, ok := OwnFoundWords(store); !ok || len(got) != 0 {
 		t.Fatalf("an empty list read back as %v, %v", got, ok)
+	}
+	// A list from before it held languages missed words: the page offers to look again.
+	if err := writeStoreFile(store, FoundWordsName, []byte(`{"build":"PS1","words":["ECHO"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := OwnFoundWords(store); ok {
+		t.Fatal("a list without languages was taken")
+	}
+	if err := RecordFoundWords(store, keywords.Found{"ECHO": {"en-US"}}); err != nil {
+		t.Fatal(err)
 	}
 	writeStoreManifest(t, store, "PS2", []string{Locale}, nil)
 	if _, ok := OwnFoundWords(store); ok {

@@ -2,10 +2,13 @@ package extract
 
 import (
 	"bytes"
+	"debug/elf"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"path"
+	"slices"
 	"sort"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/keywords"
@@ -13,6 +16,10 @@ import (
 
 // maxModelLib bounds one library a model set has the engine open: Fire OS's are under 200 KiB.
 const maxModelLib = 4 << 20
+
+// maxModelLibs bounds what is held of them in memory at once: Fire OS's come to about 1 MB, and the reader has
+// little memory on a Dot.
+const maxModelLibs = 16 << 20
 
 // modelLibs copies the libraries a model set has the engine open (keywords.ModelLib), and what only they
 // need, after everything the engine must have. They are read into memory first, and one is copied only when
@@ -23,6 +30,7 @@ type modelLibs struct {
 	lim    StageLimits
 	starts []string // the libraries themselves, sorted
 	found  map[string]*modelLib
+	bytes  int64 // what the ones found hold, read or to be read
 }
 
 type modelLib struct {
@@ -35,18 +43,27 @@ type modelLib struct {
 
 func newModelLibs(fsys FS, lim StageLimits, entries []Entry) *modelLibs {
 	m := &modelLibs{fsys: fsys, lim: lim, found: map[string]*modelLib{}}
+	var names []string
 	for _, e := range entries {
-		if isSafeStageBaseName(e.Name) && keywords.ModelLib(e.Name) && m.find(e.Name) {
-			m.starts = append(m.starts, e.Name)
+		if isSafeStageBaseName(e.Name) && keywords.ModelLib(e.Name) {
+			names = append(names, e.Name)
 		}
 	}
-	sort.Strings(m.starts)
+	sort.Strings(names)
+	for _, n := range names {
+		if m.find(n) {
+			m.starts = append(m.starts, n)
+		}
+	}
+	if left := len(names) - len(m.starts); left > 0 {
+		slog.Warn("vendor wake: libraries a wake word may need were left out", "count", left)
+	}
 	return m
 }
 
-// find resolves a library, once. It reports whether it is new.
+// find resolves a library, once, while there is room for one more. It reports whether it is new.
 func (m *modelLibs) find(name string) bool {
-	if m.found[name] != nil {
+	if m.found[name] != nil || len(m.found) >= m.lim.MaxLibs {
 		return false
 	}
 	l := &modelLib{}
@@ -57,6 +74,10 @@ func (m *modelLibs) find(name string) bool {
 		l.err = fmt.Errorf("%w: not a regular file", ErrFormat)
 	case l.ent.Size < 0 || l.ent.Size > maxModelLib:
 		l.err = fmt.Errorf("%w: %d bytes", ErrLimit, l.ent.Size)
+	case m.bytes+l.ent.Size > min(maxModelLibs, m.lim.MaxBytes):
+		l.err = fmt.Errorf("%w: %d bytes over the %d held", ErrLimit, l.ent.Size, m.bytes)
+	default:
+		m.bytes += l.ent.Size
 	}
 	return true
 }
@@ -89,9 +110,14 @@ func (m *modelLibs) read(name string) {
 		err = fmt.Errorf("%w: read %d bytes of %d", ErrFormat, len(data), l.ent.Size)
 	}
 	if err == nil {
-		l.needed, err = inspectELFNeededBytes(data, openSystemMaxELFNeeded)
+		var info ELFInfo
+		if info, err = InspectELFBytes(data, openSystemMaxELFNeeded); err == nil && (info.Class != elf.ELFCLASS32 || info.Machine != elf.EM_ARM) {
+			err = fmt.Errorf("%w: not a 32-bit ARM library", ErrFormat)
+		}
+		l.needed = info.Needed
 	}
 	if err != nil {
+		m.bytes -= l.ent.Size
 		l.err = err
 		return
 	}
@@ -101,22 +127,14 @@ func (m *modelLibs) read(name string) {
 // follow finds what the libraries read need besides what is staged. It reports whether that is anything new.
 func (m *modelLibs) follow(staged map[string]bool) bool {
 	more := false
-	for _, l := range m.all() {
-		for _, dep := range l.needed {
-			if !staged[dep] && isSafeStageBaseName(dep) && len(m.found) < m.lim.MaxLibs && m.find(dep) {
+	for _, name := range slices.Sorted(maps.Keys(m.found)) {
+		for _, dep := range m.found[name].needed {
+			if !staged[dep] && isSafeStageBaseName(dep) && m.find(dep) {
 				more = true
 			}
 		}
 	}
 	return more
-}
-
-func (m *modelLibs) all() []*modelLib {
-	out := make([]*modelLib, 0, len(m.found))
-	for _, l := range m.found {
-		out = append(out, l)
-	}
-	return out
 }
 
 // closure is what taking a library adds to what is staged, itself first, or why it can't be taken.
