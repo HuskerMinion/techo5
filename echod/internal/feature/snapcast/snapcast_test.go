@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -97,6 +98,28 @@ func TestFormats(t *testing.T) {
 	}
 	if _, err := formatOf("ogg", nil); err == nil {
 		t.Error("ogg was taken")
+	}
+}
+
+// Snapserver sends 24-bit PCM with each sample padded to four bytes, the last of them the sign or zero as
+// its source left it.
+func TestPCM24IsPadded(t *testing.T) {
+	s := newSession("", "Kitchen", "02:00:00:00:00:01", &recorder{}, &recorder{}, func(string) {})
+	s.codecHeader(append(sizedPayload([]byte("pcm")), sizedPayload(wave(48000, 2, 24))...))
+	if s.dec == nil {
+		t.Fatal("no decoder for 24-bit PCM")
+	}
+	got, err := s.dec.Decode([]byte{
+		0x00, 0x34, 0x12, 0x00, // 0x1234
+		0x00, 0xcc, 0xed, 0xff, // -0x1234
+		0xff, 0xff, 0x7f, 0x00, // full scale up
+		0x00, 0x00, 0x80, 0x00, // full scale down, its fourth byte not the sign
+	})
+	if want := []int16{0x1234, -0x1234, 32767, -32768}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("%v, %v, want %v", got, err, want)
+	}
+	if _, err := s.dec.Decode(make([]byte, 6)); err == nil {
+		t.Error("a sample and a half was decoded")
 	}
 }
 
