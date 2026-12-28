@@ -2292,6 +2292,10 @@ Have words on one Echo that another doesn't? Use **Save these wake words to this
 one. That saves a small word file (no engine in it). Then choose that file on the other Echo, once it has
 Amazon's engine, to add the words there.
 
+Used echo-dot-assist before? The `.tar` its **Save all** button made works here too. Once this Echo has
+Amazon's engine, choose the file as it is and tick the words you want. Only the Amazon wake words are
+read. Not every set has been tried on every Echo: if a word never wakes, pick Alexa again and tell us.
+
 #### When the file is refused
 
 | What the page says | What it means |

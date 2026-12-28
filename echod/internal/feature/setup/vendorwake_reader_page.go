@@ -27,7 +27,7 @@ func vendorWakeReaderBlock(w http.ResponseWriter, token string) {
 	}
 	localesJS, _ := json.Marshal(locales)
 	labels := map[string]string{}
-	for _, word := range []string{"AMAZON", "COMPUTER", "ECHO", "HEY_DISNEY"} {
+	for _, word := range []string{"AMAZON", "COMPUTER", "ECHO", "HEY_DISNEY", "ZIGGY"} {
 		labels[word] = vendorwake.PhraseFor(word)
 	}
 	labelsJS, _ := json.Marshal(labels)

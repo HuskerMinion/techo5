@@ -33,6 +33,7 @@ const (
 	SourceBlockOTA     SourceKind = "ota-block"
 	SourceFileZip      SourceKind = "ota-files"
 	SourceTWRPTar      SourceKind = "twrp-tar"
+	SourceAssistModels SourceKind = "assist-models" // echo-dot-assist's saved models: words alone, never an engine
 )
 
 // SourceInfo describes the detected container and Fire OS build metadata from an opened source.
@@ -77,6 +78,7 @@ const (
 //   - OTA zip with system.transfer.list + system.new.dat or system.new.dat.br
 //   - file-based OTA zip containing system/ or build.prop entries
 //   - TWRP tar backup (plain or gzip-compressed; when r is nil, open("") is read as a stream)
+//   - echo-dot-assist models file (openAssistModels: its wake words besides Alexa alone)
 //
 // Incremental updates (OTA metadata ota-type, delta payload ops, block OTA diff commands, missing
 // system.new.dat, or patch-only zips), EROFS images, and encrypted backups are refused with
@@ -151,6 +153,9 @@ func OpenSystemWords(r io.ReaderAt, size int64, lim Limits, open func(name strin
 		return openTWRPRandomAccess(cr, size, lim, words)
 
 	case twrpHasTarMagic(head):
+		if fsys, info, ok, err := openAssistModels(cr, size, lim, words); ok {
+			return fsys, info, err
+		}
 		return openTWRPRandomAccess(cr, size, lim, words)
 
 	case len(head) >= 1082 && binary.LittleEndian.Uint16(head[1080:1082]) == openSystemExt4Magic:
