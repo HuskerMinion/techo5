@@ -875,7 +875,7 @@ func (n rowsNode) blocks(l look) []Block {
 // room it is under in front of it (withoutRoom); a name the card gives is shown as it is.
 func (it tileItem) tile(l look, room string) Tile {
 	if it.fixed {
-		t := Tile{Name: it.name, Icon: orIcon(it.icon, "gesture-tap"), Value: it.value, Tap: it.action}
+		t := Tile{Name: it.name, Icon: cmp.Or(it.icon, "gesture-tap"), Value: it.value, Tap: it.action}
 		if t.Tap != nil && t.Tap.Service == "" && t.Tap.View == "" {
 			t.Tap = nil // tap_action none, or one that asks first: nothing to do on a tap
 		}
@@ -914,13 +914,6 @@ func (it tileItem) tile(l look, room string) Tile {
 	return t
 }
 
-func orIcon(icon, fallback string) string {
-	if icon == "" {
-		return fallback
-	}
-	return icon
-}
-
 // templatedColor registers a template card's color for Home Assistant to render when it is a
 // template, from color or, as Mushroom's older cards write it, icon_color (#788). A fixed color is
 // left to cardColorOf, and gives no template.
@@ -940,7 +933,7 @@ type templateNode struct {
 }
 
 func (t templateNode) blocks(l look) []Block {
-	tile := Tile{Name: t.primary.get(l.rendered), Value: t.secondary.get(l.rendered), Icon: orIcon(t.icon.get(l.rendered), "card-text-outline")}
+	tile := Tile{Name: t.primary.get(l.rendered), Value: t.secondary.get(l.rendered), Icon: cmp.Or(t.icon.get(l.rendered), "card-text-outline")}
 	if t.item.entity != "" {
 		base := t.item.tile(l, l.room)
 		tile.On, tile.Tap = base.On, base.Tap
@@ -984,7 +977,7 @@ func (g graphNode) blocks(l look) []Block {
 		name, _ = e.Attrs["friendly_name"].(string)
 	}
 	t := describeIn(e, name, l.precision, l.ha)
-	return []Block{{Graph: &Graph{Name: name, Icon: orIcon(g.icon, t.Icon), Value: t.Value, Points: buckets(l.history[g.entity], g.hours, graphPoints), Color: g.color, High: g.high}}}
+	return []Block{{Graph: &Graph{Name: name, Icon: cmp.Or(g.icon, t.Icon), Value: t.Value, Points: buckets(l.history[g.entity], g.hours, graphPoints), Color: g.color, High: g.high}}}
 }
 
 // gaugeNode is a reading on an arc.
