@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/audio"
 )
 
@@ -53,11 +54,56 @@ func TestPairAhead(t *testing.T) {
 			}
 			return n, nil
 		}
-		if got, ok := pairAhead(ref, mics, tc.refRate, tc.micRate); !ok || got < tc.want-1 || got > tc.want+1 {
+		if got, ok := pairAhead(ref, mics, tc.refRate, tc.micRate); !ok || got < int64(tc.want-1) || got > int64(tc.want+1) {
 			t.Errorf("%s: %d, %v, want %d", name, got, ok, tc.want)
 		}
 	}
 	if _, ok := pairAhead(func() (int, error) { return 0, errors.New("no position") }, func() (int, error) { return 0, nil }, 16000, 16000); ok {
 		t.Error("a position that could not be read was used")
+	}
+	if _, ok := pairAhead(func() (int, error) { return -1, nil }, func() (int, error) { return 0, nil }, 16000, 16000); ok {
+		t.Error("a position before the start was used")
+	}
+}
+
+// pairFake is a stream that starts lead frames in, and overruns the first overruns reads.
+type pairFake struct {
+	lead, overruns                int
+	starts, rewinds, read, frames int
+}
+
+func (f *pairFake) Start() error        { f.starts++; f.frames = f.lead; return nil }
+func (f *pairFake) Rewind() error       { f.rewinds++; return nil }
+func (f *pairFake) Delay() (int, error) { return f.frames, nil }
+func (f *pairFake) FrameBytes() int     { return 4 }
+func (f *pairFake) Read(b []byte) (int, error) {
+	if f.overruns > 0 {
+		f.overruns--
+		return 0, alsa.ErrOverrun
+	}
+	f.read += len(b) / 4
+	f.frames -= len(b) / 4
+	return len(b), nil
+}
+
+// What the reference is ahead by is dropped; an overrun meanwhile starts both over, a few times, and never
+// comes out as one; a lead no start can have is left alone.
+func TestStartPair(t *testing.T) {
+	for name, tc := range map[string]struct{ lead, overruns, read, starts int }{
+		"level":               {0, 0, 0, 1},
+		"within the readings": {2, 0, 0, 1},
+		"behind":              {-5, 0, 0, 1},
+		"ahead":               {47, 0, 47, 1},
+		"an overrun":          {47, 1, 47, 2},
+		"overruns on and on":  {47, 9, 0, pairTries},
+		"no lead of a start":  {5000, 0, 0, 1},
+	} {
+		ref, mics := &pairFake{lead: 100 + tc.lead, overruns: tc.overruns}, &pairFake{lead: 100}
+		if err := startPair(ref, mics, 16000, 16000, 1280); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if ref.read != tc.read || ref.starts != tc.starts || mics.starts != tc.starts || ref.rewinds != tc.starts-1 || mics.rewinds != tc.starts-1 || mics.read != 0 {
+			t.Errorf("%s: reference %+v, microphones %+v", name, ref, mics)
+		}
 	}
 }
