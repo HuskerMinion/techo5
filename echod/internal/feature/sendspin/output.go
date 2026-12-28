@@ -5,6 +5,7 @@
 package sendspin
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"math"
@@ -105,8 +106,10 @@ type out struct {
 	drift     float64
 	corrected int64
 
-	// nextReport is the frame the next correction line is due at, one a second.
+	// nextReport is the frame the next correction line is due at, one a second. told is whether this
+	// anchor has had its line at info.
 	nextReport uint64
+	told       bool
 
 	// now stands in for the clock, so a test can hold the server's time still.
 	now func() int64
@@ -274,6 +277,7 @@ func (o *out) frameFor(at int64) uint64 {
 	o.frame = written + uint64(max(0, ahead.Seconds()*speaker.Rate))
 	o.at = at
 	o.anchored = true
+	o.told = false
 	o.played = o.frame
 
 	// Both conversions of the same timestamp: ahead_ms goes through local time, lead_ms stays in the
@@ -368,9 +372,16 @@ func (o *out) correct(from uint64) {
 
 	// What the correction is actually looking at, once a second: off should sit near zero and stay
 	// there. Where it does not, these say whether the room, the anchor or the server clock is moving.
+	// At info once for each anchor and while off is past snapBand; the rest, most of a playing
+	// device's log, at debug.
 	if from >= o.nextReport {
 		o.nextReport = from + speaker.Rate
-		slog.Info("sendspin correction", "off_ms", int64(off)*1000/speaker.Rate,
+		level := slog.LevelDebug
+		if !o.told || off > snapBand || off < -snapBand {
+			level = slog.LevelInfo
+		}
+		o.told = true
+		slog.Log(context.Background(), level, "sendspin correction", "off_ms", int64(off)*1000/speaker.Rate,
 			"drift_ms", int64(o.drift)*1000/speaker.Rate, "from", from, "want", want,
 			"anchor_frame", o.frame, "corrected", o.corrected, "tail_ms", tail*1000/speaker.Rate,
 			"queued_ms", len(o.pcm)/speaker.Channels*1000/speaker.Rate)
