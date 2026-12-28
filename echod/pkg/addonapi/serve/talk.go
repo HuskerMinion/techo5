@@ -46,6 +46,10 @@ var (
 	talkLate = 500 * time.Millisecond
 )
 
+// talkEarly is how many frames wait for an add-on to connect: what was said right after the wake word, and
+// talkJoin of the room after it.
+const talkEarly = 300
+
 // maxTalkReason is the most characters of an add-on's reason that are kept, for the log and the setup page.
 const maxTalkReason = 80
 
@@ -119,7 +123,7 @@ func (s *Server) OpenTalk(id string, st addonapi.TalkStart, sink TalkSink) (*Tal
 	}
 	st.Turn = a.talk.last
 	st.Socket = fmt.Sprintf("talk-%d.sock", st.Turn)
-	t := &TalkTurn{s: s, a: a, n: st.Turn, path: filepath.Join(a.dir, st.Socket), sink: sink, ring: newMicRing(), last: talkLast, ending: make(chan struct{}), gone: make(chan struct{})}
+	t := &TalkTurn{s: s, a: a, n: st.Turn, path: filepath.Join(a.dir, st.Socket), sink: sink, ring: newMicRingOf(talkEarly), last: talkLast, ending: make(chan struct{}), gone: make(chan struct{})}
 	s.mu.Unlock()
 
 	// The turn is the add-on's only once its socket is there: nothing can end one that never started.

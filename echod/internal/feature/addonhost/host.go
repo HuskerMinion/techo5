@@ -126,6 +126,8 @@ func Get() *Host {
 		shared.startMic()
 		// Add-ons' wake words (wake1), available on every device with microphones (Shows, Spot and Dots).
 		shared.startWake()
+		// Add-ons that answer a wake word (talk1), alike.
+		shared.startTalk()
 		// Libraries (library1), on the Shows and the Spot: the owner's folders, by add-on and use.
 		if hasScreen() {
 			lib := libraries.Get()
@@ -253,7 +255,8 @@ func (h *Host) Close(id string) { h.srv.Close(id) }
 // Updated is an add-on update that has committed (after its trial passed, or while stopped). If
 // the new version no longer holds wake.detect, any saved wake word slots owned by it are cleared; if it
 // no longer holds sound.upload, the sounds uploaded for it are deleted; if it no longer holds camera.view,
-// the cameras ticked for it are taken away; if it no longer holds listen.longer, how long it may is forgotten.
+// the cameras ticked for it are taken away; if it no longer holds listen.longer, how long it may is forgotten;
+// if it no longer holds talk, the wake words it answered go back to the assistant.
 func (h *Host) Updated(g addons.APIGrant) {
 	if !has(g.Capabilities(), addonapi.CapWakeDetect) {
 		h.wakeClearSaved(g.ID)
@@ -263,6 +266,9 @@ func (h *Host) Updated(g addons.APIGrant) {
 	}
 	if !has(g.Capabilities(), addonapi.CapListenLonger) {
 		listenForget(g.ID)
+	}
+	if !has(g.Capabilities(), addonapi.CapTalk) {
+		talkForget(g.ID)
 	}
 	h.dropUploads(g)
 }
@@ -283,6 +289,7 @@ func (h *Host) Removed(id string) {
 	h.dropTrack(id)
 	h.cameraForget(id)
 	listenForget(id)
+	talkForget(id)
 	if hasScreen() {
 		// Its folders are the owner's choice for it alone: a later install starts without them.
 		if err := libraries.Get().UnassignAddon(id); err != nil {
