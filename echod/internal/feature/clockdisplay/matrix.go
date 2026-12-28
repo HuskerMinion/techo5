@@ -25,6 +25,9 @@ const (
 
 	// messageMax is the longest message taken, in characters.
 	messageMax = 120
+
+	// alarmSoon is how near an alarm has to be for the alarm dot to be lit.
+	alarmSoon = 24 * time.Hour
 )
 
 // matrixWords is what the matrix has been asked to show besides the time.
@@ -37,15 +40,15 @@ type matrixWords struct {
 	until   time.Time // zero: until cleared
 }
 
-// matrixHere is whether the readout is the dot matrix. A variable for the tests.
-var matrixHere = func() bool {
+// MatrixHere is whether the readout is the dot matrix. A variable for the tests, as Here is.
+var MatrixHere = func() bool {
 	c := readout()
 	return c != nil && c.Matrix()
 }
 
 // Actions are there only with the dot matrix: the four-digit readout cannot show words.
 func (d *Display) Actions() []*esphome.Action {
-	if !dotBuild || !matrixHere() {
+	if !dotBuild || !MatrixHere() {
 		return nil
 	}
 	return []*esphome.Action{
@@ -102,6 +105,12 @@ func listenVolume(f func(int)) func() {
 // volumeText is the volume step as the matrix shows it.
 func volumeText(step int) string {
 	return fmt.Sprintf("%c %d%%", segclock.SpeakerSign, (step*100+speaker.VolumeSteps/2)/speaker.VolumeSteps)
+}
+
+// alarmDot is whether the matrix's alarm dot is lit: for an alarm due within alarmSoon or ringing, unless
+// it is turned off. The face is drawn again on every minute, so the dot comes on within one.
+func alarmDot(now time.Time, a alarms, on bool) bool {
+	return on && (a.ringing || a.set && a.at.Sub(now) <= alarmSoon)
 }
 
 // overlay is f with the volume or a message in the time's place, the dots kept, and how long that holds.

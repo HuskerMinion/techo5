@@ -2,13 +2,41 @@
 
 package layout
 
-const boardCannoli = "cannoli"
+import (
+	"os"
+	"strings"
+)
+
+const (
+	boardCannoli = "cannoli"
+
+	// cheesecakeTree is how the device tree's compatible begins on the Echo Dot 5th gen with clock.
+	cheesecakeTree = "amzn,cheesecake"
+)
+
+// WithClock is whether this is the Echo Dot 5th gen with clock (cheesecake), which runs the same build and
+// root filesystem as the one without, on a boot image of its own.
+func WithClock() bool { return withClock(os.ReadFile) }
+
+func withClock(readFile func(string) ([]byte, error)) bool {
+	tree, _ := readFile("/proc/device-tree/compatible")
+	for _, name := range strings.Split(string(tree), "\x00") {
+		if strings.HasPrefix(name, cheesecakeTree) {
+			return true
+		}
+	}
+	return false
+}
 
 // buildBoard is the Echo Dot 5th gen whatever the unit says: its build runs on nothing else, and its
 // factory product id is not one this package knows yet (no unit's /proc/idme/device_type_id has been
 // read), so Fire OS's ro.product.device ("cannoli") is the only name it has, and the Linux image has no
-// Fire OS to ask. The other Dots' names are not looked for here, nor this one on their build.
+// Fire OS to ask. The other Dots' names are not looked for here, nor this one on their build. The one with
+// a clock is the same board to everything that asks, updates included, and only its model says otherwise.
 func buildBoard() (board, model, name string) {
+	if WithClock() {
+		return boardCannoli, "Echo Dot 5 with clock (cheesecake)", "Echo Dot"
+	}
 	return boardCannoli, "Echo Dot 5 (cannoli)", "Echo Dot"
 }
 

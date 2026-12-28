@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/segclock"
 )
 
@@ -46,5 +47,40 @@ func TestAMessageStaysUntilItsTimeOrAClear(t *testing.T) {
 	d.showMessage("", 0)
 	if got, _ := d.overlay(now, clock, time.Minute, false); got != clock {
 		t.Errorf("cleared, the face is %+v", got)
+	}
+}
+
+// The alarm dot is lit for an alarm due within a day or ringing, and stays dark with its switch off.
+func TestTheAlarmDotIsForTheNextDay(t *testing.T) {
+	now := time.Date(2026, 12, 28, 7, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name string
+		a    alarms
+		on   bool
+		want bool
+	}{
+		{"none", alarms{}, true, false},
+		{"tonight", alarms{set: true, at: now.Add(12 * time.Hour)}, true, true},
+		{"the same time tomorrow", alarms{set: true, at: now.Add(24 * time.Hour)}, true, true},
+		{"in two days", alarms{set: true, at: now.Add(48 * time.Hour)}, true, false},
+		{"ringing", alarms{ringing: true}, true, true},
+		{"turned off", alarms{set: true, at: now.Add(time.Hour)}, false, false},
+	} {
+		if got := alarmDot(now, c.a, c.on); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestTheAlarmDotSwitch(t *testing.T) {
+	d, _ := (&world{}).display(t, config.Config{ClockDisplay: config.ClockDisplay{NoAlarmDot: true}})
+	if d.alarmDot.Get() {
+		t.Error("restored on, want off as saved")
+	}
+	var saved []bool
+	d.saveAlarmDot = func(v bool) error { saved = append(saved, v); return nil }
+	d.alarmDot.OnCommand(true)
+	if !d.alarmDot.Get() || !d.cfg.alarmDot || len(saved) != 1 || !saved[0] {
+		t.Errorf("turned on: shown %v, using %v, saved %v", d.alarmDot.Get(), d.cfg.alarmDot, saved)
 	}
 }
