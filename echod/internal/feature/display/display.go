@@ -493,6 +493,7 @@ type Display struct {
 	// picWholeAt is the second the page was last drawn whole in: the weather over a dashboard's picture
 	// moves alone until it is over (picture_weather.go).
 	picWholeAt int64
+	fades      fadeTally // the frame loop's own (picture_fade.go)
 	calmNext   time.Duration
 	poked      bool
 	// clockKey is clockFrameKey as worked out at the Unix second clockKeyAt.
@@ -3433,6 +3434,7 @@ func (d *Display) frame() (next time.Duration) {
 			d.styleCycle.pause()
 			d.addonFaceOff()
 			d.saverDown()
+			d.picturesForget()
 			return time.Minute
 		}
 		on = lit // the night may have just turned the panel back on: this frame is its first
@@ -3458,6 +3460,7 @@ func (d *Display) frame() (next time.Duration) {
 	if !on || d.firstRunActive() {
 		d.styleCycle.pause()
 		d.saverDown() // the frames below that draw no screensaver return before it is looked for
+		d.picturesForget()
 	}
 	if d.firstRunActive() {
 		// First run ignores a stale deck and draws its own frame; the update dialog still goes over it,
@@ -4037,6 +4040,7 @@ func (d *Display) frame() (next time.Duration) {
 		if !d.panelVideoSuspended() {
 			d.dropVideoFrame()
 		}
+		d.picturesForget()
 		d.answerShots()
 		return 250 * time.Millisecond
 	}
@@ -4099,20 +4103,23 @@ func (d *Display) frame() (next time.Duration) {
 			return d.calmNext
 		}
 	}
-	// A dashboard's picture with the weather over it, nothing else moving (clockCalm: no cue's light, no
-	// Rainbow, no add-on's pictures) and nothing woke the loop: only that moves, until the second is over
-	// and the page is drawn whole again.
+	// A dashboard's picture with the weather over it, or fading, nothing else moving (clockCalm: no cue's
+	// light, no Rainbow, no add-on's pictures) and nothing woke the loop: only that moves, until the second
+	// is over and the page is drawn whole again.
+	drawing := time.Now()
 	if s.showDash && !d.poked && d.clockCalm && now.Unix() == d.picWholeAt && !d.dev.Wants() && d.r.picturesAgain(s.now, func() { d.r.dashHandle(s) }) {
+		drawn := time.Since(drawing)
 		if err := d.dev.Present(); err != nil {
 			slog.Warn("presenting the frame failed", "err", err)
 		}
+		d.fades.frame(&d.r.picSky, true, true, began, drawn, d.dev.UsingGPU)
 		d.answerShots()
-		d.calmNext = skyPace(artFxFrame, time.Since(began))
-		return d.calmNext
+		return d.dashNext(s, now, began)
 	}
 	d.picWholeAt = now.Unix()
 	d.clockDrawn, d.clockDrawnAt = ckey, now
 	d.r.draw(s)
+	drawn := time.Since(drawing)
 	if !d.r.plainDrawn {
 		d.clockDrawn = "" // something drew instead of the clock: its frames are not the clock's to keep
 	}
@@ -4144,6 +4151,7 @@ func (d *Display) frame() (next time.Duration) {
 	if err := d.dev.Present(); err != nil {
 		slog.Warn("presenting the frame failed", "err", err)
 	}
+	d.fades.frame(&d.r.picSky, s.showDash, false, began, drawn, d.dev.UsingGPU)
 	d.answerShots()
 	if s.updateActive {
 		return 250 * time.Millisecond
@@ -4164,14 +4172,7 @@ func (d *Display) frame() (next time.Duration) {
 		return time.Second // a frame wakes it as it arrives
 	}
 	if s.showDash {
-		if d.r.picSky.moving {
-			d.calmNext = skyPace(artFxFrame, time.Since(began))
-			return d.calmNext
-		}
-		if len(nowPlayingTimers(s)) > 0 {
-			return time.Until(now.Truncate(idleFrame).Add(idleFrame)) // the timers' chip counts, a second at a time
-		}
-		return time.Second // a streamed picture wakes it as it arrives
+		return d.dashNext(s, now, began)
 	}
 	if ring.any() || call.Phase != phone.Idle {
 		return 500 * time.Millisecond
@@ -4226,6 +4227,18 @@ func (d *Display) frame() (next time.Duration) {
 		return d.calmNext
 	}
 	return activeFrame
+}
+
+// dashNext is the wait before the dashboard's next frame, after one that began at began.
+func (d *Display) dashNext(s scene, now, began time.Time) time.Duration {
+	if wait, ok := d.r.picSky.next(time.Since(began)); ok {
+		d.calmNext = wait
+		return wait
+	}
+	if len(nowPlayingTimers(s)) > 0 {
+		return time.Until(now.Truncate(idleFrame).Add(idleFrame)) // the timers' chip counts, a second at a time
+	}
+	return time.Second // a streamed picture wakes it as it arrives
 }
 
 // reviewAnswerGesture turns the pages of a finished Classic answer with more than one, by what the last

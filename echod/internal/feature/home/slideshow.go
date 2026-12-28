@@ -12,7 +12,6 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"path"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +25,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/picscale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/xfade"
 )
 
 // The idle photo slideshow. Background mode shows photos from a Home Assistant media source
@@ -54,13 +54,13 @@ func slideshowInterval(h config.Slideshow) time.Duration {
 }
 
 // slideshowFade is how long a new photo takes to cross-fade in over the last one; SlideshowFrame is
-// how often the display should redraw while it does: about 30 steps a second, which reads as a smooth
-// blend (at 80 ms, 12 a second, the steps showed). crossfade is cheap enough for it on every model.
+// how often the display should redraw while it does (lib/xfade, which a dashboard's pictures share).
+// crossfade is cheap enough for it on every model.
 // slideshowSwipeFade is the fade after a swipe: somebody is waiting for that photo.
 const (
-	slideshowFade      = 900 * time.Millisecond
+	slideshowFade      = xfade.Time
 	slideshowSwipeFade = 400 * time.Millisecond
-	SlideshowFrame     = 33 * time.Millisecond
+	SlideshowFrame     = xfade.Frame
 )
 
 // slideshowMaxFolders and slideshowMaxPhotos bound how much of a library one walk keeps in memory
@@ -3429,42 +3429,9 @@ func crossfade(a, b *image.RGBA, t float64) *image.RGBA {
 	if a.Rect != b.Rect {
 		return b
 	}
-	t = min(max(t, 0), 1)
-	t = t * t * (3 - 2*t) // eased: starts and ends gently, so neither photo seems to jump
-	w := uint32(t*256 + 0.5)
 	out := fadeBuffers.next(a.Rect)
-	blendPix(out.Pix, a.Pix, b.Pix, w)
+	xfade.Pix(out.Pix, a.Pix, b.Pix, xfade.Weight(t))
 	return out
-}
-
-// blendPix sets dst to a*(256-w)/256 + b*w/256, byte by byte, in fixed point, split over the cores:
-// a 1280×800 frame is 4 MB, which one 32-bit core took tens of milliseconds over in floating point.
-func blendPix(dst, a, b []byte, w uint32) {
-	n := len(dst)
-	parts := min(runtime.NumCPU(), 4)
-	if parts < 2 || n < 1<<16 {
-		blendRange(dst, a, b, w)
-		return
-	}
-	var wg sync.WaitGroup
-	step := (n/parts + 3) &^ 3
-	for lo := 0; lo < n; lo += step {
-		hi := min(lo+step, n)
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			blendRange(dst[lo:hi], a[lo:hi], b[lo:hi], w)
-		}()
-	}
-	wg.Wait()
-}
-
-func blendRange(dst, a, b []byte, w uint32) {
-	iw := 256 - w
-	a, b = a[:len(dst)], b[:len(dst)]
-	for i := range dst {
-		dst[i] = byte((uint32(a[i])*iw + uint32(b[i])*w) >> 8)
-	}
 }
 
 // fadeBuffers are the frames a fade is drawn into, three taking turns, so a fade's 30 frames a
