@@ -3,6 +3,7 @@
 package display
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
@@ -57,7 +58,7 @@ var shownVoices struct {
 // voiceLanguage is the language the voices are asked for: the brain's, en_US style, English when unset.
 // The setup page takes it as free text, so "en-US" means the same as "en_US".
 func voiceLanguage(b config.Brain) string {
-	return strings.ReplaceAll(cmpOr(b.Language, "en"), "-", "_")
+	return strings.ReplaceAll(cmp.Or(b.Language, "en"), "-", "_")
 }
 
 // refreshVoices asks the speech server for its voices, in the background, when the list held is
@@ -191,5 +192,5 @@ func chooseVoice(i int) {
 		slog.Warn("saving the speaking voice failed", "err", err)
 		return
 	}
-	slog.Info("speaking voice", "voice", cmpOr(names[i], "server default"))
+	slog.Info("speaking voice", "voice", cmp.Or(names[i], "server default"))
 }

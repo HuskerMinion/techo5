@@ -3,6 +3,7 @@
 package display
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -37,7 +38,7 @@ func alarmsCard(sv sheetView) cardView {
 		switch {
 		case row.snoozed != nil:
 			v.rows = append(v.rows, settingRow{id: "snoozed", label: fmt.Sprintf(tr("ui_snoozed_until_s"), clockText(row.snoozed.At)),
-				sub: cmpOr(row.snoozed.Label, tr("alarm")), bold: true, kind: ctlButton, button: tr("cancel")})
+				sub: cmp.Or(row.snoozed.Label, tr("alarm")), bold: true, kind: ctlButton, button: tr("cancel")})
 		case row.local != nil:
 			a := row.local
 			sub := capitalize(alarmWhen(*a))
@@ -55,7 +56,7 @@ func alarmsCard(sv sheetView) cardView {
 			if !f.Armed {
 				when = tr("ui_off")
 			}
-			v.rows = append(v.rows, settingRow{label: label, sub: fmt.Sprintf(tr("ui_from_home_assistant_s"), cmpOr(f.Label, f.Entity)),
+			v.rows = append(v.rows, settingRow{label: label, sub: fmt.Sprintf(tr("ui_from_home_assistant_s"), cmp.Or(f.Label, f.Entity)),
 				bold: true, kind: ctlValue, value: when})
 		}
 	}

@@ -12,6 +12,7 @@ package tailscale
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -237,7 +238,7 @@ func (f *Feature) Login(ctx context.Context, authKey, control string) error {
 			if err == nil && st.BackendState == "NeedsLogin" {
 				return errors.New("tailscale: the tailnet did not take the key; it may be used up or expired: make a new one")
 			}
-			return fmt.Errorf("tailscale: the key was handed over, but the device has not connected yet (%s)", cmpOr(st.BackendState, "not answering"))
+			return fmt.Errorf("tailscale: the key was handed over, but the device has not connected yet (%s)", cmp.Or(st.BackendState, "not answering"))
 		case <-time.After(time.Second):
 		}
 	}
@@ -322,13 +323,6 @@ func (f *Feature) outOfRange(ips []string) {
 	if err := f.SetOn(false); err != nil {
 		slog.Warn("tailscale: turning off", "err", err)
 	}
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // Actions: tailscale_login joins Tailscale's tailnet with a key, and headscale_login the owner's

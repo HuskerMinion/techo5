@@ -4,6 +4,7 @@ package display
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"image"
 	"image/color"
@@ -189,7 +190,7 @@ func TestAddonPageUnderReservedScreens(t *testing.T) {
 	d.openAddon("meals", "Meals")
 
 	frame := func(s scene) scene {
-		s.now, s.phase = addonNow, cmpOr(s.phase, "idle")
+		s.now, s.phase = addonNow, cmp.Or(s.phase, "idle")
 		d.addonFrameBegin()
 		d.addonScene(&s, addonNow)
 		d.addonSettle()
@@ -310,7 +311,7 @@ func TestAddonHeldPage(t *testing.T) {
 	}
 
 	frame := func(s scene) scene {
-		s.now, s.phase = addonNow, cmpOr(s.phase, "idle")
+		s.now, s.phase = addonNow, cmp.Or(s.phase, "idle")
 		d.addonFrameBegin()
 		d.addonScene(&s, addonNow)
 		d.addonCovered(&s)

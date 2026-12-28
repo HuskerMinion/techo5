@@ -3,6 +3,7 @@
 package display
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -68,7 +69,7 @@ func calendarsPicker() pickerView {
 		if slices.Contains(src, c.ID) {
 			mark = calendarOn
 		}
-		p.opts = append(p.opts, mark+cmpOr(c.Name, c.ID))
+		p.opts = append(p.opts, mark+cmp.Or(c.Name, c.ID))
 	}
 	if len(cals) > 1 {
 		p.opts = append(p.opts, calendarsDone())
@@ -144,7 +145,7 @@ func popupCalendarsValue() string {
 func calendarName(id string) string {
 	for _, c := range home.Get().Calendars() {
 		if c.ID == id {
-			return cmpOr(c.Name, id)
+			return cmp.Or(c.Name, id)
 		}
 	}
 	return id

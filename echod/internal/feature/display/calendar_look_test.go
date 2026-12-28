@@ -3,6 +3,7 @@
 package display
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"image/png"
@@ -149,7 +150,7 @@ func TestCalendarLookPreviews(t *testing.T) {
 		}},
 	}
 	for _, theme := range []string{"", "Paper"} {
-		applyTheme(themes[themeIndex(cmpOr(theme, palette.Presets[0].Name))])
+		applyTheme(themes[themeIndex(cmp.Or(theme, palette.Presets[0].Name))])
 		for _, vr := range variants {
 			useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 			_ = config.Set().Calendar().Sources(lookOrder)

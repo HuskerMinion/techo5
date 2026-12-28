@@ -3,6 +3,7 @@
 package display
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"slices"
@@ -505,15 +506,15 @@ func (d *Display) sheetView(now time.Time) sheetView {
 	st.volume = media.Get().Volume()
 
 	c := config.Get()
-	st.name = cmpOr(c.Device.Name, layout.DefaultName)
+	st.name = cmp.Or(c.Device.Name, layout.DefaultName)
 	st.wakeWord = strings.ReplaceAll(c.Wake.Slot(0).ID, "_", " ")
 	if m, ok := wake.Find(wake.Lib().AssistantModels(), c.Wake.Slot(0).ID); ok && m.Phrase != "" {
 		st.wakeWord = m.Phrase
 	}
-	st.wakeWord = cmpOr(st.wakeWord, "off")
+	st.wakeWord = cmp.Or(st.wakeWord, "off")
 	st.weather = home.Get().WeatherSource()
 	st.version = layout.Version
-	st.night = cmpOr(c.Screen.Night, defaultNight)
+	st.night = cmp.Or(c.Screen.Night, defaultNight)
 	st.address = deviceAddress()
 	st.ipv6 = firstIPv6()
 	st.wifiName = tr("wifi_connected")

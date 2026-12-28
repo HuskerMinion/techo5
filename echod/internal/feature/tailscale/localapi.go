@@ -4,6 +4,7 @@ package tailscale
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -101,7 +102,7 @@ func (l *localAPI) controlURL(ctx context.Context) (string, error) {
 	if err := l.do(ctx, http.MethodGet, "prefs", nil, &p); err != nil {
 		return "", err
 	}
-	return cmpOr(p.ControlURL, DefaultControl), nil
+	return cmp.Or(p.ControlURL, DefaultControl), nil
 }
 
 // login joins the tailnet at control (Tailscale's own, or the owner's Headscale) with an auth key,
