@@ -3,8 +3,8 @@
 This is for an Echo that answers through Home Assistant. When you're done, you can say "play Norah Jones"
 and it plays on the Echo you're talking to.
 
-Does your Echo use a realtime voice instead? Then Home Assistant isn't involved.
-[Set up Music Assistant on the Echo's setup page](setup.md#5-music).
+Does your Echo use a realtime voice instead? Then Home Assistant isn't involved. Skip to
+[Give the Echo a token](#give-the-echo-a-token).
 
 ## What you'll need
 
@@ -48,6 +48,22 @@ The Echo itself needs the same area. That's how Home Assistant knows which room 
 ## Step 5: Try it
 
 Say your wake word, then "play" and an artist. It plays the first thing Music Assistant finds.
+
+## Give the Echo a token
+
+You don't need this to ask for music through Home Assistant. You do need it for:
+
+- music by voice with a realtime voice
+- the [music library](dashboards.md#music-library) on the screen
+- waking up to Music Assistant music
+
+1. In Music Assistant, go to **Settings → Profile → Security**. Under **Long-lived access tokens**, select
+   **Create new token** and copy it.
+2. Open the Echo's [setup page](setup.md#the-setup-page) and go to **Sound → Music Assistant**.
+3. Fill in **Address**, such as `http://192.168.1.20:8095`, and **Token (a long-lived one)**. Select **Save**.
+
+Then look at the line that starts with **Now:**. It should say `connected`. If it says Music Assistant has no
+player for this device, add the Echo to that user's allowed players in Music Assistant.
 
 ## If something goes wrong
 
