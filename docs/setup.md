@@ -1667,6 +1667,8 @@ Under Settings → **Sound**, or on the device's Assist satellite in Home Assist
   Assistant) run on openWakeWord, which takes about seven times the processor time: around three
   quarters of a core on an Echo Dot, Echo 2nd gen or Spot, against about a tenth. They work, with less
   headroom for everything else, so on those devices pick one of the first four if any of them suits.
+  Does **Hey Jarvis** miss a high voice? See
+  [Hey Jarvis and high voices](#hey-jarvis-and-high-voices).
 - **Wake word threshold** (0.5 to 0.99): the score the wake word has to reach. Higher wakes by
   mistake less often; lower hears you more easily. If it wakes by mistake, raise it a step at a time
   (0.90, 0.93, 0.95) and watch **Last wake score** on the device in Home Assistant: a false wake that
@@ -2752,6 +2754,23 @@ What to know before turning them on:
   longer lists, such as `hey_jarvis_v0.1` where it now lists `hey_jarvis`. Home Assistant shows no
   error for it and answers no to every check. Pick the wake word again from the list. After 10 checks
   in a row that Home Assistant didn't hear, the device's log says so.
+
+#### Hey Jarvis and high voices
+
+The **Hey Jarvis** that comes with TECHO5 misses high voices more than low ones
+([#1325](https://github.com/HuskerMinion/techo5/issues/1325)). openWakeWord has a Hey Jarvis of its own that
+hears them much better: about 97% of women's voices in our test on a computer, against 68%. It isn't part
+of TECHO5, and the setup page can't add it, but Home Assistant can listen with it:
+
+1. Add the openWakeWord add-on to Home Assistant.
+2. Go to **Settings → Voice assistants**, open the assistant your device uses, and pick openWakeWord and
+   **Hey Jarvis** as its wake word.
+3. On the device's page in Home Assistant, turn on **Wake word on Home Assistant**.
+
+While it's idle, the device then sends its microphone sound to your Home Assistant all the time. If you don't
+want that, **Okay Nabu** hears high voices better than the Hey Jarvis on the device. openWakeWord's models are
+free for personal use, not for commercial use
+([license](https://github.com/dscripka/openWakeWord#license)).
 
 ### The nearest device answers
 
