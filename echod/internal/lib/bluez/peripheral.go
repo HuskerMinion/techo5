@@ -111,6 +111,9 @@ type charObj struct {
 // still gets the service: Advertising then reports false, and the caller advertises it some other
 // way or closes it.
 func OpenPeripheral(root dbus.ObjectPath, serviceUUID string, chars []CharSpec, ad AdvertSpec) (*Peripheral, error) {
+	if err := starting(time.Now()); err != nil {
+		return nil, err
+	}
 	conn, err := SystemBus()
 	if err != nil {
 		return nil, fmt.Errorf("system bus: %w", err)
@@ -654,6 +657,9 @@ func (p *Peripheral) Close() error {
 // pairing holder (Peripheral or Adapter.SetPairable) is active, returning ErrPairingActive in the
 // latter case so callers know cleanup was deferred rather than completed.
 func ClearPairable(ctx context.Context) error {
+	if err := starting(time.Now()); err != nil {
+		return err
+	}
 	conn, err := SystemBus()
 	if err != nil {
 		return fmt.Errorf("system bus: %w", err)
