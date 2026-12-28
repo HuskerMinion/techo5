@@ -3357,7 +3357,8 @@ Send as fast as you like. The device keeps a few seconds and then makes you wait
 | `error` | You said `failed`, never connected, hung up or broke the format. |
 
 In Go: `Client.TalkReady`, `TalkStartOf`, `Client.DialTalk`, then `Talk.Hear`, `Say`, `Flush`, `State`, `End`
-and `Fail`.
+and `Fail`. [`echod/cmd/techo5-addon-echo`](../echod/cmd/techo5-addon-echo) is a small add-on to start from:
+it says back what it hears, stops when you talk over it, and uses no service.
 
 ### What the device sees to
 
