@@ -423,32 +423,109 @@ func (r *renderer) background(rd home.Radio) {
 	if rd.Art != nil {
 		// Over the ground, so a logo's empty surround stays the theme's color; then a wash of the
 		// ground color: covers stay recognizable, logos sit back, text stays legible.
-		draw.Draw(r.dst, r.dst.Rect, rd.Art, rd.Art.Bounds().Min, draw.Over)
 		alpha := uint8(150)
 		if rd.Logo {
 			alpha = 120
 		}
+		if r.playCover.hides(rd.Art, r.dst.Rect) {
+			r.playCover.lay(r.dst, rd.Art, washOf(walnut, alpha))
+			return
+		}
+		draw.Draw(r.dst, r.dst.Rect, rd.Art, rd.Art.Bounds().Min, draw.Over)
 		washOver(r.dst, r.dst.Rect, washOf(walnut, alpha))
 		return
 	}
 	// No picture from the service: a drawn one, faint, on the right where the text is not.
-	r.faded(28, func() {
-		s := r.s
-		cx, cy := r.w-s(260), r.h/2
-		if rd.Music {
-			// Two notes: heads, stems and a beam.
-			r.disc(cx-s(70), cy+s(90), s(34), amber)
-			r.disc(cx+s(80), cy+s(70), s(34), amber)
-			r.stroke(cx-s(42), cy+s(80), cx-s(42), cy-s(120), s(14), amber)
-			r.stroke(cx+s(108), cy+s(60), cx+s(108), cy-s(140), s(14), amber)
-			r.stroke(cx-s(48), cy-s(120), cx+s(114), cy-s(140), s(30), amber)
-			return
+	r.standIn(rd.Music)
+}
+
+// playCover is a cover with its wash on, kept while it stays the same one (washedArt): the page is drawn
+// every second. Only one that hides the ground is, which most are.
+type playCover struct {
+	washedArt
+	seen  *image.RGBA // the last one asked about, and whether it is opaque
+	solid bool
+}
+
+// hides is whether art covers a canvas of size rect with nothing of the ground showing through.
+func (c *playCover) hides(art *image.RGBA, rect image.Rectangle) bool {
+	if c.seen != art {
+		c.seen, c.solid = art, art.Opaque()
+	}
+	return c.solid && art.Rect.Dx() >= rect.Dx() && art.Rect.Dy() >= rect.Dy()
+}
+
+// playArt is the drawn picture (standIn) as it was last made: the part of its layer with anything on it.
+type playArt struct {
+	key   playArtKey
+	layer *image.RGBA
+}
+
+// playArtKey is everything the drawn picture depends on.
+type playArtKey struct {
+	bounds     image.Rectangle
+	w, h       int
+	music      bool
+	ink, theme color.RGBA
+}
+
+// standIn lays the drawn picture over the canvas, as faded(28) would. The page is drawn every second while
+// the radio plays, and a layer of the whole canvas made and laid each time was two thirds of that (190 ms on
+// the ThinkSmart View): so the layer is kept, and only the part with anything on it is laid.
+func (r *renderer) standIn(music bool) {
+	key := playArtKey{r.dst.Bounds(), r.w, r.h, music, amber, walnut}
+	if r.playArt.layer == nil || r.playArt.key != key {
+		real := r.dst
+		r.dst = image.NewRGBA(real.Bounds())
+		r.drawStandIn(music)
+		layer := r.dst
+		r.dst = real
+		kept := image.NewRGBA(paintedRect(layer))
+		draw.Draw(kept, kept.Rect, layer, kept.Rect.Min, draw.Src)
+		r.playArt = playArt{key, kept}
+	}
+	l := r.playArt.layer
+	draw.DrawMask(r.dst, l.Rect, l, l.Rect.Min, image.NewUniform(color.Alpha{A: 28}), image.Point{}, draw.Over)
+}
+
+// paintedRect is the smallest rectangle holding every pixel of m that is not clear.
+func paintedRect(m *image.RGBA) image.Rectangle {
+	var in image.Rectangle
+	for y := m.Rect.Min.Y; y < m.Rect.Max.Y; y++ {
+		row := m.Pix[m.PixOffset(m.Rect.Min.X, y):][:4*m.Rect.Dx()]
+		first, last := -1, -1
+		for x := 0; x < m.Rect.Dx(); x++ {
+			if row[4*x+3] != 0 {
+				if first < 0 {
+					first = x
+				}
+				last = x
+			}
 		}
-		// Talk: rings going out from a transmitter dot, largest first so each ring shows.
-		for _, rad := range []int{190, 130, 70} {
-			r.disc(cx, cy, s(rad+9), amber)
-			r.disc(cx, cy, s(rad-9), walnut)
+		if first >= 0 {
+			in = in.Union(image.Rect(m.Rect.Min.X+first, y, m.Rect.Min.X+last+1, y+1))
 		}
-		r.disc(cx, cy, s(22), amber)
-	})
+	}
+	return in
+}
+
+// drawStandIn paints the drawn picture at full strength: notes for a music station, waves for talk.
+func (r *renderer) drawStandIn(music bool) {
+	s := r.s
+	cx, cy := r.w-s(260), r.h/2
+	if music {
+		// Two notes: heads, stems and a beam.
+		r.disc(cx-s(70), cy+s(90), s(34), amber)
+		r.disc(cx+s(80), cy+s(70), s(34), amber)
+		r.stroke(cx-s(42), cy+s(80), cx-s(42), cy-s(120), s(14), amber)
+		r.stroke(cx+s(108), cy+s(60), cx+s(108), cy-s(140), s(14), amber)
+		r.stroke(cx-s(48), cy-s(120), cx+s(114), cy-s(140), s(30), amber)
+		return
+	}
+	// Talk: rings going out from a transmitter dot, largest first so each ring shows.
+	for _, rad := range []int{190, 130, 70} {
+		r.disc(cx, cy, s(rad+9), amber)
+		r.disc(cx, cy, s(rad-9), walnut)
+	}
+	r.disc(cx, cy, s(22), amber)
 }
