@@ -1915,7 +1915,9 @@ for a local assistant and the other for a cloud one, or one for each person in t
 
 On the device's page in Home Assistant, the Assist satellite has an **Assistant** and a **Wake word**
 for each of the two. Pick the first pair, then the second. A wake word left empty is off. The screen
-and the setup page choose the first wake word; the second is chosen in Home Assistant.
+and the setup page choose the first wake word; the second is chosen in Home Assistant. If you choose
+the second one's word on the screen or the setup page, the two words change places; the settings
+below stay with the place. If the second is set to call a contact, the first word is dropped instead.
 
 Each wake word's own settings are on a sub-device of its own in Home Assistant, **<name> assistant
 1** and **<name> assistant 2**:

@@ -857,8 +857,9 @@ func (v *Voice) applyWakeWordSelectionLocked(ids []string, load func(ids []strin
 
 // ChooseWakeWord puts id in the first slot from the device itself — the settings sheet — by the same
 // path Home Assistant's selection takes, keeping a second slot if one is set (including a saved
-// add-on word whose add-on is offline or just reconnected). The API then reconnects, because Home
-// Assistant reads the selection once per connection and would otherwise keep showing the old word.
+// add-on word whose add-on is offline or just reconnected). Choosing the second slot's own word has the
+// two change places, so the first is not lost (#1326). The API then reconnects, because Home Assistant
+// reads the selection once per connection and would otherwise keep showing the old word.
 func (v *Voice) ChooseWakeWord(id string) {
 	if id == "" {
 		return
@@ -889,6 +890,10 @@ func (v *Voice) ChooseWakeWord(id string) {
 		if m, ok := wake.Find(wake.Lib().AssistantModels(), sw.ID); ok && m.Kind == wake.KindAddon && m.Addon == sw.Addon {
 			ids = append(ids, sw.ID)
 		}
+	} else if first := config.Get().Wake.Slot(0).ID; len(cur) > 1 && cur[0] == first && first != id && sw.CallContact == "" {
+		// Not a word standing in for an add-on's that is offline, which nobody chose, and not into a slot
+		// that calls somebody.
+		ids = append(ids, first)
 	}
 	slog.Info("wake word chosen on the device", "id", id)
 	v.applyWakeWordSelectionLocked(ids, load, true)
