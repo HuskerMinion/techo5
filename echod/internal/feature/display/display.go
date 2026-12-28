@@ -3879,6 +3879,9 @@ func (d *Display) frame() (next time.Duration) {
 		boring = false
 	}
 
+	// Asked before the photo is: a fade that ends while this frame is drawn still gets the frame after it,
+	// which has the whole photo and its date and place (home.SlideshowCaptions).
+	photoFading := home.Get().SlideshowTransitioning()
 	if boring {
 		s.sunrise, s.sunriseFace = d.wakeLight(now), config.Get().Alarms.SunriseFace
 		// The weather art only where it will be seen: not under the night clock or the light before an
@@ -4197,7 +4200,7 @@ func (d *Display) frame() (next time.Duration) {
 		d.calmNext = skyPace(artFxFrame, time.Since(began)) // rain or snow is falling over the weather art on the screen
 		return d.calmNext
 	}
-	if (s.slideshow != nil || s.slideshowScreensaver != nil) && home.Get().SlideshowTransitioning() {
+	if (s.slideshow != nil || s.slideshowScreensaver != nil) && (photoFading || home.Get().SlideshowTransitioning()) {
 		return home.SlideshowFrame
 	}
 	if turnShown(s) && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq) && turnPackSettled(s.eq, s.failed != "", s.now)) {
