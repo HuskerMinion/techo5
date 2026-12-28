@@ -1358,3 +1358,48 @@ func TestStageLocaleLinkedToSharedWorldModel(t *testing.T) {
 		})
 	}
 }
+
+// The libraries a model set has the engine open are copied, though no DT_NEEDED names them, and are no
+// engine by themselves (techo5-dot#127).
+func TestStageTakesModelLibraries(t *testing.T) {
+	const lib = "lib/libtvm_modelops_ww_v5_cnet.so"
+	tvm := stageTestBuildARM32ELF([]string{"libm.so"}, 64)
+	fsys := makeValidStageMemFS()
+	fsys.addFile(lib, tvm)
+	dst := t.TempDir()
+	if _, err := Stage(fsys, dst, nil, DefaultStageLimits()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dst, lib)); err != nil || !bytes.Equal(got, tvm) {
+		t.Errorf("%s was not copied (err %v)", lib, err)
+	}
+
+	raw := stageTestBuildExt4Image(t, []stageTestExt4File{
+		{path: "build.prop", data: []byte("ro.product.device=laser\nro.build.version.incremental=7654\nro.build.display.id=PS7654/100\n")},
+		{path: "bin/linker", data: stageTestBuildARM32ELF(nil, 256)},
+		{path: "lib/libm.so", data: stageTestBuildARM32ELF(nil, 128)},
+		{path: "lib/libpryon.so", data: stageTestBuildARM32ELF([]string{"libm.so"}, 128)},
+		{path: lib, data: tvm},
+		{path: "local/models/keyword/en-US/ALEXA/pryon.manifest", data: []byte("en-US manifest")},
+	})
+	zdata := stageTestBuildAscendingBlockOTAZip(t, raw)
+	ota, _, err := OpenSystem(bytes.NewReader(zdata), int64(len(zdata)), DefaultLimits(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst = t.TempDir()
+	if _, err := Stage(ota, dst, nil, DefaultStageLimits()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dst, lib)); err != nil || !bytes.Equal(got, tvm) {
+		t.Errorf("%s was not copied from an update file (err %v)", lib, err)
+	}
+
+	none := newStageMemFS()
+	none.addFile("build.prop", []byte("ro.product.device=athena\n"))
+	none.addFile("bin/linker", stageTestBuildARM32ELF(nil, 0))
+	none.addFile(lib, tvm)
+	if _, err := Stage(none, t.TempDir(), nil, DefaultStageLimits()); !errors.Is(err, ErrNotFound) {
+		t.Errorf("no engine: %v, want ErrNotFound", err)
+	}
+}

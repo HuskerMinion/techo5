@@ -572,7 +572,7 @@ func openTWRPNarrow(openPart func() (io.Reader, error), lim Limits, words []stri
 		if strings.HasPrefix(p, "lib/") {
 			base := strings.TrimPrefix(p, "lib/")
 			if !strings.Contains(base, "/") {
-				if isSeedLibName(base) || wantedLibs[base] {
+				if isStartLibName(base) || wantedLibs[base] {
 					return true
 				}
 			}
@@ -603,7 +603,7 @@ func openTWRPNarrow(openPart func() (io.Reader, error), lim Limits, words []stri
 		// Discover any symlink targets or DT_NEEDED dependencies missing from the retained set.
 		added := false
 		for _, e := range entries {
-			if !isSeedLibName(e.Name) && !wantedLibs[e.Name] {
+			if !isStartLibName(e.Name) && !wantedLibs[e.Name] {
 				continue
 			}
 			libRel := path.Join("lib", e.Name)
@@ -656,6 +656,10 @@ func openTWRPNarrow(openPart func() (io.Reader, error), lim Limits, words []stri
 
 	return nil, fmt.Errorf("%w: TWRP library closure exceeded %d passes", ErrLimit, openSystemTWRPMaxClosurePasses)
 }
+
+// isStartLibName is whether a library in lib/ is copied without another's DT_NEEDED naming it: the engine's
+// own, and those a model set has it open (keywords.ModelLib).
+func isStartLibName(name string) bool { return isSeedLibName(name) || keywords.ModelLib(name) }
 
 func isSeedLibName(name string) bool {
 	if !isSafeStageBaseName(name) {

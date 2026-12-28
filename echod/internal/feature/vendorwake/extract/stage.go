@@ -408,12 +408,14 @@ func stageCore(fsys FS, target stageTarget, req stageModelRequest, lim StageLimi
 	}
 
 	var queue []string
+	engine := false
 	seen := make(map[string]bool)
 	neededBy := make(map[string]string)
 	for _, e := range libEntries {
-		if !isSeedLibName(e.Name) {
+		if !isStartLibName(e.Name) {
 			continue
 		}
+		engine = engine || isSeedLibName(e.Name)
 		if !seen[e.Name] {
 			seen[e.Name] = true
 			queue = append(queue, e.Name)
@@ -421,7 +423,7 @@ func stageCore(fsys FS, target stageTarget, req stageModelRequest, lim StageLimi
 	}
 	sort.Strings(queue)
 
-	if len(queue) == 0 {
+	if !engine {
 		return Staged{}, fmt.Errorf("%w: no Amazon wake engine libraries found in lib/", ErrNotFound)
 	}
 	if len(queue) > lim.MaxLibs {
@@ -620,12 +622,14 @@ func stageCoreMultiPass(fsys FS, mpFS *multiPassFS, mpPrefix string, target stag
 	}
 
 	var seedNames []string
+	engine := false
 	seen := make(map[string]bool)
 	neededBy := make(map[string]string)
 	for _, e := range libEntries {
-		if !isSeedLibName(e.Name) {
+		if !isStartLibName(e.Name) {
 			continue
 		}
+		engine = engine || isSeedLibName(e.Name)
 		if !seen[e.Name] {
 			seen[e.Name] = true
 			seedNames = append(seedNames, e.Name)
@@ -633,7 +637,7 @@ func stageCoreMultiPass(fsys FS, mpFS *multiPassFS, mpPrefix string, target stag
 	}
 	sort.Strings(seedNames)
 
-	if len(seedNames) == 0 {
+	if !engine {
 		return Staged{}, fmt.Errorf("%w: no Amazon wake engine libraries found in lib/", ErrNotFound)
 	}
 	if len(seedNames) > lim.MaxLibs {

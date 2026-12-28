@@ -104,3 +104,10 @@ func Pick(words, locales []string, has func(locale, word string) bool) []Dir {
 	}
 	return out
 }
+
+// ModelLib is whether a library of /system/lib is one the engine opens by name when a model set asks for it.
+// No library's DT_NEEDED names these, and which set asks for which isn't known, so a copy takes them all: about
+// 1 MB (techo5-dot#127).
+func ModelLib(name string) bool {
+	return strings.HasPrefix(name, "libtvm_modelops") && strings.HasSuffix(name, ".so")
+}

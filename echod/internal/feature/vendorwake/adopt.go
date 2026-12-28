@@ -731,12 +731,26 @@ func resolveLibrary(realSystem, systemDir, name string) (string, error) {
 	return realLib, err
 }
 
-// planLibraryClosure walks DT_NEEDED recursively from lib/libpryon.so within <system>/lib and
-// <system>/vendor/lib. All are stored in system/lib.
+// planLibraryClosure walks DT_NEEDED recursively from lib/libpryon.so, and from the libraries a model set has
+// it open (keywords.ModelLib), within <system>/lib and <system>/vendor/lib. All are stored in system/lib.
 func planLibraryClosure(realSystem, systemDir string, inspector ELFInspector) ([]plannedFile, error) {
 	queue := []string{"libpryon.so"}
 	seen := map[string]bool{"libpryon.so": true}
 	neededBy := map[string]string{}
+	realLibDir, err := resolveWithin(realSystem, filepath.Join(systemDir, "lib"))
+	if err != nil {
+		return nil, fmt.Errorf("lib: %w", err)
+	}
+	entries, err := os.ReadDir(realLibDir)
+	if err != nil {
+		return nil, fmt.Errorf("lib: %w", err)
+	}
+	for _, e := range entries {
+		if name := e.Name(); keywords.ModelLib(name) {
+			seen[name] = true
+			queue = append(queue, name)
+		}
+	}
 	var planned []plannedFile
 
 	for len(queue) > 0 {
