@@ -22,6 +22,11 @@ tag=$1
 dir=$2
 repo=${3:-HuskerMinion/techo5}
 
+if [ "$tag" = latest ]; then
+  url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
+  tag=${url##*/}
+fi
+
 mkdir -p "$dir"
 
 if command -v gh >/dev/null 2>&1; then
