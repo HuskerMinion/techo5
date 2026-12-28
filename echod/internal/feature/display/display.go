@@ -573,6 +573,8 @@ type Display struct {
 	showingQueue bool
 	// showingModes is the Shuffle and Repeat buttons as last drawn.
 	showingModes home.PlayModes
+	// showingNoStar is Now Playing drawn without its star (starless).
+	showingNoStar bool
 	// showingSpoken is an audiobook or a podcast episode on the page or the strip as last drawn, with
 	// back and forward 30 seconds, and showingSpeed the speed button's word.
 	showingSpoken bool
@@ -2183,7 +2185,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		d.mu.Lock()
 		showing, away, inStrip, word := d.showingPlaying, d.away, d.showingStrip, d.showingWord
 		modernMusic, libraryWord, queueOn := d.showingModernMusic, d.showingLibraryWord, d.showingQueue
-		modes := d.showingModes
+		modes, noStar := d.showingModes, d.showingNoStar
 		spokenOn, speedShown, seekOn := d.showingSpoken, d.showingSpeed, d.showingSeek
 		d.mu.Unlock()
 		// Only while the word is really drawn, and only when the page is really away: this is the way back
@@ -2258,7 +2260,7 @@ func (d *Display) gesture(g touch.Gesture) {
 					go d.endMusic()
 				case at.In(d.r.buttonReach(vol)):
 					d.openVolumeSlider()
-				case at.In(d.r.buttonReach(fav)):
+				case !noStar && at.In(d.r.buttonReach(fav)):
 					go d.favorite()
 				case libraryWord != "" && at.In(d.r.buttonReach(d.r.libraryButton(libraryWord, modernMusic))):
 					d.reopenLibrary(false)
@@ -3747,9 +3749,11 @@ func (d *Display) frame() (next time.Duration) {
 	s.faved = d.favedKey != "" && d.favedKey == favKey(s.radio)
 	if s.nowPlaying || s.strip {
 		// Music Assistant's own word on the track, when it has one (star_ma.go).
-		if known, fav := d.maStarNow(s.radio, favKey(s.radio)); known {
+		known, fav := d.maStarNow(s.radio, favKey(s.radio))
+		if known {
 			s.faved = fav
 		}
+		s.noStar = starless(s.radio, known)
 		// The Library button, on the page and in the strip both.
 		s.libraryWord = nowPlayingLibraryWord()
 		s.queue = queueShown(s.libraryWord, s.radio)
@@ -3776,7 +3780,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.showingPaused = s.paused
 	d.showingModernMusic = s.modernMusic
 	d.showingLibraryWord, d.showingQueue = s.libraryWord, s.queue
-	d.showingModes = s.modes()
+	d.showingModes, d.showingNoStar = s.modes(), s.noStar
 	d.showingSpoken, d.showingSpeed, d.showingSeek = s.spoken, speedWord(s.speed), s.seek
 	unfollow := d.volumeSliderSceneLocked(&s, now, volTarget)
 	d.mu.Unlock()

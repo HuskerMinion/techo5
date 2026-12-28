@@ -158,7 +158,7 @@ func (d *device) start(id string, p addonapi.MediaPlay) (string, error) {
 		if ip := net.ParseIP(strings.Trim(u.Hostname(), "[]")); ip != nil && netguard.Refused(ip) {
 			return "", addonapi.Errorf(addonapi.CodeBadRequest, "media is not played from the device itself")
 		}
-		rec.title = &media.Title{Title: p.Title, Source: name}
+		rec.title = &media.Title{Title: p.Title, Source: name, Addon: true}
 	}
 	// From the first media.play that is played, not before: a device whose add-ons play nothing has the
 	// players' hooks as they were.

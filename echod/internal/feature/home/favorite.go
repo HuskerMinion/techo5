@@ -20,6 +20,12 @@ func (f *Feature) FavoriteNow() error {
 		// Another player's song: its own favorite button, when it is one of Music Assistant's.
 		return favoriteOn(shownFollowed())
 	}
+	// The star is not drawn for such a track, but a press can come from a frame one track behind, or
+	// from a Music Assistant favorite that failed (display's maStarPress).
+	rd := f.Radio() // once: a sender starting between two reads would have its name saved
+	if rd.Received {
+		return errors.New("a received track is not a station to save")
+	}
 	if _, _, _, held := media.Get().Held(); media.Get().Carried() || held {
 		ma, err := musicAssistantPlayer()
 		if err != nil {
@@ -30,7 +36,7 @@ func (f *Feature) FavoriteNow() error {
 		}
 		return favoriteOn(ma)
 	}
-	station := f.Radio().Now
+	station := rd.Now
 	if station == "" {
 		station, _ = f.NowPlaying()
 	}

@@ -314,6 +314,8 @@ type scene struct {
 	// is the star having been pressed for what is playing.
 	strip bool
 	faved bool
+	// noStar leaves the star off Now Playing (starless).
+	noStar bool
 	// musicAway is the music's page put away, so that the footer's word for it is the way back to it
 	// (Display.gesture): a press shows on the word only then.
 	musicAway bool

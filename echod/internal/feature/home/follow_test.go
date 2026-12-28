@@ -51,9 +51,9 @@ func TestTheFollowedPlayerIsOnThePageUntilItIsPutAway(t *testing.T) {
 	if !Following() {
 		t.Fatal("a playing track is not on the page")
 	}
-	r := withFollowed(Radio{Chosen: "a station"})
+	r := withFollowed(Radio{Chosen: "a station", Received: true}) // another player's song replaces a received one
 	if !r.Followed || !r.Playing || r.Paused || r.Now != "Kitchen" || r.Title != "Song One" || r.Artist != "A Band" ||
-		r.Album != "An Album" || r.Chosen != "" || !r.Music {
+		r.Album != "An Album" || r.Chosen != "" || !r.Music || r.Received {
 		t.Errorf("page = %+v", r)
 	}
 

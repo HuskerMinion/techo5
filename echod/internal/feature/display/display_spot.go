@@ -379,6 +379,8 @@ type Display struct {
 	// or this device's own Music Assistant player's (home.OwnModes), which Radio alone does not carry.
 	// Taps go by what is drawn.
 	showingModes home.PlayModes
+	// showingNoStar is Now Playing drawn without its star (starless).
+	showingNoStar bool
 	// cameraSel is the camera list's middle row.
 	cameraSel int
 	// contactTop is the first contact the Call list shows.
@@ -1236,7 +1238,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.mu.Lock()
 			m := d.showingModes
 			d.mu.Unlock()
-			switch musicTapAt(m, g.X, g.Y) {
+			switch d.musicTap(m, g.X, g.Y) {
 			case tapRepeat:
 				go home.Get().CycleRepeat()
 			case tapSpeaker:
@@ -2095,8 +2097,13 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.noteModes(s.nowPlaying, s.radio.Modes)
 	if s.nowPlaying {
-		s.faved = d.spotStarFilled(s.radio)
+		var known bool
+		s.faved, known = d.spotStarFilled(s.radio)
+		s.noStar = starless(s.radio, known)
 	}
+	d.mu.Lock()
+	d.showingNoStar = s.noStar
+	d.mu.Unlock()
 	if s.nowPlaying || (s.menuOpen && s.menuMode == modeRadio) {
 		if rows := radioRows(s.radio, s.playing || s.paused); s.radioSel >= len(rows) || s.radioSel < 0 {
 			s.radioSel = min(max(s.radioSel, 0), max(len(rows)-1, 0))

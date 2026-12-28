@@ -139,6 +139,10 @@ func maStarAsk(c musicassistant.Client, key, title string) bool {
 	return false
 }
 
+// starless is whether Now Playing has no star: a received track is not a station to save, unless Music
+// Assistant has said it is the one playing it here, and then the star is its favorite.
+func starless(rd home.Radio, maKnows bool) bool { return rd.Received && !maKnows }
+
 // starPress is what a press on the star does.
 type starPress int
 

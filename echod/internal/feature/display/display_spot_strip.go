@@ -48,13 +48,14 @@ func (d *Display) favoriteSpot() {
 func spotStarKey(rd home.Radio) string { return rd.Title + "\x00" + rd.Now }
 
 // spotStarFilled is whether the star is filled for this track: Music Assistant's favorite when it has
-// said about the track (star_ma.go), else whether the star was pressed for it.
-func (d *Display) spotStarFilled(rd home.Radio) bool {
+// said about the track (star_ma.go), else whether the star was pressed for it. known is Music
+// Assistant having said.
+func (d *Display) spotStarFilled(rd home.Radio) (filled, known bool) {
 	if known, fav := d.maStarNow(rd, spotStarKey(rd)); known {
-		return fav
+		return fav, true
 	}
 	k, _ := spotFaved.Load().(string)
-	return k != "" && k == spotStarKey(rd)
+	return k != "" && k == spotStarKey(rd), false
 }
 
 // starMark fills a five-pointed star as a fan of triangles from its middle.
