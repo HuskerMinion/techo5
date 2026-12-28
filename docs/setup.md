@@ -1887,7 +1887,8 @@ gen uses the beam for both.
 **Toward Talker** is a ring effect: a blue ring with a cyan arc pointing at whoever is talking, which
 eases round as they move. Choose it as a **Wake word effect** (or Thinking or Replying effect) in Home
 Assistant, as with any other effect. It points over music too, since the direction is found with the
-device's own speaker taken out. Where the device cannot tell, it glows evenly. On a ring set to another
+device's own speaker taken out. Where the device cannot tell, it glows evenly. The Echo Pop never can, so
+there it always does. On a ring set to another
 color, the ring and the arc follow that color.
 
 **Reactor** plays a whole request as one light. A spark runs from the front round both sides and closes

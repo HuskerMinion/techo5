@@ -1,5 +1,5 @@
 // Package light is the ring as Home Assistant sees it: one light for the whole ring, plus a light
-// per segment for people who want them.
+// per segment (per LED on the Echo Pop's bar) for people who want them.
 //
 // It is only the adapter. What the ring shows is decided by the driver, which resolves everything
 // that wants it by priority; this holds the bottom layer, the appearance the ring returns to when
@@ -64,7 +64,7 @@ func build() *Light {
 			Effects: append([]string{component.EffectNone}, led.EffectNames()...),
 		},
 		base:  led.Get().Claim(led.PriorityBase),
-		frame: make([]led.Color, led.Segments),
+		frame: make([]led.Color, led.Lights),
 	}
 	l.light.OnCommand = func(s esphome.LightState) { l.set(s, true) }
 
@@ -76,13 +76,13 @@ func build() *Light {
 		Brightness: 1, Red: 1, Green: 1, Blue: 1,
 	})
 
-	for i := range led.Segments {
+	for i := range led.Lights {
 		seg := &esphome.Light{
 			Base: esphome.Base{
 				ObjectID: fmt.Sprintf("segment_%d", i+1),
 				Name:     fmt.Sprintf("LED ring segment %d", i+1),
 				DeviceID: component.DeviceRing,
-				// Twelve extra entities is a lot for anyone who just wants the ring.
+				// This many extra entities is a lot for anyone who just wants the ring.
 				DisabledByDefault: true,
 			},
 			SupportedColorModes: []esphome.ColorMode{esphome.ColorModeRGB},
@@ -201,7 +201,7 @@ func (l *Light) save() {
 // show works out the whole appearance and puts it on the base layer. Everything that changes any part of
 // it comes through here, so the entities are the only state: the ring's, and each segment's.
 //
-// An effect owns all twelve segments — it is one animation across the ring, not twelve — so while one is
+// An effect owns the whole ring — it is one animation, not one per segment — so while one is
 // running the overrides are remembered and not shown. They appear when the effect is turned off.
 func (l *Light) show() {
 	s := l.light.Get()
@@ -226,7 +226,7 @@ func (l *Light) show() {
 		}
 		l.frame[i] = c
 	}
-	frame := slices.Clone(l.frame)
+	frame := led.Spread(l.frame)
 	l.mu.Unlock()
 
 	l.base.Paint(frame)
