@@ -239,7 +239,7 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 		heldBefore, holds := m.holdState()
 		asked := time.Now()
 		n, err := src.Read(buf)
-		short.waited(time.Since(asked))
+		short.waited(n, time.Since(asked))
 		var samples []int16
 		in, whole := carry, 0
 		if n > 0 {
@@ -323,8 +323,13 @@ type ranShort struct {
 // from starts counting from the speaker's count seams: whatever came before is not this read's.
 func (r *ranShort) from(seams uint64) { r.seams = seams }
 
-// waited takes how long one read waited for audio.
-func (r *ranShort) waited(d time.Duration) { r.wait = max(r.wait, d) }
+// waited takes how long one read waited, and the n bytes it brought. One that brought none is a sender that
+// stopped or paused, not audio that came late: the last read of every track waits out receiveQuiet.
+func (r *ranShort) waited(n int, d time.Duration) {
+	if n > 0 {
+		r.wait = max(r.wait, d)
+	}
+}
 
 // look takes the speaker's count of seams after a read was queued, and whether the track is held up,
 // which empties its queue on purpose and is not counted.

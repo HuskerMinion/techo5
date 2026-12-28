@@ -75,15 +75,16 @@ func TestRanShortSaysTheLongestWait(t *testing.T) {
 	defer slog.SetDefault(old)
 	at := time.Unix(1_000_000, 0)
 	r := &ranShort{item: "AirPlay"}
-	r.waited(3 * time.Second)
+	r.waited(640, 3*time.Second)
 	r.look(0, true, at)
-	r.waited(700 * time.Millisecond)
-	r.waited(20 * time.Millisecond)
+	r.waited(640, 700*time.Millisecond)
+	r.waited(640, 20*time.Millisecond)
 	r.look(1, false, at)
-	r.waited(40 * time.Millisecond)
+	r.waited(640, 40*time.Millisecond)
 	r.look(2, false, at.Add(ranShortEvery))
-	r.waited(90 * time.Millisecond)
+	r.waited(640, 90*time.Millisecond)
 	r.look(3, false, at.Add(ranShortEvery+time.Second))
+	r.waited(0, receiveQuiet) // the sender stopping: no audio came late
 	r.done()
 	var got []string
 	for _, f := range strings.Fields(buf.String()) {
