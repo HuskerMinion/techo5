@@ -3406,6 +3406,8 @@ timer countdowns, the temperature after a weather question, dimming, and the sam
 
 **Clock display** off keeps all of it dark, even while an alarm rings.
 
+Of the SSH commands above, `echod tools clock show` and `off` work on this display, and `walk` doesn't.
+
 ### Another Wi-Fi on an Echo Dot
 
 An Echo Dot or an Echo 2nd gen has no screen to pick a network on, so it takes one over Bluetooth

@@ -258,7 +258,7 @@ func (d *Display) Restore(c config.Config) {
 	d.poke()
 	if Here() {
 		slog.Info("restored", "what", d.sw.ObjectID, "on", s.on, "brightness", s.level, "adaptive", s.adaptive,
-			"clock_24", s.clock24)
+			"clock_24", s.clock24, "alarm_dot", s.alarmDot)
 	}
 }
 

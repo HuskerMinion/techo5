@@ -6,6 +6,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/segclock"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 )
 
 func TestTheVolumeTakesTheTimesPlaceForAMoment(t *testing.T) {
@@ -82,5 +83,14 @@ func TestTheAlarmDotSwitch(t *testing.T) {
 	d.alarmDot.OnCommand(true)
 	if !d.alarmDot.Get() || !d.cfg.alarmDot || len(saved) != 1 || !saved[0] {
 		t.Errorf("turned on: shown %v, using %v, saved %v", d.alarmDot.Get(), d.cfg.alarmDot, saved)
+	}
+}
+
+// Every volume fits the matrix: one that had to scroll would be shown from off its edge, all dark.
+func TestEveryVolumeHoldsStill(t *testing.T) {
+	for step := 0; step <= speaker.VolumeSteps; step++ {
+		if text := volumeText(step); segclock.ScrollSteps(text) != 0 {
+			t.Errorf("step %d: %q does not fit the matrix", step, text)
+		}
 	}
 }

@@ -102,9 +102,10 @@ func listenVolume(f func(int)) func() {
 	return media.Get().OnVolume.Listen(f)
 }
 
-// volumeText is the volume step as the matrix shows it.
+// volumeText is the volume step as the matrix shows it: with no space, or 100% would be a column too wide
+// to hold still.
 func volumeText(step int) string {
-	return fmt.Sprintf("%c %d%%", segclock.SpeakerSign, (step*100+speaker.VolumeSteps/2)/speaker.VolumeSteps)
+	return fmt.Sprintf("%c%d%%", segclock.SpeakerSign, (step*100+speaker.VolumeSteps/2)/speaker.VolumeSteps)
 }
 
 // alarmDot is whether the matrix's alarm dot is lit: for an alarm due within alarmSoon or ringing, unless
