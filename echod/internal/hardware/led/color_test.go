@@ -5,7 +5,7 @@ import "testing"
 // lit is how many segments have any light in them, and where the arc's leading edge sits.
 func lit(frame []Color) (count int, last Color) {
 	for i := range Segments {
-		c := frame[(11+i)%Segments]
+		c := frame[(arcFirst+i)%Segments]
 		if c == (Color{}) {
 			break
 		}
@@ -55,7 +55,7 @@ func TestVolumeIsGreenLowAndRedHigh(t *testing.T) {
 		if n < 2 {
 			t.Fatalf("Volume(%v) lit %d segments", fraction, n)
 		}
-		at := (11 + n - 2) % Segments
+		at := (arcFirst + n - 2) % Segments
 		if frame[at] != full[at] {
 			t.Errorf("segment %d is %v at %v and %v when full", at, frame[at], fraction, full[at])
 		}
