@@ -56,9 +56,11 @@ func slideshowInterval(h config.Slideshow) time.Duration {
 // slideshowFade is how long a new photo takes to cross-fade in over the last one; SlideshowFrame is
 // how often the display should redraw while it does: about 30 steps a second, which reads as a smooth
 // blend (at 80 ms, 12 a second, the steps showed). crossfade is cheap enough for it on every model.
+// slideshowSwipeFade is the fade after a swipe: somebody is waiting for that photo.
 const (
-	slideshowFade  = 900 * time.Millisecond
-	SlideshowFrame = 33 * time.Millisecond
+	slideshowFade      = 900 * time.Millisecond
+	slideshowSwipeFade = 400 * time.Millisecond
+	SlideshowFrame     = 33 * time.Millisecond
 )
 
 // slideshowMaxFolders and slideshowMaxPhotos bound how much of a library one walk keeps in memory
@@ -186,8 +188,10 @@ type slideshowState struct {
 	partialGen uint64
 
 	image        *image.RGBA
-	prev         *image.RGBA // what was showing before image, faded out while at is within slideshowFade
+	prev         *image.RGBA // what was showing before image, faded out while at is within fade
 	at           time.Time   // when image took over, for both slideshowEvery and the fade
+	stepping     bool        // a swipe is turning the photo (step), under slideshowStep
+	swiped       bool        // image was put up by a swipe: fade is the short one
 	shown        []string    // image's ids: one, two for a pair, or up to 6 for a collage
 	tileRects    []image.Rectangle
 	collageYears []int // non-empty when the image up is an "On this day" collage
@@ -1680,6 +1684,7 @@ func (f *Feature) refetchShown(ids []string, whole bool) {
 		return // moved on, changed back, or the screen's size changed, while this one was fetched
 	}
 	f.slideshow.prev, f.slideshow.image = f.slideshow.image, img
+	f.slideshow.swiped = false
 	f.slideshow.at = time.Now() // the time per photo starts again too: it is a new look at it
 	f.slideshow.upWhole = whole
 	f.mu.Unlock()
@@ -2408,7 +2413,13 @@ func (f *Feature) step(dir int) {
 	hasImg := f.slideshow.image != nil
 	latest := f.slideshow.pos >= len(f.slideshow.hist)-1
 	before := f.slideshow.at
+	f.slideshow.stepping = true
 	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.slideshow.stepping = false
+		f.mu.Unlock()
+	}()
 	// Art with no weather is not on screen (SlideshowArtActive): the photo is, so a swipe back goes
 	// to the photo before it rather than only clearing the turn.
 	if artShowing && !f.HasWeather(time.Now()) {
@@ -3376,19 +3387,27 @@ func (f *Feature) SlideshowScreensaverPhoto() *image.RGBA {
 }
 
 // currentSlideshowPhoto is the photo either mode shows, cross-fading from the last one for
-// slideshowFade after a change; nil when nothing has been fetched yet.
+// a moment after a change (slideshowFadeNow); nil when nothing has been fetched yet.
 func (f *Feature) currentSlideshowPhoto() *image.RGBA {
 	f.mu.Lock()
-	img, prev, at := f.slideshow.image, f.slideshow.prev, f.slideshow.at
+	img, prev, at, fade := f.slideshow.image, f.slideshow.prev, f.slideshow.at, f.slideshowFadeNow()
 	f.mu.Unlock()
 	if img == nil {
 		return nil
 	}
 	elapsed := time.Since(at)
-	if prev == nil || elapsed >= slideshowFade {
+	if prev == nil || elapsed >= fade {
 		return img
 	}
-	return crossfade(prev, img, float64(elapsed)/float64(slideshowFade))
+	return crossfade(prev, img, float64(elapsed)/float64(fade))
+}
+
+// slideshowFadeNow is how long the photo up takes to fade in. Called with f.mu held.
+func (f *Feature) slideshowFadeNow() time.Duration {
+	if f.slideshow.swiped {
+		return slideshowSwipeFade
+	}
+	return slideshowFade
 }
 
 // SlideshowTransitioning is whether a fade is under way, so the display redraws faster than the
@@ -3400,7 +3419,7 @@ func (f *Feature) SlideshowTransitioning() bool {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.slideshow.prev != nil && time.Since(f.slideshow.at) < slideshowFade
+	return f.slideshow.prev != nil && time.Since(f.slideshow.at) < f.slideshowFadeNow()
 }
 
 // crossfade blends a into b, t running 0 (all a) to 1 (all b). Both are the slideshow's size and fully
