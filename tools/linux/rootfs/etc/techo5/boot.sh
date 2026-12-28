@@ -413,7 +413,7 @@ t5_busy() {
 
 # --- Wi-Fi guard: the keeper's 15 minutes, kept apart from it (WIFI_GUARD, device.conf). A chip
 # reset can stick in the kernel, where nothing ends the process that waits, and the keeper's own restart is
-# in that process's loop. So the keeper (and the boot's own join below) leaves the uptime in keeper-beat,
+# in that process's loop. So the keeper (and the boot's own join and Bluetooth below) leaves the uptime in keeper-beat,
 # and this restarts a unit whose beat is 15 minutes old, under the keeper's rules. It reads files in /run,
 # /proc and /data only, never the network or the driver. The restart is forced, with no init, shutdown.sh
 # or sync in the way; a kernel that then hangs shutting the devices down is reset by its watchdog
@@ -437,7 +437,7 @@ t5_busy() {
 			[ -n "${KERNEL_UPDATE:-}" ] && grep -q '^trial' /data/techo5-linux/kernel/state 2>/dev/null && continue
 		fi
 		t5_busy guard && continue
-		log "wifi: the network keeper has been stuck for $(((now-beat)/60)) min; forcing a restart"
+		log "wifi: the network keeper${phase:+, or the start of Wi-Fi or Bluetooth,} has been stuck for $(((now-beat)/60)) min; forcing a restart"
 		# In the background: a write or a sync that hangs must not hold the restart.
 		(
 			echo recovery > $LOGDIR/restart-reason
@@ -499,7 +499,7 @@ echo "$(cut -d. -f1 /proc/uptime) boot" > /run/techo5/keeper-beat
 WIFI_WAIT=20 WIFI_LEASE_WAIT=10 T5_V6_EARLY=1
 t5_wifi_up $WIFI_MODULE $LOGDIR/wpa_supplicant.conf
 unset WIFI_WAIT WIFI_LEASE_WAIT T5_V6_EARLY
-# No beat until the keeper starts: what comes between is not Wi-Fi's.
+# No beat but around Bluetooth's start until the keeper runs: the rest is not the chip's.
 rm -f /run/techo5/keeper-beat
 # The sign-in hotspot is offered on such a unit only once the driver has said it took the setting, its
 # own "key = value" line as it loads, never on the file alone (feature/portal, here_spot.go).
@@ -518,8 +518,16 @@ if [ -n "$IP" ] || t5_ipv6_only wlan0; then
 fi
 
 # --- Bluetooth (only on a kernel that has it; see t5_bt_up).
-# Beside the daemon where device.conf says so (BT_EARLY: the ThinkSmart View), before it elsewhere.
-if [ "${BT_EARLY:-}" = 1 ]; then t5_bt_early "$BT_MODULE" /var/log; else t5_bt_up "$BT_MODULE" /var/log; fi
+# Beside the daemon where device.conf says so (BT_EARLY: the ThinkSmart View), before it elsewhere. There its driver
+# sits on the Wi-Fi chip's card and can stick in the kernel as well, before the keeper and the daemon are there: the
+# Wi-Fi guard's deadline holds here too.
+if [ "${BT_EARLY:-}" = 1 ]; then
+	t5_bt_early "$BT_MODULE" /var/log
+else
+	echo "$(cut -d. -f1 /proc/uptime) boot" > /run/techo5/keeper-beat
+	t5_bt_up "$BT_MODULE" /var/log
+	rm -f /run/techo5/keeper-beat
+fi
 
 # --- Network keeper: bring Wi-Fi back if it is gone, and reboot after 15 minutes
 # without an address — an unattended unit must never sit unreachable. While the unit is busy

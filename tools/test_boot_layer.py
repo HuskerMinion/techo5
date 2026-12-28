@@ -1315,6 +1315,17 @@ class BtStackModules(unittest.TestCase):
         self.assertIn('marked', out)
         self.assertIn('cleared', out)
 
+    def test_a_stuck_start_logo_is_not_the_daemon(self):
+        # Process 7 is the logo's program. Alone it never settles (the 50th look ends the wait); beside a daemon it is skipped.
+        look = ('cat() { case "$1" in /proc/7/comm) echo boot-mark;; *) command cat "$@";; esac; }; '
+                'pidof() { echo %s; }; n=0; sleep() { n=$((n+1)); [ $n -lt 50 ] || { echo gave up; exit 0; }; }')
+        for pids, want in (('7', 'gave up'), ('9 7', 'cleared')):
+            out = sh('rm -rf /b/g; mkdir -p /b/g; : > /b/g/bluetooth-loading; log() { echo "log: $*"; }; . /src/techo5-lib.sh; '
+                     'sync() { :; }; %s; T5_BT_SETTLE=20; (t5_bt_guard_clear /b/g/bluetooth-loading) 2>&1; '
+                     '[ -e /b/g/bluetooth-loading ] || echo cleared' % (look % pids))[1]
+            self.assertIn(want, out, pids)
+            self.assertEqual('cleared' in out, pids != '7', out)
+
     def test_a_marker_from_an_earlier_start_means_no_bluetooth_this_time(self):
         out = self.guard('echo earlier > /b/g/bluetooth-loading', settle=20)
         self.assertIn('rc=1', out)
@@ -1630,6 +1641,27 @@ class WifiGuard(unittest.TestCase):
         for before in ('\n# --- Wi-Fi guard', '\necho "$(cut -d. -f1 /proc/uptime) boot" > /run/techo5/keeper-beat\n'):
             self.assertLess(s.index(before), join + 1, before)
         self.assertLess(join, s.index('\nrm -f /run/techo5/keeper-beat\n'))
+
+    def test_the_boots_bluetooth_is_covered(self):
+        # As boot.sh has it, with a driver that sticks in the kernel, then with one that loads.
+        with open(os.path.join(LINUX, 'rootfs', 'etc', 'techo5', 'boot.sh')) as f:
+            s = f.read()
+        self.assertLess(s.index('\nt5_wifi_up $WIFI_MODULE'), s.index('\n# --- Bluetooth'))
+        bt = r"""
+            sed -n '/^# --- Bluetooth/,/^# --- Network keeper/p' /t/boot.sh > /t/bt.sh
+            BT_MODULE=modules; t5_bt_up() { %s; }
+            %s
+            . /t/guard.sh
+            [ -z "$p" ] || kill -9 $p
+            cat /t/reboots /t/log 2>/dev/null; ls /run/techo5; true
+        """
+        out = self.run_it(bt % ('echo > /t/stuck', """mkfifo /t/stuck; . /t/bt.sh >/dev/null 2>&1 &
+            p=$!; n=0; while [ ! -s /run/techo5/keeper-beat ] && [ $n -lt 50 ]; do /bin/sleep 0.1; n=$((n+1)); done"""))
+        self.assertIn('reboot -n -f at 1900\n', out)
+        self.assertIn('or the start of Wi-Fi or Bluetooth, has been stuck for 15 min', out)
+        out = self.run_it(bt % (':', 'p=; . /t/bt.sh'))
+        self.assertNotIn('reboot', out)
+        self.assertNotIn('keeper-beat', out)
 
     def keeper(self, setup):
         return self.run_it(r"""

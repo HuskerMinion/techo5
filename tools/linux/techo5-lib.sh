@@ -1307,12 +1307,16 @@ t5_bt_guard_set() {
 	return 0
 }
 
-# t5_bt_guard_clear <marker>: takes it off once one daemon has run T5_BT_SETTLE seconds without a restart.
+# t5_bt_guard_clear <marker>: takes it off once one daemon has run T5_BT_SETTLE seconds without a restart. The
+# start logo's program is the same file, so pidof finds it too: it doesn't count (t5_daemon_pid, boot.sh).
 t5_bt_guard_clear() {
 	_t5_gp=; _t5_gn=0
 	while [ $_t5_gn -lt "${T5_BT_SETTLE:-300}" ]; do
 		sleep 10
-		_t5_gq=$(pidof techo5 | tr ' ' '\n' | sort -n | head -1)
+		_t5_gq=
+		for _t5_gc in $(pidof techo5 | tr ' ' '\n' | sort -n); do
+			[ "$(cat "/proc/$_t5_gc/comm" 2>/dev/null)" = boot-mark ] || { _t5_gq=$_t5_gc; break; }
+		done
 		if [ -n "$_t5_gq" ] && [ "$_t5_gq" = "$_t5_gp" ]; then _t5_gn=$((_t5_gn+10)); else _t5_gp=$_t5_gq; _t5_gn=0; fi
 	done
 	if rm -f "$1" 2>/dev/null && sync; then log "bt: start settled; Bluetooth loads at the next one too"
