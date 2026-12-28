@@ -287,7 +287,7 @@ func (s *session) send(pics <-chan rtpjpeg.Frame) {
 	seq := binary.BigEndian.Uint16(randomBytes(2))
 	start := time.Now()
 	for pic := range pics {
-		ts := uint32(time.Since(start).Seconds() * rtpjpeg.ClockRate)
+		ts := rtpClock(time.Since(start))
 		for _, p := range pic.Packets(&seq, ts, ssrc, mtu) {
 			if !s.write(p) {
 				_ = s.conn.Close()
@@ -420,4 +420,11 @@ func randomHex(n int) string { return hex.EncodeToString(randomBytes(n)) }
 
 func randomDigits() string {
 	return strconv.FormatUint(uint64(binary.BigEndian.Uint32(randomBytes(4))), 10)
+}
+
+// rtpClock is d on the 90 kHz RTP clock, worked out in whole numbers so that it wraps at 2^32, 13 h 15 min 21 s
+// in, as RTP's timestamp does. Converting a float past 2^32 to uint32 need not wrap: on 32-bit ARM it stays
+// at the largest value, so a stream open that long sent the same timestamp on every picture from then on.
+func rtpClock(d time.Duration) uint32 {
+	return uint32(uint64(d/time.Second)*rtpjpeg.ClockRate + uint64(d%time.Second)*rtpjpeg.ClockRate/uint64(time.Second))
 }
