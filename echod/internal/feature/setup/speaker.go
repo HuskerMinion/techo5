@@ -96,7 +96,7 @@ func speakerSection(w http.ResponseWriter, token string) {
 			t.name, tr(t.name)+", dB", t.name, t.name, toneMost, toneMost, t.db, t.name, t.db)
 	}
 	eq := p.SpeakerEQ()
-	if !eq {
+	if !eq && p.ToneNeedsEQ() {
 		fmt.Fprintf(w, `<p>%s</p>`, html.EscapeString(tr("ui_needs_speaker_eq_which_is_off")))
 	}
 	fmt.Fprintf(w, `<p><label><input type="checkbox" name="eq" value="yes" style="width:auto"%s> %s</label><input type="hidden" name="was_eq" value="%t"></p>`, checkedIf(eq), tr("web_speaker_eq"), eq)
@@ -125,8 +125,12 @@ type toneField struct {
 	set  func(float64)
 }
 
+// toneFields is none on a board where they would do nothing.
 func toneFields(c config.Speaker) []toneField {
 	p := media.Get()
+	if !p.ToneAvailable() {
+		return nil
+	}
 	return []toneField{{"bass", int(math.Round(c.Bass)), p.SetBass}, {"treble", int(math.Round(c.Treble)), p.SetTreble}}
 }
 

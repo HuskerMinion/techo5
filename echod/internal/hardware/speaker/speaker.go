@@ -229,6 +229,11 @@ type Player struct {
 	addonTone atomic.Value // [asp.MaxTonePeaks]asp.Peak
 	applied   asp.Tone
 
+	// plainTone is Bass and Treble where there is no tuning (ToneWithoutTuning), nil elsewhere; plainLane
+	// is its period and plainDry the same one with no tone. The write loop's alone.
+	plainTone           *asp.PlainTone
+	plainLane, plainDry []float32
+
 	// speaking is how many claims for words are playing (Driver.ClaimSpeech), and clearer the Clearer
 	// speech switch: with both, the write loop adds the speech shelf to the listener's own.
 	speaking atomic.Int32
@@ -457,6 +462,9 @@ func New() *Player {
 	p.SetVolume(VolumeSteps)
 	p.on.Store(config.DefaultASP)
 
+	if ToneWithoutTuning {
+		p.plainTone = newPlainTone()
+	}
 	if !DriverTuning {
 		slog.Info("this board plays without the driver tuning for now", "board", layout.Board)
 		return p
@@ -1599,6 +1607,22 @@ func (p *Player) fill(buf []byte) {
 		}
 	}
 
+	// Without a tuning, Bass and Treble are a stage of their own over the same samples. Flat, it is not
+	// there: the loop below writes the period, and nothing touches it afterwards.
+	var plainWant asp.Tone
+	shaped := false
+	if p.plainTone != nil {
+		plainWant = p.plainToneFor()
+		if mono && !tuned && drain {
+			shaped = p.plainTone.Active(plainWant)
+		} else {
+			p.plainTone.Settle(plainWant)
+		}
+	}
+	if shaped && p.plainLane == nil {
+		p.plainLane, p.plainDry = make([]float32, period), make([]float32, period)
+	}
+
 	minStep := topLimitStep()
 	topLimit := speaker && minStep > 0 && step >= minStep
 	if !speaker {
@@ -1669,8 +1693,21 @@ func (p *Player) fill(buf []byte) {
 			continue
 		}
 		k := ramped(from.gain, gain, j)
+		if shaped {
+			v := float32(l) * OutputBoost * k
+			p.plainLane[j], p.plainDry[j] = v/full, float32(limit(v))/full
+			continue
+		}
 		binary.LittleEndian.PutUint16(buf[i*2:], uint16(limit(float32(l)*OutputBoost*k)))
 		binary.LittleEndian.PutUint16(buf[(i+1)*2:], uint16(limit(float32(r)*OutputBoost*k)))
+	}
+	if shaped {
+		p.plainTone.Process(p.plainLane, p.plainDry, plainWant)
+		for j, v := range p.plainLane {
+			s := uint16(clamp16(v * full))
+			binary.LittleEndian.PutUint16(buf[j*Channels*2:], s)
+			binary.LittleEndian.PutUint16(buf[(j*Channels+1)*2:], s)
+		}
 	}
 	if !tuned {
 		if (topLimit && drain) || !p.topLim.idle() {
@@ -1941,8 +1978,9 @@ func (p *Player) SetASP(on bool) bool {
 	return on
 }
 
-// SetTone hands the write loop the listener's own shelves. It is the tuning's own stage, so it does
-// nothing on a device playing untuned — there is no chain to put it in.
+// SetTone hands the write loop the listener's own shelves. They are the tuning's own stage, or one by
+// itself on a board without a tuning that has one (ToneWithoutTuning); a device that is neither plays on
+// as it was.
 func (p *Player) SetTone(t asp.Tone) { p.tone.Store(t) }
 
 // SetAddonTone hands the write loop an add-on's peaking filters (sound.tone, #927), applied in the

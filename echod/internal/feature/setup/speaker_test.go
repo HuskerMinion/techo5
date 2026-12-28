@@ -10,6 +10,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
@@ -117,6 +118,7 @@ func TestSavingAWordNotSetUpSaysWhatIsHeardInstead(t *testing.T) {
 // Bass, treble and Speaker EQ are on the Sound tab, and a save changes only the ones changed there.
 func TestSpeakerToneAndEQ(t *testing.T) {
 	f, c := in(t)
+	haveTone(t, true)
 	media.Get().SetBass(2)
 	media.Get().SetTreble(-1)
 	t.Cleanup(func() { media.Get().SetBass(0); media.Get().SetTreble(0) })
@@ -138,7 +140,7 @@ func TestSpeakerToneAndEQ(t *testing.T) {
 	if s := config.Get().Speaker; s.Bass != -4 || s.Treble != -1 || s.ASPWanted() == eq {
 		t.Errorf("bass %v, treble %v, EQ %v; want -4, the -1 it had, %v", s.Bass, s.Treble, s.ASPWanted(), !eq)
 	}
-	if has := strings.Contains(get(f, "/setup?tab=sound", c).Body.String(), "Needs Speaker EQ"); has != eq {
+	if has := strings.Contains(get(f, "/setup?tab=sound", c).Body.String(), "Needs Speaker EQ"); has != (eq && media.Get().ToneNeedsEQ()) {
 		t.Errorf("the page says bass and treble need Speaker EQ: %v, with it %v", has, !eq)
 	}
 	media.Get().SetSpeakerEQ(eq)
@@ -148,5 +150,34 @@ func TestSpeakerToneAndEQ(t *testing.T) {
 		"treble": {"99"}, "was_treble": {"-1"}})
 	if to.Query().Get("problem") == "" || config.Get().Speaker.Bass != -4 {
 		t.Errorf("treble 99: problem %q, bass %v", to.Query().Get("problem"), config.Get().Speaker.Bass)
+	}
+}
+
+// haveTone makes Bass and Treble work, or not, whatever this build's board.
+func haveTone(t *testing.T, there bool) {
+	was := speaker.ToneAvailable
+	speaker.ToneAvailable = func() bool { return there }
+	t.Cleanup(func() { speaker.ToneAvailable = was })
+}
+
+// Where bass and treble would do nothing, the Sound tab leaves them out, and a page from before that still
+// saves the rest without them (#1339).
+func TestSpeakerToneHiddenWhereItDoesNothing(t *testing.T) {
+	f, c := in(t)
+	media.Get().SetBass(2)
+	t.Cleanup(func() { media.Get().SetBass(0) })
+	haveTone(t, false)
+	page := get(f, "/setup?tab=sound", c).Body.String()
+	for _, gone := range []string{`name="bass"`, `name="treble"`} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the Sound tab still has %s", gone)
+		}
+	}
+	if !strings.Contains(page, `name="volume"`) {
+		t.Error("the Sound tab lost its volume")
+	}
+	to := post(t, f, c, url.Values{"what": {"speaker"}, "tab": {"sound"}, "bass": {"5"}, "was_bass": {"2"}})
+	if to.Query().Get("problem") != "" || config.Get().Speaker.Bass != 2 {
+		t.Errorf("a stale page: problem %q, bass %v, want the 2 it had", to.Query().Get("problem"), config.Get().Speaker.Bass)
 	}
 }

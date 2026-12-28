@@ -991,7 +991,10 @@ HTTP.
   **Speaker gain** for louder replies without the bass distorting.
 - **Bass and treble** (Settings → Sound, or **Bass** and **Treble** in Home Assistant): -6 to +6 dB
   each. They change the speaker's own tuning, so they need **Speaker EQ** on, a switch in Home
-  Assistant that is on unless you turn it off.
+  Assistant that is on unless you turn it off. The Lenovo Smart Clock and Smart Display 7 have no such
+  tuning: there the two work by themselves, whatever **Speaker EQ** says, and a boost is held under the
+  loudest the speaker plays without one. The Echo Pop, the Echo Input, the ThinkSmart View, the Skylight
+  and the Panel don't have them yet, and don't show them.
 - **LED ring** (Echo Dot 2nd, 3rd and 5th generation and Echo 2nd generation): a light in Home Assistant,
   under the device's configuration. Assist leaves it alone unless you expose it (**Settings → Voice
   assistants → Expose**), so "lights on" in its room doesn't light the ring too. A Home Assistant that
