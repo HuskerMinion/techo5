@@ -1802,7 +1802,8 @@ func (p *Player) render() []int16 {
 
 	began := time.Now()
 	src.Render(p.written.Load(), p.srcBuf)
-	p.dry.rendered(time.Since(began))
+	done := time.Now()
+	p.dry.rendered(done, done.Sub(began))
 	if slices.ContainsFunc(p.srcBuf, func(s int16) bool { return s != 0 }) {
 		p.srcQuiet.Store(0)
 	} else if q := p.srcQuiet.Load(); q < srcQuietAfter {
