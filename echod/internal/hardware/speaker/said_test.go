@@ -99,3 +99,22 @@ func TestSaidLevelIsOfWhatIsHeard(t *testing.T) {
 		t.Errorf("soft %v, loud %v, silent %v", soft, loud, silent)
 	}
 }
+
+// Words in a reply's first second are still there when a near miss is looked at 3 seconds in (#1219).
+func TestSaidStillHasTheStartOfAReply(t *testing.T) {
+	var s said
+	const word, looked = 9 * Rate / 10, 3 * Rate
+	for at := 0; at < looked; at += period {
+		v := int16(100)
+		if at <= word && word < at+period {
+			v = 9000
+		}
+		s.note(saidChunk(v, period), true)
+	}
+	for _, v := range s.last() {
+		if v == 9000 {
+			return
+		}
+	}
+	t.Error("the word at 0.9 seconds is gone after 3")
+}

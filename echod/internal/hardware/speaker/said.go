@@ -8,8 +8,10 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/audio"
 )
 
-// SaidLength is how much of a reply Said keeps.
-const SaidLength = 2500 * time.Millisecond
+// SaidLength is how much of a reply Said keeps. A near miss of the stop word can be looked at 3 seconds
+// into a reply for words in its first one, which 2.5 seconds no longer had (#1219). As it is kept, 4
+// seconds are 384 kB.
+const SaidLength = 4 * time.Second
 
 const (
 	saidLen    = int(SaidLength * Rate / time.Second)
