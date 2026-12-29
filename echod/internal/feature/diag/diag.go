@@ -619,7 +619,7 @@ func (d *Diag) radio() {
 
 // hardware builds what the board says about itself. Two temperatures on most boards: the CPU
 // answers "is it working hard" and the combo chip answers "is it the radio". The Echo Dot 5th gen
-// also exposes its ap_ntc0 board thermistor (boardtemp_cannoli.go).
+// and the Echo 4th gen also have a board temperature (boardtemp.go).
 //
 // Cores are reported twice on purpose. This kernel hotplugs them, so a device with four can be running
 // two, and echod's share of a CPU means something different depending on which number you hold it

@@ -1,4 +1,4 @@
-//go:build !dot || !cannoli || brownie || churro
+//go:build !dot || !cannoli || churro || (brownie && !laser)
 
 package diag
 
@@ -10,8 +10,8 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 )
 
-// boardTemp is the Echo Dot 5th gen's ap_ntc0 diagnostic sensor (boardtemp_cannoli.go). Other
-// boards do not expose it.
+// boardTemp is the board temperature sensor of the Echo Dot 5th gen and the Echo 4th gen (boardtemp.go).
+// Other boards do not have it.
 type boardTemp struct{}
 
 func newBoardTemp(metrics.Reader) *boardTemp { return nil }
