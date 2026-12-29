@@ -57,6 +57,16 @@ func TestTheWakesAreTheEnginesWakeLines(t *testing.T) {
 	if a, b := readLog(short, 400, 100); a != "one\ntwo" || b != "" {
 		t.Errorf("a short log gave %q and %q", a, b)
 	}
+	// What was moved aside comes first.
+	if err := os.WriteFile(short+".1", []byte("zero\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := readLog(short, 400, 100); a != "zero\none\ntwo" {
+		t.Errorf("with the part moved aside: %q", a)
+	}
+	if a, _ := readLog(short, 2, 100); a != "one\ntwo" {
+		t.Errorf("the last two lines: %q", a)
+	}
 	if a, _ := readLog(short, 0, 0); a != "" {
 		t.Errorf("asked for no lines, got %q", a)
 	}

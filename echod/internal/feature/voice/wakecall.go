@@ -47,14 +47,14 @@ var (
 )
 
 // wakeCallApplies is whether a wake in slot is for a call rather than a turn: the slot has a word, is
-// set to call a contact and not to realtime voice, and the phone has no call ringing, being placed or
+// set to call a contact and not to realtime voice or an add-on, and the phone has no call ringing, being placed or
 // up.
 func wakeCallApplies(slot int) bool {
 	if slot < 0 || slot >= wakeword.Slots {
 		return false
 	}
 	w := config.Get().Wake.Slot(slot)
-	if w.ID == "" || w.CallContact == "" || w.Realtime {
+	if w.ID == "" || w.CallContact == "" || w.Realtime || w.Talk != "" {
 		return false
 	}
 	state, _ := wakeCallPhone()
@@ -135,8 +135,8 @@ func SetWakeCall(slot int, contact string) error {
 	}
 	if contact != "" {
 		w := config.Get().Wake.Slot(slot - 1)
-		if w.ID == "" || w.Realtime {
-			return errors.New("wake call: choose a wake word without realtime voice first")
+		if w.ID == "" || w.Realtime || w.Talk != "" {
+			return errors.New("wake call: choose a wake word without realtime voice or an add-on first")
 		}
 		_, book := wakeCallPhone()
 		c, ok := findContact(book, contact)

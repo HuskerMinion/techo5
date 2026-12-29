@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -51,9 +52,10 @@ func testBuildWordsTar(t *testing.T) []byte {
 }
 
 type vwDoneWord struct {
-	Word  string `json:"word"`
-	Label string `json:"label"`
-	Held  bool   `json:"held"`
+	Word    string   `json:"word"`
+	Label   string   `json:"label"`
+	Held    bool     `json:"held"`
+	Locales []string `json:"locales"`
 }
 
 // runVendorWakeJob runs one upload over the page's WebSocket and returns its done frame's message and
@@ -133,8 +135,8 @@ func TestVendorWakeUploadTicksWords(t *testing.T) {
 	img := testBuildWordsTar(t)
 
 	_, words := runVendorWakeJob(t, srv, c, img, nil)
-	want := []vwDoneWord{{"COMPUTER", "Computer (Amazon's engine)", false}, {"ECHO", "Echo (Amazon's engine)", false}}
-	if !slices.Equal(words, want) {
+	want := []vwDoneWord{{"COMPUTER", "Computer (Amazon's engine)", false, []string{"en-US"}}, {"ECHO", "Echo (Amazon's engine)", false, []string{"en-US"}}}
+	if !reflect.DeepEqual(words, want) {
 		t.Fatalf("first upload offers %+v, want %+v", words, want)
 	}
 	if held := vendorwake.HeldWords(storeDir); len(held) != 0 {
@@ -146,7 +148,7 @@ func TestVendorWakeUploadTicksWords(t *testing.T) {
 		t.Errorf("done message %q, want the words one", msg)
 	}
 	want[1].Held = true
-	if !slices.Equal(words, want) {
+	if !reflect.DeepEqual(words, want) {
 		t.Fatalf("second upload offers %+v, want %+v", words, want)
 	}
 	if held := vendorwake.HeldWords(storeDir); !slices.Equal(held, []string{"ECHO"}) {

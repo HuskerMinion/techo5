@@ -190,7 +190,7 @@ func runExtractConfined(rangeRW io.ReadWriter, outW io.Writer, initMsg extractpr
 		Bytes:      staged.Bytes,
 		Locales:    staged.Locales,
 		Words:      staged.Words,
-		FoundWords: staged.FoundWords,
+		Found:      staged.Found,
 		WordsOnly:  wordsOnly,
 	})
 }

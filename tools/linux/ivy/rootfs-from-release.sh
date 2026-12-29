@@ -7,10 +7,10 @@
 # The display runs the Show's daemon, so the release's arm root filesystem is the display's but for
 # overlay/ (etc/techo5/device.conf, T5_BOARD=ivy, which mkstore.sh and slotctl check) laid over it,
 # busybox-extras (udhcpd, for the setup hotspot) added with apk, the daemon given in ECHOD where the
-# release's does not know this board yet, this tree's boot scripts, slotctl, bootctl and techo5-lib.sh (they go
-# together, and a release's may not have the guard its Bluetooth modules load behind), and Bluetooth modules when there are any for its kernel in
-# build/ivy-bt-modules (build-bt-modules.sh here, or -b <dir>); without them the display runs without
-# Bluetooth.
+# release's does not know this board yet, this tree's boot scripts, slotctl, bootctl and techo5-lib.sh (they
+# go together, and a release's may not have the guard its Bluetooth modules load behind), and the sets of
+# Bluetooth modules there are in build/ivy-bt-modules (build-bt-modules.sh here, or -b <dir>), one for each of
+# Lenovo's kernels, `factory` and `retail`; a display without a set for its kernel runs without Bluetooth.
 # Nothing else in it changes. Linux (WSL) with what mkstore.sh needs: qemu-user-static + binfmt for arm,
 # Alpine's static apk (inputs/apk.static, tools/fetch-inputs.py), uidmap; network for apk.
 set -euo pipefail
@@ -77,12 +77,14 @@ if [ -n "${ECHOD:-}" ]; then
 	install -m 755 "$ECHOD" "$R/usr/local/bin/techo5"
 	say "daemon replaced with $ECHOD ($(sha256sum "$ECHOD" | cut -c1-16))"
 fi
-if [ -s "$BTMODS/bluetooth.ko" ]; then
-	install -d -m 755 "$R/lib/modules/4.4.95+/extra"
-	install -m 644 "$BTMODS"/{bluetooth,hci_vhci,rfcomm}.ko "$R/lib/modules/4.4.95+/extra/"
-	say "Bluetooth modules from $BTMODS"
-else
-	say "no Bluetooth modules in $BTMODS (build-bt-modules.sh): no Bluetooth"
-fi
+for set in factory retail; do
+	if [ -s "$BTMODS/$set/bluetooth.ko" ]; then
+		install -d -m 755 "$R/lib/modules/4.4.95+/$set/extra"
+		install -m 644 "$BTMODS/$set"/{bluetooth,hci_vhci,rfcomm}.ko "$R/lib/modules/4.4.95+/$set/extra/"
+		say "Bluetooth modules for the $set firmware from $BTMODS/$set"
+	else
+		say "no Bluetooth modules in $BTMODS/$set (build-bt-modules.sh): no Bluetooth with the $set firmware"
+	fi
+done
 (cd "$R" && tar --numeric-owner -czf "$OUT" .)
 say "done: $OUT"

@@ -12,7 +12,6 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"path"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +25,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/picscale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/xfade"
 )
 
 // The idle photo slideshow. Background mode shows photos from a Home Assistant media source
@@ -54,11 +54,13 @@ func slideshowInterval(h config.Slideshow) time.Duration {
 }
 
 // slideshowFade is how long a new photo takes to cross-fade in over the last one; SlideshowFrame is
-// how often the display should redraw while it does: about 30 steps a second, which reads as a smooth
-// blend (at 80 ms, 12 a second, the steps showed). crossfade is cheap enough for it on every model.
+// how often the display should redraw while it does (lib/xfade, which a dashboard's pictures share).
+// crossfade is cheap enough for it on every model.
+// slideshowSwipeFade is the fade after a swipe: somebody is waiting for that photo.
 const (
-	slideshowFade  = 900 * time.Millisecond
-	SlideshowFrame = 33 * time.Millisecond
+	slideshowFade      = xfade.Time
+	slideshowSwipeFade = 400 * time.Millisecond
+	SlideshowFrame     = xfade.Frame
 )
 
 // slideshowMaxFolders and slideshowMaxPhotos bound how much of a library one walk keeps in memory
@@ -186,8 +188,10 @@ type slideshowState struct {
 	partialGen uint64
 
 	image        *image.RGBA
-	prev         *image.RGBA // what was showing before image, faded out while at is within slideshowFade
+	prev         *image.RGBA // what was showing before image, faded out while at is within fade
 	at           time.Time   // when image took over, for both slideshowEvery and the fade
+	stepping     bool        // a swipe is turning the photo (step), under slideshowStep
+	swiped       bool        // image was put up by a swipe: fade is the short one
 	shown        []string    // image's ids: one, two for a pair, or up to 6 for a collage
 	tileRects    []image.Rectangle
 	collageYears []int // non-empty when the image up is an "On this day" collage
@@ -1395,16 +1399,16 @@ func (f *Feature) SetSlideshowMemories(on bool) {
 func (f *Feature) SlideshowMemories() bool { return config.Get().Home.Slideshow.Memories }
 
 // SlideshowCollageTitle returns the localized title strip for the current collage slide (e.g.
-// "On this day · 2018 · 2015"), or empty when a regular photo is showing.
+// "On this day · 2018 · 2015"), or empty when a regular photo is showing or a slide is fading in.
 func (f *Feature) SlideshowCollageTitle(lang string) string {
 	h := config.Get().Home.Slideshow
 	if (h.Mode != config.SlideshowBackground && h.Mode != config.SlideshowScreensaver) || f.SlideshowArtActive() {
 		return ""
 	}
 	f.mu.Lock()
-	years := slices.Clone(f.slideshow.collageYears)
+	years, fading := slices.Clone(f.slideshow.collageYears), f.slideshowFading()
 	f.mu.Unlock()
-	if len(years) == 0 {
+	if len(years) == 0 || fading {
 		return ""
 	}
 	return CollageTitle(lang, years)
@@ -1680,6 +1684,7 @@ func (f *Feature) refetchShown(ids []string, whole bool) {
 		return // moved on, changed back, or the screen's size changed, while this one was fetched
 	}
 	f.slideshow.prev, f.slideshow.image = f.slideshow.image, img
+	f.slideshow.swiped = false
 	f.slideshow.at = time.Now() // the time per photo starts again too: it is a new look at it
 	f.slideshow.upWhole = whole
 	f.mu.Unlock()
@@ -2408,7 +2413,13 @@ func (f *Feature) step(dir int) {
 	hasImg := f.slideshow.image != nil
 	latest := f.slideshow.pos >= len(f.slideshow.hist)-1
 	before := f.slideshow.at
+	f.slideshow.stepping = true
 	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.slideshow.stepping = false
+		f.mu.Unlock()
+	}()
 	// Art with no weather is not on screen (SlideshowArtActive): the photo is, so a swipe back goes
 	// to the photo before it rather than only clearing the turn.
 	if artShowing && !f.HasWeather(time.Now()) {
@@ -2586,7 +2597,8 @@ func slideshowCaptions(h config.Slideshow, ids []string) []PhotoCaption {
 }
 
 // SlideshowCaptions is when and where the photos up were taken, for Screensaver mode to write over
-// them; none in any other mode. Single memory photos still return their YearsAgo line even when
+// them; none in any other mode, and none while a photo fades in: the last one's words go as the fade
+// starts, and the new one's come once it is up (discussion 1351). Single memory photos still return their YearsAgo line even when
 // regular captions are turned off.
 func (f *Feature) SlideshowCaptions() []PhotoCaption {
 	h := config.Get().Home.Slideshow
@@ -2594,8 +2606,11 @@ func (f *Feature) SlideshowCaptions() []PhotoCaption {
 		return nil
 	}
 	f.mu.Lock()
-	caps := slices.Clone(f.slideshow.captions)
+	caps, fading := slices.Clone(f.slideshow.captions), f.slideshowFading()
 	f.mu.Unlock()
+	if fading {
+		return nil
+	}
 	if h.Caption {
 		return caps
 	}
@@ -3376,19 +3391,27 @@ func (f *Feature) SlideshowScreensaverPhoto() *image.RGBA {
 }
 
 // currentSlideshowPhoto is the photo either mode shows, cross-fading from the last one for
-// slideshowFade after a change; nil when nothing has been fetched yet.
+// a moment after a change (slideshowFadeNow); nil when nothing has been fetched yet.
 func (f *Feature) currentSlideshowPhoto() *image.RGBA {
 	f.mu.Lock()
-	img, prev, at := f.slideshow.image, f.slideshow.prev, f.slideshow.at
+	img, prev, at, fade := f.slideshow.image, f.slideshow.prev, f.slideshow.at, f.slideshowFadeNow()
 	f.mu.Unlock()
 	if img == nil {
 		return nil
 	}
 	elapsed := time.Since(at)
-	if prev == nil || elapsed >= slideshowFade {
+	if prev == nil || elapsed >= fade {
 		return img
 	}
-	return crossfade(prev, img, float64(elapsed)/float64(slideshowFade))
+	return crossfade(prev, img, float64(elapsed)/float64(fade))
+}
+
+// slideshowFadeNow is how long the photo up takes to fade in. Called with f.mu held.
+func (f *Feature) slideshowFadeNow() time.Duration {
+	if f.slideshow.swiped {
+		return slideshowSwipeFade
+	}
+	return slideshowFade
 }
 
 // SlideshowTransitioning is whether a fade is under way, so the display redraws faster than the
@@ -3400,7 +3423,12 @@ func (f *Feature) SlideshowTransitioning() bool {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.slideshow.prev != nil && time.Since(f.slideshow.at) < slideshowFade
+	return f.slideshowFading()
+}
+
+// slideshowFading is whether the photo up is still fading in over the last one. Called with f.mu held.
+func (f *Feature) slideshowFading() bool {
+	return f.slideshow.prev != nil && time.Since(f.slideshow.at) < f.slideshowFadeNow()
 }
 
 // crossfade blends a into b, t running 0 (all a) to 1 (all b). Both are the slideshow's size and fully
@@ -3410,42 +3438,9 @@ func crossfade(a, b *image.RGBA, t float64) *image.RGBA {
 	if a.Rect != b.Rect {
 		return b
 	}
-	t = min(max(t, 0), 1)
-	t = t * t * (3 - 2*t) // eased: starts and ends gently, so neither photo seems to jump
-	w := uint32(t*256 + 0.5)
 	out := fadeBuffers.next(a.Rect)
-	blendPix(out.Pix, a.Pix, b.Pix, w)
+	xfade.Pix(out.Pix, a.Pix, b.Pix, xfade.Weight(t))
 	return out
-}
-
-// blendPix sets dst to a*(256-w)/256 + b*w/256, byte by byte, in fixed point, split over the cores:
-// a 1280×800 frame is 4 MB, which one 32-bit core took tens of milliseconds over in floating point.
-func blendPix(dst, a, b []byte, w uint32) {
-	n := len(dst)
-	parts := min(runtime.NumCPU(), 4)
-	if parts < 2 || n < 1<<16 {
-		blendRange(dst, a, b, w)
-		return
-	}
-	var wg sync.WaitGroup
-	step := (n/parts + 3) &^ 3
-	for lo := 0; lo < n; lo += step {
-		hi := min(lo+step, n)
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			blendRange(dst[lo:hi], a[lo:hi], b[lo:hi], w)
-		}()
-	}
-	wg.Wait()
-}
-
-func blendRange(dst, a, b []byte, w uint32) {
-	iw := 256 - w
-	a, b = a[:len(dst)], b[:len(dst)]
-	for i := range dst {
-		dst[i] = byte((uint32(a[i])*iw + uint32(b[i])*w) >> 8)
-	}
 }
 
 // fadeBuffers are the frames a fade is drawn into, three taking turns, so a fade's 30 frames a

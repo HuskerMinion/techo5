@@ -14,6 +14,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/extract"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/extractproto"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/upload"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 )
 
@@ -139,5 +140,35 @@ func TestVendorWakeBrowserCopyTooLarge(t *testing.T) {
 	resp.Body.Close()
 	if want := locale.Text("en", "web_vw_err_too_many_words"); resp.StatusCode != http.StatusBadRequest || strings.TrimSpace(string(body)) != want {
 		t.Fatalf("copy over the limit: %d %q, want %q", resp.StatusCode, body, want)
+	}
+}
+
+// The room asked for is what the page says it sends, at most what a copy may be, and all of that when it
+// does not say (techo5-dot#127).
+func TestVendorWakeBrowserCopyAsksForItsSize(t *testing.T) {
+	store := newTestVendorWakeStore(t)
+	overrideVendorWakeHooks(t, true, "athena", store, t.TempDir())
+	vendorWakeReaderInstalled(t)
+	oldAdmit := vendorWakeAdmit
+	t.Cleanup(func() { vendorWakeAdmit = oldAdmit })
+	var asked int64
+	vendorWakeAdmit = func(n int64) (func(), error) { asked = n; return nil, upload.ErrLowResources }
+
+	f, c := letInBrowser(t)
+	q := url.Values{"token": {vendorWakeToken(c.Value)}, "full": {"1"}, "word": {"ECHO"}}
+	for _, tc := range []struct{ length, want int64 }{
+		{12 << 20, 12 << 20},
+		{-1, maxBrowserWordsBody},
+		{maxBrowserWordsBody + 1, maxBrowserWordsBody},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/setup/vendor-wake/words?"+q.Encode(), strings.NewReader(""))
+		r.ContentLength = tc.length
+		r.AddCookie(c)
+		w := httptest.NewRecorder()
+		asked = 0
+		f.vendorWakeBrowserWords(w, r)
+		if asked != tc.want || w.Code != http.StatusConflict {
+			t.Errorf("a body of %d: asked for %d, want %d (%d %s)", tc.length, asked, tc.want, w.Code, w.Body)
+		}
 	}
 }

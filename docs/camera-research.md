@@ -217,6 +217,8 @@ Sequence that produced the frame (see the code for the exact bits):
    EN | SRC 8 | PAD2CAM 10-bit; NCSI2_DPCM 0; NCSI2_CTL |= HSRX_DET_EN, REF_SYNC_DET_EN, ED_SEL
    (ECC order 1), CLOCK_LANE_EN, DATA_LANE0_EN; LNRD_TIMING settle = 85 ns * 364 / 1000 = 30 << 8;
    NCSI2_INT_EN 0 (no handler in our kernel for that line); mux soft-reset pulse; TOP_MUX_CTRL[3:0] 0.
+   The Show 8 1st gen needs a longer settle, 60 << 8, with HSRX_DET_EN off (#1303, 2026-12-28); the
+   Show 5 1st gen has the same sensor and tries that too when no frame comes. See `setSettle`.
 6. CONTROL(preview) on the sensor (its mode table ends with stream-on), then TG_VF_CON.VFDATA_EN.
 
 What the DMA delivers with this setup is **one byte per pixel** (the top 8 of the TG's 12 bits;

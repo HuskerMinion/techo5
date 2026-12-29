@@ -3,7 +3,6 @@
 package speaker
 
 import (
-	"math"
 	"os"
 	"slices"
 	"strings"
@@ -194,24 +193,6 @@ func boardCurves(cupcake bool) map[Output][VolumeSteps + 1]float64 {
 		OutputSpeaker:   dotCurves[OutputHeadphone],
 		OutputHeadphone: dotCurves[OutputHeadphone],
 	}
-}
-
-// mute is the attenuation the curves use for step 0.
-const mute = -90
-
-// gainForStep converts a volume step to a linear gain using the output's curve.
-func gainForStep(out Output, step int) float32 {
-	curve, ok := volumeCurves[out]
-	if !ok {
-		curve = volumeCurves[OutputSpeaker]
-	}
-	step = max(0, min(step, VolumeSteps))
-
-	db := curve[step]
-	if db <= mute {
-		return 0
-	}
-	return float32(math.Pow(10, db/20))
 }
 
 // The playback ring: over 36 KB, always, and inside the quiet margin. The MT8516 AFE driver puts a DL1

@@ -238,13 +238,13 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 99, (
-        "Expected 99 MT8163 patches (80 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
-        f"diagnostic build, 0130..0135 for checkers, 0136 and 0137 for crown, 0140 with 0133..0135 for the Spot's screen trial), found {len(patches)}"
+    assert len(patches) == 100, (
+        "Expected 100 MT8163 patches (80 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
+        f"diagnostic build, 0130..0135 for checkers, 0136..0138 for crown, 0140 with 0133..0135 for the Spot's screen trial), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
     shared = [f"{n:04}" for n in range(1, 81) if n != 42] + ["0100"]
-    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135", "0136", "0137", "0140"], f"unexpected patch numbering: {nums}"
+    assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135", "0136", "0137", "0138", "0140"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
     try:
@@ -3510,6 +3510,96 @@ def test_crown_touch_axes(ktree: Path, patched: Path) -> None:
     print("PASS: crown touch: the axes of Amazon's driver for both touch firmwares, checked with the kernel's own code")
 
 
+LCD_POWER_HARNESS = r"""
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#define BIT(n) (1U << (n))
+#define IS_ERR(p) ((p) == NULL)
+#define REGULATOR_ACTIVE_DISCHARGE_DISABLE 1
+#define dev_warn(dev, ...) printf("warn\n")
+#define dev_err(dev, ...) printf("err\n")
+struct device { int x; };
+struct mutex { int held; };
+static void mutex_lock(struct mutex *m) { if (m->held++) printf("deadlock\\n"); }
+static void mutex_unlock(struct mutex *m) { if (--m->held) printf("unlocked twice\\n"); }
+struct regmap { int fail; };
+struct gpio_desc { int id; };
+struct constraints { int active_discharge; };
+struct regulator_dev { struct regmap *regmap; void *data; int id; struct constraints *constraints; };
+@DRIVER@
+static void *rdev_get_drvdata(struct regulator_dev *r) { return r->data; }
+static int rdev_get_id(struct regulator_dev *r) { return r->id; }
+static void gpiod_set_value_cansleep(struct gpio_desc *g, int v) { printf("gpio %d %d\n", g->id, v); }
+static int regulator_set_active_discharge_regmap(struct regulator_dev *r, bool on) { return 0; }
+static void usleep_range(int a, int b) { }
+static int regmap_write(struct regmap *m, unsigned int reg, unsigned int val)
+{ printf("write %02x %02x\n", reg, val); return m->fail ? -5 : 0; }
+@FUNCTIONS@
+int main(int argc, char **argv)
+{
+	struct device dev; struct regmap map = { !strcmp(argv[2], "fail") }; struct constraints c = { 0 };
+	struct gpio_desc g[2] = { { 8 }, { 9 } };
+	struct tps65132_regulator tps = { .dev = &dev, .tablet_mode = argv[1][0] == '1' };
+	struct regulator_dev r[2];
+	int i, ret = 0;
+
+	for (i = 0; i < 2; i++) {
+		tps.reg_pdata[i].en_gpiod = &g[i];
+		r[i] = (struct regulator_dev){ &map, &tps, i, &c };
+	}
+	for (i = 3; i < argc; i++)	/* P N on, p n off */
+		switch (argv[i][0]) {
+		case 'P': ret |= tps65132_regulator_enable(&r[0]); break;
+		case 'N': ret |= tps65132_regulator_enable(&r[1]); break;
+		case 'p': ret |= tps65132_regulator_disable(&r[0]); break;
+		case 'n': ret |= tps65132_regulator_disable(&r[1]); break;
+		}
+	printf("ret %d\n", ret);
+	return 0;
+}
+"""
+
+
+def test_crown_lcd_power(ktree: Path, patched: Path) -> None:
+    """crown's panel supply as Amazon runs it: no voltage is set (its kernel and bootloader never do), and 0x43 goes to
+    register 0x03 each time both outputs are on, also after the screen was off; other boards' chips see no write."""
+    dtsi = (HERE / "dts/mt8163-amazon-crown.dtsi").read_text()
+    node = dtsi[dtsi.index("lcd_bias: regulator@3e {"):dtsi.index("light-sensor@44 {")]
+    assert "\tti,tablet-mode;\n" in node and "microvolt" not in node, node
+    for dts in (HERE / "dts").glob("mt8163-amazon-crown*.dts"):  # no board revision changes it
+        assert not re.search(r"&(lcd_bias|tps65132_pos|tps65132_neg)\b", dts.read_text()), dts.name
+
+    src = (patched / "drivers/regulator/tps65132-regulator.c").read_text()
+    probe = c_function(src, "tps65132_probe")
+    assert probe.index('"ti,tablet-mode"') < probe.index("TPS65132_REG_VPOS, &vpos") < probe.index("devm_regulator_register(")
+    cc = shutil.which("cc")
+    if cc is None:
+        print("SKIP: crown panel supply sequence (no C compiler on this host)")
+        return
+    defs = "".join(re.findall(r"^#define TPS65132_(?!REGULATOR_DESC).*\n", src, re.M))
+    structs = src[src.index("struct tps65132_reg_pdata {"):src.index("};", src.index("struct tps65132_regulator {")) + 3]
+    funcs = "".join(c_function(src, n) for n in ("tps65132_set_tablet_mode", "tps65132_regulator_enable",
+                                                 "tps65132_regulator_disable"))
+    with tempfile.TemporaryDirectory() as td:
+        c, exe = Path(td) / "lcd.c", Path(td) / "lcd"
+        c.write_text(LCD_POWER_HARNESS.replace("@DRIVER@", defs + structs).replace("@FUNCTIONS@", funcs))
+        subprocess.run([cc, "-Wall", "-Werror", "-Wno-unused-function", "-o", str(exe), str(c)], check=True,
+                       capture_output=True, text=True)
+
+        def run(*a):
+            return subprocess.run([str(exe), *a], capture_output=True, text=True, check=True).stdout.splitlines()
+
+        on = ["gpio 8 1", "gpio 9 1", "write 03 43"]
+        assert run("1", "ok", "P", "N") == on + ["ret 0"]
+        # the screen off (N first, as the panel driver does) and on again
+        assert run("1", "ok", "P", "N", "n", "p", "P", "N") == on + ["gpio 9 0", "gpio 8 0"] + on + ["ret 0"]
+        assert run("0", "ok", "P", "N") == on[:2] + ["ret 0"]
+        # a chip that does not answer costs a warning, not the screen
+        assert run("1", "fail", "P", "N") == on + ["warn", "ret 0"]
+    print("PASS: crown panel supply (no voltage set, 0x43 to 0x03 at each power-on)")
+
+
 def test_checkers_lineout(ktree: Path, patched: Path) -> None:
     """checkers: the RT5616 drives the speaker as Amazon's 4.9 does (hw_mode 1): differential line-out, and
     -6 dB on each input of the stereo DAC mixer while the line-out plays, 0 dB for headphones."""
@@ -3523,8 +3613,8 @@ def test_checkers_lineout(ktree: Path, patched: Path) -> None:
         for num in ("0130-", "0131-", "0133-", "0134-"):
             want = has or (board == "crown" and num != "0130-")
             assert any(n.startswith(num) for n in got.stdout.split()) == want, (num, board, diag, got.stdout)
-        # the touch axes and the codec's GPIO1 are crown's alone
-        for num in ("0136-", "0137-"):
+        # the touch axes, the codec's GPIO1 and the panel supply's tablet mode are crown's alone
+        for num in ("0136-", "0137-", "0138-"):
             assert any(n.startswith(num) for n in got.stdout.split()) == (board == "crown"), (num, board, diag, got.stdout)
 
     src = (patched / "sound/soc/codecs/rt5616.c").read_text()
@@ -3763,7 +3853,7 @@ def test_pin_report(patched: Path) -> None:
         assert ("0120-soc-mediatek-techo5-trial-pin-report.patch" in got) == patched_in, (board, diag, got)
         for b in ("checkers", "crown"):
             assert ("mt8163-trial-%s.config" % b in got) == (board == b), (board, got)
-        want13 = {"checkers": {"0130", "0131", "0133", "0134"}, "crown": {"0131", "0133", "0134", "0136", "0137"}}.get(board, set())
+        want13 = {"checkers": {"0130", "0131", "0133", "0134"}, "crown": {"0131", "0133", "0134", "0136", "0137", "0138"}}.get(board, set())
         assert {n[:4] for n in got if n.startswith("013")} == want13, (board, got)
         assert not any(n.startswith("014") for n in got), (board, got)
     # the screen trial's patches (recorder, DSI reset, late mutex) are in the Spot's SCREEN_TRIAL=1 build only
@@ -3835,6 +3925,7 @@ def main() -> int:
         test_checkers_lineout(ktree, patched)
         test_crown_patches(ktree)
         test_crown_touch_axes(ktree, patched)
+        test_crown_lcd_power(ktree, patched)
         test_checkers_trial_patches(ktree)
         test_checkers_mute_latch(ktree, patched)
         test_checkers_display_start(ktree, patched)

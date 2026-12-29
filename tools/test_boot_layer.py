@@ -1233,6 +1233,33 @@ class WifiPrefer5(unittest.TestCase):
         self.assertTrue(out.endswith('set freq_list \nset bssid any\nreassociate\n'), out)
 
 
+class BtEarly(unittest.TestCase):
+    """techo5-lib.sh's t5_bt_early: Bluetooth beside the daemon, which waits for the marker to go (#1348)."""
+
+    def run_it(self, up):
+        return sh('rm -rf /run/techo5-bt-again.busy /e; log() { :; }; . /src/techo5-lib.sh; '
+                  't5_bt_up() { echo "up $*" > /e; sleep 1; ' + up + '; }; '
+                  't5_bt_early builtin /var/log; echo rc=$?; cat /run/techo5-bt-again.busy; wait; cat /e; '
+                  '[ -e /run/techo5-bt-again.busy ] && echo left; echo end')[1].split('\n')
+
+    def test_the_marker_is_there_first_and_goes_with_the_start(self):
+        for up in ('return 0', 'return 1'):  # a Bluetooth that did not come up holds nothing either
+            self.assertEqual([x for x in self.run_it(up) if x], ['rc=0', 'boot', 'up builtin /var/log', 'end'])
+
+    def test_another_markers_owner_keeps_it(self):
+        self.assertIn('left', self.run_it('echo 3 > /run/techo5-bt-again.busy'))
+
+    def test_the_view_alone(self):
+        on = []
+        for board in sorted(os.listdir(LINUX)):
+            conf = os.path.join(LINUX, board, 'overlay/etc/techo5/device.conf')
+            if os.path.exists(conf):
+                with open(conf, encoding='utf-8') as f:
+                    if '\nBT_EARLY=' in f.read():
+                        on.append(board)
+        self.assertEqual(on, ['thinksmart'])
+
+
 class BtStackModules(unittest.TestCase):
     """techo5-lib.sh's t5_bt_stack_modules and t5_bt_wifi_addr (sparrow: a stock kernel without Bluetooth)."""
 

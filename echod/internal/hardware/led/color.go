@@ -63,7 +63,7 @@ func dimSegments(in []Color) []Color {
 // whatever is left over. Twelve segments cannot show thirty volume steps, so the partial
 // segment is what makes each step visible — the same trick Amazon's firmware used.
 //
-// It fills from segment 11 so the arc grows across the front of the device.
+// It fills from arcFirst.
 func Arc(fraction float64, c Color) []Color { return arcOf(fraction, Palette{c}) }
 
 // Volume is the level as an arc in the meter's colors: green while quiet, amber as it gets loud,
@@ -85,7 +85,7 @@ func arcOf(fraction float64, p Palette) []Color {
 			break
 		}
 		part := math.Min(1, remaining)
-		out[(11+i)%Segments] = scale(p.Along(float64(i)/(Segments-1)), part)
+		out[(arcFirst+i)%Segments] = scale(p.Along(float64(i)/(Segments-1)), part)
 	}
 	return out
 }

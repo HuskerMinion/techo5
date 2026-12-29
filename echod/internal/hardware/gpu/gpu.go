@@ -29,6 +29,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/helperlog"
 )
 
 var (
@@ -195,7 +196,7 @@ func ensure() (*helper, error) {
 	child := os.NewFile(uintptr(fds[1]), "gpu")
 	cmd := exec.Command(helperPath)
 	cmd.ExtraFiles = []*os.File{child} // fd 3
-	cmd.Stderr = os.Stderr
+	helperlog.Attach(cmd)
 	// Mesa keeps compiled shaders in a cache, by default under ~/.cache, which the read-only root
 	// filesystem refuses: on the data partition they are compiled once, not at every start.
 	cmd.Env = append(os.Environ(), "MESA_SHADER_CACHE_DIR="+filepath.Join(layout.StateDir, "mesa-shader-cache"))

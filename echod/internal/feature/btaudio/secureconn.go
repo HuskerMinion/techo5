@@ -100,9 +100,10 @@ func btAgainBusy() bool {
 
 // secureConnHere is whether this device offers the setting: not athena on mainline, the Echo Pop or the
 // Echo Dot 4th gen on mainline 6.18, whose MT7663 has Secure Connections off for good (device.conf
-// BT_SC=off; techo5-bt), and not on Android, whose own stack has the radio. A variable for the tests.
+// BT_SC=off; techo5-bt), not the Lenovo Smart Clock, and not on Android, whose own stack has the radio.
+// A variable for the tests.
 var secureConnHere = func() bool {
-	return !isAthena() && !isChurro() && !isBrownieMainline() && !layout.OnAndroid()
+	return !isAthena() && !isChurro() && !isBrownieMainline() && !layout.Sparrow() && !layout.OnAndroid()
 }
 
 // secureConnFixedOff is where it stays off with no setting: athena on mainline. boot.sh turns it off
@@ -110,8 +111,12 @@ var secureConnHere = func() bool {
 // the daemon puts it back off each time hci0 returns. The Echo Pop (churro) and the Echo Dot 4th gen
 // (brownie) on mainline 6.18 too: the same MT7663 on the kernel's own btmtksdio, and techo5-bt starts
 // bluetoothd with SecureConnections off. Athena and brownie on Amazon's kernels use btbridge instead
-// and are left alone. A variable for the tests.
-var secureConnFixedOff = func() bool { return layout.AthenaMainline() || isChurro() || isBrownieMainline() }
+// and are left alone. The Lenovo Smart Clock's MT7668 too, on btbridge (device.conf BT_SC=off): both
+// phones tried on one, a Pixel 10 Pro XL and a Galaxy Z Flip7, dropped the pairing with it on and stayed
+// with it off. A variable for the tests.
+var secureConnFixedOff = func() bool {
+	return layout.AthenaMainline() || isChurro() || isBrownieMainline() || layout.Sparrow()
+}
 
 // up says hci0 has come up or come back: the setting goes on it once the controller has settled.
 func (s *secureConn) up() {

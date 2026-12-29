@@ -281,7 +281,7 @@ func (f *Feature) vendorWakeUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if adopted.WordsOnly {
-		slog.Info("setup page: vendor-wake words from another file", "words", adopted.Words, "found", adopted.FoundWords,
+		slog.Info("setup page: vendor-wake words from another file", "words", adopted.Words, "found", adopted.FoundWords.Words(),
 			"build_id", adopted.BuildID)
 		return
 	}
@@ -391,14 +391,14 @@ func vendorWakeOwnBlock(w http.ResponseWriter, token string) {
 	default:
 		fmt.Fprintf(w, `<p class="note" style="margin-top:.2em">%s</p>
 	 <p>%s</p><div id="vwownlist">`, tr("web_vw_words_language"), tr("web_vw_own_found"))
-		for _, word := range found {
+		for _, word := range found.Words() {
 			isHeld := slices.Contains(held, word)
 			extra, attr := "", ""
 			if isHeld {
 				extra, attr = " "+tr("web_vw_words_held"), " checked disabled"
 			}
-			fmt.Fprintf(w, `<label style="display:block"><input type="checkbox" value="%s"%s> %s%s</label>`,
-				html.EscapeString(word), attr, html.EscapeString(vendorwake.PhraseFor(word)), html.EscapeString(extra))
+			fmt.Fprintf(w, `<label style="display:block"><input type="checkbox" value="%s"%s> %s<span data-locales="%s"></span>%s</label>`,
+				html.EscapeString(word), attr, html.EscapeString(vendorwake.PhraseFor(word)), html.EscapeString(strings.Join(found[word], " ")), html.EscapeString(extra))
 		}
 		fmt.Fprintf(w, `</div><p><button type="button" id="vwowncopy">%s</button></p>`, tr("web_vw_words_copy"))
 	}
@@ -406,6 +406,7 @@ func vendorWakeOwnBlock(w http.ResponseWriter, token string) {
 	 <script>
 	 (() => {
 	   const say = document.getElementById('vwownsays');
+%s	   for (const s of document.querySelectorAll('#vwownlist span[data-locales]')) s.textContent = inLangs(s.dataset.locales.split(' ').filter(Boolean));
 	   const run = async (btn, words) => {
 	     btn.disabled = true;
 	     say.textContent = %s;
@@ -428,15 +429,23 @@ func vendorWakeOwnBlock(w http.ResponseWriter, token string) {
 	     run(copy, words);
 	   });
 	 })();
-	 </script>`, trJS("web_vw_own_copying"), jsString(vendorWakeToken(token)), trJS("web_vw_err_unreadable"), trJS("web_vw_words_none"))
+	 </script>`, vendorWakeLanguagesJS, trJS("web_vw_own_copying"), jsString(vendorWakeToken(token)), trJS("web_vw_err_unreadable"), trJS("web_vw_words_none"))
 }
+
+// vendorWakeLanguagesJS is the page script's inLangs: what follows a word in a list, the languages it is in, in
+// the page's language, the one it is copied in first (owner, 2026-12-28).
+const vendorWakeLanguagesJS = `	   const langs = (locales) => (locales || []).map((l) => {
+	     try { return new Intl.DisplayNames([document.documentElement.lang || 'en', 'en'], {type: 'language'}).of(l); } catch (_) { return l; }
+	   }).join(', ');
+	   const inLangs = (locales) => locales && locales.length ? ' · ' + langs(locales) : '';
+`
 
 // vendorWakeDoneWords is the words the file holds besides Alexa, for the owner to tick (owner,
 // 2026-12-18: a word is copied only when chosen), with those this device now holds marked.
 func vendorWakeDoneWords(res vendorwake.Result) []rangefeed.DoneWord {
 	var out []rangefeed.DoneWord
-	for _, w := range res.FoundWords {
-		out = append(out, rangefeed.DoneWord{Word: w, Label: vendorwake.PhraseFor(w), Held: slices.Contains(res.Words, w)})
+	for _, w := range res.FoundWords.Words() {
+		out = append(out, rangefeed.DoneWord{Word: w, Label: vendorwake.PhraseFor(w), Held: slices.Contains(res.Words, w), Locales: res.FoundWords[w]})
 	}
 	return out
 }
@@ -539,7 +548,7 @@ func vendorWakeBlock(w http.ResponseWriter, token string) {
 	   const wordList = document.getElementById('vwwordlist');
 	   const copy = document.getElementById('vwcopy');
 	   const heldNote = %s;
-	   let ws = null;
+%s	   let ws = null;
 	   let finished = false;
 	   const reset = () => {
 	     ws = null;
@@ -561,7 +570,7 @@ func vendorWakeBlock(w http.ResponseWriter, token string) {
 	       box.checked = !!w.held;
 	       box.disabled = !!w.held;
 	       row.appendChild(box);
-	       row.appendChild(document.createTextNode(' ' + w.label + (w.held ? ' ' + heldNote : '')));
+	       row.appendChild(document.createTextNode(' ' + w.label + inLangs(w.locales) + (w.held ? ' ' + heldNote : '')));
 	       wordList.appendChild(row);
 	       if (!w.held) offer = true;
 	     }
@@ -660,6 +669,7 @@ func vendorWakeBlock(w http.ResponseWriter, token string) {
 		tr("web_vw_words_found"),
 		tr("web_vw_words_copy"),
 		trJS("web_vw_words_held"),
+		vendorWakeLanguagesJS,
 		trJS("web_vw_err_unreadable"),
 		trJS("web_vw_choose_file"),
 		trJS("web_vw_checking"),

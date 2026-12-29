@@ -65,6 +65,8 @@ type ToolGate interface {
 	Addon(call llm.ToolCall) (run func(ctx context.Context) (out string, failed bool), refused string, ok bool)
 	Allow(readOnly bool) (ok bool, refused string)
 	Saw(outside bool)
+	// LooksUp is whether one of the device's own tools only looks something up, or may: an add-on's command.
+	LooksUp(name string) bool
 	EndRound()
 }
 
@@ -146,8 +148,20 @@ var (
 	addonTool = slowTool{"add-on command", addonRunning}
 )
 
-// readOnlyTools are Home Assistant's tools known to only look things up.
-var readOnlyTools = map[string]bool{"GetLiveContext": true, "GetDateTime": true}
+// readOnlyTools are Home Assistant's tools known to only look things up, by their names up to 2026.11 and
+// from 2026.12 on, which puts the integration a tool comes from in front of it (#1335).
+var readOnlyTools = map[string]bool{"GetLiveContext": true, "GetDateTime": true,
+	"homeassistant__GetLiveContext": true, "llm__GetDateTime": true}
+
+// intentPrefixes are the integrations of Home Assistant's own whose tools are its own intents, as they stand
+// in front of the name from 2026.12 on (light__HassLightSet). Only these: a script (script__), a sentence of
+// the user's own (intent_script__), an integration from elsewhere and another MCP server's tools have a
+// prefix too, and any of them could call a tool of theirs Hass something.
+var intentPrefixes = map[string]bool{"climate": true, "fan": true, "humidifier": true, "intent": true,
+	"lawn_mower": true, "light": true, "media_player": true, "todo": true, "vacuum": true}
+
+// broadcastTool is HassBroadcast's name from 2026.12 on: it is no longer one of the intents.
+const broadcastTool = "assist_satellite__broadcast"
 
 // outsideWords is part of a tool's name that says it brings outside words into a turn, whatever else is
 // true of it.
@@ -200,6 +214,11 @@ type rtTurn struct {
 	// the pump touches them; nil between answers.
 	rater    *media.VoiceRater
 	from, to int
+	// repeat holds what may be the answer said again after a tool call (realtime_repeat.go); only the pump
+	// touches it.
+	repeat *repeat
+	// looked is whether a call of this answer looked something up or failed (called); the pump's too.
+	looked bool
 	// late is how calls answered as still running finished, under the backend's mu: told to the model
 	// with the next end of speech in this session (End).
 	late []string
@@ -656,18 +675,29 @@ func (r *rtBackend) pump(t *rtTurn) {
 			t.heard = true
 			r.postFor(t, event{kind: evHeard, text: strings.TrimSpace(e.Text)})
 		case realtime.Saying:
+			if r.holdWords(t, e.Text, false) {
+				continue
+			}
 			r.mu.Lock()
 			t.saying.WriteString(e.Text)
 			r.mu.Unlock()
 		case realtime.Said:
+			if r.holdWords(t, e.Text, true) {
+				continue
+			}
 			r.mu.Lock()
 			t.saying.Reset()
 			t.saying.WriteString(e.Text)
 			r.mu.Unlock()
 		case realtime.Audio:
+			if r.holdAudio(t, e.PCM, e.Rate) {
+				continue
+			}
 			r.speak(t, t.voice(e.PCM, e.Rate))
 		case realtime.Call:
+			r.calling(t)
 			out := r.call(t, e.Name, e.Args)
+			t.called(e.Name, out)
 			t.send.Lock()
 			_ = t.sess.ToolResult(e.CallID, e.Name, out)
 			t.send.Unlock()
@@ -681,6 +711,9 @@ func (r *rtBackend) pump(t *rtTurn) {
 			r.postFor(t, event{kind: evHeard, text: ""})
 			r.postFor(t, event{kind: evRunEnd})
 		case realtime.Done, realtime.Interrupt:
+			if e.Kind == realtime.Interrupt {
+				t.repeat = nil // the answer held was taken back
+			}
 			r.finish(t)
 		case realtime.Failed:
 			if r.instead(t, e.Err) {
@@ -701,6 +734,8 @@ func (r *rtBackend) pump(t *rtTurn) {
 // it.
 func (r *rtBackend) finish(t *rtTurn) {
 	t.again = false // what is heard from here on is a follow-up
+	r.settle(t)
+	t.looked = false
 	r.speak(t, t.voiceEnd())
 	r.mu.Lock()
 	said := strings.TrimSpace(t.saying.String())
@@ -984,15 +1019,20 @@ func (r *rtBackend) late(t *rtTurn, k slowTool, name, args string, h toolAnswer)
 // bringsOutsideWords is whether a Home Assistant tool can bring outside words into a turn: any that is not
 // one of Home Assistant's own intents (Hass..., which act on the house and say what they did), or that
 // looks up what the house knows (the date, the house's own state), is taken to; and any whose name says
-// it reads something from outside is, whatever it is.
+// it reads something from outside is, whatever it is. An intent of Home Assistant's own is judged by its
+// name without the integration in front (intentPrefixes), so todo__HassListAddItem is what HassListAddItem
+// was; any other name is judged whole.
 func bringsOutsideWords(name string) bool {
+	if from, tool, ok := strings.Cut(name, "__"); ok && intentPrefixes[from] && strings.HasPrefix(tool, "Hass") {
+		name = tool
+	}
 	n := strings.ToLower(name)
 	for _, w := range outsideWords {
 		if strings.Contains(n, w) {
 			return true
 		}
 	}
-	if readOnlyTools[name] {
+	if readOnlyTools[name] || name == broadcastTool {
 		return false
 	}
 	return !strings.HasPrefix(name, "Hass")

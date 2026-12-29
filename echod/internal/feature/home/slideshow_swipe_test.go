@@ -173,3 +173,42 @@ func TestTheHistoryIsBounded(t *testing.T) {
 		t.Errorf("after a swipe back and a new photo: %d at %d", len(f.slideshow.hist), f.slideshow.pos)
 	}
 }
+
+// A photo swiped to fades in quicker than one the slideshow turns to by itself, whether it was ready or
+// had to be fetched, and the next one by itself takes its usual time again (discussion 1196).
+func TestASwipedPhotoFadesQuicker(t *testing.T) {
+	f := slideshowFeature(t, &moreImmich{}, screensaver, wide1, wide2, wide3)
+	want := func(when string, d time.Duration) {
+		t.Helper()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if got := f.slideshowFadeNow(); got != d {
+			t.Errorf("%s: the fade takes %v, want %v", when, got, d)
+		}
+	}
+	f.advanceSlideshow()
+	due(f)
+	f.advanceSlideshow()
+	want("by itself", slideshowFade)
+	f.step(-1)
+	want("swiped back", slideshowSwipeFade)
+	f.makeReady(+1)
+	f.step(+1)
+	want("swiped to a ready one", slideshowSwipeFade)
+	f.step(+1)
+	want("swiped to a new one", slideshowSwipeFade)
+
+	f.mu.Lock()
+	f.slideshow.at = time.Now().Add(-(slideshowSwipeFade + slideshowFade) / 2)
+	f.mu.Unlock()
+	if f.SlideshowTransitioning() {
+		t.Error("still fading after a swipe's time")
+	}
+
+	f.mu.Lock()
+	f.slideshow.holdUntil = time.Time{}
+	f.mu.Unlock()
+	due(f)
+	f.advanceSlideshow()
+	want("by itself again", slideshowFade)
+}

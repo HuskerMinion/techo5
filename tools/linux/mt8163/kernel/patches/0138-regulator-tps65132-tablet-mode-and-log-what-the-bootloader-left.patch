@@ -1,0 +1,145 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:00:00 +0000
+Subject: [PATCH] regulator: tps65132: tablet mode, and log what the bootloader left
+
+Amazon's 4.9 for the 1st gen Echo Show 8 (crown) writes 0x43 to the chip's
+register 0x03 each time it powers the panel, once both outputs are on: the
+tablet mode (bit 6, the higher output current), with discharge on for both
+outputs. Its bootloader does the same. Mainline never writes that bit.
+
+With "ti,tablet-mode" on the chip's node the driver writes the same value
+each time both outputs are on. Without the property nothing changes.
+
+Also log the two voltage registers and the mode register once at probe,
+before a regulator is registered, so a log shows what the panel started
+with.
+
+Not run on a unit yet.
+
+Origin: TECHO5 crown 6.18, from Amazon's jd936x_wxga_dsi_vdo_crown.c
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/Documentation/devicetree/bindings/regulator/ti,tps65132.yaml
++++ b/Documentation/devicetree/bindings/regulator/ti,tps65132.yaml
+@@ -25,6 +25,12 @@
+ 
+   vin-supply: true
+ 
++  ti,tablet-mode:
++    type: boolean
++    description:
++      Set the tablet mode (the higher output current) each time both outputs
++      are on, in place of the chip's default mode. Needs enable-gpios on both.
++
+ patternProperties:
+   "^out[pn]$":
+     type: object
+--- a/drivers/regulator/tps65132-regulator.c
++++ b/drivers/regulator/tps65132-regulator.c
+@@ -22,6 +22,8 @@
+ #include <linux/gpio/consumer.h>
+ #include <linux/i2c.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/property.h>
+ #include <linux/regmap.h>
+ #include <linux/regulator/driver.h>
+ #include <linux/regulator/machine.h>
+@@ -39,6 +41,7 @@
+ 
+ #define TPS65132_REG_APPS_DIS_VPOS		BIT(0)
+ #define TPS65132_REG_APPS_DIS_VNEG		BIT(1)
++#define TPS65132_REG_APPS_TABLET		BIT(6)
+ 
+ #define TPS65132_REGULATOR_ID_VPOS	0
+ #define TPS65132_REGULATOR_ID_VNEG	1
+@@ -55,9 +58,33 @@
+ 
+ struct tps65132_regulator {
+ 	struct device *dev;
++	bool tablet_mode;
++	struct mutex lock; /* ena_gpio_state of both outputs, and the mode write that depends on it */
+ 	struct tps65132_reg_pdata reg_pdata[TPS65132_MAX_REGULATORS];
+ };
+ 
++/*
++ * The chip may forget its mode while both outputs are off, so write it each time both are on.
++ * Called with the lock held. Discharge stays on for both. A failed write leaves the default mode, which still drives the panel.
++ */
++static void tps65132_set_tablet_mode(struct tps65132_regulator *tps, struct regmap *regmap)
++{
++	int id, ret;
++
++	if (!tps->tablet_mode)
++		return;
++
++	for (id = 0; id < TPS65132_MAX_REGULATORS; id++)
++		if (!tps->reg_pdata[id].ena_gpio_state)
++			return;
++
++	ret = regmap_write(regmap, TPS65132_REG_APPS_DISP_DISN,
++			   TPS65132_REG_APPS_TABLET | TPS65132_REG_APPS_DIS_VPOS |
++			   TPS65132_REG_APPS_DIS_VNEG);
++	if (ret)
++		dev_warn(tps->dev, "tablet mode not set: %d\n", ret);
++}
++
+ static int tps65132_regulator_enable(struct regulator_dev *rdev)
+ {
+ 	struct tps65132_regulator *tps = rdev_get_drvdata(rdev);
+@@ -66,8 +93,10 @@
+ 	int ret;
+ 
+ 	if (!IS_ERR(rpdata->en_gpiod)) {
++		mutex_lock(&tps->lock);
+ 		gpiod_set_value_cansleep(rpdata->en_gpiod, 1);
+ 		rpdata->ena_gpio_state = 1;
++		mutex_unlock(&tps->lock);
+ 	}
+ 
+ 	/* Hardware automatically enable discharge bit in enable */
+@@ -81,6 +110,10 @@
+ 		}
+ 	}
+ 
++	mutex_lock(&tps->lock);
++	tps65132_set_tablet_mode(tps, rdev->regmap);
++	mutex_unlock(&tps->lock);
++
+ 	return 0;
+ }
+ 
+@@ -91,8 +124,10 @@
+ 	struct tps65132_reg_pdata *rpdata = &tps->reg_pdata[id];
+ 
+ 	if (!IS_ERR(rpdata->en_gpiod)) {
++		mutex_lock(&tps->lock);
+ 		gpiod_set_value_cansleep(rpdata->en_gpiod, 0);
+ 		rpdata->ena_gpio_state = 0;
++		mutex_unlock(&tps->lock);
+ 	}
+ 
+ 	if (!IS_ERR(rpdata->act_dis_gpiod)) {
+@@ -227,6 +262,7 @@
+ 	struct regulator_dev *rdev;
+ 	struct regmap *rmap;
+ 	struct regulator_config config = { };
++	unsigned int vpos, vneg, mode;
+ 	int id;
+ 	int ret;
+ 
+@@ -243,6 +279,14 @@
+ 
+ 	i2c_set_clientdata(client, tps);
+ 	tps->dev = dev;
++	mutex_init(&tps->lock);
++	tps->tablet_mode = device_property_read_bool(dev, "ti,tablet-mode");
++
++	/* What the bootloader left, before any regulator is registered. No answer if the outputs are off. */
++	if (!regmap_read(rmap, TPS65132_REG_VPOS, &vpos) &&
++	    !regmap_read(rmap, TPS65132_REG_VNEG, &vneg) &&
++	    !regmap_read(rmap, TPS65132_REG_APPS_DISP_DISN, &mode))
++		dev_info(dev, "found vpos 0x%02x vneg 0x%02x mode 0x%02x\n", vpos, vneg, mode);
+ 
+ 	for (id = 0; id < TPS65132_MAX_REGULATORS; ++id) {
+ 		config.regmap = rmap;

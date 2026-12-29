@@ -138,6 +138,7 @@ if [ "$UNIT" != none ]; then
 	install -m 644 "$UNIT/mic_init.bin" "$UNIT/amp_hiz.bin" "$UNIT/amp_init.bin" "$R/lenovo/"
 	install -m 644 "$UNIT/modules/wlan_drv_gen4_mt7668.ko" "$R/lenovo/modules/"
 	[ ! -s "$UNIT/modules/btmtksdio.ko" ] || install -m 644 "$UNIT/modules/btmtksdio.ko" "$R/lenovo/modules/"
+	[ ! -s "$UNIT/modules/bt-set" ] || install -m 644 "$UNIT/modules/bt-set" "$R/lenovo/modules/"
 fi
 echo techo5-rescue > "$R/etc/hostname"
 # Read-only root: what the rescue writes goes to /run.

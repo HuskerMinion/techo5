@@ -3,7 +3,6 @@
 package speaker
 
 import (
-	"math"
 	"slices"
 	"time"
 
@@ -167,23 +166,6 @@ var cannoliCurve = [VolumeSteps + 1]float64{
 	-90, -54.21, -51.37, -44.74, -40, -36.55, -33.1, -28.5, -25.63, -22.18,
 	-19.3, -17, -14.88, -13.6, -12.75, -11.48, -9.35, -7.65, -5.53, -4.68,
 	-4.25, -3.83, -3.4, -2.98, -2.55, -2.13, -1.7, -1.28, -0.85, -0.43, 0,
-}
-
-// mute is the attenuation the curves use for step 0.
-const mute = -90
-
-// gainForStep converts a volume step to a linear gain using the output's curve.
-func gainForStep(out Output, step int) float32 {
-	curve, ok := volumeCurves[out]
-	if !ok {
-		curve = volumeCurves[OutputSpeaker]
-	}
-	step = max(0, min(step, VolumeSteps))
-	db := curve[step]
-	if db <= mute {
-		return 0
-	}
-	return float32(math.Pow(10, db/20))
 }
 
 // The playback ring: eight periods of 768 frames, 128 ms, inside HardwareTail; the card takes them at

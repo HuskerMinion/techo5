@@ -68,6 +68,12 @@ func (w wanted) key() string {
 	return k
 }
 
+// still is whether it is a picture that changes now and then, which may fade, rather than a camera, which
+// is a new picture every few seconds: a camera entity, or one asked for by its address.
+func (w wanted) still() bool {
+	return w.camera == "" && !strings.Contains(w.url, "/api/camera_proxy") && !strings.HasPrefix(w.url, mediaSource+"camera/")
+}
+
 // shot is a picture as it stands once fetched: decoded, or why it is not.
 type shot struct {
 	img image.Image

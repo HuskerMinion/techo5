@@ -20,6 +20,7 @@ import (
 // Between two frames that draw the whole page, a frame that only moves the weather draws the pictures
 // alone again (picturesAgain). Whether it may is settled as the whole frame ends: only when nothing else
 // was drawn over them, so a sheet, a pop-up or a pressed tile holds the weather still until it is gone.
+// A picture that fades in over the last one (picture_fade.go) is moved on the same way.
 
 // picStep is the most the weather moves on in one frame: after a slow frame, or one that something held
 // up, it goes on from where it was rather than jumping to where it would have been.
@@ -49,19 +50,25 @@ func pageFx(v dashboard.Drawn, w home.Weather, now time.Time) skyFx {
 type picWeather struct {
 	fx       skyFx
 	at, seen time.Time // where the weather has got to, and the clock when it did
+	now      time.Time // the frame's
 	moving   bool      // the last frame can be moved on by picturesAgain
 	settled  bool      // the page under what may lie over it is drawn, and kept in each picture's shown
 	screen   image.Rectangle
-	drawn    []skyPicture
+	drawn    []movingPicture
 	scaled   []pictureAtSize
+	fades    []*picFade // what the cards that may fade showed last (picture_fade.go)
 }
 
-// skyPicture is a picture drawn with weather over it, and how it looked before anything else went on.
-type skyPicture struct {
-	pic, clip image.Rectangle
-	p         dashboard.Picture
-	pal       dashPal
-	shown     uint64 // picSum of clip
+// movingPicture is a picture drawn with weather over it or fading, and how it looked before anything else
+// went on.
+type movingPicture struct {
+	frame, pic, clip image.Rectangle // its card's, its own, and what of it a frame of its own draws
+	p                dashboard.Picture
+	pal              dashPal
+	card             bool     // cardFace draws it, else pictureFace
+	weather          bool     // it has the weather over it
+	fade             *picFade // nil when it is not fading
+	shown            uint64   // picSum of clip
 }
 
 // pictureAtSize is a picture at the size it is drawn, kept while it is on the page: scaling it costs
@@ -75,7 +82,11 @@ type pictureAtSize struct {
 // begin starts a whole frame at now with fx over its pictures.
 func (w *picWeather) begin(fx skyFx, now time.Time) {
 	w.advance(now)
+	w.now = now
 	w.fx, w.moving, w.settled = fx, false, false
+	for _, f := range w.fades {
+		f.used = false
+	}
 	w.drawn = w.drawn[:0]
 	for i := range w.scaled {
 		w.scaled[i].used = false
@@ -114,6 +125,11 @@ func (w *picWeather) of(src image.Image, size image.Point) *image.RGBA {
 func (r *paint) skyOnPicture(pic image.Rectangle, p dashboard.Picture) {
 	img := r.picSky.of(p.Image, pic.Size())
 	draw.Draw(r.dst, pic, img, img.Rect.Min, draw.Src)
+	r.weatherOn(pic)
+}
+
+// weatherOn draws the weather over what is at pic.
+func (r *paint) weatherOn(pic image.Rectangle) {
 	r.clipped(pic, func() { r.sky(r.picSky.fx, r.picSky.at, pic, image.Rectangle{}) })
 }
 
@@ -127,8 +143,8 @@ func (r *paint) clipped(b image.Rectangle, f func()) {
 	}
 }
 
-// picturesSettle keeps how the pictures with weather look with the page itself done, before what may lie
-// over it. pressed is a tile drawn pressed, which a frame of the weather alone would wipe away.
+// picturesSettle keeps how the pictures that move look with the page itself done, before what may lie
+// over it. pressed is a tile drawn pressed, which a frame of the pictures alone would wipe away.
 func (r *paint) picturesSettle(pressed bool) {
 	w := &r.picSky
 	if pressed || len(w.drawn) == 0 {
@@ -142,8 +158,9 @@ func (r *paint) picturesSettle(pressed bool) {
 	w.settled, w.screen = true, r.dst.Rect
 }
 
-// picturesEnd ends a whole frame: the weather moves on by itself from here when the pictures are as
-// picturesSettle kept them. Scaled pictures no longer on the page are let go.
+// picturesEnd ends a whole frame: the pictures move on by themselves from here when they are as
+// picturesSettle kept them. Scaled pictures no longer on the page are let go, and what cards no longer on
+// it showed.
 func (r *paint) picturesEnd() {
 	w := &r.picSky
 	kept := w.scaled[:0]
@@ -154,6 +171,14 @@ func (r *paint) picturesEnd() {
 	}
 	clear(w.scaled[len(kept):])
 	w.scaled = kept
+	fades := w.fades[:0]
+	for _, f := range w.fades {
+		if f.used {
+			fades = append(fades, f)
+		}
+	}
+	clear(w.fades[len(fades):])
+	w.fades = fades
 	clear(w.drawn[len(w.drawn):cap(w.drawn)])
 	w.moving = w.settled
 	if picturesAlone {

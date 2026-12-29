@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -434,20 +435,24 @@ func (c *compiler) cardItself(card raw) node {
 		if w.camera == "" && w.url == "" {
 			return nil
 		}
+		fades := uint64(0)
+		if on, _ := card["techo5_fade"].(bool); on && w.still() { // TECHO5's own option, as techo5_weather is
+			fades = fadeCards.Add(1)
+		}
 		if kind == "picture-elements" {
 			// Its picture is often the whole page, drawn as wide as the screen: kept that wide.
 			w.wide = true
 			// No band with its title across the foot, either: that is where its buttons may be.
 			c.need.pictures = append(c.need.pictures, w)
 			weather, _ := card["techo5_weather"].(bool) // TECHO5's own option: Home Assistant leaves it alone
-			return pictureNode{want: w, tap: pictureTap(card, e), elements: c.elements(card["elements"], nil), weather: weather}
+			return pictureNode{want: w, tap: pictureTap(card, e), elements: c.elements(card["elements"], nil), weather: weather, fade: fades}
 		}
 		c.need.pictures = append(c.need.pictures, w)
 		name := str(card, "title")
 		if name == "" {
 			name = str(card, "name")
 		}
-		return pictureNode{want: w, name: name, tap: pictureTap(card, e)}
+		return pictureNode{want: w, name: name, tap: pictureTap(card, e), fade: fades}
 
 	case entityCards[kind]:
 		e := str(card, "entity")
@@ -875,7 +880,7 @@ func (n rowsNode) blocks(l look) []Block {
 // room it is under in front of it (withoutRoom); a name the card gives is shown as it is.
 func (it tileItem) tile(l look, room string) Tile {
 	if it.fixed {
-		t := Tile{Name: it.name, Icon: orIcon(it.icon, "gesture-tap"), Value: it.value, Tap: it.action}
+		t := Tile{Name: it.name, Icon: cmp.Or(it.icon, "gesture-tap"), Value: it.value, Tap: it.action}
 		if t.Tap != nil && t.Tap.Service == "" && t.Tap.View == "" {
 			t.Tap = nil // tap_action none, or one that asks first: nothing to do on a tap
 		}
@@ -914,13 +919,6 @@ func (it tileItem) tile(l look, room string) Tile {
 	return t
 }
 
-func orIcon(icon, fallback string) string {
-	if icon == "" {
-		return fallback
-	}
-	return icon
-}
-
 // templatedColor registers a template card's color for Home Assistant to render when it is a
 // template, from color or, as Mushroom's older cards write it, icon_color (#788). A fixed color is
 // left to cardColorOf, and gives no template.
@@ -940,7 +938,7 @@ type templateNode struct {
 }
 
 func (t templateNode) blocks(l look) []Block {
-	tile := Tile{Name: t.primary.get(l.rendered), Value: t.secondary.get(l.rendered), Icon: orIcon(t.icon.get(l.rendered), "card-text-outline")}
+	tile := Tile{Name: t.primary.get(l.rendered), Value: t.secondary.get(l.rendered), Icon: cmp.Or(t.icon.get(l.rendered), "card-text-outline")}
 	if t.item.entity != "" {
 		base := t.item.tile(l, l.room)
 		tile.On, tile.Tap = base.On, base.Tap
@@ -984,7 +982,7 @@ func (g graphNode) blocks(l look) []Block {
 		name, _ = e.Attrs["friendly_name"].(string)
 	}
 	t := describeIn(e, name, l.precision, l.ha)
-	return []Block{{Graph: &Graph{Name: name, Icon: orIcon(g.icon, t.Icon), Value: t.Value, Points: buckets(l.history[g.entity], g.hours, graphPoints), Color: g.color, High: g.high}}}
+	return []Block{{Graph: &Graph{Name: name, Icon: cmp.Or(g.icon, t.Icon), Value: t.Value, Points: buckets(l.history[g.entity], g.hours, graphPoints), Color: g.color, High: g.high}}}
 }
 
 // gaugeNode is a reading on an arc.
@@ -1035,11 +1033,15 @@ type pictureNode struct {
 	tap      *Action
 	elements []element // a picture-elements card's
 	weather  bool      // and its asking for the weather over the picture
+	fade     uint64    // Picture.Fade
 }
+
+// fadeCards numbers the cards that ask for a fade (Picture.Fade), each time a dashboard is read.
+var fadeCards atomic.Uint64
 
 func (p pictureNode) picture(l look) Picture {
 	sh := l.pictures[p.want.key()]
-	pic := Picture{Name: p.name, Image: sh.img, TooLarge: sh.tooLarge, Failed: sh.failed, Tap: p.tap, Weather: p.weather}
+	pic := Picture{Name: p.name, Image: sh.img, TooLarge: sh.tooLarge, Failed: sh.failed, Tap: p.tap, Weather: p.weather, Fade: p.fade}
 	if sh.img == nil {
 		pic.Shape = sh.size
 	}

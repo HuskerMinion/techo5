@@ -37,7 +37,7 @@ func wakeCallSection(w http.ResponseWriter, token string) {
 			name = trf("web_wakecall_wake_word_d_s", i+1, word.ID)
 		}
 		disabled := ""
-		if word.Realtime || word.ID == "" {
+		if word.Realtime || word.Talk != "" || word.ID == "" {
 			disabled = " disabled"
 		}
 		fmt.Fprintf(w, `<label for="call%d">%s</label><select id="call%d" name="call%d"%s><option value="">%s</option>`,
@@ -58,6 +58,9 @@ func wakeCallSection(w http.ResponseWriter, token string) {
 			html.EscapeString(word.CallContact))
 		if word.Realtime {
 			fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_wakecall_realtime"))
+		}
+		if word.Talk != "" {
+			fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_wakecall_addon"))
 		}
 	}
 	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))

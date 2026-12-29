@@ -211,19 +211,19 @@ func (b *Bridge) dropGone(desired map[string]Timer, now time.Time) error {
 			// It rang. The pulse is started below, once per step.
 			b.finished = append(b.finished, token)
 			rang++
-			b.cfg.Log.Info("wall clock: timer finished", "timer", named(a.name, "Timer"))
+			b.cfg.Log.Info("wall clock: timer finished", "timer", cmp.Or(a.name, "Timer"))
 		case !now.Before(a.end.Add(-finishedWithin)):
 			// It ended, but too long ago to mean anything now: the link was away. Clear its alert
 			// without a sound.
 			if err := b.out.DeleteAlert(token); err != nil {
 				return err
 			}
-			b.cfg.Log.Info("wall clock: alert removed, timer ended while unobserved", "timer", named(a.name, "Timer"))
+			b.cfg.Log.Info("wall clock: alert removed, timer ended while unobserved", "timer", cmp.Or(a.name, "Timer"))
 		default:
 			if err := b.out.DeleteAlert(token); err != nil {
 				return err
 			}
-			b.cfg.Log.Info("wall clock: alert removed, timer canceled or paused", "timer", named(a.name, "Timer"))
+			b.cfg.Log.Info("wall clock: alert removed, timer canceled or paused", "timer", cmp.Or(a.name, "Timer"))
 		}
 		delete(b.held, token)
 	}
@@ -268,7 +268,7 @@ func (b *Bridge) addOrMove(desired map[string]Timer) error {
 			return err
 		}
 		b.held[token] = alert{end: t.Due, name: t.Name}
-		b.cfg.Log.Info("wall clock: alert set", "timer", named(t.Name, "Timer"),
+		b.cfg.Log.Info("wall clock: alert set", "timer", cmp.Or(t.Name, "Timer"),
 			"at", FormatTime(t.Due, b.cfg.Timezone))
 	}
 	return nil
@@ -304,13 +304,6 @@ func Token(id string) string {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(id))
 	return fmt.Sprintf("1%09d", h.Sum64()%1_000_000_000)
-}
-
-func named(s, fallback string) string {
-	if s == "" {
-		return fallback
-	}
-	return s
 }
 
 // ClockOutput sends the bridge's directives over a live link.
