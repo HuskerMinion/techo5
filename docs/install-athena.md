@@ -56,7 +56,7 @@ The unlock can take several tries. That's normal. When it's done, the unit has T
 | 7082 | The unlock works and the installer takes it. No full install reported yet ([#263](https://github.com/HuskerMinion/techo5/issues/263)). |
 | PS7571/5131 | A working install was reported ([techo5-athena#11](https://github.com/HuskerMinion/techo5-athena/issues/11)). |
 | PS75751/7809 | Users report the unlock and a full install ([techo5-athena#6](https://github.com/HuskerMinion/techo5-athena/issues/6)). |
-| 7860 | Users report the unlock working (same issue). |
+| 7860 | One user reports the unlock working, without details. Others haven't got it to work yet (same issue). |
 
 If the installer doesn't know your version, see
 [A Fire OS version the installer doesn't know](#a-fire-os-version-the-installer-doesnt-know).
