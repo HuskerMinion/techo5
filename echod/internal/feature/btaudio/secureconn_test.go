@@ -364,9 +364,10 @@ func TestSecureConnectionsRetriesAnUnreadableController(t *testing.T) {
 	}
 }
 
-// The Echo Pop (churro) is fixed off like athena on mainline: no switch, kept off.
+// The Echo Pop (churro) and the Echo Plus 2nd gen (lidar) are fixed off like athena on mainline: no
+// switch, kept off.
 func TestSecureConnectionsFixedOffOnThePop(t *testing.T) {
-	if isChurro() && (!secureConnFixedOff() || secureConnHere()) {
-		t.Errorf("churro: fixed off %v, offered %v", secureConnFixedOff(), secureConnHere())
+	if (isChurro() || isLidar()) && (!secureConnFixedOff() || secureConnHere()) {
+		t.Errorf("fixed off %v, offered %v", secureConnFixedOff(), secureConnHere())
 	}
 }

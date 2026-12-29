@@ -16,6 +16,14 @@ func TestTheEchoInputHasNoVolumeKeys(t *testing.T) {
 	}
 }
 
+// The Echo Plus 2nd gen has the Dots' four, with a mute key of its own.
+func TestTheEchoPlus2sMuteKey(t *testing.T) {
+	plus := dotCodes(false, false, true)
+	if len(plus) != 4 || plus[248] != Mute || plus[114] != VolumeDown || plus[115] != VolumeUp || plus[138] != Action {
+		t.Errorf("Echo Plus 2nd gen codes %v, want mute (248), volume (114, 115) and action (138)", plus)
+	}
+}
+
 // The Echo Pop has the mute and the two volume keys, and no action button.
 func TestTheEchoPopHasNoActionButton(t *testing.T) {
 	pop := boardCodes(false, true)

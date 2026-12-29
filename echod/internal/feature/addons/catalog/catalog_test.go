@@ -105,6 +105,10 @@ func TestABadEntryRefusesTheCatalog(t *testing.T) {
 			c.Addons[0].Versions[0].MinTECHO5 = map[string]string{"dot": "v1.0.0"}
 			c.Addons[0].Versions[0].Boards = []string{"crumpet"}
 		},
+		"newer board without boards5": func(c *Catalog) {
+			c.Addons[0].Versions[0].MinTECHO5 = map[string]string{"dot": "v1.0.0"}
+			c.Addons[0].Versions[0].Boards = []string{"lidar"}
+		},
 		"no binaries": func(c *Catalog) { c.Addons[0].Versions[0].Binaries = nil },
 		"odd arch": func(c *Catalog) {
 			c.Addons[0].Versions[0].Binaries = map[string]update.Binary{"amd64": bin("x")}
@@ -303,6 +307,52 @@ func TestThe2019Dot3RequiresBoards4(t *testing.T) {
 	}
 	if len(got.Addons[0].Versions) != 1 || got.Addons[0].Versions[0].Version != "0.0.9" {
 		t.Errorf("a build before boards4 read %+v, want only 0.0.9", got.Addons[0].Versions)
+	}
+}
+
+// A version naming the Echo Plus 2nd gen (lidar) requires boards5, and a build that knows boards4 but not
+// boards5 or lidar, as every release before it, skips that version rather than refusing the catalog.
+func TestTheEchoPlus2RequiresBoards5(t *testing.T) {
+	c := valid()
+	m := *c.Addons[0].Versions[0].Manifest
+	c.Addons[0].Versions[0].Manifest = &m
+	old := plexVersion("0.0.9")
+	old.MinTECHO5 = map[string]string{"dot": "v1.0.0"}
+	v := &c.Addons[0].Versions[0]
+	v.MinTECHO5 = map[string]string{"dot": "v1.0.0"}
+	v.Boards = []string{"crumpet", "lidar"}
+	v.Requires = v.uses()
+	if !slices.Contains(v.Requires, featureBoards5) || !slices.Contains(v.Requires, featureBoards4) {
+		t.Fatalf("uses() = %v, want boards4 and boards5 in it", v.Requires)
+	}
+	c.Addons[0].Versions = append(c.Addons[0].Versions, old)
+	b, _ := json.Marshal(c)
+	got, err := Parse(b)
+	if err != nil {
+		t.Fatalf("this build: %v", err)
+	}
+	if vs := got.Addons[0].Versions; len(vs) != 2 || vs[0].Version != v.Version {
+		t.Fatalf("this build read %+v, want %s and 0.0.9", vs, v.Version)
+	}
+	if ok, why := got.Addons[0].Versions[0].RunsOn(Device{Family: "dot", Board: "lidar", Running: "v1.0.200", Arch: "arm64"}); !ok {
+		t.Errorf("on a lidar: %s", why)
+	}
+
+	// A build from before: boards4 and its boards, not boards5 or lidar.
+	saved, savedBoards := Features, Boards
+	defer func() { Features, Boards = saved, savedBoards }()
+	Features = slices.DeleteFunc(slices.Clone(saved), func(f string) bool { return f == featureBoards5 })
+	Boards = map[string][]string{
+		"show": savedBoards["show"],
+		"spot": savedBoards["spot"],
+		"dot":  slices.DeleteFunc(slices.Clone(savedBoards["dot"]), func(b string) bool { return b == "lidar" }),
+	}
+	got, err = Parse(b)
+	if err != nil {
+		t.Fatalf("a build before boards5 refused the catalog: %v", err)
+	}
+	if len(got.Addons[0].Versions) != 1 || got.Addons[0].Versions[0].Version != "0.0.9" {
+		t.Errorf("a build before boards5 read %+v, want only 0.0.9", got.Addons[0].Versions)
 	}
 }
 

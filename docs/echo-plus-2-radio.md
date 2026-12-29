@@ -1,7 +1,7 @@
 # The Echo Plus 2nd gen's Zigbee and Thread radio
 
-The Echo Plus (2nd Gen) has a radio inside for Zigbee and Thread. TECHO5 can hand it to your Home Assistant,
-so you don't need a separate USB stick.
+The Echo Plus 2nd gen has a radio inside for Zigbee and Thread. TECHO5 can hand it to your Home Assistant, so
+you don't need a separate USB stick.
 
 This is new and has been tried on one Echo. With Zigbee, ZHA connected to it. With Thread, a border router
 joined an existing Thread network. **No Zigbee or Thread device has been joined through it yet**, so don't move
@@ -9,8 +9,11 @@ a network you depend on over to it.
 
 ## Zigbee or Thread
 
-The radio runs one or the other, not both. **Radio protocol**, on the Echo's device page under Configuration,
-chooses which. Changing it loads other firmware onto the radio chip, which takes under a minute.
+The radio runs one or the other, not both. Choose with **Radio protocol**, on the Echo's device page in Home
+Assistant or on its setup page. Changing it loads other firmware onto the radio, which takes under a minute.
+Leave the Echo plugged in while it does.
+
+If the state says the firmware could not be loaded, turn the radio off and on again. It tries once more.
 
 | Setting | Firmware | Use it with |
 | --- | --- | --- |
@@ -19,13 +22,15 @@ chooses which. Changing it loads other firmware onto the radio chip, which takes
 
 Keep Fire OS on the Echo: switching back to Zigbee needs Amazon's file from it.
 
-Zigbee2MQTT does not work with this radio. Amazon's firmware is older than its adapter accepts.
+Zigbee2MQTT doesn't work with this radio. Amazon's firmware is older than it accepts.
 
 ## Before you start
 
 - Give the Echo a fixed address in your router. The steps below use `198.51.100.10`. Put in your own. The port
   is always **6638**.
-- Turn on **Zigbee and Thread radio** on the Echo's device page. It is off until you do.
+- Turn on **Zigbee and Thread radio** on the Echo's device page. It's off until you do.
+- Look at **Zigbee and Thread radio state** on the same page. When it says "Waiting for Home Assistant", it's
+  ready.
 - The connection has no password or encryption of its own. See
   [Who can reach it](zigbee-thread.md#who-can-reach-it).
 

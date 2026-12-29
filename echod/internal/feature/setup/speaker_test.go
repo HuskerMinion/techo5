@@ -161,10 +161,13 @@ func TestSpeakerToneAndEQ(t *testing.T) {
 	media.Get().SetTreble(-1)
 	t.Cleanup(func() { media.Get().SetBass(0); media.Get().SetTreble(0) })
 	page := get(f, "/setup?tab=sound", c).Body.String()
-	for _, want := range []string{`name="was_bass" value="2"`, `name="was_treble" value="-1"`, `name="eq"`} {
+	for _, want := range []string{`name="was_bass" value="2"`, `name="was_treble" value="-1"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Sound tab does not have %q", want)
 		}
+	}
+	if has, want := strings.Contains(page, `name="eq"`), media.Get().EQAvailable(); has != want {
+		t.Errorf("Speaker EQ on the Sound tab: %v, want %v", has, want)
 	}
 	eq := media.Get().SpeakerEQ()
 	form := url.Values{"what": {"speaker"}, "tab": {"sound"}, "bass": {"-4"}, "was_bass": {"2"},

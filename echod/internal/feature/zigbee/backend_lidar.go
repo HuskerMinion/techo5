@@ -105,6 +105,8 @@ func openSerial(path string) (*os.File, string, error) {
 		_ = unix.Close(fd)
 		return nil, saySerial, err
 	}
+	// What the radio said to whoever had it before is not the next client's.
+	_ = unix.IoctlSetInt(fd, unix.TCFLSH, unix.TCIOFLUSH)
 	return os.NewFile(uintptr(fd), path), "", nil
 }
 
@@ -149,7 +151,8 @@ func relayStream(ctx context.Context, conn net.Conn, port io.ReadWriteCloser) en
 	started := time.Now()
 	toRadio, toClient := make(chan error, 1), make(chan error, 1)
 	doneRadio, doneClient := make(chan struct{}), make(chan struct{})
-	asked, answered := newMark(port), newMark(conn)
+	out := &noting{w: port}
+	asked, answered := newMark(out), newMark(conn)
 
 	go func() {
 		defer close(doneRadio)
@@ -169,18 +172,10 @@ func relayStream(ctx context.Context, conn net.Conn, port io.ReadWriteCloser) en
 				e.detail = err.Error()
 			}
 		}
-	case err := <-toRadio:
-		// If writing to the serial port failed while the client is still connected, treat it as a
-		// radio-side error; a normal client EOF leaves e.program false.
-		if err != nil && ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
-			select {
-			case cerr := <-toClient:
-				if cerr != nil {
-					e.program = true
-					e.detail = cerr.Error()
-				}
-			default:
-			}
+	case <-toRadio:
+		// The radio not taking what the client said is the radio's failure; the client gone is not.
+		if out.err != nil && ctx.Err() == nil {
+			e.program, e.detail = true, out.err.Error()
 		}
 	case <-mute(mctx, asked, answered):
 		if ctx.Err() == nil {
@@ -195,4 +190,18 @@ func relayStream(ctx context.Context, conn net.Conn, port io.ReadWriteCloser) en
 	<-doneRadio
 	<-doneClient
 	return e
+}
+
+// noting is a writer that keeps the error of the write that failed.
+type noting struct {
+	w   io.Writer
+	err error
+}
+
+func (n *noting) Write(p []byte) (int, error) {
+	k, err := n.w.Write(p)
+	if err != nil {
+		n.err = err
+	}
+	return k, err
 }

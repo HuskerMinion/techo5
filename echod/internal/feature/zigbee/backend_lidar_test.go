@@ -4,6 +4,7 @@ package zigbee
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"path/filepath"
@@ -59,5 +60,35 @@ func TestRelayStreamCopiesBothWaysAndStopsCleanly(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("relayStream did not return after client closed")
+	}
+}
+
+// brokenPort is a radio that takes nothing and says nothing.
+type brokenPort struct{ closed chan struct{} }
+
+func (p *brokenPort) Read([]byte) (int, error)  { <-p.closed; return 0, io.EOF }
+func (p *brokenPort) Write([]byte) (int, error) { return 0, errors.New("input/output error") }
+func (p *brokenPort) Close() error {
+	select {
+	case <-p.closed:
+	default:
+		close(p.closed)
+	}
+	return nil
+}
+
+func TestAPortThatTakesNothingIsTheRadiosFailure(t *testing.T) {
+	client, srvConn := net.Pipe()
+	defer client.Close()
+	done := make(chan ending, 1)
+	go func() { done <- relayStream(context.Background(), srvConn, &brokenPort{closed: make(chan struct{})}) }()
+	go func() { _, _ = io.WriteString(client, "hello") }()
+	select {
+	case e := <-done:
+		if !e.program || e.detail != "input/output error" {
+			t.Errorf("ending: %+v", e)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("relayStream did not return")
 	}
 }

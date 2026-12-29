@@ -3,6 +3,7 @@
 package speaker
 
 import (
+	"slices"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -32,40 +33,42 @@ const (
 // and line in is controlled manually through the Audio output choice in Home Assistant.
 func init() { hasJackDetect = false }
 
-// lidarPlaybackRoute connects DL1 (I05/I06) to I2S playback (O03/O04). The mainline AFE enables
-// these at probe; writing them on open keeps the route intact.
+// openSequence is everything the codec needs before the stream opens: DL1 (I05/I06) to the I2S output
+// (O03/O04), the mixers, the switches and the gains. Opening the stream powers the codec up and has the kernel
+// let go of the amplifier, so a switch written after that pops in the speaker, loudly on a cold start. The
+// jack's own switch is not here but in initSequence: the stream is also opened again with the jack playing.
 var openSequence = []kctl{
 	{name: "O03 I05 Switch", level: 1},
 	{name: "O04 I06 Switch", level: 1},
-}
-
-var initSequence = []kctl{
-	openSequence[0],
-	openSequence[1],
+	{name: "Speaker Channel", value: "Mix"},
+	{name: "LO Driver Gain Volume", level: 6},  // 0 dB
+	{name: "HP Driver Gain Volume", level: 11}, // +5 dB (line out level per UCM2)
+	{name: "PCM Playback Volume", level: 127},  // 0 dB; volume is applied in software
 	{name: "LOL Output Mixer L_DAC Switch", level: 1},
 	{name: "LOR Output Mixer R_DAC Switch", level: 1},
 	{name: "HPL Output Mixer L_DAC Switch", level: 1},
 	{name: "HPR Output Mixer R_DAC Switch", level: 1},
 	{name: "LO DAC Playback Switch", level: 1},
-	{name: "HP DAC Playback Switch", level: 1},
-	{name: "LO Driver Gain Volume", level: 6},  // 0 dB
-	{name: "HP Driver Gain Volume", level: 11}, // +5 dB (line out level per UCM2)
-	{name: "PCM Playback Volume", level: 127},  // 0 dB; volume is applied in software
-	{name: "Speaker Channel", value: "Mix"},
 }
 
+// initSequence is written once the stream is open. All of it but the jack's mute is there already.
+var initSequence = slices.Concat(openSequence, headphoneOff)
+
+// The jack's switch is let go before the route, while the jack is still disconnected, so that it does not
+// click in what is plugged in. The speaker's stays on with the jack playing: the route has the kernel power
+// the speaker's drivers and its amplifier down.
 var pathSequence = map[Output][]kctl{
 	OutputSpeaker: {
-		{name: "Output Route", value: "Speaker"},
 		{name: "LO DAC Playback Switch", level: 1},
+		{name: "Output Route", value: "Speaker"},
 	},
 	OutputHeadphone: {
-		{name: "Output Route", value: "Line Out"},
 		{name: "HP DAC Playback Switch", level: 1},
+		{name: "Output Route", value: "Line Out"},
 	},
 	OutputBoth: {
-		{name: "Output Route", value: "Speaker"},
 		{name: "LO DAC Playback Switch", level: 1},
+		{name: "Output Route", value: "Speaker"},
 	},
 }
 
@@ -87,7 +90,7 @@ func withSpeakerGain(seq []kctl, _ Output, _ int) []kctl { return seq }
 // speakerGainControls is nil while gainOnPath is false.
 func speakerGainControls(int) []kctl { return nil }
 
-// jackPoll is how often watchJack ticks; lidar has no hardware jack-detect switch (DetectOutput).
+// jackPoll is unused: with no switch in the jack there is nothing to watch (watchJack).
 const jackPoll = time.Second
 
 // DetectOutput always returns OutputSpeaker because lidar has no hardware jack-detect switch.
@@ -100,17 +103,20 @@ const VolumeSteps = config.VolumeSteps
 // volumeCurves are attenuation in dB per volume step.
 //
 // TODO: Read Fire OS's VolumeCurves.xml from a lidar unit and measure per-step loudness on both the
-// internal speaker and the 3.5 mm line out; these curves are conservative placeholders until measured.
+// internal speaker and the 3.5 mm line out; the curve is made up until then.
 var volumeCurves = map[Output][VolumeSteps + 1]float64{
 	OutputSpeaker:   lidarPlaceholderCurve,
 	OutputHeadphone: lidarPlaceholderCurve,
 	OutputBoth:      lidarPlaceholderCurve,
 }
 
+// lidarPlaceholderCurve starts and ends where the other Dots' curves do. No step is bigger than the one
+// below it, from 3 dB at the bottom to 0.7 dB at the top. The top is 0 dB: the codec's own volume is at
+// 0 dB too, which is as loud as Fire OS plays.
 var lidarPlaceholderCurve = [VolumeSteps + 1]float64{
-	-90, -54, -50, -46, -42, -38, -34, -30, -27, -24,
-	-21, -18.5, -16, -14, -12, -10.5, -9, -7.8, -6.6, -5.6,
-	-4.8, -4.1, -3.5, -3.0, -2.5, -2.0, -1.6, -1.2, -0.8, -0.4, 0,
+	-90, -54, -51, -48, -45, -42, -39, -36, -33, -30,
+	-27.5, -25, -22.5, -20, -18, -16, -14, -12.5, -11, -9.5,
+	-8.25, -7, -6, -5, -4.2, -3.5, -2.8, -2.1, -1.4, -0.7, 0,
 }
 
 // The playback ring: six periods of 1024 frames at 48 kHz (128 ms, 24 KB). The mainline MT8516 AFE

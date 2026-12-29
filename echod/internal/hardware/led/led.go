@@ -157,9 +157,10 @@ func New() *Ring {
 // findChannelRing detects a 12-segment RGB ring exposed as 36 single-color LED class devices
 // (ring1:red .. ring12:blue) in dir, as mainline leds-is31fl32xx creates on lidar.
 //
-// TODO: Verify segment-0 orientation on a lidar unit with `echod tools led walk` (the lidar device
-// tree documents ring1 at Vol Down, ring4 at Mic Mute, ring7 at Vol Up, ring10 at Action, clockwise)
-// and apply any segment offset needed to match the Dot ring layout.
+// The lidar device tree has ring1 at volume down, ring4 at mute, ring7 at volume up and ring10 at action,
+// clockwise. No offset is applied: the first microphone then faces segment 5, as on the Dot 2nd gen.
+//
+// TODO: Confirm on a lidar unit with `echod tools led walk`.
 func findChannelRing(dir string) (*Ring, bool) {
 	paths := make([]string, 0, Channels)
 	maxes := make([]int, 0, Channels)

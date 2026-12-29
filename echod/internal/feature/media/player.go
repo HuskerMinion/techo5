@@ -510,7 +510,7 @@ func build() *Player {
 			}
 		})
 	}
-	p.output.Set(outputAutomatic)
+	p.output.Set(automatic())
 	component.Bind(p.resampling, speaker.Resamplings(), speaker.Get().SetResampling,
 		config.Set().Speaker().Resampling)
 
@@ -709,6 +709,15 @@ func (p *Player) Entities() []esphome.Entity {
 	out := []esphome.Entity{p.mp, p.vol, p.jack, p.resampling, p.onTurn, p.duck, p.asp,
 		p.quiet, p.quietStart, p.quietEnd, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel,
 		p.nextTrack, p.previousTrack}
+	// Not where a jack has no switch to read (the Echo Plus 2nd gen): it would say empty for good.
+	if !speaker.HasJackDetect() {
+		out = slices.DeleteFunc(out, func(e esphome.Entity) bool { return e == esphome.Entity(p.jack) })
+	}
+	if !p.EQAvailable() {
+		out = slices.DeleteFunc(out, func(e esphome.Entity) bool {
+			return e == esphome.Entity(p.asp) || e == esphome.Entity(p.clearer)
+		})
+	}
 	if p.ToneAvailable() {
 		out = append(out, p.bass, p.treble)
 	}
@@ -738,7 +747,10 @@ func (p *Player) Entities() []esphome.Entity {
 // OutputChoices are the Audio output choices, as Home Assistant lists them; Output is the one in force,
 // and SetOutput chooses one, as Home Assistant does. Only on a device with a jack (speaker.HasJack).
 func OutputChoices() []string {
-	choices := []string{outputAutomatic, outputSpeaker, outputHeadphone}
+	choices := []string{outputSpeaker, outputHeadphone}
+	if speaker.HasJackDetect() {
+		choices = slices.Insert(choices, 0, outputAutomatic)
+	}
 	if speaker.HasBoth {
 		choices = append(choices, outputBoth)
 	}
@@ -747,6 +759,16 @@ func OutputChoices() []string {
 	}
 	return choices
 }
+
+// automatic is what the automatic mode is shown as: the speaker, which it is, where the jack cannot tell that
+// something is in it.
+func automatic() string {
+	if speaker.HasJackDetect() {
+		return outputAutomatic
+	}
+	return outputSpeaker
+}
+
 func (p *Player) Output() string          { return p.output.Get() }
 func (p *Player) SetOutput(choice string) { p.output.OnCommand(choice) }
 
@@ -773,7 +795,7 @@ func (p *Player) applyOutputMode(mode config.OutputMode) {
 	case config.OutputModeBoth:
 		if !speaker.HasBoth {
 			speaker.Get().SetOutputMode(speaker.OutputModeAuto)
-			p.output.Set(outputAutomatic)
+			p.output.Set(automatic())
 			return
 		}
 		speaker.Get().SetOutputMode(speaker.OutputModeBoth)
@@ -782,7 +804,7 @@ func (p *Player) applyOutputMode(mode config.OutputMode) {
 	case config.OutputModeLineIn:
 		if !speaker.HasLineIn {
 			speaker.Get().SetOutputMode(speaker.OutputModeAuto)
-			p.output.Set(outputAutomatic)
+			p.output.Set(automatic())
 			return
 		}
 		speaker.Get().SetOutputMode(speaker.OutputModeLineIn)
@@ -790,7 +812,7 @@ func (p *Player) applyOutputMode(mode config.OutputMode) {
 
 	default:
 		speaker.Get().SetOutputMode(speaker.OutputModeAuto)
-		p.output.Set(outputAutomatic)
+		p.output.Set(automatic())
 	}
 }
 
@@ -861,6 +883,10 @@ func (p *Player) Restore(c config.Config) {
 	p.applyTone()
 	slog.Info("restored", "what", "tone", "bass", c.Speaker.Bass, "treble", c.Speaker.Treble)
 }
+
+// EQAvailable is whether Speaker EQ and Clearer speech are offered: not on the Echo Plus 2nd gen, which has no
+// tuning yet, so neither would do a thing.
+func (p *Player) EQAvailable() bool { return speaker.DriverTuning || layout.Board != "lidar" }
 
 // SpeakerEQ is whether Speaker EQ is asked for, in force or not (asp.OnCommand).
 func (p *Player) SpeakerEQ() bool { return config.Get().Speaker.ASPWanted() }

@@ -20,8 +20,8 @@ var boardLineIn = &lineInPath{
 		{name: "LO DAC Playback Switch", level: 1},
 		{name: "O09 I03 Switch", level: 1},
 		{name: "O10 I04 Switch", level: 1},
-		{name: "IN1_L to Left Mixer Positive Resistor", level: 1},  // 10 kOhm
-		{name: "IN1_R to Right Mixer Positive Resistor", level: 1}, // 10 kOhm
+		{name: "IN1_L to Left Mixer Positive Resistor", value: "10 kOhm"},
+		{name: "IN1_R to Right Mixer Positive Resistor", value: "10 kOhm"},
 		{name: "Mic PGA Switch", level: 1},
 		{name: "PGA Level Volume", level: 24}, // +12 dB (matches kernel fixup default)
 	},
@@ -32,5 +32,12 @@ var boardLineIn = &lineInPath{
 	quiet: []kctl{
 		{name: "ADCFGA Left Mute Switch", level: 1},
 		{name: "ADCFGA Right Mute Switch", level: 1},
+	},
+	unroute: []kctl{
+		{name: "O09 I03 Switch", level: 0},
+		{name: "O10 I04 Switch", level: 0},
+		{name: "Mic PGA Switch", level: 0},
+		{name: "IN1_L to Left Mixer Positive Resistor", value: "Off"},
+		{name: "IN1_R to Right Mixer Positive Resistor", value: "Off"},
 	},
 }

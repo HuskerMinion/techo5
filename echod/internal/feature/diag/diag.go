@@ -933,7 +933,6 @@ func (d *Diag) board() {
 	d.boot(r)
 
 	set(d.lux, roomLux(r, d.luxPath))
-	d.lidarSensors.sample()
 }
 
 // cpuUsage publishes how busy the cores were since the last reading. The first reading only sets the

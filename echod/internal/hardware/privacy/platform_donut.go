@@ -29,6 +29,9 @@ import (
 // (brownie) uses gpio-privacy on Amazon's 4.9 kernel and gpio-keys SW_MUTE_DEVICE (GPIO 13
 // MUTE_STATUS_OD_L) on TECHO5's mainline 6.18 kernel.
 //
+// The Echo Plus 2nd gen (lidar) is only ever on a mainline kernel: its latch is on GPIO 18 and its button,
+// KEY_MICMUTE (248), on GPIO 108, both on gpio-keys.
+//
 // On a mainline kernel without gpio-privacy, the hardware mute latch state is exposed on "gpio-keys" as
 // SW_MUTE_DEVICE (0x0e).
 //

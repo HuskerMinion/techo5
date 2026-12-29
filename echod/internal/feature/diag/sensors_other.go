@@ -19,5 +19,3 @@ func newLidarSensors(metrics.Reader) *lidarSensors { return nil }
 func (*lidarSensors) entities() []esphome.Entity { return nil }
 
 func (*lidarSensors) start(context.Context) {}
-
-func (*lidarSensors) sample() {}

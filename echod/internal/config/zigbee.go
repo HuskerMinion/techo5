@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Zigbee is the Echo 4th gen's Zigbee and Thread radio, offered to Home Assistant on the network
+// Zigbee is the Zigbee and Thread radio of the Echo 4th gen and the Echo Plus 2nd gen, offered to Home Assistant on the network
 // (feature/zigbee). Off on a new device: the connection has no login of its own.
 type Zigbee struct {
 	On bool `json:"on,omitempty"`

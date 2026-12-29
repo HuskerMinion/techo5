@@ -1,4 +1,4 @@
-//go:build donut || cannoli
+//go:build donut || cannoli || lidar
 
 package mic
 

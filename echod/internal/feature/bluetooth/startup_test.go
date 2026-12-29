@@ -18,6 +18,7 @@ func TestControllerStartup(t *testing.T) {
 		{"daemon restart", "churro", 0, 0},
 		{"cold boot", "churro", 6 * time.Second, 6 * time.Second},
 		{"missing marker", "churro", -1, 60 * time.Second},
+		{"cold boot, Echo Plus 2nd gen", "lidar", 6 * time.Second, 6 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "bt-settled")
