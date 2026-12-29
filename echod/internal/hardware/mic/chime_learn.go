@@ -28,8 +28,9 @@ const (
 // Once words or music have shown the filter knows the room, wake sounds teach it no more: it takes them out
 // as it is, and a voice over the sound is then nothing it could fit itself to.
 type chimeLearn struct {
-	// from and to are the time the sound is heard, set by LearnChime from the conversation's goroutine.
-	from, to atomic.Int64
+	// window is when the sound is heard, set by LearnChime from the conversation's goroutine: one value, so
+	// no frame sees the start of one sound with the end of another. nil until the first sound.
+	window atomic.Pointer[chimeWindow]
 
 	// The rest is the capture loop's.
 	band  aec.BandCheck
@@ -37,15 +38,17 @@ type chimeLearn struct {
 	knows bool
 }
 
+// chimeWindow is the time a wake sound is heard, in monoNS.
+type chimeWindow struct{ from, to int64 }
+
 func (l *chimeLearn) set(from, to time.Time) {
-	l.to.Store(0) // no frame may see the new start with the old end
-	l.from.Store(monoNS(from))
-	l.to.Store(monoNS(to))
+	l.window.Store(&chimeWindow{from: monoNS(from), to: monoNS(to)})
 }
 
 // now reports whether a wake sound is there to learn from at t.
 func (l *chimeLearn) now(t int64) bool {
-	return !l.knows && t >= l.from.Load() && t < l.to.Load()
+	w := l.window.Load()
+	return !l.knows && w != nil && t >= w.from && t < w.to
 }
 
 // note takes a frame of playback at t and how much of its echo the filter takes off.
@@ -54,8 +57,9 @@ func (l *chimeLearn) note(t int64, ref []int16, erleDB float64) {
 		return
 	}
 	words := l.band.Frame(ref)
+	w := l.window.Load()
 	switch {
-	case !words || t < l.to.Load()+int64(chimeTail) && t >= l.from.Load():
+	case !words || w != nil && t >= w.from && t < w.to+int64(chimeTail):
 	case erleDB < knowsDB:
 		l.run = 0
 	default:

@@ -192,10 +192,11 @@ type canceller struct {
 	// who names a canceller that is not the main one, for the log.
 	who string
 
-	// filter is swapped by fitTaps from the capture loop while SetAdapting reaches it from elsewhere.
+	// filter is swapped by fitTaps. Only the capture loop does that, or sets whether the filter learns
+	// (apply): two at once could leave the cascade's halves apart, one learning and one not.
 	filter atomic.Pointer[filterSlot]
 
-	// adapting is what SetAdapting last asked for, so a filter built by fitTaps starts the same way.
+	// adapting is what SetAdapting last asked for; apply hands it to the filter with the next frame.
 	adapting atomic.Bool
 
 	// ext is WebRTC's canceller in a helper process (webrtc.go), used instead of filter while it is
@@ -503,7 +504,6 @@ func (c *canceller) fitTaps(taps int) {
 	f.SetAdapting(c.adapting.Load())
 	c.filter.Store(&filterSlot{f})
 	c.chime.forget()
-	f.SetAdapting(c.adapting.Load()) // a SetAdapting between the two lines above reached the old filter
 	slog.Info("echo cancellation filter length", "from", old.Taps(), "to", taps)
 }
 
@@ -627,7 +627,7 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 		slog.Info("echo cancellation running", attrs...)
 	}
 
-	// Every frame, so a SetAdapting from elsewhere at the same moment is never lost for more than one.
+	// The only place a running filter is told whether to learn: SetAdapting only says what is wanted.
 	if f, on := c.filter.Load(), c.adapting.Load() || c.chime.now(monoNS(c.clock())); f.Adapting() != on {
 		f.SetAdapting(on)
 	}
@@ -1158,13 +1158,13 @@ func (s *Source) CancelEngine() string {
 // reference for from an echo it predicted badly, so it treats the voice as its own error and fits itself
 // to it — at exactly the moment canceling matters. What it already learned stays correct: the room did
 // not change because somebody spoke.
+//
+// It takes hold with the next frame that has something playing (apply).
 func (s *Source) SetAdapting(on bool) {
 	if s.cancel != nil {
 		s.cancel.adapting.Store(on)
-		s.cancel.filter.Load().SetAdapting(on)
 	}
 	if s.command != nil {
 		s.command.cancel.adapting.Store(on)
-		s.command.cancel.filter.Load().SetAdapting(on)
 	}
 }

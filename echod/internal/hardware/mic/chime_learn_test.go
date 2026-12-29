@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -211,4 +212,47 @@ func TestATrainedCancellerLearnsNothingFromTheWakeSound(t *testing.T) {
 			t.Errorf("%.1f dB of the wake sound taken out", db)
 		}
 	})
+}
+
+// Right after a start no wake sound has played yet: words then count toward knowing the room.
+func TestWordsCountBeforeTheFirstWakeSound(t *testing.T) {
+	var l chimeLearn
+	ref := speechLikeFarEnd(Rate, -25, Rate, 5)
+	for at := 0; at+FrameSamples <= len(ref); at += FrameSamples {
+		l.note(1+int64(at)*int64(time.Second)/Rate, ref[at:at+FrameSamples], knowsDB)
+	}
+	if l.run == 0 {
+		t.Error("no frame of the first second counted")
+	}
+}
+
+// A turn may start or end while a frame is in the filter. Both halves of the cascade follow what was asked
+// for last, never one of them alone: only the capture loop sets them.
+func TestTheCascadeStaysTogetherAsTurnsComeAndGo(t *testing.T) {
+	r := newChimeRoom(t, true, 6)
+	ref := speechLikeFarEnd(FrameSamples, -25, Rate, 5)
+	r.play(ref, nil)
+	f := r.c.filter.Load().echoFilter.(*cascade)
+	r.s.SetAdapting(false)
+	if !f.freq.Adapting() || !f.tail.Adapting() {
+		t.Fatal("SetAdapting reached into the filter beside the capture loop")
+	}
+	r.play(ref, nil)
+	if f.freq.Adapting() || f.tail.Adapting() {
+		t.Fatal("the next frame still learned")
+	}
+	for i := range 50 {
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r.s.SetAdapting(i%2 == 0)
+		}()
+		r.play(ref, nil)
+		wg.Wait()
+		r.play(ref, nil)
+		if want := i%2 == 0; f.freq.Adapting() != want || f.tail.Adapting() != want {
+			t.Fatalf("turn %d: learning %v and %v, want %v", i, f.freq.Adapting(), f.tail.Adapting(), want)
+		}
+	}
 }
