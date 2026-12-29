@@ -123,7 +123,7 @@ Assistant. [Setting it up](docs/setup.md) covers all of it.
 | **Meta Portal**, no unlock | Portal (2nd gen) | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel) | Tested on one |
 | **Android tablets**, no unlock | Android 7.1 or later, ARM | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel) | Tested on a Fire HD 8, a Galaxy Tab S6 Lite and a wall panel |
 
-The Echo Dot 3rd gen and 5th gen with a clock are different boards and aren't supported.
+The Echo Dot 3rd gen with a clock is a different board and isn't supported.
 
 On the 2019 Dot 3rd gen, the Dot 4th and 5th gen, the Echo 4th gen and the Echo Pop, Fire OS stays on the
 device in its own slot. On the Dot 4th and 5th gen you can remove it.

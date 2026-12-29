@@ -35,8 +35,8 @@ buy second-hand, go by that label. The listing, the box and the serial number ca
 | Skylight Calendar 15 | 150-CAL | `skylight` | [Skylight Calendar](install-skylight.md) | Easier: no unlock |
 | Meta Portal and Android tablets | | | [TECHO5 Panel](panel.md) | Easier: it's an app |
 
-Not in the table? Then it isn't supported. The Echo Dot 3rd gen and 5th gen with a clock look like their
-neighbors, but they're different boards.
+Not in the table? Then it isn't supported. The Echo Dot 3rd gen with a clock looks like the
+one without, but it's a different board.
 
 ## Set up your computer (once)
 
