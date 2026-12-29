@@ -95,9 +95,11 @@ func (c *fakeClock) waitPending(t *testing.T, n int, d time.Duration) {
 	eventually(t, "a wait on the clock", func() bool { return c.pending(d) >= n })
 }
 
+// eventually waits, in real time, until ok. Its limit is far longer than anything takes: starting the supervisor
+// alone went over five seconds on a busy disk.
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
 		if ok() {
 			return
 		}
