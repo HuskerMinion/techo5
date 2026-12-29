@@ -41,7 +41,7 @@ const kaeruLooked = 2 << 20
 // bootImageOld reports whether this unit's boot image predates the bootloader-message fix. known is
 // false when the breadcrumb can't be read or isn't one of ours, so no sensor is put up on a guess.
 func bootImageOld() (known, old bool) {
-	if layout.Cannoli() {
+	if layout.Cannoli() || layout.Lidar() {
 		return false, false
 	}
 	f, err := os.Open(miscPath)

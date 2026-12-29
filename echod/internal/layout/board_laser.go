@@ -24,3 +24,6 @@ func Brownie() bool { return true }
 
 // Churro is whether this is the Echo Pop 1st gen: never on this build.
 func Churro() bool { return false }
+
+// Lidar is whether this is the Echo Plus 2nd gen: never on this build.
+func Lidar() bool { return false }

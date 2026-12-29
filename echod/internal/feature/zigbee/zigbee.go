@@ -71,10 +71,12 @@ const (
 type Feature struct {
 	on    *esphome.Switch
 	state *esphome.TextSensor
+	mode  *esphome.Select // nil where the radio does not take a choice of protocol
 
-	path   string
-	listen func() (net.Listener, error)
-	srv    *server
+	path       string
+	listen     func() (net.Listener, error)
+	checkRadio func(context.Context) (problem, detail string)
+	srv        *server
 
 	wake chan struct{}
 
@@ -96,13 +98,20 @@ var (
 // Get is the one.
 func Get() *Feature {
 	once.Do(func() {
-		shared = build(programPath, func() (net.Listener, error) { return net.Listen("tcp", ":"+Port) })
+		shared = defaultFeature()
 	})
 	return shared
 }
 
 func build(path string, listen func() (net.Listener, error)) *Feature {
-	f := &Feature{path: path, listen: listen, srv: newServer(path), wake: make(chan struct{}, 1), doorWake: make(chan struct{}, 1)}
+	f := &Feature{
+		path:       path,
+		listen:     listen,
+		checkRadio: func(ctx context.Context) (string, string) { return check(ctx, path) },
+		srv:        newServer(path),
+		wake:       make(chan struct{}, 1),
+		doorWake:   make(chan struct{}, 1),
+	}
 	f.on = &esphome.Switch{
 		Base: esphome.Base{ObjectID: "zigbee_thread_radio", Name: "Zigbee and Thread radio", Icon: "mdi:zigbee",
 			Category: esphome.CategoryConfig},
@@ -141,9 +150,49 @@ func addresses() []netip.Addr {
 
 func (f *Feature) Name() string { return "zigbee and thread radio" }
 
-func (f *Feature) Entities() []esphome.Entity { return []esphome.Entity{f.on, f.state} }
+func (f *Feature) Entities() []esphome.Entity {
+	if f.mode != nil {
+		return []esphome.Entity{f.on, f.mode, f.state}
+	}
+	return []esphome.Entity{f.on, f.state}
+}
 
-func (f *Feature) Restore(c config.Config) { f.on.Set(c.Zigbee.On) }
+func (f *Feature) Restore(c config.Config) {
+	f.on.Set(c.Zigbee.On)
+	if f.mode != nil {
+		f.mode.Set(protocol(c.Zigbee.Thread))
+	}
+}
+
+// The protocols a radio that runs one at a time is offered.
+const (
+	protocolZigbee = "Zigbee"
+	protocolThread = "Thread"
+)
+
+func protocol(thread bool) string {
+	if thread {
+		return protocolThread
+	}
+	return protocolZigbee
+}
+
+// SetProtocol chooses the radio's protocol: whoever has the radio is let go, and it starts afresh.
+func (f *Feature) SetProtocol(v string) error {
+	thread := v == protocolThread
+	if f.mode != nil {
+		f.mode.Set(protocol(thread))
+	}
+	if config.Get().Zigbee.Thread == thread {
+		return nil
+	}
+	err := config.Set().Zigbee().Thread(thread)
+	f.mu.Lock()
+	f.turn++
+	f.mu.Unlock()
+	f.poke()
+	return err
+}
 
 // SetOn turns the radio on or off: the switch in Home Assistant and on the setup page. On again while it is
 // on tries a radio that could not be started once more.
@@ -319,7 +368,7 @@ func (f *Feature) keepDoors(ctx context.Context) (wait func()) {
 // not tried again by itself: what it lacks does not come by waiting. Turning the switch off and on does.
 func (f *Feature) serve(ctx context.Context) {
 	f.srv.forgive()
-	problem, detail := check(ctx, f.path)
+	problem, detail := f.checkRadio(ctx)
 	if ctx.Err() != nil {
 		return
 	}

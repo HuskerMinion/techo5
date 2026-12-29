@@ -11,6 +11,9 @@ import (
 type Zigbee struct {
 	On bool `json:"on,omitempty"`
 
+	// Thread has a radio that runs one protocol at a time run Thread; Zigbee when not set.
+	Thread bool `json:"thread,omitempty"`
+
 	// Address is one more address that may use the radio, besides Home Assistant's own; empty for none.
 	Address string `json:"address,omitempty"`
 }
@@ -50,6 +53,11 @@ func (w ZigbeeWriter) Clear() error {
 
 func (w ZigbeeWriter) On(v bool) error {
 	return w.st.Update(func(c *Config) { c.Zigbee.On = v })
+}
+
+// Thread chooses the protocol of a radio that runs one at a time.
+func (w ZigbeeWriter) Thread(v bool) error {
+	return w.st.Update(func(c *Config) { c.Zigbee.Thread = v })
 }
 
 // Address saves the one more address, or none; one ParseZigbeeAddress refuses is not stored.

@@ -12,8 +12,23 @@ import (
 // stock Echo used a long hold too: there is no screen to ask for it on.
 const longHoldAfter = 5 * time.Second
 
-// codes are the board's buttons, by evdev key code: the Echo Dot's four, or the Echo Input's two.
-var codes = boardCodes(layout.Cupcake(), layout.Churro())
+// codes are the board's buttons, by evdev key code: the Echo Dot's four, the Echo Plus 2nd gen's
+// four (with KEY_MICMUTE), the Echo Pop's three, or the Echo Input's two.
+var codes = dotCodes(layout.Cupcake(), layout.Churro(), layout.Lidar())
+
+// dotCodes adds lidar's mainline gpio-keys mapping (KEY_MICMUTE = 248 instead of KEY_MUTE = 113)
+// alongside boardCodes for the other Dot boards.
+func dotCodes(cupcake, churro, lidar bool) map[uint16]Name {
+	if lidar {
+		return map[uint16]Name{
+			248: Mute, // KEY_MICMUTE
+			114: VolumeDown,
+			115: VolumeUp,
+			138: Action, // KEY_HELP
+		}
+	}
+	return boardCodes(cupcake, churro)
+}
 
 // boardCodes is the Echo Dot 2's four buttons (the Echo 2nd gen's and the Dot 3's are the same codes),
 // or on the Echo Input (cupcake) its two: the action button (gpio-keys, KEY_HELP) and mute

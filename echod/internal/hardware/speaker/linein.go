@@ -60,10 +60,10 @@ type LineIn struct {
 	c lineInCapture
 }
 
-// LineInWanted is whether the jack is to be an input now: chosen, with something plugged in, and the
-// speaker the output.
+// LineInWanted is whether the jack is to be an input now: chosen, with something plugged in (where the
+// board has jack detection), and the speaker the output.
 func (p *Player) LineInWanted() bool {
-	return HasLineIn && p.lineInMode.Load() && DetectOutput() == OutputHeadphone && p.speakerSettled()
+	return HasLineIn && p.lineInMode.Load() && (!hasJackDetect || DetectOutput() == OutputHeadphone) && p.speakerSettled()
 }
 
 // speakerSettled is whether the speaker is the output and the playback stream is open as it is for the

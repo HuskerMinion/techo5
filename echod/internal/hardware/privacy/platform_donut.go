@@ -1,4 +1,4 @@
-//go:build dot && (donut || cannoli)
+//go:build dot && (donut || cannoli || lidar)
 
 package privacy
 
@@ -138,6 +138,10 @@ func (mainlineLatch) Latched() (bool, error) { return donutLatch() }
 
 // latchSet pulses the board's MUTE_SET line where software can reach it (latchset_brownie.go), and
 // latchSettle is how long the latch is given to show it took.
+//
+// TODO: On lidar, MT8516 GPIO107 (MSDC1_DAT1, active-low, default output-high in the mainline DT)
+// can force the hardware privacy latch on from software. Measure the required active-low pulse width
+// and verify the gpiochip0 line offset on a lidar unit before wiring latchSet for lidar.
 var (
 	latchSet    func() error
 	latchSettle = 500 * time.Millisecond
@@ -275,7 +279,7 @@ func (noLED) SetBright(bool) error  { return nil }
 func (noLED) Bright() (bool, error) { return true, nil }
 
 func useMainlineLatch() bool {
-	return layout.Cannoli() && !present(gpioPrivacyDir)
+	return (layout.Cannoli() || layout.Lidar()) && !present(gpioPrivacyDir)
 }
 
 func platformMute() (Mute, error) {

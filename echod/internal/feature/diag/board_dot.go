@@ -10,6 +10,6 @@ import "github.com/HuskerMinion/techo5/echod/internal/layout"
 // TSL2540's counts made into lux here (metrics, lux_tsl2540.go) and its MT7663's wifi_temp zone.
 func radioHere() bool { return !layout.Donut() }
 
-// The Echo Pop has no light sensor either; its Wi-Fi chip's temperature has not been looked for, so the
-// radio one stays.
-func luxHere() bool { return !layout.Donut() && !layout.Churro() }
+// The Echo Pop has no light sensor either; lidar exposes raw visible and IR counts from its TSL2540
+// instead of calibrated lux (sensors_lidar.go).
+func luxHere() bool { return !layout.Donut() && !layout.Churro() && !layout.Lidar() }

@@ -6,7 +6,8 @@ it to your Home Assistant, so you don't need a separate USB stick.
 This is new. So far one Echo has run one relay, first on Zigbee and then on Thread, for a short test each.
 Don't move a Zigbee or Thread network you depend on over to it. Try it with a bulb or a plug you can spare.
 
-Only the Echo 4th gen has this. No other device shows the switch.
+This page is about the Echo 4th gen. The Echo Plus 2nd gen has a radio too, which works differently:
+[its own page](echo-plus-2-radio.md).
 
 ## What you'll need
 
