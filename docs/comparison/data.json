@@ -2865,7 +2865,7 @@
    ],
    "video": [
     "Yes",
-    "from cast apps; cast off by default; Shows only; a Stremio app since 0.0.20",
+    "from cast apps; cast off by default; on Echos, Shows only; a Stremio app since 0.0.20; also on LANovo's displays",
     "https://github.com/ygelfand/echolocal/blob/0.0.11/internal/feature/chromecast/screen.go"
    ],
    "nursery-monitor": [
@@ -9181,7 +9181,7 @@
       "thinksmart-view",
       "smart-clock"
      ],
-     "a": "Yes",
+     "a": "Partly",
      "n": "Turns by itself with the motion sensor and reports it to Home Assistant; no setting to force it.",
      "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L22"
     },
@@ -9189,7 +9189,7 @@
      "devs": [
       "smart-clock-2"
      ],
-     "a": "Yes",
+     "a": "Partly",
      "n": "Turns by itself with the motion sensor on clocks built with the supported part; no setting to force it.",
      "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L95"
     },
@@ -9748,12 +9748,19 @@
       "smart-display-8",
       "smart-display-7",
       "jbl-link-view",
-      "thinksmart-view",
+      "thinksmart-view"
+     ],
+     "a": "Partly",
+     "n": "On-screen visuals show when it listens; marks show a muted microphone or a closed shutter; no mark for the camera in use found.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/privacy.mdx#L17"
+    },
+    {
+     "devs": [
       "smart-clock",
       "smart-clock-2"
      ],
      "a": "Partly",
-     "n": "On-screen visuals show when it listens; marks show a muted microphone or a closed shutter; no mark for the camera in use found.",
+     "n": "On-screen visuals show when it listens; a mark shows a muted microphone; these clocks have no camera.",
      "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/privacy.mdx#L17"
     }
    ],
