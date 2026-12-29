@@ -42,7 +42,7 @@ import (
 // pixel of each Bayer cell red. The 1st gen (checkers) has an OV9734: 1280x720 at up to 30, the
 // first pixel blue, and its own exposure limits (framelength 802 lines less a margin of 4, shutter
 // from 1 line; both from the driver in the kernel source). The gain scale and its 15.5x ceiling are
-// the same on both, and both use one MIPI lane with an 85 ns settle.
+// the same on both, and both use one MIPI lane (its settle time: setSettle).
 //
 // The Show 8 (crown) has the OV9734 as well, so it takes the same profile. Its own kernel says so
 // while powering the camera up, read off a unit 2026-09-22:
@@ -664,7 +664,7 @@ func (d *device) setupISP() {
 }
 
 // setupCSI2 is SeninfDrvImp's MIPI bring-up for SENINF1/CSI0 feeding TG1: D-PHY analog on, HSRX
-// calibration, SENINF1 mux and source, the NCSI2 receiver (1 lane, ECC order 1, 85 ns settle at
+// calibration, SENINF1 mux and source, the NCSI2 receiver (1 lane, ECC order 1, setSettle's settle at
 // the 364 MHz ISP clock), top mux TG1 <- SENINF1.
 func setupCSI2(s, ana *mmio) {
 	ana.mask(0x4C, ^uint32(0xFEFBEFBE), 0)
@@ -697,14 +697,57 @@ func setupCSI2(s, ana *mmio) {
 	s.mask(regSeninf1Ctrl, 0x7<<28|0xF<<12, 1|8<<12)
 	s.wr(regNcsi2Dpcm, 0)
 	s.wr(regSeninf1Ctrl, s.rd(regSeninf1Ctrl)&0xFFFF0FFF|0x8000)
-	s.mask(regNcsi2Ctl, 0, 1<<7)
-	settle := uint32(85*364/1000) & 0xFF
-	s.wr(regNcsi2LnrdTim, settle<<8)
+	setSettle(s, longSettle.Load())
 	s.mask(regNcsi2Ctl, 0, 1<<26|1<<16|1<<4|1)
 	s.wr(regNcsi2IntEn, 0)
 	s.mask(regSeninf1Mux, 0, 3)
 	s.mask(regSeninf1Mux, 3, 0)
 	s.mask(regSeninfTopMux, 0xF, 0)
+}
+
+// How long the receiver waits on the data lane before it looks for the start of a line, in counts of
+// 364 MHz, and whether it finds the lane's start by itself (HSRX_DET_EN).
+//
+// The usual setting is the driver's 85 ns with that detection on. A Show 8 1st gen on Amazon's 4.9
+// kernel never saw a frame with it (#1303, dabo53ck, who found the other one): 165 ns with the
+// detection off. The driver asks for a 24 MHz sensor clock, but the kernel leaves camtg on the 26 MHz
+// crystal (no "cmmclk-always-on" in its device tree, as on the Spot, camera-research.md), so the sensor
+// gets 13 MHz and its lane is about half as fast. MIPI's window for this wait (85 ns + 6 bits to
+// 145 ns + 10 bits) is about 100 to 170 ns at the full rate, taken as 360 Mbit/s from the driver's 36 MHz
+// pixel clock, and 115 to 195 ns at the slow one: 165 ns is inside both.
+const (
+	settleCounts     = 85 * 364 / 1000
+	longSettleCounts = 60
+	hsrxDetEn        = 1 << 7
+)
+
+// longSettle is whether the long setting is in use: from the start on the Show 8, and whichever of the
+// two gave frames last from then on (trySettle).
+var longSettle atomic.Bool
+
+func init() { longSettle.Store(layout.Crown()) }
+
+func setSettle(s *mmio, long bool) {
+	if long {
+		s.mask(regNcsi2Ctl, hsrxDetEn, 0)
+		s.wr(regNcsi2LnrdTim, longSettleCounts<<8)
+		return
+	}
+	s.mask(regNcsi2Ctl, 0, hsrxDetEn)
+	s.wr(regNcsi2LnrdTim, settleCounts<<8)
+}
+
+// trySettle puts the other setting on a running receiver that has given no frame, with the data lane off
+// meanwhile and the mux reset after, and reports which it is.
+func trySettle(s *mmio) (long bool) {
+	long = !longSettle.Load()
+	longSettle.Store(long)
+	s.mask(regNcsi2Ctl, 1, 0)
+	setSettle(s, long)
+	s.mask(regNcsi2Ctl, 0, 1)
+	s.mask(regSeninf1Mux, 0, 3)
+	s.mask(regSeninf1Mux, 3, 0)
+	return long
 }
 
 // teardownCSI2 is the driver's disable path: receiver lanes off, D-PHY analog off, pads back to
@@ -754,7 +797,11 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 		cnt := cam.rd(regTgInterSt) >> 16 & 0xFF
 		if cnt == last {
 			if time.Since(quiet) > 2*time.Second {
-				slog.Warn("camera: no frames for 2s")
+				if first && hasOV9734() {
+					slog.Warn("camera: no frames for 2s, trying the other settle time", "long", trySettle(d.sen))
+				} else {
+					slog.Warn("camera: no frames for 2s")
+				}
 				quiet = time.Now()
 			}
 			time.Sleep(500 * time.Microsecond)
