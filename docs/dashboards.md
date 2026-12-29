@@ -415,8 +415,11 @@ techo5_fade: true
 It works on Picture, Picture entity, Picture glance and Picture elements cards, and on pictures in a grid. The
 fade takes just under a second. It is off unless you add it.
 
-Cameras never fade. The first picture on a page doesn't either, nor one that is fetched again and is the same.
-The device looks for a new picture when the image's server says to, or every ten minutes when it says nothing.
+Live cameras never fade. A **Local File** camera does, since it shows a photo from Home Assistant's disk. The
+first picture on a page doesn't fade, nor one that is fetched again and is the same.
+
+The device looks at a camera every 5 seconds. It looks for any other new picture when the image's server says
+to, or every ten minutes when it says nothing.
 
 ### Card colors
 
