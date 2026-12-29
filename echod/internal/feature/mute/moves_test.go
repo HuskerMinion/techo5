@@ -364,3 +364,71 @@ func TestAHoldAtARingOverASoftwareMuteIsSavedAsTheButtons(t *testing.T) {
 		t.Errorf("saved %+v", k)
 	}
 }
+
+// The latch's release can be heard before the button going down, and the hold that follows still puts it back.
+func TestAMoveReportedBeforeItsPress(t *testing.T) {
+	was := keepHoldFor
+	keepHoldFor = time.Second
+	t.Cleanup(func() { keepHoldFor = was })
+
+	k := kept{true, true}
+	w, line := watchLatch(&k, true)
+	w.Mute.mu.Lock()
+	line.latched, line.soft = false, false
+	w.Mute.mu.Unlock()
+	w.moved()
+	w.press(true)
+	w.KeepThroughHold("a test")
+	w.press(false)
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		w.Mute.mu.Lock()
+		done := line.latched
+		w.Mute.mu.Unlock()
+		if done {
+			break
+		}
+	}
+	w.Mute.mu.Lock()
+	defer w.Mute.mu.Unlock()
+	if !line.latched || !w.sw.Get() || k != (kept{true, true}) {
+		t.Errorf("latch %v, switch %v, saved %+v", line.latched, w.sw.Get(), k)
+	}
+}
+
+// The release was published before the latch would not set again: the software mute that stands in for it is
+// still saved as the button's, until the microphones are live.
+func TestALatchThatWillNotSetAfterItsReleaseWasPublished(t *testing.T) {
+	k := kept{true, true}
+	w, line := watchLatch(&k, true)
+	line.setErr = errors.New("latch did not set")
+	w.tapLatch(line)
+	w.moved()
+	w.press(false)
+	w.keep()
+	if !line.soft || line.latched || !w.sw.Get() || k != (kept{true, true}) {
+		t.Fatalf("software mute %v, latch %v, switch %v, saved %+v", line.soft, line.latched, w.sw.Get(), k)
+	}
+	w.Set(false)
+	if k != (kept{}) {
+		t.Fatalf("saved %+v once live", k)
+	}
+	w.Set(true)
+	if k != (kept{muted: true}) {
+		t.Errorf("saved %+v after a mute from Home Assistant", k)
+	}
+}
+
+// The latch would not set at the start either: the press that sets it later is heard.
+func TestALatchThatWillNotSetAtTheStart(t *testing.T) {
+	line := &latchLine{canSet: true, setErr: errors.New("latch did not set")}
+	line.acts = true
+	w := watch(line, false)
+	w.moves = true
+	w.store, w.storeButton = func(bool) {}, func(bool) {}
+	w.sw.Set(w.restoreLine(false, config.Microphone{Muted: true, MutedByButton: true}))
+	w.tapLatch(line)
+	w.moved()
+	if got := w.heard(); !slices.Equal(got, []bool{true}) {
+		t.Errorf("published %v, want the press", got)
+	}
+}
