@@ -201,7 +201,8 @@ func build() *Proxy {
 		component.Reconnect.Emit(struct{}{})
 	}
 
-	safe.Go("ble radio", b.settle)
+	board := layout.Board // read here: a test may set another once this has returned
+	safe.Go("ble radio", func() { b.settle(board) })
 	safe.Go("ble reports", b.deliver)
 	if openCentral != nil {
 		safe.Go("ble links", b.links.watch)
@@ -449,8 +450,8 @@ func waitForController(board, marker string) {
 
 // settle serializes radio changes on one goroutine. Requests react immediately to proxy state, and
 // the iBeacon payload is fixed from the factory MAC.
-func (b *Proxy) settle() {
-	waitForController(layout.Board, "/run/techo5/bt-settled")
+func (b *Proxy) settle(board string) {
+	waitForController(board, "/run/techo5/bt-settled")
 	settleRadio(b.wanted, func() bool { return b.tune(b.beacon) }, time.After)
 }
 
