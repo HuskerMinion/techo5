@@ -98,24 +98,25 @@ func btAgainBusy() bool {
 	return err == nil
 }
 
-// secureConnHere is whether this device offers the setting: not athena on mainline, the Echo Pop or the
-// Echo Dot 4th gen on mainline 6.18, whose MT7663 has Secure Connections off for good (device.conf
+// secureConnHere is whether this device offers the setting: not athena on mainline, the Echo Pop, the Echo
+// Plus 2nd gen or the Echo Dot 4th gen on mainline 6.18, whose MediaTek chip has Secure Connections off for good (device.conf
 // BT_SC=off; techo5-bt), not the Lenovo Smart Clock, and not on Android, whose own stack has the radio.
 // A variable for the tests.
 var secureConnHere = func() bool {
-	return !isAthena() && !isChurro() && !isBrownieMainline() && !layout.Sparrow() && !layout.OnAndroid()
+	return !isAthena() && !isChurro() && !isLidar() && !isBrownieMainline() && !layout.Sparrow() && !layout.OnAndroid()
 }
 
 // secureConnFixedOff is where it stays off with no setting: athena on mainline. boot.sh turns it off
 // once, and bluetoothd turns it back on when it takes the adapter again (a bridge that restarted), so
 // the daemon puts it back off each time hci0 returns. The Echo Pop (churro) and the Echo Dot 4th gen
 // (brownie) on mainline 6.18 too: the same MT7663 on the kernel's own btmtksdio, and techo5-bt starts
-// bluetoothd with SecureConnections off. Athena and brownie on Amazon's kernels use btbridge instead
+// bluetoothd with SecureConnections off. The Echo Plus 2nd gen (lidar) is started the same way, on an
+// MT7668. Athena and brownie on Amazon's kernels use btbridge instead
 // and are left alone. The Lenovo Smart Clock's MT7668 too, on btbridge (device.conf BT_SC=off): both
 // phones tried on one, a Pixel 10 Pro XL and a Galaxy Z Flip7, dropped the pairing with it on and stayed
 // with it off. A variable for the tests.
 var secureConnFixedOff = func() bool {
-	return layout.AthenaMainline() || isChurro() || isBrownieMainline() || layout.Sparrow()
+	return layout.AthenaMainline() || isChurro() || isLidar() || isBrownieMainline() || layout.Sparrow()
 }
 
 // up says hci0 has come up or come back: the setting goes on it once the controller has settled.
