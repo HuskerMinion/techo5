@@ -51,6 +51,7 @@ func TestTheCrumpetWantsARootfsMadeForItToo(t *testing.T) {
 	both := writeRootfs(t, append(before, "./etc/techo5/boards/crumpet")...)
 	plain := writeRootfs(t, "etc/techo5/boards/crumpet")
 
+	set(t, &creditShare, creditShare)
 	inPlaceForCrumpet(false)
 	if err := tarballServes(old, "v1.0.113"); err != nil {
 		t.Errorf("the 2018 Dot 3 refuses its own build's root filesystem: %v", err)

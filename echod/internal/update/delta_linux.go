@@ -91,6 +91,10 @@ const (
 	// It was 0.75, which refused deltas that had room twice over (techo5-dot#167).
 	ubifsRatio = 0.625
 
+	// creditMost is how much of what a slot's files are worked out to take, in percent, is counted as given
+	// back once it is emptied. The benches gave back 87 to 100.
+	creditMost = 80
+
 	// deltaPerFile is the room a file takes beyond its bytes: its inode and the last block, roughly.
 	deltaPerFile = 4 << 10
 	// deltaPerLink is the room a file linked from the running slot takes: a directory entry, and its inode
@@ -101,6 +105,12 @@ const (
 	// the daemon after a power cut can tell a half-built slot from anything else without a state file.
 	buildingSuffix = ".building"
 )
+
+// creditShare is creditMost, or a board's own (inplace_donut_linux.go).
+var creditShare int64 = creditMost
+
+// creditOf is what emptying a slot is counted on to give back, for files that take flash bytes.
+func creditOf(flash int64) int64 { return flash * creditShare / 100 }
 
 // A blob is hashed before it is decompressed, so it is held whole first: in memory when it is at most
 // memBlobCap and the unit has memFloor to spare beside it, else written into the slot (spooled).
@@ -210,6 +220,12 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 
 	if emptyFirst && !sp.empty(ctx, "to build the update in it") {
 		return fmt.Errorf("%w: the other slot could not be emptied", errNoDelta)
+	}
+	if emptyFirst {
+		// What it gave back, for the next time the credit is in question (techo5-dot#189). Nothing is refused
+		// here: the previous release is gone by now, and the build checks the room before each file it writes.
+		syncAll()
+		slog.Info("update: room once the other slot was emptied", "before", free, "now", freeAt(slotsDir))
 	}
 	// The new tree is built beside the other slot, in slots/<x>.next, and takes its place only once it is
 	// proved: until then the other slot keeps the previous release (unless deltaWhere gave it up first).
@@ -378,7 +394,7 @@ func deltaNeed(path string, plan *delta.Plan, spool int64) int64 {
 //     other slot, which keeps the previous release until the new tree is proved and takes its place.
 //   - When it does not, the other slot is emptied first only if a conservative bound on what emptying it
 //     gives back makes the build fit (spareFreed: on UBIFS, flashEstimate of its own files now, and no
-//     more than four fifths of what its tree measurably took when its record holds). Apparent bytes are
+//     more than creditShare of what its tree measurably took when its record holds). Apparent bytes are
 //     never counted as freed on UBIFS: a slot of 44.6 MB gave back 20.1.
 //   - Otherwise nothing is removed and the delta is refused; the previous release stays.
 //
@@ -399,7 +415,7 @@ func deltaWhere(free int64, path string, plan *delta.Plan, spool int64, sp spare
 
 // spareCredit is a conservative bound on what emptying the spare slot gives back on UBIFS, worked out
 // afresh each time from the slot as it is now: flashEstimate of the files that are its own now (already
-// at four fifths), and when its record holds, no more than four fifths of what its tree measurably took
+// at creditShare), and when its record holds, no more than that share of what its tree measurably took
 // when a delta update built it. Nothing measured on some files is ever carried to others: which files
 // are a slot's own changes as other slots link and drop them, while its list and even its own bytes stay
 // the same.
@@ -409,7 +425,7 @@ func spareCredit(sp spareSlot) int64 {
 	}
 	est := flashEstimate(sp.dir)
 	if took, ok := readFlashRecord(filepath.Join(sp.root, "slots"), sp.name); ok {
-		return min(took*4/5, est)
+		return min(creditOf(took), est)
 	}
 	return est
 }
@@ -562,7 +578,7 @@ func spareFreed(sp spareSlot) int64 {
 // measured (a slot a tarball filled, as every Dot 4 and 5 spare slot was before delta updates). UBIFS
 // compresses each 4 KiB block of a file on its own; each block of each file whose names are all in dir
 // (as dirSize counts) is compressed alone with DEFLATE at its default level, a block that does not
-// shrink is taken whole, a data node's header is added, and four fifths of the sum is the credit.
+// shrink is taken whole, a data node's header is added, and creditShare of the sum is the credit.
 // Checked against the Dot 5 bench: a whole tree (v1.0.200-delta1) estimated at 50.3 MB, credited 40.2,
 // took about 49 MB; a delta slot's own files estimated at 23.2 MB, credited 18.5, gave back 20.1. It reads
 // every such file once (about 27 s for a whole tree on a Dot 5 at work), only when room is short, and once
@@ -665,7 +681,7 @@ func ownFiles(dir string) ownList {
 }
 
 // estimateOwn is flashEstimate's work on a list of files: each 4 KiB block compressed alone, a node
-// header added per block, four fifths of the sum.
+// header added per block, creditShare of the sum.
 func estimateOwn(files ownList) int64 {
 	estimateRuns.Add(1)
 	var total int64
@@ -692,7 +708,7 @@ func estimateOwn(files ownList) int64 {
 		}
 		r.Close()
 	}
-	return total * 4 / 5
+	return creditOf(total)
 }
 
 // countWriter counts what is written to it.
