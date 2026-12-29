@@ -57,21 +57,23 @@ func (latch) OnMove(fn func()) bool {
 	}
 	follow := func(read func() (input.Event, error)) {
 		followLatch(read, func(latched bool) {
-			if !latched {
-				liftWithButton()
-			}
+			latchMoved(latched)
 			fn()
 		})
 	}
 	device, err := input.Find(latchSwitch)
 	if err != nil {
-		safe.Go("mute latch poll", func() { follow(pollLatch(donutLatch, func() bool { return false }, latchPoll)) })
+		next := pollLatch(donutLatch, latchPollStopped, latchPoll)
+		safe.Go("mute latch poll", func() { follow(next) })
 		return true
 	}
 	_ = device.Close()
 	watchSwitch(latchSwitch, follow)
 	return true
 }
+
+// latchPollStopped ends the poll of the latch. Only tests end it.
+var latchPollStopped = func() bool { return false }
 
 // followLatch calls moved with each new position of the mute switch, until a read fails.
 func followLatch(read func() (input.Event, error), moved func(latched bool)) {
@@ -101,6 +103,9 @@ var donutLatch = func() (bool, error) {
 }
 
 var (
+	// donutOpen is whether the latch was open as the software mute went on and has not been on since. A
+	// release heard now is from before that mute, and doesn't lift it.
+	donutOpen     atomic.Bool
 	donutLifted   atomic.Bool
 	donutSoftMu   sync.Mutex
 	donutKeyGrace = 150 * time.Millisecond
@@ -120,7 +125,16 @@ func (softMute) Get() (bool, error) {
 	return donutLatch()
 }
 
-func (softMute) Latched() (bool, error) { return donutLatch() }
+func (softMute) Latched() (bool, error) { return latchOn() }
+
+// latchOn reads the latch, and notes that it has been on.
+func latchOn() (bool, error) {
+	on, err := donutLatch()
+	if err == nil && on {
+		donutOpen.Store(false)
+	}
+	return on, err
+}
 
 // latchSet pulses the board's MUTE_SET line where there is no gpio-privacy to do it and software can
 // reach the line (latchset_brownie.go), and latchSettle is how long the latch is given to show it took.
@@ -144,7 +158,7 @@ func (softMute) SetLatch() (bool, error) {
 		return true, err
 	}
 	for waited := time.Duration(0); ; waited += 25 * time.Millisecond {
-		if on, err := donutLatch(); err == nil && on {
+		if on, err := latchOn(); err == nil && on {
 			return true, nil
 		}
 		if waited >= latchSettle {
@@ -164,14 +178,15 @@ func (softMute) HardwareActs(bool) bool { return true }
 func (softMute) Lag() time.Duration { return 500 * time.Millisecond }
 
 func (softMute) Set(muted bool) error {
+	latched, err := latchOn()
 	if muted {
 		donutSoftMu.Lock()
 		defer donutSoftMu.Unlock()
+		donutOpen.Store(err == nil && !latched)
 		donutLifted.Store(false)
 		softwareCut.Store(true)
 		return codecCut(true)
 	}
-	latched, err := donutLatch()
 	if err != nil {
 		return err
 	}
@@ -198,7 +213,7 @@ func (softMute) LiftedByButton() bool { return donutLifted.Swap(false) }
 func donutLift() (lifted bool, err error) {
 	donutSoftMu.Lock()
 	defer donutSoftMu.Unlock()
-	if !softwareCut.Load() {
+	if !softwareCut.Load() || donutOpen.Load() {
 		return false, nil
 	}
 	softwareCut.Store(false)
@@ -245,12 +260,19 @@ func watchSwitch(device string, follow func(read func() (input.Event, error))) (
 
 func donutFollow(read func() (input.Event, error), fn func()) {
 	followLatch(read, func(latched bool) {
-		if !latched {
-			liftWithButton()
-		}
+		latchMoved(latched)
 		time.Sleep(donutKeyGrace)
 		fn()
 	})
+}
+
+// latchMoved takes a move of the latch into account for the software mute beside it.
+func latchMoved(latched bool) {
+	if latched {
+		donutOpen.Store(false)
+		return
+	}
+	liftWithButton()
 }
 
 // liftWithButton takes the software mute off with the latch the button has just released.

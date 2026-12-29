@@ -70,11 +70,13 @@ type Mute struct {
 	mu sync.Mutex
 
 	// moves is whether the line reports each move of the latch (moved). A press is then published as it
-	// moves the latch, not when the button comes up. movedAt is when the press that is not dealt with yet
-	// was published that way (moved), and zero once its tap or hold has been (dealtWith). early is when a
-	// press was dealt with before its move was heard, and zero once it is.
+	// moves the latch, not when the button comes up. movedAt is when the move of the press that is not dealt
+	// with yet was heard (moved), and zero once its tap or hold has been (dealtWith); before is whether the
+	// microphones were muted until then. early is when a press was dealt with before its move was heard, and
+	// zero once it is.
 	moves   bool
 	movedAt time.Time
+	before  bool
 	early   time.Time
 
 	// latched is the button's latch as last saved, where the line tells it apart (buttonLatch). standIn is
@@ -193,20 +195,26 @@ func (m *Mute) moved() {
 	defer m.mu.Unlock()
 	early := m.early
 	m.early = time.Time{}
+	is, err := m.line.Get()
+	if err != nil {
+		slog.Error("reading mute state failed", "err", err)
+		return
+	}
+	// The latch going on over a software mute is a press too, though the line read muted already.
+	latched, ok := m.latchedNow()
+	over := ok && latched && !m.latched
+	if is == m.sw.Get() && !over {
+		return
+	}
+	// With the button up, this is the press just dealt with, or one that has not been heard yet.
+	if down, _ := m.pressedState(); down || time.Since(early) > buttons.LongPress {
+		m.movedAt, m.before = time.Now(), m.sw.Get()
+	}
 	if ring.IsSounding() || ring.Offered() {
 		return
 	}
-	if m.publishMove() {
-		// With the button up, this is the press just dealt with, or one that has not been heard yet.
-		if down, _ := m.pressedState(); down || time.Since(early) > buttons.LongPress {
-			m.movedAt = time.Now()
-		}
-		return
-	}
-	// The latch has gone on over a software mute. The line read muted already, but the press is heard, and
-	// the mute is saved as the button's too.
-	if latched, ok := m.latchedNow(); ok && latched && !m.latched {
-		m.publish(true, true)
+	if !m.publishMove() && over {
+		m.publish(true, true) // heard, and saved as the button's too
 	}
 }
 
@@ -319,6 +327,9 @@ func (m *Mute) restoreLine(was bool, saved config.Microphone) (want bool) {
 	}
 	m.latched = saved.MutedByButton
 	m.restoreButtonMute(saved.MutedByButton)
+	if latched, ok := m.latchedNow(); ok {
+		m.latched = latched // still off where software can't set it
+	}
 	if unsaved {
 		m.save(true)
 	}
@@ -587,13 +598,13 @@ func (m *Mute) KeepThroughHold(what string) {
 }
 
 // beforePress is where the microphones were before the button that is down now went down. follow publishes
-// nothing with the button down, so the switch still says it, unless the latch's move was published. Held
+// nothing with the button down, so the switch still says it, unless the latch's move was heard. Held
 // with mu.
 func (m *Mute) beforePress() bool {
 	_, went := m.pressedState()
 	// The latch and the button are reported by two input devices, so either can be heard first.
 	if m.moves && !went.IsZero() && m.movedAt.After(went.Add(-buttons.LongPress)) {
-		return !m.sw.Get()
+		return m.before
 	}
 	return m.sw.Get()
 }

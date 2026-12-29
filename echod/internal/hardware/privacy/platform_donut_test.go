@@ -236,16 +236,30 @@ func TestTheLatchIsPolledWithoutItsSwitch(t *testing.T) {
 	if _, err := input.Find(latchSwitch); err == nil {
 		t.Skip("this machine has the switch")
 	}
-	wasDir := gpioPrivacyDir
-	var reading atomic.Bool
+	wasDir, wasStopped := gpioPrivacyDir, latchPollStopped
+	var reading, stop atomic.Bool
+	ended := make(chan struct{})
+	latchPollStopped = func() bool {
+		if !stop.Load() {
+			return false
+		}
+		close(ended) // asked no more once it has said so
+		return true
+	}
 	wasLatch, latched := donutLatch, atomic.Bool{}
 	donutLatch = func() (bool, error) { reading.Store(true); return latched.Load(), nil }
 	gpioPrivacyDir = t.TempDir()
 	t.Cleanup(func() {
-		gpioPrivacyDir = wasDir
+		stop.Store(true)
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			t.Error("the poll did not end")
+		}
+		gpioPrivacyDir, latchPollStopped = wasDir, wasStopped
 		softwareCut.Store(false)
 		donutLifted.Store(false)
-		donutLatch = wasLatch // the poll keeps the stand-in it began with
+		donutLatch = wasLatch
 	})
 
 	var m latch
@@ -272,6 +286,45 @@ func TestTheLatchIsPolledWithoutItsSwitch(t *testing.T) {
 	}
 	if m.SoftwareMuted() || !m.LiftedByButton() {
 		t.Error("the button's release left the software mute on")
+	}
+}
+
+// A release heard late, after a software mute went on over the open latch, was not that mute's: it stays. Once the
+// latch has been on over it, its release lifts it.
+func TestAReleaseFromBeforeTheSoftwareMuteDoesNotLiftIt(t *testing.T) {
+	was := donutLatch
+	t.Cleanup(func() {
+		donutLatch = was
+		softwareCut.Store(false)
+		donutLifted.Store(false)
+		donutOpen.Store(false)
+	})
+	latched := false
+	donutLatch = func() (bool, error) { return latched, nil }
+
+	var m softMute
+	if err := m.Set(true); err != nil {
+		t.Fatal(err)
+	}
+	latchMoved(false)
+	if !m.SoftwareMuted() || m.LiftedByButton() {
+		t.Fatal("a release from before the software mute lifted it")
+	}
+	latchMoved(true)
+	latchMoved(false)
+	if m.SoftwareMuted() || !m.LiftedByButton() {
+		t.Error("the release of a latch that went on over the software mute left it on")
+	}
+
+	// The latch is found on before its move is heard, as after SetLatch.
+	_ = m.Set(true)
+	latched = true
+	if on, err := m.Latched(); !on || err != nil {
+		t.Fatalf("Latched() = %v, %v", on, err)
+	}
+	latchMoved(false)
+	if m.SoftwareMuted() {
+		t.Error("the release of a latch that was read as on left the software mute on")
 	}
 }
 

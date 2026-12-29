@@ -373,6 +373,13 @@ func TestAMoveReportedBeforeItsPress(t *testing.T) {
 
 	k := kept{true, true}
 	w, line := watchLatch(&k, true)
+	w.releaseThenHold(t, line, &k)
+}
+
+// releaseThenHold is a hold for something else on a latch that is on, whose release is heard before the button
+// going down. The mute has to be the button's again after it.
+func (w *watched) releaseThenHold(t *testing.T, line *latchLine, k *kept) {
+	t.Helper()
 	w.Mute.mu.Lock()
 	line.latched, line.soft = false, false
 	w.Mute.mu.Unlock()
@@ -390,8 +397,45 @@ func TestAMoveReportedBeforeItsPress(t *testing.T) {
 	}
 	w.Mute.mu.Lock()
 	defer w.Mute.mu.Unlock()
-	if !line.latched || !w.sw.Get() || k != (kept{true, true}) {
-		t.Errorf("latch %v, switch %v, saved %+v", line.latched, w.sw.Get(), k)
+	if !line.latched || !w.sw.Get() || *k != (kept{true, true}) {
+		t.Errorf("latch %v, switch %v, saved %+v", line.latched, w.sw.Get(), *k)
+	}
+}
+
+// A tap that sets the latch, over a software mute or on live microphones, and right after it a hold whose
+// release is heard before its press.
+func TestAMoveReportedBeforeItsPressRightAfterATap(t *testing.T) {
+	was := keepHoldFor
+	keepHoldFor = time.Second
+	t.Cleanup(func() { keepHoldFor = was })
+
+	for _, soft := range []bool{true, false} {
+		k := kept{muted: soft}
+		w, line := watchLatch(&k, false)
+		w.tapLatch(line)
+		w.moved()
+		w.press(false)
+		w.Toggle()
+		w.releaseThenHold(t, line, &k)
+	}
+}
+
+// Where software can't set the latch, a button mute comes back from a power cut as a software one, and the next
+// press over it is heard.
+func TestAPressAfterAPowerCutWhereTheLatchCannotBeSet(t *testing.T) {
+	line := &latchLine{}
+	line.acts = true
+	w := watch(line, false)
+	w.moves = true
+	w.store, w.storeButton = func(bool) {}, func(bool) {}
+	w.sw.Set(w.restoreLine(false, config.Microphone{Muted: true, MutedByButton: true}))
+	if !line.soft || line.latched {
+		t.Fatalf("software mute %v, latch %v", line.soft, line.latched)
+	}
+	w.tapLatch(line)
+	w.moved()
+	if got := w.heard(); !slices.Equal(got, []bool{true}) {
+		t.Errorf("published %v, want the press", got)
 	}
 }
 
