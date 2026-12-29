@@ -293,6 +293,9 @@ type scene struct {
 	slideshowCaptions []home.PhotoCaption
 	// slideshowCollageTitle is the "On this day · 2018 · 2015" strip for a memories collage.
 	slideshowCollageTitle string
+	// photoWordsShort is how far short of there slideshowCaptions and slideshowCollageTitle are, in 256ths,
+	// while they fade in (words_fade.go); 0 when they are there.
+	photoWordsShort int
 	// photoHide is the long-press hide sheet over a slideshow photo (photo_hide.go).
 	photoHide *photoHideView
 	// saverWeather puts the weather with the screensaver's clock (#502).
@@ -804,6 +807,7 @@ func (r *renderer) draw(s scene) {
 	r.callBarNext, r.hangNext = image.Rectangle{}, image.Rectangle{}
 	defer r.publishCallBar()
 	r.customKept = r.keptCustom(s)
+	r.wordsFade.begin()
 	r.picSky.begin(s.picFx, s.now)
 	defer r.picturesEnd()
 	defer r.streamingDot(s)  // over everything, the update overlay included: deferred first, drawn last
@@ -1157,8 +1161,12 @@ func (r *renderer) draw(s scene) {
 				if s.slideshow != nil {
 					behind = s.slideshow
 					onPhoto(func() {
-						r.slideshowBackground(s.slideshow)
-						r.collageTitleStrip(s)
+						r.fadeWords(s.photoWordsShort, s.slideshow, s.now.Unix(), func(words bool) {
+							r.slideshowBackground(s.slideshow)
+							if words {
+								r.collageTitleStrip(s)
+							}
+						})
 						// Rain or snow goes over the page, as it is done (skyOver); the rest of the art's
 						// weather under it, as it always was; a calm sky or a photo has nothing moving,
 						// and nothing to keep the frame for.
