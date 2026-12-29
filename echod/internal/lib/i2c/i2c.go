@@ -91,6 +91,29 @@ func (b *Bus) ReadRegShared(reg uint8) (uint8, error) {
 	return value[0], nil
 }
 
+// ReadWordShared reads a 16-bit register, low byte first, of a chip that a kernel driver uses at the
+// same time: the index and the two-byte read go in one transfer, as in ReadRegShared.
+func (b *Bus) ReadWordShared(reg uint8) (uint16, error) {
+	index, value := []byte{reg}, []byte{0, 0}
+	messages := []message{
+		{addr: uint16(b.addr), length: 1, buf: &index[0]},
+		{addr: uint16(b.addr), flags: flagRead, length: 2, buf: &value[0]},
+	}
+	request := transfer{messages: &messages[0], count: uint32(len(messages))}
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, b.f.Fd(), ioctlTransfer, uintptr(unsafe.Pointer(&request)))
+	runtime.KeepAlive(b.f)
+	if errno != 0 {
+		return 0, fmt.Errorf("read register 0x%02x of 0x%02x: %w", reg, b.addr, errno)
+	}
+	return uint16(value[0]) | uint16(value[1])<<8, nil
+}
+
+// WriteWord writes a 16-bit register, low byte first, in one message.
+func (b *Bus) WriteWord(reg uint8, val uint16) error {
+	_, err := b.f.Write([]byte{reg, byte(val), byte(val >> 8)})
+	return err
+}
+
 // WriteReg writes one 8-bit register.
 func (b *Bus) WriteReg(reg, val uint8) error {
 	_, err := b.f.Write([]byte{reg, val})
