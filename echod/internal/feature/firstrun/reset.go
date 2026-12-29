@@ -64,6 +64,7 @@ var personal = []string{
 	"timezone-set-here",      //   and that it was chosen here
 	"crash",                  // crash reports, which can hold names and addresses
 	"techo5.log", "boot.log", // logs, the same
+	"techo5.log.1", //   and the part moved aside when it grew (feature/maintenance)
 }
 
 // CanReset is whether this device can be reset for someone else. One with no screen gets its new network

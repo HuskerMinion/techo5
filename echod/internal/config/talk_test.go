@@ -77,8 +77,8 @@ func TestARestoreKeepsWhoAnswers(t *testing.T) {
 	}
 }
 
-// An add-on never answers a wake word it listens for itself, whichever is chosen second.
-func TestAnAddonDoesNotAnswerItsOwnWord(t *testing.T) {
+// No add-on answers a wake word that an add-on listens for, whichever is chosen second.
+func TestNoAddonAnswersAnAddonsWord(t *testing.T) {
 	st, err := Load(filepath.Join(t.TempDir(), "state.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -90,10 +90,16 @@ func TestAnAddonDoesNotAnswerItsOwnWord(t *testing.T) {
 	if w.Talk("chat") == nil || st.Get().Wake.Slot(0).Talk != "" {
 		t.Error("it answers its own word")
 	}
-	if err := w.Talk("other"); err != nil {
-		t.Errorf("another add-on's word: %v", err)
+	if w.Talk("other") == nil || st.Get().Wake.Slot(0).Talk != "" {
+		t.Error("another add-on answers it")
 	}
-	if err := w.Choice("theirs", "other"); err != nil || st.Get().Wake.Slot(0).Talk != "" {
+	if err := w.Choice("ours", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Talk("other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Choice("theirs", "chat"); err != nil || st.Get().Wake.Slot(0).Talk != "" {
 		t.Errorf("still answered by %q, %v", st.Get().Wake.Slot(0).Talk, err)
 	}
 }

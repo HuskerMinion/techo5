@@ -28,8 +28,8 @@ read back, start. docs/install-ivy.md is the guide. What differs:
 It writes system_a, vbmeta_a, the first 4 MiB of userdata and the A/B record in misc, and nothing else:
 never the preloader, the partition table, the loader (lk), TrustZone (tee) or a kernel.
 
-No release knows this display yet: to build the image, put the path of a daemon built from this tree in
-ECHOD (docs/install-ivy.md).
+Releases up to v1.6.90 don't know this display: with one of those, put the path of a daemon built from this tree
+in ECHOD to build the image (docs/install-ivy.md).
 """
 import glob
 import hashlib

@@ -221,3 +221,34 @@ func TestChoosingTheSecondWakeWordKeepsTheFirst(t *testing.T) {
 		})
 	}
 }
+
+// The first word never comes into a second slot whose words go to a provider or an add-on: that was chosen for
+// the other word, and nobody is asked again.
+func TestChoosingTheSecondWakeWordSendsTheFirstNowhere(t *testing.T) {
+	for name, answers := range map[string]func() error{
+		"realtime voice": func() error { return config.Set().Wake(1).Realtime(true) },
+		"an add-on":      func() error { return config.Set().Wake(1).Talk("chat") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			config.Use(filepath.Join(t.TempDir(), "state.json"))
+			both := []string{"hey_jarvis", "okay_nabu"}
+			for slot, id := range both {
+				if err := config.Set().Wake(slot).Choice(id, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := answers(); err != nil {
+				t.Fatal(err)
+			}
+			v := &Voice{vs: &esphome.VoiceSatellite{ActiveWakeWords: both}}
+			v.OnWakeWord(func(ids []string) []string { return ids }, func() {})
+			v.ChooseWakeWord("okay_nabu")
+			if got := config.Get().Wake.Slot(1).ID; got != "" {
+				t.Errorf("the second slot has %q", got)
+			}
+			if got := v.ActiveWakeWords(); !slices.Equal(got, []string{"okay_nabu"}) {
+				t.Errorf("listening for %v", got)
+			}
+		})
+	}
+}

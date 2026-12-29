@@ -3309,8 +3309,8 @@ hear nothing.
 4. Read the room from it and write your answer to it, until the turn ends.
 5. You get `talk.ended` with the reason.
 
-Only somebody in the room can start a turn. An add-on can't, and neither can Home Assistant. An add-on that
-listens for a wake word of its own ([`wake.detect`](#wake-words-wake1)) can't answer that word. If you aren't
+Only somebody in the room can start a turn. An add-on can't, and neither can Home Assistant. A wake word that
+an add-on listens for ([`wake.detect`](#wake-words-wake1)) can't be answered by any add-on. If you aren't
 ready, the device plays its failure tone and no sound goes anywhere.
 
 ### The sound

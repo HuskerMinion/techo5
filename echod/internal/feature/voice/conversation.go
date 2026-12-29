@@ -1907,6 +1907,9 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			history = sinceChime(history, max(c.now().Sub(n.chimed), 0))
 		}
 	}
+	if isLive && !n.woke {
+		history = min(history, n.waited) // a press: what was said before it is not the add-on's to hear
+	}
 	if isLive {
 		if err := c.startLive(lb, slot, history, n.chimed, preAudio); err != nil {
 			slog.Warn("the add-on's live turn could not open", "slot", slot+1, "addon", lb.addon, "err", err)

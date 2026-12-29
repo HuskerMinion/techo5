@@ -763,8 +763,11 @@ t5_wifi_reset() {
 
 # t5_wifi_guarded: whether the Wi-Fi guard runs here (boot.sh): the board's Wi-Fi can leave the kernel stuck
 # (the boards t5_wifi_reset runs on), and its kernel is one whose watchdog ends a restart that hangs
-# (WIFI_GUARD, device.conf). Without that, the forced restart could turn an offline unit into a dead one.
-t5_wifi_guarded() { [ "${WIFI_GUARD:-}" = 1 ] && [ -n "${WIFI_SDIO_HOST:-}" ] && [ -e "$WIFI_SDIO_HOST" ] && [ "${WIFI_MODULE:-}" != builtin ]; }
+# (WIFI_GUARD, device.conf). Without that, the forced restart could turn an offline unit into a dead one. So the
+# kernel that runs has to be the image's own (etc/techo5/kernel-build, the "#N" of uname -v): after an update an
+# older one runs until the new one is written, and for good where that one was given up.
+t5_own_kernel() { _t5_kb=$(cat "${T5_KERNEL_BUILD:-/etc/techo5/kernel-build}" 2>/dev/null) && [ -n "$_t5_kb" ] && case "$(uname -v)" in "#$_t5_kb "*) ;; *) false;; esac; }
+t5_wifi_guarded() { t5_own_kernel && [ "${WIFI_GUARD:-}" = 1 ] && [ -n "${WIFI_SDIO_HOST:-}" ] && [ -e "$WIFI_SDIO_HOST" ] && [ "${WIFI_MODULE:-}" != builtin ]; }
 
 # t5_ip: the current IPv4 address on wlan0, empty if none.
 t5_ip() { ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1; }

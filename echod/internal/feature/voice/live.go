@@ -91,12 +91,12 @@ func talkAddon(slot int) string {
 type liveBackend struct {
 	c     *conversation
 	addon string
-	own   bool // the slot's word is one the add-on listens for itself (wake1)
+	heard bool // the slot's word is one an add-on listens for (wake1)
 }
 
 // liveBackendFor is the backend of a slot addon answers.
 func (c *conversation) liveBackendFor(slot int, addon string) *liveBackend {
-	return &liveBackend{c: c, addon: addon, own: config.Get().Wake.Slot(slot).Addon == addon}
+	return &liveBackend{c: c, addon: addon, heard: config.Get().Wake.Slot(slot).Addon != ""}
 }
 
 func (*liveBackend) Start(string) error { return nil }
@@ -108,8 +108,8 @@ func (*liveBackend) Name() string       { return "live voice" }
 // Ready is whether the add-on can take a turn, the day has minutes left, and nothing bars it.
 func (l *liveBackend) Ready() bool {
 	h := liveHost.Load()
-	if l.own { // the config refuses it too, but a settings file can bring the word: it could open its own turns
-		slog.Warn("an add-on can't answer a wake word it listens for itself", "addon", l.addon)
+	if l.heard { // the config refuses it too, but a settings file can bring the word: add-ons could open turns
+		slog.Warn("an add-on can't answer a wake word that an add-on listens for", "addon", l.addon)
 		return false
 	}
 	if h == nil || config.Get().Realtime.SecondsLeft(l.c.now()) <= 0 {
@@ -181,6 +181,7 @@ func (t *liveTurn) Play(ctx context.Context, samples []int16, rate int, last boo
 		} else {
 			t.over(addonapi.TalkEndStopped)
 		}
+		return nil // what ends the turn is noted: an error here would tell the add-on that it failed
 	}
 	return err
 }

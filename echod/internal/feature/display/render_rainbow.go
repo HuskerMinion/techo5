@@ -4,6 +4,7 @@ package display
 
 import (
 	"image"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/rainbow"
 )
@@ -93,7 +94,7 @@ func (r *renderer) rainbowKept(s scene) bool {
 	copy(r.dst.Pix, r.rainbowPage.Pix)
 	r.marked, r.footAt, r.lcarsDrawn = r.rainbowDrew.marked, r.rainbowDrew.footAt, r.rainbowDrew.lcars
 	r.rainbowReused = true
-	r.picSky.stay()
+	r.picSky.stay(s.now)
 	return true
 }
 
@@ -143,8 +144,8 @@ func (w *picWeather) running() bool {
 }
 
 // stay keeps what the cards showed over a frame that put the page back as it was rather than draw it.
-func (w *picWeather) stay() {
+func (w *picWeather) stay(now time.Time) {
 	for _, f := range w.fades {
-		f.used = true
+		f.used, f.seen = true, now
 	}
 }

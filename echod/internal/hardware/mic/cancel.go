@@ -604,7 +604,7 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 		if c.active.Swap(false) {
 			attrs := []any{"best_db", float64(c.best.Load()) / 1000, "last_db", float64(c.erle.Load()) / 1000}
 			if c.louder.frames > 0 { // how long the microphone was handed on in the filter's place
-				attrs = append(attrs, "passed_ms", c.louder.frames*FrameSamples*1000/Rate)
+				attrs = append(attrs, "passed_ms", int64(c.louder.frames)*FrameSamples*1000/Rate)
 			}
 			if c.who != "" {
 				attrs = append(attrs, "for", c.who)

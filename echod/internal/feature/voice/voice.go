@@ -913,9 +913,9 @@ func (v *Voice) ChooseWakeWord(id string) {
 		if m, ok := wake.Find(wake.Lib().AssistantModels(), sw.ID); ok && m.Kind == wake.KindAddon && m.Addon == sw.Addon {
 			ids = append(ids, sw.ID)
 		}
-	} else if first := config.Get().Wake.Slot(0).ID; len(cur) > 1 && cur[0] == first && first != id && sw.CallContact == "" {
+	} else if first := config.Get().Wake.Slot(0).ID; len(cur) > 1 && cur[0] == first && first != id && sw.CallContact == "" && !sw.Realtime && sw.Talk == "" {
 		// Not a word standing in for an add-on's that is offline, which nobody chose, and not into a slot
-		// that calls somebody.
+		// that calls somebody, or sends what is said to a provider or an add-on: that was chosen for the other word.
 		ids = append(ids, first)
 	}
 	slog.Info("wake word chosen on the device", "id", id)

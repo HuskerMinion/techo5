@@ -83,17 +83,17 @@ func TestAddonTalkCard(t *testing.T) {
 	if p := save("chat"); p != "" || answers() != "," {
 		t.Errorf("given back: %s, %s", answers(), p)
 	}
-	// A word it listens for itself is not its to answer; another add-on may.
+	// A word an add-on listens for is not for any add-on to answer.
 	if err := config.Set().Wake(0).Choice("addon_chat_hey", "chat"); err != nil {
 		t.Fatal(err)
 	}
-	if got := card("chat"); strings.Count(got, " disabled") != 2 || !strings.Contains(got, "This add-on listens for this word itself.") {
+	if got := card("chat"); strings.Count(got, " disabled") != 2 || !strings.Contains(got, "An add-on listens for this word.") {
 		t.Errorf("its own word: %s", got)
 	}
-	if save("chat", "slot0") != "This add-on listens for this word itself." || answers() != "," {
+	if save("chat", "slot0") != "An add-on listens for this word." || answers() != "," {
 		t.Errorf("took its own word: %s", answers())
 	}
-	if p := save("second", "slot0"); p != "" || answers() != "second," {
-		t.Errorf("another's word: %s, %s", answers(), p)
+	if save("second", "slot0") != "An add-on listens for this word." || answers() != "," {
+		t.Errorf("took another's word: %s", answers())
 	}
 }

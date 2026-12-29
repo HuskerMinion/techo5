@@ -99,6 +99,7 @@ func (m *modelLibs) read(name string) {
 	l := m.found[name]
 	rc, err := m.fsys.Open(l.src)
 	if err != nil {
+		m.bytes -= l.ent.Size
 		l.err = err
 		return
 	}
@@ -114,7 +115,9 @@ func (m *modelLibs) read(name string) {
 		if info, err = InspectELFBytes(data, openSystemMaxELFNeeded); err == nil && (info.Class != elf.ELFCLASS32 || info.Machine != elf.EM_ARM) {
 			err = fmt.Errorf("%w: not a 32-bit ARM library", ErrFormat)
 		}
-		l.needed = info.Needed
+		if err == nil { // what a library that is not taken needs, nobody does
+			l.needed = info.Needed
+		}
 	}
 	if err != nil {
 		m.bytes -= l.ent.Size

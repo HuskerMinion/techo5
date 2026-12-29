@@ -1523,7 +1523,8 @@ class WifiGuard(unittest.TestCase):
         echo techo5 > /t/proc/42/comm; echo '1000.0 0.0' > /t/proc/uptime
         printf 'network={\n}\n' > /t/wpa_supplicant.conf
         mkfifo /t/drv/unbind; : > /t/drv/bind
-        LOGDIR=/t; T5_RUN=/run/techo5
+        LOGDIR=/t; T5_RUN=/run/techo5; T5_KERNEL_BUILD=/t/kernel-build; echo 7 > $T5_KERNEL_BUILD
+        uname() { echo '#7 SMP PREEMPT 2026'; }
         WIFI_GUARD=1; WIFI_SDIO_HOST=/t/drv/11250000.mmc; WIFI_MODULE=/t/mt76x8_wlan.ko
         . /src/techo5-lib.sh
         log() { echo "$*" >> /t/log; }
@@ -1631,7 +1632,8 @@ class WifiGuard(unittest.TestCase):
             self.assertEqual(self.guard(':', beat=beat + ' > /run/techo5/keeper-beat'), '', beat)
         self.assertEqual(self.guard('sleep() { t=$(($(now)+60)); [ $t -le 4000 ] || exit 0; '
                                     'echo "$t.0 0.0" > /t/proc/uptime; echo $t > /run/techo5/keeper-beat; }'), '')
-        for other in ('WIFI_GUARD=', 'WIFI_SDIO_HOST=', 'WIFI_SDIO_HOST=/t/none', 'WIFI_MODULE=builtin'):
+        for other in ('WIFI_GUARD=', 'WIFI_SDIO_HOST=', 'WIFI_SDIO_HOST=/t/none', 'WIFI_MODULE=builtin',
+                      "uname() { echo '#71 SMP PREEMPT 2026'; }", 'rm $T5_KERNEL_BUILD', ': > $T5_KERNEL_BUILD'):
             self.assertEqual(self.guard(other), '', other)
 
     def test_the_boots_own_join_is_covered(self):

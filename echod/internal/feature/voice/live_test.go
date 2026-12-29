@@ -350,6 +350,9 @@ func TestAnotherSoundCutsALiveTurnOff(t *testing.T) {
 	other := r.c.sound.Claim("alarm", func(ctx context.Context, _ *speaker.Player) error { <-ctx.Done(); return nil })
 	defer r.c.sound.End(other)
 	r.over(t, turn, addonapi.TalkEndTaken)
+	if err := turn.sink.Play(context.Background(), voiceOf(20*time.Millisecond), 24000, false); err != nil {
+		t.Errorf("the add-on is told that it failed: %v", err)
+	}
 	if h := r.c.sound.Holder(); h != "alarm" {
 		t.Errorf("the speaker is %q's", h)
 	}
@@ -427,31 +430,18 @@ func TestHomeAssistantOpensNoLiveTurn(t *testing.T) {
 	r.turn(t, 1)
 }
 
-// A settings file can bring a slot the word of the add-on that answers it: it opens no turn then.
-func TestNoLiveTurnOnTheAddonsOwnWord(t *testing.T) {
+// A settings file can bring a slot that an add-on answers the word of one: it opens no turn then.
+func TestNoLiveTurnOnAnAddonsWord(t *testing.T) {
 	r := newLiveRig(t)
 	if !r.c.backendFor(0).Ready() {
 		t.Fatal("not ready with a word of the device's")
 	}
-	for addon, want := range map[string]bool{"chat": false, "other": true} {
+	for _, addon := range []string{"chat", "other"} {
 		if err := config.Set().Wake(0).Choice("theirs", addon); err != nil {
 			t.Fatal(err)
 		}
-		if addon == "chat" { // as a file would leave it
-			l := r.c.liveBackendFor(0, "chat")
-			if l.Ready() != want {
-				t.Errorf("%s's word: ready %v", addon, !want)
-			}
-			if err := config.Set().Wake(0).Choice("hey_jarvis", ""); err != nil {
-				t.Fatal(err)
-			}
-			if err := config.Set().Wake(0).Talk("chat"); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
-		if r.c.backendFor(0).Ready() != want {
-			t.Errorf("%s's word: ready %v", addon, !want)
+		if r.c.liveBackendFor(0, "chat").Ready() {
+			t.Errorf("ready with a word of %s's", addon)
 		}
 	}
 }

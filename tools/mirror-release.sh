@@ -33,7 +33,7 @@ else
   [ -n "$urls" ] || { echo "mirror-release: no files found for $repo $tag" >&2; exit 1; }
   while IFS= read -r url; do
     echo "downloading ${url##*/}"
-    curl -fSL --retry 3 -o "$dir/${url##*/}" "$url"
+    curl -g -fSL --retry 3 -o "$dir/${url##*/}" "$url"
   done <<<"$urls"
 fi
 
@@ -49,9 +49,10 @@ if [ -f "$dir/manifest.json" ]; then
     { grep '^https://' || true; } | { grep -v "^https://github.com/$repo/releases/download/$tag/" || true; } |
     while read -r url sum; do
       name=${url##*/}
+      case $name in ""|.*|*[!A-Za-z0-9._+-]*) echo "mirror-release: not a file name: $name" >&2; exit 1;; esac
       if ! printf '%s  %s\n' "$sum" "$dir/$name" | sha256sum -c >/dev/null 2>&1; then
         echo "downloading $name from ${url%/*}"
-        curl -fSL --retry 3 -o "$dir/$name" "$url"
+        curl -g -fSL --retry 3 -o "$dir/$name" "$url"
       fi
       printf '%s  %s\n' "$sum" "$dir/$name" | sha256sum -c
     done

@@ -82,6 +82,9 @@ type TalkTurn struct {
 
 	// playing is held over the sink's Play and Flush.
 	playing sync.Mutex
+	// flushing is held over a whole flush, and taken first: of two at once, the later one's voice is not
+	// dropped by the earlier.
+	flushing sync.Mutex
 
 	// mu is taken before the server's mu, never after it.
 	mu     sync.Mutex
@@ -327,6 +330,8 @@ func (t *TalkTurn) read(nc net.Conn) {
 
 // flush drops the voice not heard yet.
 func (t *TalkTurn) flush() (addonapi.TalkFlushed, error) {
+	t.flushing.Lock()
+	defer t.flushing.Unlock()
 	t.mu.Lock()
 	if t.over || t.done || t.asked {
 		t.mu.Unlock()
@@ -495,7 +500,7 @@ func (s *Server) talkOp(c *conn, req addonapi.Request) (any, error) {
 	return addonapi.TalkStated{PlayedMS: int(played.Milliseconds()), BufferedMS: int(buffered.Milliseconds())}, nil
 }
 
-// talkDrop ends an add-on's turn when the add-on stops, is removed, or its last connection closes.
+// talkDrop ends an add-on's turn when the add-on stops or is removed.
 func (s *Server) talkDrop(a *addon) {
 	s.mu.Lock()
 	t := a.talk.turn

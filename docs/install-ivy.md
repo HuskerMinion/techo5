@@ -30,7 +30,7 @@ and your data. The installer makes a backup first, and stops if anything isn't a
 - The display and its power adapter.
 - A USB cable from the display's USB port to the computer.
 - A Windows, Linux or Mac computer with Python 3 and git, and 5 GB free for the backup.
-- Linux or WSL (x86_64) with Go to build TECHO5 for the display. No release knows this display yet.
+- Linux or WSL (x86_64) to build TECHO5 for the display. With v1.6.90 or older you need Go too.
 - `fastboot`, only to look at the unlock or for a display that doesn't start. It's in Google's [SDK Platform
   Tools](https://developer.android.com/tools/releases/platform-tools): unzip them into the `techo5` folder.
 - Home Assistant with the ESPHome integration. It's built in.
@@ -82,11 +82,11 @@ sudo apt install git qemu-user-static binfmt-support uidmap e2fsprogs
 python3 tools/install-ivy.py --build-only
 ```
 
-If it says the release doesn't have all the Smart Display 7 needs (v1.6.89 doesn't), build the program from this
+If it says the release doesn't have all the Smart Display 7 needs (v1.6.90 and older don't), build the program from this
 tree with Go and name it in `ECHOD`. Give it the release's version and the date, so Home Assistant shows what runs:
 
 ```
-v=github.com/HuskerMinion/techo5/echod/internal/layout.Version=v1.6.89_$(date +%Y%m%d)
+v=github.com/HuskerMinion/techo5/echod/internal/layout.Version=v1.6.91_$(date +%Y%m%d)
 (cd echod && GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X $v" -o ../build/echod-ivy ./cmd/echod)
 ECHOD=build/echod-ivy python3 tools/install-ivy.py --build-only
 ```

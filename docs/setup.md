@@ -1922,7 +1922,8 @@ On the device's page in Home Assistant, the Assist satellite has an **Assistant*
 for each of the two. Pick the first pair, then the second. A wake word left empty is off. The screen
 and the setup page choose the first wake word; the second is chosen in Home Assistant. If you choose
 the second one's word on the screen or the setup page, the two words change places; the settings
-below stay with the place. If the second is set to call a contact, the first word is dropped instead.
+below stay with the place. If the second calls a contact, or is
+answered by realtime voice or an add-on, the first word is dropped instead.
 
 Each wake word's own settings are on a sub-device of its own in Home Assistant, **<name> assistant
 1** and **<name> assistant 2**:

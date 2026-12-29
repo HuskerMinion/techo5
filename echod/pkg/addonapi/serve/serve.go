@@ -762,12 +762,14 @@ func (c *conn) close() {
 		last := len(c.a.conns) == 0
 		var micConn net.Conn
 		var micRing *micRing
+		var talk *TalkTurn
 		if last {
 			micConn, micRing = c.s.micClearLocked(c.a)
 			// Under the lock that takes the connection out, not with the drops below: by then the add-on
 			// may be back on a new connection, with claims of its own.
 			c.a.claims = nil
 			c.a.talk.ready, c.a.talk.reason = false, ""
+			talk = c.a.talk.turn // the same: not one the add-on takes on a new connection
 		}
 		c.s.mu.Unlock()
 		if micRing != nil {
@@ -787,7 +789,9 @@ func (c *conn) close() {
 			c.s.libraryDrop(c.a)
 			c.s.wakeDrop(c.a, false)
 			c.s.micDrop(c.a)
-			c.s.talkDrop(c.a)
+			if talk != nil {
+				talk.fail("the add-on went away")
+			}
 			c.s.nowPlayingDrop(c.a)
 			c.s.volumeDrop()
 		}

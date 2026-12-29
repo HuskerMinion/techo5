@@ -10,9 +10,9 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
-// An add-on's report opens no turn that it would answer itself, whatever the slot still holds as the
-// settings change.
-func TestAnAddonOpensNoTurnItAnswers(t *testing.T) {
+// An add-on's report opens no turn that an add-on would answer, itself or another, whatever the slot still
+// holds as the settings change.
+func TestAnAddonOpensNoTurnAnAddonAnswers(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))
 	d, _ := newAddonDetectRig(t)
 	d.lib.SetAddonWords([]wake.Model{{ID: "addon_w_alexa", Phrase: "Alexa (Wake)", Kind: wake.KindAddon, Addon: "w"}})
@@ -34,13 +34,15 @@ func TestAnAddonOpensNoTurnItAnswers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	talk("w")
-	if slot, reason := d.ReportAddonWake("w", "addon_w_alexa", 0.9, 0.5, now, 1000); slot != 0 || reason == "" {
-		t.Errorf("it opened its own turn: %d, %q", slot, reason)
+	for _, addon := range []string{"w", "other"} {
+		talk(addon)
+		if slot, reason := d.ReportAddonWake("w", "addon_w_alexa", 0.9, 0.5, now, 1000); slot != 0 || reason == "" {
+			t.Errorf("it opened a turn %q answers: %d, %q", addon, slot, reason)
+		}
 	}
-	// The refused report used nothing up: the same one opens another add-on's turn.
-	talk("other")
+	// The refused reports used nothing up: the same one opens the usual assistant's turn.
+	talk("")
 	if slot, reason := d.ReportAddonWake("w", "addon_w_alexa", 0.9, 0.5, now, 1000); slot != 1 {
-		t.Errorf("another add-on's turn: %d, %q", slot, reason)
+		t.Errorf("the usual assistant's turn: %d, %q", slot, reason)
 	}
 }

@@ -148,9 +148,10 @@ func (t *fakeTalk) Play(ctx context.Context, samples []int16, rate int, last boo
 }
 
 func (t *fakeTalk) Flush() (played, dropped time.Duration) {
-	played, dropped = t.Status()
 	t.mu.Lock()
-	t.until, t.last = time.Time{}, true
+	dropped = max(time.Until(t.until), 0)
+	played = max(t.answer-dropped, 0)
+	t.until, t.answer, t.last = time.Time{}, played, true
 	t.mu.Unlock()
 	t.d.say("the voice is dropped: %.1f seconds heard, %.1f not", played.Seconds(), dropped.Seconds())
 	return played, dropped

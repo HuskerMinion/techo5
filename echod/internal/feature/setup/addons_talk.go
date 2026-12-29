@@ -59,7 +59,7 @@ func addonTalk(w http.ResponseWriter, token string, s addons.Status) {
 			taken = trf("web_wakecall_calls_s", html.EscapeString(word.CallContact))
 		case word.Talk != "" && word.Talk != s.ID:
 			taken = tr("web_wakecall_addon")
-		case word.Addon == s.ID && word.Talk != s.ID: // it would open its own turns
+		case word.Addon != "" && word.Talk != s.ID: // add-ons would open turns
 			taken = tr("web_wakecall_addon_own")
 		}
 		disabled := ""
@@ -91,7 +91,7 @@ func saveAddonTalk(r *http.Request) string {
 			if was != "" { // another add-on's, whose own card gives it up
 				return tr("web_wakecall_addon")
 			}
-			if c.Wake.Slot(i).Addon == id {
+			if c.Wake.Slot(i).Addon != "" {
 				return tr("web_wakecall_addon_own")
 			}
 			answers = id
