@@ -17,8 +17,11 @@
 // is off on a new device, and off, nothing listens and nothing runs. The radio's driver, loaded when it is
 // first turned on, stays loaded until the device restarts.
 //
-// The package builds everywhere, so that its tests run with every build's; it is in the Echo 4th gen's
-// daemon alone (component/all, all_laser.go).
+// On the Echo Plus 2nd gen (lidar) the radio is a Silicon Labs EFR32 on a serial port and there is no program:
+// the bytes go straight to it, and it runs the firmware of one protocol at a time (backend_lidar.go).
+//
+// The package builds everywhere, so that its tests run with every build's; it is in the daemons of those
+// two alone (component/all, all_laser.go).
 package zigbee
 
 import (

@@ -27,7 +27,7 @@ var zigbeeRadio = func() interface {
 	return zigbee.Get()
 }
 
-// zigbeeSection is the Echo 4th gen's Zigbee and Thread radio (feature/zigbee): off by default, and who may
+// zigbeeSection is the Zigbee and Thread radio (feature/zigbee) of the Echo 4th gen and the Echo Plus 2nd gen: off by default, and who may
 // use it besides Home Assistant.
 func zigbeeSection(w http.ResponseWriter, token string) {
 	c := config.Get().Zigbee
