@@ -3,7 +3,7 @@
 # device kept off the internet can update from it (setup page, Updates, "Update from").
 #
 # Usage: tools/mirror-release.sh <tag> <dir> [repo]
-#   tag   the release's tag, e.g. v1.6.73
+#   tag   the release's tag, e.g. v1.6.73, or "latest" for the newest normal release
 #   dir   the folder to download into (made if missing)
 #   repo  owner/name on GitHub (default HuskerMinion/techo5)
 #
@@ -23,16 +23,27 @@ dir=$2
 repo=${3:-HuskerMinion/techo5}
 
 if [ "$tag" = latest ]; then
-  url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
-  tag=${url##*/}
+  if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+    tag=$(gh release view --repo "$repo" --json tagName --jq .tagName)
+  else
+    command -v curl >/dev/null 2>&1 || { echo "mirror-release: need logged-in gh or curl" >&2; exit 1; }
+    url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
+    case $url in
+      */releases/tag/*) tag=${url##*/releases/tag/} ;;
+      *) echo "mirror-release: no latest release found for $repo" >&2; exit 1 ;;
+    esac
+  fi
 fi
 
 mkdir -p "$dir"
+stage=$(mktemp -d "$dir/.partial.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
 
-if command -v gh >/dev/null 2>&1; then
-  gh release download "$tag" --repo "$repo" --dir "$dir" --clobber
+
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+  gh release download "$tag" --repo "$repo" --dir "$stage" --clobber
 else
-  command -v curl >/dev/null 2>&1 || { echo "mirror-release: need gh or curl" >&2; exit 1; }
+  command -v curl >/dev/null 2>&1 || { echo "mirror-release: need logged-in gh or curl" >&2; exit 1; }
   api="https://api.github.com/repos/$repo/releases/tags/$tag"
   urls=$(curl -fsSL "$api" | { grep -o '"browser_download_url": *"[^"]*"' || true; } | sed 's/.*"\(https[^"]*\)"$/\1/')
   [ -n "$urls" ] || { echo "mirror-release: no files found for $repo $tag" >&2; exit 1; }
@@ -42,8 +53,12 @@ else
   done <<<"$urls"
 fi
 
-if [ -f "$dir/SHA256SUMS" ]; then
-  (cd "$dir" && sha256sum -c SHA256SUMS)
+if [ -f "$stage/SHA256SUMS" ]; then
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$stage" && sha256sum -c SHA256SUMS)
+  else
+    (cd "$stage" && shasum -a 256 -c SHA256SUMS)
+  fi
 else
   echo "mirror-release: this release has no SHA256SUMS; nothing to check the files against" >&2
 fi
