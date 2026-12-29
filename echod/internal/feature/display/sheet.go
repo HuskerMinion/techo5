@@ -671,7 +671,7 @@ func minuteText(m int) string {
 // nightCustomRow is the night list's last choice: any start and end, picked hour then minutes.
 const nightCustomRow = "Custom…"
 
-// nightDraft holds the custom night's start while its end is being picked.
+// nightDraft holds the start of a custom night, or of custom quiet hours, while the end is being picked.
 var nightDraft struct {
 	sync.Mutex
 	fromHour, from, toHour int
@@ -769,21 +769,31 @@ func pickerForRaw(id string, sv sheetView) (pickerView, bool) {
 			p.cur = len(p.opts) - 1
 		}
 		return p, true
-	case "nightfromh", "nighttoh":
+	case "nightfromh", "nighttoh", "quietfromh", "quiettoh":
 		title := tr("ui_night_starts")
-		if id == "nighttoh" {
+		switch id {
+		case "nighttoh":
 			title = tr("ui_night_ends")
+		case "quietfromh":
+			title = tr("ui_quiet_hours_start")
+		case "quiettoh":
+			title = tr("ui_quiet_hours_end")
 		}
 		p := pickerView{title: title, cur: -1}
 		for h := 0; h < 24; h++ {
 			p.opts = append(p.opts, hourText(h))
 		}
 		return p, true
-	case "nightfromm", "nighttom":
+	case "nightfromm", "nighttom", "quietfromm", "quiettom":
 		nightDraft.Lock()
 		h, title := nightDraft.fromHour, tr("ui_night_starts_at")
-		if id == "nighttom" {
+		switch id {
+		case "nighttom":
 			h, title = nightDraft.toHour, tr("ui_night_ends_at")
+		case "quietfromm":
+			title = tr("ui_quiet_hours_start")
+		case "quiettom":
+			h, title = nightDraft.toHour, tr("ui_quiet_hours_end")
 		}
 		nightDraft.Unlock()
 		p := pickerView{title: title, cur: -1}
@@ -957,28 +967,27 @@ func (d *Display) choose(id string, i int) {
 		} else if i == len(nightPresets)+1 {
 			d.nightLeftToHA()
 		}
-	case "nightfromh", "nighttoh":
+	case "nightfromh", "nighttoh", "quietfromh", "quiettoh":
 		if i < 0 || i > 23 {
 			return
 		}
 		nightDraft.Lock()
-		next := "nightfromm"
-		if id == "nighttoh" {
-			nightDraft.toHour, next = i, "nighttom"
+		if id == "nighttoh" || id == "quiettoh" {
+			nightDraft.toHour = i
 		} else {
 			nightDraft.fromHour = i
 		}
 		nightDraft.Unlock()
-		d.openPicker(next)
-	case "nightfromm":
+		d.openPicker(strings.TrimSuffix(id, "h") + "m") // then its minutes
+	case "nightfromm", "quietfromm":
 		if i < 0 || i >= len(nightMinutes) {
 			return
 		}
 		nightDraft.Lock()
 		nightDraft.from = nightDraft.fromHour*60 + nightMinutes[i]
 		nightDraft.Unlock()
-		d.openPicker("nighttoh")
-	case "nighttom":
+		d.openPicker(strings.TrimSuffix(id, "fromm") + "toh")
+	case "nighttom", "quiettom":
 		if i < 0 || i >= len(nightMinutes) {
 			return
 		}
@@ -986,7 +995,11 @@ func (d *Display) choose(id string, i int) {
 		from, to := nightDraft.from, nightDraft.toHour*60+nightMinutes[i]
 		nightDraft.Unlock()
 		if from == to {
-			slog.Info("night hours: the start and the end are the same time; not changed")
+			slog.Info("night or quiet hours: the start and the end are the same time; not changed")
+			return
+		}
+		if id == "quiettom" {
+			_ = media.Get().SetQuietTimes(quarterText(from), quarterText(to))
 			return
 		}
 		d.setNight(config.FormatWindow(from, to))
@@ -1142,7 +1155,7 @@ func (d *Display) choose(id string, i int) {
 	case "sleep":
 		chooseSleep(i)
 	case "quiet":
-		chooseQuiet(i)
+		d.chooseQuiet(i)
 	case "output":
 		if opts := media.OutputChoices(); speaker.HasJack && i < len(opts) {
 			media.Get().SetOutput(opts[i])
