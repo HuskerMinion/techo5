@@ -272,6 +272,8 @@ type Player struct {
 	// underruns is the card running out while we were away. Write blocks against the whole ring, so
 	// each one means the loop was starved for as long as the ring is deep.
 	underruns atomic.Uint64
+	// dry says them in the log. The write loop's own.
+	dry dryLog
 	// storm watches them for a run that only opening the stream again may end. The write loop's own.
 	storm storm
 	// stormReset is whether such a run gets the stream opened again on this board (stormReset).
@@ -1392,8 +1394,10 @@ func (p *Player) send(ctx context.Context, to io.Writer, buf []byte) error {
 		if err != alsa.ErrUnderrun {
 			return err
 		}
-		if n := p.underruns.Add(1); n == 1 || n%100 == 0 {
-			slog.Warn("playback underrun", "times", n)
+		times := p.underruns.Add(1)
+		if since, longest, ok := p.dry.underrun(time.Now()); ok {
+			slog.Warn("playback underrun", "times", times, "since_last_line", since,
+				"longest_render_ms", longest.Milliseconds())
 		}
 		if p.stormReset && p.storm.underrun(time.Now()) {
 			return errStorm
@@ -1796,7 +1800,9 @@ func (p *Player) render() []int16 {
 	p.srcBuf = p.srcBuf[:period*Channels]
 	clear(p.srcBuf)
 
+	began := time.Now()
 	src.Render(p.written.Load(), p.srcBuf)
+	p.dry.rendered(time.Since(began))
 	if slices.ContainsFunc(p.srcBuf, func(s int16) bool { return s != 0 }) {
 		p.srcQuiet.Store(0)
 	} else if q := p.srcQuiet.Load(); q < srcQuietAfter {
