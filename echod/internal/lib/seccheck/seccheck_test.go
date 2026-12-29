@@ -879,6 +879,46 @@ tmpfs /var/tmp tmpfs rw,relatime,size=16384k 0 0
 	}
 }
 
+// The Echo Plus 2nd gen (lidar) runs from its initramfs, so its root is read-write and in RAM, and its
+// store is a folder of /data. A root on the flash, or another board's in RAM, is still held to the usual.
+func TestLidarRootInRAM(t *testing.T) {
+	const tmpfs = `
+tmpfs /dev/shm tmpfs rw,relatime,size=1024k 0 0
+tmpfs /run tmpfs rw,relatime,mode=755 0 0
+tmpfs /tmp tmpfs rw,relatime,size=32768k 0 0
+tmpfs /var/log tmpfs rw,relatime,mode=755 0 0
+tmpfs /var/tmp tmpfs rw,relatime,size=16384k 0 0
+`
+	const ext4 = " ext4 rw,noatime,commit=60 0 0\n"
+	for name, tc := range map[string]struct {
+		board, root, store string
+		want               Status
+		detail             string
+	}{
+		"rootfs":               {"lidar", "rootfs / rootfs rw,size=498688k,nr_inodes=124672 0 0\n", ext4, Pass, "/ in RAM"},
+		"tmpfs":                {"lidar", "none / tmpfs rw 0 0\n", ext4, Pass, "/ in RAM"},
+		"a store with atime":   {"lidar", "rootfs / rootfs rw 0 0\n", " ext4 rw,relatime 0 0\n", Fail, "/store missing noatime"},
+		"a root on the flash":  {"lidar", "/dev/mmcblk0p13 /" + ext4, ext4, Fail, "want ro"},
+		"another board in RAM": {"donut", "rootfs / rootfs rw 0 0\n", ext4, Fail, "want ro"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			env := Env{Root: root, Board: tc.board}
+			writeFile(t, root, "proc/mounts", tc.root+"/dev/mmcblk0p13 /data"+ext4+"/dev/mmcblk0p13 /store"+tc.store+tmpfs, 0o444)
+			got := map[string]Item{}
+			add := func(id, _ string, st Status, detail string) { got[id] = Item{ID: id, Status: st, Detail: detail} }
+			checkRootAndTmpfsMounts(env, add)
+			checkUserdataEmmcMounts(env, true, add)
+			if it := got["mounts_root_and_tmpfs"]; it.Status != tc.want || !strings.Contains(it.Detail, tc.detail) {
+				t.Errorf("mounts_root_and_tmpfs: got %+v, want %v with %q", it, tc.want, tc.detail)
+			}
+			if it := got["mounts_userdata_emmc"]; it.Status != Pass {
+				t.Errorf("mounts_userdata_emmc: got %+v, want PASS", it)
+			}
+		})
+	}
+}
+
 // Non-UBI eMMC boards still enforce ro root, ext4 /data with commit=60, and a present mmcblk eMMC stat.
 func TestNonUBIBoardsRejectUBIFSSlotMountsAndMissingEmmcStat(t *testing.T) {
 	root, env, _ := buildHealthyFixture(t)
