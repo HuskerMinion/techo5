@@ -493,8 +493,12 @@ type Display struct {
 	// picWholeAt is the second the page was last drawn whole in: the weather over a dashboard's picture
 	// moves alone until it is over (picture_weather.go).
 	picWholeAt int64
-	calmNext   time.Duration
-	poked      bool
+	// fades and picturesDrawn are the frame loop's own (picture_fade.go): a fade's cost, and whether the
+	// frame being drawn got as far as a page.
+	fades         fadeTally
+	picturesDrawn bool
+	calmNext      time.Duration
+	poked         bool
 	// clockKey is clockFrameKey as worked out at the Unix second clockKeyAt.
 	clockKey   string
 	clockKeyAt int64
@@ -3365,6 +3369,8 @@ func (d *Display) frame() (next time.Duration) {
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
 	d.addonFrameBegin()
 	defer d.addonSettle()
+	d.picturesDrawn = false
+	defer d.picturesDone()
 	d.videoPainting, d.vp.dark, d.vp.keep = false, false, false
 	if d.handBack.Swap(false) {
 		d.vp.drop() // the panel went back to the add-on: what it showed is not the video's any more
@@ -3879,6 +3885,9 @@ func (d *Display) frame() (next time.Duration) {
 		boring = false
 	}
 
+	// Asked before the photo is: a fade that ends while this frame is drawn still gets the frame after it,
+	// which has the whole photo and its date and place (home.SlideshowCaptions).
+	photoFading := home.Get().SlideshowTransitioning()
 	if boring {
 		s.sunrise, s.sunriseFace = d.wakeLight(now), config.Get().Alarms.SunriseFace
 		// The weather art only where it will be seen: not under the night clock or the light before an
@@ -4099,37 +4108,38 @@ func (d *Display) frame() (next time.Duration) {
 			return d.calmNext
 		}
 	}
-	// A dashboard's picture with the weather over it, nothing else moving (clockCalm: no cue's light, no
-	// Rainbow, no add-on's pictures) and nothing woke the loop: only that moves, until the second is over
-	// and the page is drawn whole again.
+	// A dashboard's picture with the weather over it, or fading, nothing else moving (clockCalm: no cue's
+	// light, no Rainbow, no add-on's pictures) and nothing woke the loop: only that moves, until the second
+	// is over and the page is drawn whole again.
+	drawing := time.Now()
 	if s.showDash && !d.poked && d.clockCalm && now.Unix() == d.picWholeAt && !d.dev.Wants() && d.r.picturesAgain(s.now, func() { d.r.dashHandle(s) }) {
+		drawn := time.Since(drawing)
 		if err := d.dev.Present(); err != nil {
 			slog.Warn("presenting the frame failed", "err", err)
 		}
+		d.fadeFrame(true, true, began, drawn)
 		d.answerShots()
-		d.calmNext = skyPace(artFxFrame, time.Since(began))
-		return d.calmNext
+		return d.dashNext(s, now, began, false)
 	}
 	d.picWholeAt = now.Unix()
 	d.clockDrawn, d.clockDrawnAt = ckey, now
 	d.r.draw(s)
+	drawn := time.Since(drawing)
 	if !d.r.plainDrawn {
 		d.clockDrawn = "" // something drew instead of the clock: its frames are not the clock's to keep
 	}
+	beside := false // something of a turn moves over the page: only whole frames move it
 	if every, ok := d.r.packOverEvery(s); ok {
+		beside = true
 		// An add-on's pictures over the page, as fast as their frames play (render_pack_over.go). Set
 		// first so that it runs last: the cue's or rainbow's faster pace still counts, but never below
 		// the rest a slow frame of the pack has earned.
-		defer func() {
-			next = packPace(next, every, time.Since(began))
-			if s.showDash {
-				d.calmNext = -1 // they move, at whatever pace: no frame moves a picture's weather alone
-			}
-		}()
+		defer func() { next = packPace(next, every, time.Since(began)) }()
 	}
 	if light, _ := cueOver(s); light && cueLit(s.cue) {
 		// The cue's light breathes and runs over whatever page is up; a page that moves faster (a
 		// photo changing, rain falling) keeps its own pace.
+		beside = true
 		defer func() { next = min(next, cueFrame) }()
 	}
 	if rainbowHere(s) && d.r.rainbow.Busy() {
@@ -4137,6 +4147,7 @@ func (d *Display) frame() (next time.Duration) {
 		// pace is from one frame's start to the next's: a frame that took most of it waits only for
 		// the rest, and one that took all of it waits only long enough to let the rest of the device
 		// have the processor for a moment.
+		beside = true
 		defer func() { next = min(next, max(rainbowFrame-time.Since(began), rainbowBreath)) }()
 	}
 	d.shotPlain = s.redClockFace() || d.r.marked
@@ -4144,6 +4155,7 @@ func (d *Display) frame() (next time.Duration) {
 	if err := d.dev.Present(); err != nil {
 		slog.Warn("presenting the frame failed", "err", err)
 	}
+	d.fadeFrame(s.showDash, false, began, drawn)
 	d.answerShots()
 	if s.updateActive {
 		return 250 * time.Millisecond
@@ -4164,14 +4176,7 @@ func (d *Display) frame() (next time.Duration) {
 		return time.Second // a frame wakes it as it arrives
 	}
 	if s.showDash {
-		if d.r.picSky.moving {
-			d.calmNext = skyPace(artFxFrame, time.Since(began))
-			return d.calmNext
-		}
-		if len(nowPlayingTimers(s)) > 0 {
-			return time.Until(now.Truncate(idleFrame).Add(idleFrame)) // the timers' chip counts, a second at a time
-		}
-		return time.Second // a streamed picture wakes it as it arrives
+		return d.dashNext(s, now, began, beside)
 	}
 	if ring.any() || call.Phase != phone.Idle {
 		return 500 * time.Millisecond
@@ -4197,7 +4202,7 @@ func (d *Display) frame() (next time.Duration) {
 		d.calmNext = skyPace(artFxFrame, time.Since(began)) // rain or snow is falling over the weather art on the screen
 		return d.calmNext
 	}
-	if (s.slideshow != nil || s.slideshowScreensaver != nil) && home.Get().SlideshowTransitioning() {
+	if (s.slideshow != nil || s.slideshowScreensaver != nil) && (photoFading || home.Get().SlideshowTransitioning()) {
 		return home.SlideshowFrame
 	}
 	if turnShown(s) && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq) && turnPackSettled(s.eq, s.failed != "", s.now)) {
@@ -4226,6 +4231,22 @@ func (d *Display) frame() (next time.Duration) {
 		return d.calmNext
 	}
 	return activeFrame
+}
+
+// dashNext is the wait before the dashboard's next frame, after one that began at began. With something
+// beside its pictures moving, the next frame is whole however soon it is (calmNext): one that drew the
+// pictures alone would leave that standing.
+func (d *Display) dashNext(s scene, now, began time.Time, beside bool) time.Duration {
+	if wait, ok := d.r.picSky.next(time.Since(began), beside); ok {
+		if !beside {
+			d.calmNext = wait
+		}
+		return wait
+	}
+	if len(nowPlayingTimers(s)) > 0 {
+		return time.Until(now.Truncate(idleFrame).Add(idleFrame)) // the timers' chip counts, a second at a time
+	}
+	return time.Second // a streamed picture wakes it as it arrives
 }
 
 // reviewAnswerGesture turns the pages of a finished Classic answer with more than one, by what the last

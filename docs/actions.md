@@ -470,6 +470,38 @@ actions:
 **Replace `Kitchen` with your device's name, and `media_player.kitchen_queue` with the media player
 that plays the queue.**
 
+## Show words on the clock display
+
+In YAML, refer to this action as `esphome.<node>_display_text`. It's on the Echo Dot 5th gen with clock only.
+
+Puts your text on the display in place of the time. Short text stays still, and longer text scrolls. A ringing timer
+or alarm brings the time back until it stops.
+
+### text (Required)
+
+*string*
+
+What to show, up to 120 characters. Empty text brings the time back.
+
+### seconds (Required)
+
+*int*
+
+How long to show it. `0` keeps it there until you clear it.
+
+```yaml
+action: esphome.kitchen_echo_display_text
+data:
+  text: Dinner is ready
+  seconds: 30
+```
+
+To bring the time back early:
+
+```yaml
+action: esphome.kitchen_echo_display_clear
+```
+
 ## Show an effect on the ring during a request
 
 In YAML, refer to this action as `esphome.<node>_voice_effect`.

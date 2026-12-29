@@ -401,8 +401,27 @@ func (s *session) newDecoder() error {
 	if err != nil {
 		return err
 	}
+	if s.fmt.codec == "pcm" && s.fmt.bits == 24 {
+		dec = padded24{dec}
+	}
 	s.dec = dec
 	return nil
+}
+
+// padded24 decodes 24-bit PCM as Snapserver sends it: each sample in the low three bytes of four
+// (common/sample_format.cpp), whatever the block align in its WAVE header says. The decoder underneath
+// takes them packed, so they are packed in place first.
+type padded24 struct{ sendspin.Decoder }
+
+func (d padded24) Decode(chunk []byte) ([]int16, error) {
+	if len(chunk)%4 != 0 {
+		return nil, fmt.Errorf("snapcast: %d bytes is not whole 24-bit samples padded to four bytes", len(chunk))
+	}
+	packed := chunk[:0]
+	for i := 0; i < len(chunk); i += 4 {
+		packed = append(packed, chunk[i:i+3]...)
+	}
+	return d.Decoder.Decode(packed)
 }
 
 func (s *session) closeDecoder() {

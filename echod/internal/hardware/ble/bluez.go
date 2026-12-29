@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -72,6 +73,9 @@ func (s *bluezScanner) Start(scan, active bool, advertisement []byte, found func
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	a, err := bluez.Open(ctx)
 	cancel()
+	if errors.Is(err, bluez.ErrStarting) {
+		return fmt.Errorf("%w: %w", ErrScanUnavailable, err) // the boot has it: waited for, not a fault
+	}
 	if err != nil {
 		return fmt.Errorf("ble: bluez: %w", err)
 	}

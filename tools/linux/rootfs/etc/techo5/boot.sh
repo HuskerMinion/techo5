@@ -518,7 +518,8 @@ if [ -n "$IP" ] || t5_ipv6_only wlan0; then
 fi
 
 # --- Bluetooth (only on a kernel that has it; see t5_bt_up).
-t5_bt_up "$BT_MODULE" /var/log
+# Beside the daemon where device.conf says so (BT_EARLY: the ThinkSmart View), before it elsewhere.
+if [ "${BT_EARLY:-}" = 1 ]; then t5_bt_early "$BT_MODULE" /var/log; else t5_bt_up "$BT_MODULE" /var/log; fi
 
 # --- Network keeper: bring Wi-Fi back if it is gone, and reboot after 15 minutes
 # without an address — an unattended unit must never sit unreachable. While the unit is busy

@@ -6,7 +6,8 @@ later, and most of it is optional.
 
 Photos, weather, cameras, the screen and the settings lock are for devices with a screen: the Show
 and the Spot. On a Dot, steps 1, 5, 7, 10, 11 and 13 apply, and so does **Wi-Fi quiet hours**, under [Night](#night).
-An Echo Dot 4th gen with clock also has [its clock display](#the-clock-on-an-echo-dot-4th-gen-with-clock).
+The Echo Dots with a clock also have their clock display ([4th gen](#the-clock-on-an-echo-dot-4th-gen-with-clock),
+[5th gen](#the-clock-on-an-echo-dot-5th-gen-with-clock)).
 
 In the examples the device is named `office`. Use your own device's name: the actions are
 `esphome.<node>_...` and the entities `switch.<node>_...` and so on.
@@ -3391,6 +3392,21 @@ chip than the TI LP5036 measured on one unit (2026-12-21): its clock stays dark.
 readout itself, with SSH on, `echod tools clock show 12:34` writes it (`--timer` and `--alarm` light
 the dots), `echod tools clock walk` lights one LED at a time, and `echod tools clock off` darkens it.
 The daemon writes over it at its next change, within a minute while **Clock display** is on.
+
+### The clock on an Echo Dot 5th gen with clock
+
+This Dot has a dot display, so it shows more than the Dot 4's clock. Everything above works here too: the time,
+timer countdowns, the temperature after a weather question, dimming, and the same four settings. These are extra:
+
+| What | How it works |
+| --- | --- |
+| Volume | Change the volume and the display shows it for a couple of seconds, such as `50%`. |
+| Your own words | Send text from Home Assistant with [`display_text`](actions.md#show-words-on-the-clock-display). Long text scrolls. |
+| Alarm dot | The lower dot lights when an alarm is due in the next 24 hours. Turn it off with **Clock alarm dot**. |
+
+**Clock display** off keeps all of it dark, even while an alarm rings.
+
+Of the SSH commands above, `echod tools clock show` and `off` work on this display, and `walk` doesn't.
 
 ### Another Wi-Fi on an Echo Dot
 

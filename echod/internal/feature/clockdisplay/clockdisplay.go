@@ -1,5 +1,5 @@
-// Package clockdisplay shows the time on the four-digit LED clock of the Echo Dot 4th gen with clock
-// (hardware/segclock).
+// Package clockdisplay shows the time on the LED clock of an Echo Dot with clock (hardware/segclock): the
+// 4th gen's four digits, or the 5th gen's dot matrix, which also shows the volume and words (matrix.go).
 //
 // It shows hours and minutes with a steady colon. While a timer runs, the soonest one's time left takes
 // their place, since a countdown is what somebody who set a timer looks at the clock for, and while one
@@ -68,6 +68,7 @@ type Display struct {
 	bright   *esphome.Number
 	adaptive *esphome.Switch
 	format   *esphome.Select
+	alarmDot *esphome.Switch // the dot matrix only
 
 	readout func() *segclock.Clock
 	now     func() time.Time
@@ -78,7 +79,9 @@ type Display struct {
 	changes func(func()) func()
 	// asked listens for questions about the weather, and returns what stops listening; outside is the
 	// temperature outside as the weather has it ("9.4°", "75°"), empty when it is not known.
-	asked   func(func()) func()
+	asked func(func()) func()
+	// volume listens for the volume being changed, and returns what stops listening; for the dot matrix.
+	volume  func(func(int)) func()
 	outside func() string
 	// findLux is the light sensor as a read, nil where there is none; asked once, when Run starts.
 	findLux func() func() (float64, bool)
@@ -87,6 +90,7 @@ type Display struct {
 	saveBright   func(int) error
 	saveAdaptive func(bool) error
 	saveClock24  func(bool) error
+	saveAlarmDot func(bool) error
 
 	kick chan struct{}
 
@@ -94,6 +98,8 @@ type Display struct {
 	cfg settings
 	// tempUntil is when the temperature shown after a weather question gives the readout back.
 	tempUntil time.Time
+	// words is what the dot matrix shows besides the time (matrix.go).
+	words matrixWords
 
 	// Run's alone, and draw's, which it calls.
 	//
@@ -113,6 +119,7 @@ type settings struct {
 	level    int // percent
 	adaptive bool
 	clock24  bool
+	alarmDot bool
 }
 
 // timers is what the readout shows of the timers.
@@ -124,7 +131,8 @@ type timers struct {
 
 // alarms is what the readout shows of the alarms.
 type alarms struct {
-	set     bool // one will ring: the next alarm, a snooze included, reminders left out
+	set     bool      // one will ring: the next alarm, a snooze included, reminders left out
+	at      time.Time // when it will
 	ringing bool
 }
 
@@ -163,6 +171,10 @@ func New() *Display {
 				Icon: "mdi:hours-24", Category: esphome.CategoryConfig},
 			Options: formats,
 		},
+		alarmDot: &esphome.Switch{Base: esphome.Base{
+			ObjectID: "clock_display_alarm_dot", Name: "Clock alarm dot", Icon: "mdi:alarm",
+			Category: esphome.CategoryConfig,
+		}},
 		readout:      readout,
 		now:          time.Now,
 		quiet:        func(now time.Time) bool { return config.Get().Speaker.Quiet(now) },
@@ -170,14 +182,16 @@ func New() *Display {
 		alarms:       alarmsNow,
 		changes:      listen,
 		asked:        listenWeather,
+		volume:       listenVolume,
 		outside:      func() string { return home.Get().Weather().Temp },
 		findLux:      findLux,
 		saveOn:       func(on bool) error { return config.Set().ClockDisplay().On(on) },
 		saveBright:   func(v int) error { return config.Set().ClockDisplay().Brightness(v) },
 		saveAdaptive: func(on bool) error { return config.Set().ClockDisplay().Adaptive(on) },
 		saveClock24:  func(on bool) error { return config.Set().Screen().Clock24(on) },
+		saveAlarmDot: func(on bool) error { return config.Set().ClockDisplay().AlarmDot(on) },
 		kick:         make(chan struct{}, 1),
-		cfg:          settings{on: true, level: config.DefaultClockBrightness, adaptive: true},
+		cfg:          settings{on: true, level: config.DefaultClockBrightness, adaptive: true, alarmDot: true},
 	}
 	d.sw.OnCommand = func(on bool) {
 		d.change(d.sw.ObjectID, on, func(s *settings) { s.on = on }, func() error { return d.saveOn(on) })
@@ -197,6 +211,10 @@ func New() *Display {
 		h24 := v == clock24Label
 		d.change(d.format.ObjectID, v, func(s *settings) { s.clock24 = h24 },
 			func() error { return d.saveClock24(h24) })
+	}
+	d.alarmDot.OnCommand = func(on bool) {
+		d.change(d.alarmDot.ObjectID, on, func(s *settings) { s.alarmDot = on },
+			func() error { return d.saveAlarmDot(on) })
 	}
 	return d
 }
@@ -218,17 +236,21 @@ func readout() *segclock.Clock {
 
 func (d *Display) Name() string { return "clock display" }
 
-// Entities are there only on a unit with the readout: the Echo Dot 4th gen without one runs the same build.
+// Entities are there only on a unit with the readout: the Echo Dot without one runs the same build.
 func (d *Display) Entities() []esphome.Entity {
 	if !Here() {
 		return nil
 	}
-	return []esphome.Entity{d.sw, d.bright, d.adaptive, d.format}
+	es := []esphome.Entity{d.sw, d.bright, d.adaptive, d.format}
+	if MatrixHere() {
+		es = append(es, d.alarmDot)
+	}
+	return es
 }
 
 func (d *Display) Restore(c config.Config) {
 	s := settings{on: !c.ClockDisplay.Off, level: c.ClockDisplay.Level(), adaptive: !c.ClockDisplay.AdaptiveOff,
-		clock24: c.Screen.Clock24}
+		clock24: c.Screen.Clock24, alarmDot: !c.ClockDisplay.NoAlarmDot}
 	d.mu.Lock()
 	d.cfg = s
 	d.mu.Unlock()
@@ -236,7 +258,7 @@ func (d *Display) Restore(c config.Config) {
 	d.poke()
 	if Here() {
 		slog.Info("restored", "what", d.sw.ObjectID, "on", s.on, "brightness", s.level, "adaptive", s.adaptive,
-			"clock_24", s.clock24)
+			"clock_24", s.clock24, "alarm_dot", s.alarmDot)
 	}
 }
 
@@ -246,6 +268,7 @@ func (d *Display) show(s settings) {
 	d.bright.Set(float32(s.level))
 	d.adaptive.Set(s.adaptive)
 	d.format.Set(formats[boolIndex(s.clock24)])
+	d.alarmDot.Set(s.alarmDot)
 }
 
 func boolIndex(b bool) int {
@@ -291,6 +314,9 @@ func (d *Display) Run(ctx context.Context) error {
 	}
 	defer d.changes(d.poke)()
 	defer d.asked(d.weatherAsked)()
+	if c.Matrix() {
+		defer d.volume(d.volumeChanged)()
+	}
 	defer func() {
 		if err := c.Off(); err != nil {
 			slog.Warn("clock display: could not darken the readout", "err", err)
@@ -361,6 +387,10 @@ func (d *Display) draw(c *segclock.Clock) time.Duration {
 		frac, known := d.light.fraction()
 		adaptive := s.adaptive && known
 		ringing := tm.ringing || al.ringing
+		if c.Matrix() {
+			f.Alarm = alarmDot(now, al, s.alarmDot)
+			f, wait = d.overlay(now, f, wait, ringing)
+		}
 		var fading bool
 		v, fading = d.fade.level(level(s.level, c.MinLevel(), d.quiet(now), adaptive, frac, ringing), now, ringing)
 		if fading {
@@ -496,7 +526,11 @@ func timersNow(now time.Time) timers {
 // alarmsNow is the alarm feature's alarms as the readout shows them.
 func alarmsNow(now time.Time) alarms {
 	a := alarm.Get()
-	return alarms{set: a.View(now).NextAlarm != nil, ringing: a.Ringing()}
+	out := alarms{ringing: a.Ringing()}
+	if next := a.View(now).NextAlarm; next != nil {
+		out.set, out.at = true, next.At
+	}
+	return out
 }
 
 // listen hears the timers and the alarms change, as the wall clock does (feature/wallclock).

@@ -657,6 +657,11 @@ type renderer struct {
 	// the slideshow's.
 	show8Corner bool
 
+	// playArt is the now-playing page's drawn picture, kept between frames (standIn), and playCover the
+	// cover behind it with its wash on (background).
+	playArt   playArt
+	playCover playCover
+
 	// base keeps the settings screen's unchanging part.
 	base    *image.RGBA
 	baseKey baseKey

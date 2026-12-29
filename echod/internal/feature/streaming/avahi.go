@@ -87,14 +87,19 @@ var (
 )
 
 // busStarting is held while the system bus is being started, by whichever of this and Bluetooth's start
-// (techo5-lib.sh on the Show, techo5-bt on the Dot) gets there first, so the two never start two.
-const busStarting = "/run/techo5-dbus-starting"
+// (techo5-lib.sh on the Show, techo5-bt on the Dot) gets there first, so the two never start two. A
+// variable for the tests.
+var busStarting = "/run/techo5-dbus-starting"
+
+// busWait is how long a bus somebody else is starting gets to make its socket. A variable for the tests.
+var busWait = 5 * time.Second
 
 // ensureBus starts the system bus when nothing has yet. Bluetooth's start brings it up too, but only
 // once the radio is there, and avahi will not run without it. Started detached, as Bluetooth's start
 // does, so it outlives the daemon; that start sees it running and leaves it be.
 func ensureBus() {
 	if busUp() {
+		busSettled()
 		return
 	}
 	// A lock nobody of root's made is not a start in hand: it goes, rather than hold the bus up.
@@ -103,7 +108,7 @@ func ensureBus() {
 	}
 	if err := os.Mkdir(busStarting, 0o755); err != nil {
 		// Bluetooth's start has it in hand.
-		if waitForBus(5 * time.Second) {
+		if waitForBus(busWait) {
 			return
 		}
 		// Or had, and died holding it: the lock is taken over rather than waited on forever.
@@ -114,6 +119,7 @@ func ensureBus() {
 	}
 	defer os.Remove(busStarting)
 	if busUp() {
+		busSettled()
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(busSocket), 0o755)
@@ -130,8 +136,22 @@ func busUp() bool {
 	if _, err := os.Stat(busSocket); err == nil {
 		return true
 	}
+	return busRunning()
+}
+
+// busRunning is whether a dbus-daemon runs, with its socket there or not. A variable for the tests.
+var busRunning = func() bool {
 	out, err := exec.Command("pidof", "dbus-daemon").Output()
 	return err == nil && len(out) > 0
+}
+
+// busSettled waits for the socket of a bus that is up or on its way: dbus-daemon runs a moment before it
+// is there, and avahi ends at once without it. One that never makes it is left alone, since a second
+// dbus-daemon beside it would be worse; avahi then fails, and is tried again later.
+func busSettled() {
+	if !waitForBus(busWait) {
+		slog.Warn("streaming: dbus-daemon runs, but the system bus is not there; avahi needs it")
+	}
 }
 
 // waitForBus is whether the system bus is there within the time given.

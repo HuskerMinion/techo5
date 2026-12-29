@@ -127,6 +127,9 @@ type Adapter struct {
 // Open connects to bluetoothd and takes the first adapter. It fails while bluetoothd or the
 // controller is not there yet; the caller retries.
 func Open(ctx context.Context) (*Adapter, error) {
+	if err := starting(time.Now()); err != nil {
+		return nil, err
+	}
 	conn, err := SystemBus()
 	if err != nil {
 		return nil, fmt.Errorf("system bus: %w", err)
