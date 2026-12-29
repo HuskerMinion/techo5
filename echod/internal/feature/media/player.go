@@ -709,6 +709,10 @@ func (p *Player) Entities() []esphome.Entity {
 	out := []esphome.Entity{p.mp, p.vol, p.jack, p.resampling, p.onTurn, p.duck, p.asp,
 		p.quiet, p.quietStart, p.quietEnd, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel,
 		p.nextTrack, p.previousTrack}
+	// Not where a jack has no switch to read (the Echo Plus 2nd gen): it would say empty for good.
+	if !speaker.HasJackDetect() {
+		out = slices.DeleteFunc(out, func(e esphome.Entity) bool { return e == esphome.Entity(p.jack) })
+	}
 	if p.ToneAvailable() {
 		out = append(out, p.bass, p.treble)
 	}

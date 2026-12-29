@@ -32,8 +32,8 @@ func TestTheFirstBreadcrumbSaysHowOldTheBootImageIs(t *testing.T) {
 }
 
 func TestTheBreadcrumbIsReadFromBlock17OfMisc(t *testing.T) {
-	if layout.Cannoli() {
-		t.Skip("the Echo Dot 5th gen never writes misc")
+	if layout.Cannoli() || layout.Lidar() {
+		t.Skip("this board's boot image leaves no breadcrumb in misc")
 	}
 	misc := filepath.Join(t.TempDir(), "misc")
 	b := make([]byte, 64*512)
@@ -56,8 +56,8 @@ func TestTheBreadcrumbIsReadFromBlock17OfMisc(t *testing.T) {
 
 // A current crumb is still out of date where kaeru would keep boot-fastboot and the message isn't it.
 func TestAnImageThatDoesNotUseKaerusKeptMessageIsOld(t *testing.T) {
-	if layout.Cannoli() {
-		t.Skip("the Echo Dot 5th gen never writes misc")
+	if layout.Cannoli() || layout.Lidar() {
+		t.Skip("this board's boot image leaves no breadcrumb in misc")
 	}
 	dir := t.TempDir()
 	was, wasExpdb := miscPath, expdbPath
