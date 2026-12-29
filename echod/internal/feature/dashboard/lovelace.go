@@ -364,8 +364,12 @@ func (c *compiler) cardItself(card raw) node {
 		hours := hoursOf(card, 24)
 		_, high := gridOf(card)
 		cardColor := cardColorOf(card)
+		list, title := card["entities"], str(card, "title")
+		if kind == "custom:apexcharts-card" {
+			list, title = apexSeries(card)
+		}
 		var nodes []graphNode
-		for _, it := range c.items(card["entities"]) {
+		for _, it := range c.items(list) {
 			if it.entity == "" {
 				continue
 			}
@@ -381,6 +385,9 @@ func (c *compiler) cardItself(card raw) node {
 			c.need.graphs[e] = max(c.need.graphs[e], hours)
 			nodes = append(nodes, graphNode{entity: e, name: str(card, "name"), icon: str(card, "icon"), hours: hours, color: cardColor})
 		}
+		if len(nodes) == 0 {
+			return unknownCard(kind)
+		}
 		// Home Assistant draws every entity of a history graph in one chart whose total height is
 		// rows, so split rows across the graphs instead of growing each one by the full height.
 		each := high
@@ -392,7 +399,7 @@ func (c *compiler) cardItself(card raw) node {
 			n.high = each
 			g = append(g, n)
 		}
-		if title := str(card, "title"); title != "" && len(g) > 0 {
+		if title != "" {
 			return group{headingNode{text: c.render(title, "")}, g}
 		}
 		return g
@@ -499,7 +506,28 @@ func (c *compiler) cardItself(card raw) node {
 	if kind == "" {
 		return nil
 	}
+	return unknownCard(kind)
+}
+
+// unknownCard is a card the device cannot draw: a tile that names it.
+func unknownCard(kind string) node {
 	return listNode{items: []tileItem{{name: cardName(kind), icon: "card-outline", value: "Shown when streamed", fixed: true}}}
+}
+
+// apexSeries is an apexcharts-card's series, which name their entities as another graph card's entities
+// do, and the title in its header. A series with an offset is left out: it is the entity at another
+// time, yesterday beside today, and the device has only the history up to now.
+func apexSeries(card raw) (series []any, title string) {
+	list, _ := card["series"].([]any)
+	for _, it := range list {
+		if s, ok := it.(raw); ok && str(s, "offset") == "" {
+			series = append(series, s)
+		}
+	}
+	if header, _ := card["header"].(raw); header["show"] != false {
+		title = str(header, "title")
+	}
+	return series, title
 }
 
 // forecastSlots is how many days a forecast card shows when it does not say, as Home Assistant's.
@@ -670,7 +698,39 @@ func hoursOf(card raw, fallback int) int {
 	if d, ok := card["days_to_show"].(float64); ok && d > 0 {
 		return int(d * 24)
 	}
+	if h := spanHours(str(card, "graph_span")); h > 0 {
+		return int(math.Ceil(min(h, spanMost)))
+	}
 	return fallback
+}
+
+// spanMost is the most of an apexcharts-card's graph_span that is read, in hours: the 10 days Home
+// Assistant keeps history for unless told otherwise. The card takes a month or a year from the
+// long-term statistics, which the device does not read.
+const spanMost = 10 * 24
+
+// spanPart is a number and its unit in a graph_span.
+var spanPart = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*([a-z]+)`)
+
+// spanUnits are the hours in each unit of a graph_span, without a plural's s.
+var spanUnits = map[string]float64{
+	"s": 1.0 / 3600, "sec": 1.0 / 3600, "second": 1.0 / 3600, "m": 1.0 / 60, "min": 1.0 / 60, "minute": 1.0 / 60,
+	"h": 1, "hr": 1, "hour": 1, "d": 24, "day": 24, "w": 7 * 24, "wk": 7 * 24, "week": 7 * 24,
+	"mo": 365.25 * 2, "mth": 365.25 * 2, "month": 365.25 * 2, "y": 365.25 * 24, "yr": 365.25 * 24, "year": 365.25 * 24,
+}
+
+// spanHours is an apexcharts-card's graph_span in hours, "7d" or "1h30min"; 0 for one it cannot read.
+func spanHours(span string) float64 {
+	var h float64
+	for _, p := range spanPart.FindAllStringSubmatch(strings.ToLower(span), -1) {
+		n, _ := strconv.ParseFloat(p[1], 64)
+		unit, ok := spanUnits[p[2]]
+		if !ok {
+			unit = spanUnits[strings.TrimSuffix(p[2], "s")]
+		}
+		h += n * unit
+	}
+	return h
 }
 
 // actionOf is a card's tap as a tile's action: nil for the default, which is the tile's own.
