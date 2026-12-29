@@ -20,7 +20,7 @@ func TestSpotStarFollowsMusicAssistant(t *testing.T) {
 	maStarClient = func() (musicassistant.Client, bool) { return musicassistant.Client{}, false }
 	resetMAStar()
 	spotFaved.Store(spotStarKey(rd))
-	if !d.spotStarFilled(rd) {
+	if filled, _ := d.spotStarFilled(rd); !filled {
 		t.Error("without Music Assistant: a star pressed for the track is not filled")
 	}
 	maStarClient = old
@@ -31,7 +31,7 @@ func TestSpotStarFollowsMusicAssistant(t *testing.T) {
 	if known, _ := waitStar(t, d, rd, spotStarKey(rd)); !known {
 		t.Fatal("no word from Music Assistant")
 	}
-	if d.spotStarFilled(rd) {
+	if filled, _ := d.spotStarFilled(rd); filled {
 		t.Error("filled though Music Assistant says the track is no favorite")
 	}
 }

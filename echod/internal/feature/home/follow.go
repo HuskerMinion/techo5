@@ -650,6 +650,7 @@ func withFollowed(r Radio) Radio {
 		return r
 	}
 	r.Followed = true
+	r.Received = false
 	r.Chosen = ""
 	r.Playing, r.Paused = p.state == "playing", p.state == "paused"
 	r.Now = p.name

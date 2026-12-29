@@ -86,6 +86,10 @@ type Radio struct {
 	// Modes is the shuffle and repeat of the Home Assistant player behind the page, for Now Playing's
 	// two buttons: empty unless that player takes them (playmodes.go).
 	Modes PlayModes
+	// Received is a track something else plays to this device: AirPlay, Spotify, DLNA, the line in, a
+	// phone over Bluetooth or an add-on (its own audio or the media.play it asked for). It is not a
+	// station, so there is no list to save it to.
+	Received bool
 }
 
 type Feature struct {
@@ -985,6 +989,7 @@ func carriedFrom(r Radio, s playingSnapshot) Radio {
 			r.Title, r.Artist, r.Album = s.own.Title, s.own.Subtitle, ""
 			r.Art, r.Thumb = nil, nil
 			r.Logo, r.Music = false, false
+			r.Received = s.own.Addon
 			break
 		}
 		if !bluetoothFrom(s.recvFrom) {
@@ -998,6 +1003,7 @@ func carriedFrom(r Radio, s playingSnapshot) Radio {
 		r.Chosen = ""
 		r.Playing, r.Paused = s.ownPlaying, s.ownPaused
 		r.Now, r.Title, r.Artist, r.Album = s.recvFrom, s.recvTitle, s.recvArtist, s.recvAlbum
+		r.Received = true
 		r.Art, r.Thumb = nil, nil
 		r.Logo, r.Music = false, true
 	case playingReceived:
@@ -1008,6 +1014,7 @@ func carriedFrom(r Radio, s playingSnapshot) Radio {
 		r.Playing, r.Paused = s.ownPlaying, s.ownPaused
 		r.Now, r.Title, r.Artist, r.Album = receivedSourceName(s), s.recvTitle, s.recvArtist, s.recvAlbum
 		r.Art, r.Thumb = receivedArt(s.recvFrom)
+		r.Received = true
 		r.Logo, r.Music = false, true
 	case playingHeld:
 		// A remote's track paused from here is still the page's, with play on it, after the remote

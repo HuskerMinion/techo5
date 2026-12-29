@@ -293,15 +293,17 @@ func (r *renderer) musicFooter(s scene) {
 
 	// The star saves what is playing to favorites, and fills in once it has.
 	fav, queue := r.musicSideButtons(s.queue, s.spoken)
-	r.buttonFace(fav, float64(fav.Dy())/2, btnSecondary)
-	// The icon font's star, not one drawn as a polygon: the same outline the rest of the program would
-	// draw, and filled in once the station is saved.
-	starIcon := "star-outline"
-	starColor := color.RGBA{0x9a, 0x8c, 0x7a, 0xff}
-	if s.faved {
-		starIcon, starColor = "star", amber
+	if !s.noStar {
+		r.buttonFace(fav, float64(fav.Dy())/2, btnSecondary)
+		// The icon font's star, not one drawn as a polygon: the same outline the rest of the program would
+		// draw, and filled in once the station is saved.
+		starIcon := "star-outline"
+		starColor := color.RGBA{0x9a, 0x8c, 0x7a, 0xff}
+		if s.faved {
+			starIcon, starColor = "star", amber
+		}
+		r.iconIn(fav, starIcon, transportIcon, starColor)
 	}
-	r.iconIn(fav, starIcon, transportIcon, starColor)
 
 	// Library: back to the music library, as it was left.
 	if s.libraryWord != "" {

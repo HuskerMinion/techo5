@@ -328,8 +328,9 @@ grayed out, and a line at the top says so.
 - While Music Assistant music plays on the device, the star on Now Playing and the music strip (and
   on the Echo Spot's music face) shows whether the track is one of Music Assistant's favorites, for
   the user the device's token belongs to, and is filled when it is. Tap an empty star to add the track
-  to the favorites, and a filled one to take it out. For other music, and for a player followed from
-  another room, the star saves what plays as before and fills in once saved.
+  to the favorites, and a filled one to take it out. For a station or stream this device plays, and
+  for a player followed from another room, the star saves what plays as before and fills in once
+  saved. Music another sender plays to the device has no star ([The star](radio.md#the-star)).
 
 **What it needs**
 
