@@ -96,3 +96,39 @@ func TestRanShortSaysTheLongestWait(t *testing.T) {
 		t.Fatalf("waits logged %v, want %s:\n%s", got, want, buf.String())
 	}
 }
+
+// The line also says the longest this side took between two reads and the most sound queued, since the
+// line before; a hold, during which nothing is read, counts in neither.
+func TestRanShortSaysTheBusiestAndTheQueue(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	at := time.Unix(1_000_000, 0)
+	r := &ranShort{item: "AirPlay"}
+	r.asks(at) // the first read: nothing came before it
+	r.read = at
+	r.asks(at.Add(5 * time.Second))
+	r.queued(900 * time.Millisecond)
+	r.look(0, true, at) // held: all of that was on purpose
+	r.asks(at.Add(9 * time.Second))
+	r.read = at.Add(9 * time.Second)
+	r.asks(at.Add(9*time.Second + 30*time.Millisecond))
+	r.queued(210 * time.Millisecond)
+	r.queued(40 * time.Millisecond)
+	r.look(1, false, at)
+	r.queued(600 * time.Millisecond)
+	r.look(2, false, at.Add(time.Second))
+	r.done()
+	var got []string
+	for _, f := range strings.Fields(buf.String()) {
+		for _, k := range []string{"longest_busy_ms=", "most_queued_ms="} {
+			if v, ok := strings.CutPrefix(f, k); ok {
+				got = append(got, v)
+			}
+		}
+	}
+	if want := "30 210 0 600"; strings.Join(got, " ") != want {
+		t.Fatalf("logged %v, want %s:\n%s", got, want, buf.String())
+	}
+}
