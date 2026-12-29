@@ -239,7 +239,7 @@ func Bundle() string {
 	fmt.Fprintf(&b, "TECHO5 diagnostics, %s\n", time.Now().Format(time.RFC3339))
 	fmt.Fprintf(&b, "Addresses, names, keys and serial numbers have been replaced.\n")
 
-	section("device", strings.Join([]string{
+	device := []string{
 		"model: " + layout.Model,
 		"board: " + layout.Board,
 		"version: " + layout.VersionString(),
@@ -247,7 +247,11 @@ func Bundle() string {
 		"uptime: " + uptime(),
 		"go: " + runtime.Version(),
 		"time zone: " + zoneSummary(),
-	}, "\n"))
+	}
+	if glass := screenType(); glass != "" {
+		device = append(device, "screen type: "+glass)
+	}
+	section("device", strings.Join(device, "\n"))
 
 	section("settings", settingsSummary(c))
 	section("network", networkSection(ctx))
@@ -636,4 +640,29 @@ func snapcastHost(server string) string {
 		return host
 	}
 	return server
+}
+
+// screenType is which of its board's screens this unit has, as the bootloader names it on the kernel's
+// command line (lcm=, and the id it read from the panel): the first thing to know when a picture is wrong
+// on some units only (#1327). Empty where none is named,
+// as on a Dot.
+func screenType() string {
+	b, _ := os.ReadFile("/proc/cmdline")
+	return screenTypeOf(string(b))
+}
+
+func screenTypeOf(cmdline string) string {
+	name, id := "", ""
+	for _, w := range strings.Fields(cmdline) {
+		if v, ok := strings.CutPrefix(w, "lcm="); ok {
+			name = v
+		}
+		if v, ok := strings.CutPrefix(w, "nt35521_id="); ok {
+			id = " (id " + v + ")"
+		}
+	}
+	if name == "" {
+		return ""
+	}
+	return name + id
 }
