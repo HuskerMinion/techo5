@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
@@ -335,6 +336,34 @@ func TestAPictureAsksToFade(t *testing.T) {
 		got := compile("{" + card + "}")
 		if len(got) != 1 || (got[0].Fade != 0) != want {
 			t.Errorf("%s: %+v, want a fade %v", card, got, want)
+		}
+	}
+	// A camera on a file (local_file) is a photo: it may, once its state says so.
+	files := look{states: map[string]hass.LiveEntity{
+		"camera.photo": {State: "idle", Attrs: map[string]any{"file_path": "/config/www/photo.jpg"}},
+		"camera.door":  {State: "streaming", Attrs: map[string]any{"friendly_name": "Door"}},
+	}}
+	for card, want := range map[string]bool{
+		`"type": "picture-entity", "entity": "camera.photo", "techo5_fade": true`:                       true,
+		`"type": "picture-entity", "entity": "camera.photo"`:                                            false,
+		`"type": "picture-glance", "entities": [], "camera_image": "camera.photo", "techo5_fade": true`: true,
+		`"type": "picture-entity", "entity": "camera.door", "techo5_fade": true`:                        false,
+		`"type": "picture-entity", "entity": "camera.not_here", "techo5_fade": true`:                    false,
+	} {
+		var m map[string]any
+		if err := json.Unmarshal([]byte("{"+card+"}"), &m); err != nil {
+			t.Fatal(err)
+		}
+		c := &compiler{seen: map[string]bool{}, need: needs{graphs: map[string]int{}}}
+		n := c.cards([]any{m})
+		if len(n) != 1 {
+			t.Fatalf("%s: %d cards", card, len(n))
+		}
+		if got := n[0].blocks(files); len(got) != 1 || (got[0].Picture.Fade != 0) != want {
+			t.Errorf("%s: want a fade %v", card, want)
+		}
+		if strings.Contains(card, "techo5_fade") && len(c.need.entities) != 1 {
+			t.Errorf("%s: its camera's state is not asked for: %v", card, c.need.entities)
 		}
 	}
 	// Each card has a number of its own, a gallery's too, and another each time the page is read.
