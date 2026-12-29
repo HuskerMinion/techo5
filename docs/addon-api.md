@@ -779,7 +779,8 @@ a device with no screen for add-ons, every screen op is answered `unavailable`.
 daemon's and cannot be hidden or covered: not even by the device's own pill (the microphone off, a lost
 connection), which over a page sits in the name bar beside the way out, the name kept clear of it. A
 page's chips in the bar (below) come after the name and before the pill and the way out, never over any
-of them. The mark is the icon the catalog's reviewer chose for the
+of them. On a Show the time is at the end of the bar, before the pill and the way out, when the name and the
+chips leave room for it; it never moves them. The mark is the icon the catalog's reviewer chose for the
 version (below), or without one the add-on's initials; never an icon the add-on picks, which could pass
 for one of the device's own (a padlock, a phone). Nothing in a block names a color, a position or a size in
 pixels: a card is marked with one of the theme's own colors by name, a list section's heading with one of

@@ -63,6 +63,7 @@ func (r *renderer) addonPage(s scene) {
 		if chips != nil {
 			r.drawScene(chips, nil, image.Point{}, pal, nil, nil)
 		}
+		r.addonBarClock(s.now, v.name, chips, bar, closeAt, pill, pal)
 	}
 	r.zmu.Lock()
 	r.addon.pageAt.id, r.addon.pageAt.lay, r.addon.pageAt.scrolls = v.id, lay, v.scrolls
