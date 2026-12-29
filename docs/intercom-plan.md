@@ -56,7 +56,7 @@ feature's job.
 4. Someone answers (screen, action button, or Home Assistant). Both sides start the call audio.
 5. Either side hangs up, or the connection drops, and both go back to normal.
 
-No answer in 30 seconds is "no answer" on the caller's screen.
+No answer in 60 seconds is "no answer" on the caller's screen.
 
 ### Drop In
 
