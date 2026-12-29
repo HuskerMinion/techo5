@@ -949,11 +949,12 @@ def start_display(slot):
     base.step('start a display that stopped in fastboot')
     exe = find_fastboot()
     if not exe:
+        rerun = again('--start b' if slot == 'b' else '--start')
         base.fail("this needs fastboot, a small program of Google's that is not on this computer.\n"
                   '   1. Download "SDK Platform-Tools" for your system: %s\n'
                   '   2. Unzip it into this folder, so that there is a folder platform-tools in it:\n'
                   '      %s\n'
-                  '   3. Run this again: %s' % (PLATFORM_TOOLS, os.path.dirname(HERE), again('--start')))
+                  '   3. Run this again: %s' % (PLATFORM_TOOLS, os.path.dirname(HERE), rerun))
     found = in_fastboot(exe)
     if not found:
         base.fail('no device in fastboot was found. Leave the display on, connect its USB cable to this computer and\n'

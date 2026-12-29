@@ -827,6 +827,13 @@ class Start(unittest.TestCase):
         for part in (ivy.PLATFORM_TOOLS, 'Unzip it into this folder', '--start'):
             self.assertIn(part, str(e.exception))
 
+    def test_without_fastboot_it_names_the_same_slot_again(self):
+        for slot, same in (('a', '--start'), ('b', '--start b')):
+            with mock.patch.object(ivy, 'find_fastboot', lambda: None), contextlib.redirect_stdout(io.StringIO()), \
+                    self.assertRaises(tis.techo5lib.Fail) as e:
+                ivy.start_display(slot)
+            self.assertTrue(str(e.exception).endswith(ivy.again(same)), e.exception)
+
     def test_the_command_to_run_again_suits_the_terminal(self):
         with mock.patch.object(ivy.sys, 'argv', ['tools/install-ivy.py']), \
                 mock.patch.object(ivy.shutil, 'which', lambda x: None), \
