@@ -1,0 +1,61 @@
+A transfer's timeout goes by its own length, not by the largest one there can be.
+
+i2c-qup gave every transfer one timeout: 2 s and the time 128 KB take on the bus, which at 100 kHz
+is 14.98 s. The View's touchscreen misses its first read in about one boot in three (6 of 19), and
+the driver waited all of that before edt-ft5x06 read again, which then works. The device mapper waits
+for the touchscreen's probe before the root is there, so the whole boot stood still for 15 s. With
+the timeout worked out from the bytes of the transfer itself a missed read costs 2 s.
+
+diff --git a/drivers/i2c/busses/i2c-qup.c b/drivers/i2c/busses/i2c-qup.c
+--- a/drivers/i2c/busses/i2c-qup.c
++++ b/drivers/i2c/busses/i2c-qup.c
+@@ -1088,6 +1088,24 @@ static int qup_i2c_read_one(struct qup_i2c_dev *qup)
+ 	return qup_i2c_conf_xfer_v1(qup, true);
+ }
+ 
++/*
++ * The time a transfer may take: its own bytes on the bus on top of the minimum.
++ * The largest DMA transfer would take 13 s at 100 kHz, and a device that misses
++ * a read of a few bytes must not hold its caller up for that long.
++ */
++static void qup_i2c_set_timeout(struct qup_i2c_dev *qup, struct i2c_msg msgs[],
++				int num)
++{
++	unsigned long len = 0;
++	int idx;
++
++	for (idx = 0; idx < num; idx++)
++		len += msgs[idx].len;
++
++	qup->xfer_timeout = TOUT_MIN * HZ +
++		usecs_to_jiffies(len * qup->one_byte_t);
++}
++
+ static int qup_i2c_xfer(struct i2c_adapter *adap,
+ 			struct i2c_msg msgs[],
+ 			int num)
+@@ -1101,6 +1119,7 @@ static int qup_i2c_xfer(struct i2c_adapter *adap,
+ 
+ 	qup->bus_err = 0;
+ 	qup->qup_err = 0;
++	qup_i2c_set_timeout(qup, msgs, num);
+ 
+ 	writel(1, qup->base + QUP_SW_RESET);
+ 	ret = qup_i2c_poll_state(qup, QUP_RESET_STATE);
+@@ -1572,6 +1591,7 @@ static int qup_i2c_xfer_v2(struct i2c_adapter *adap,
+ 
+ 	qup->bus_err = 0;
+ 	qup->qup_err = 0;
++	qup_i2c_set_timeout(qup, msgs, num);
+ 
+ 	ret = pm_runtime_get_sync(qup->dev);
+ 	if (ret < 0)
+@@ -1907,8 +1927,6 @@ nodma:
+ 	 */
+ 	one_bit_t = (USEC_PER_SEC / clk_freq) + 1;
+ 	qup->one_byte_t = one_bit_t * 9;
+-	qup->xfer_timeout = TOUT_MIN * HZ +
+-		usecs_to_jiffies(MX_DMA_TX_RX_LEN * qup->one_byte_t);
+ 
+ 	dev_dbg(qup->dev, "IN:block:%d, fifo:%d, OUT:block:%d, fifo:%d\n",
+ 		qup->in_blk_sz, qup->in_fifo_sz,
