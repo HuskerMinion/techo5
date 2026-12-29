@@ -27,6 +27,7 @@ package zigbee
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -180,21 +181,39 @@ func protocol(thread bool) string {
 	return protocolZigbee
 }
 
-// SetProtocol chooses the radio's protocol: whoever has the radio is let go, and it starts afresh.
+// SetProtocol chooses the radio's protocol: whoever has the radio is let go, and it starts afresh. The same
+// one again tries a radio that could not be started once more, as SetOn does. A choice that could not be saved
+// holds until the daemon ends (config.Store.Update), so it is served and shown all the same.
 func (f *Feature) SetProtocol(v string) error {
-	thread := v == protocolThread
 	if f.mode != nil {
-		f.mode.Set(protocol(thread))
+		defer func() { f.mode.Set(f.Protocol()) }()
 	}
-	if config.Get().Zigbee.Thread == thread {
-		return nil
+	if v != protocolZigbee && v != protocolThread {
+		return fmt.Errorf("%q is not a protocol of the radio", v)
 	}
-	err := config.Set().Zigbee().Thread(thread)
+	thread, was := v == protocolThread, config.Get().Zigbee.Thread
+	var err error
+	if thread != was {
+		err = config.Set().Zigbee().Thread(thread)
+	}
+	_, trouble := f.srv.status()
 	f.mu.Lock()
-	f.turn++
+	if thread != was || f.problem != "" || trouble != "" {
+		f.turn++
+	}
 	f.mu.Unlock()
 	f.poke()
 	return err
+}
+
+// Protocol is the radio's protocol, and Protocols what it may be: none where it does not take a choice.
+func (f *Feature) Protocol() string { return protocol(config.Get().Zigbee.Thread) }
+
+func (f *Feature) Protocols() []string {
+	if f.mode == nil {
+		return nil
+	}
+	return f.mode.Options
 }
 
 // SetOn turns the radio on or off: the switch in Home Assistant and on the setup page. On again while it is

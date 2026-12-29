@@ -44,3 +44,19 @@ func TestTheProtocolIsAChoice(t *testing.T) {
 		t.Error("Zigbee was not saved")
 	}
 }
+
+func TestTheProtocolIsCheckedAndTriedAgain(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	f := defaultFeature()
+	f.Restore(config.Get())
+
+	before := f.turn
+	if f.SetProtocol("Matter") == nil || config.Get().Zigbee.Thread || f.mode.Get() != protocolZigbee || f.turn != before {
+		t.Error("a protocol it does not know was taken")
+	}
+	// The same one again tries a radio that could not be started once more.
+	f.problem = sayNoFirmware
+	if err := f.SetProtocol(protocolZigbee); err != nil || f.turn != before+1 {
+		t.Errorf("after a problem: turn %d, %v", f.turn-before, err)
+	}
+}
