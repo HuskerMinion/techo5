@@ -235,7 +235,10 @@ func (s *Source) Start(ctx context.Context) error {
 	// when the first frame arrives. The mute feature restores the same value later in the Device
 	// phase; this is only about the frames captured before it gets there. See privacy.Seed.
 	// Once: a start tried again later must not undo what the mute feature has set by then.
-	s.seeded.Do(func() { privacy.Seed(config.Get().Microphone.Muted) })
+	s.seeded.Do(func() {
+		saved := config.Get().Microphone
+		privacy.Seed(saved.Muted || saved.MutedByButton)
+	})
 
 	err := s.open()
 	if err == nil || !errors.Is(err, alsa.ErrBusy) || !s.mayTakeFromAndroid(time.Now()) {
