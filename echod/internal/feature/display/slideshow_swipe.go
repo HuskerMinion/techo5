@@ -29,4 +29,7 @@ func (d *Display) saverDown() {
 	d.mu.Lock()
 	d.saverUp = false
 	d.mu.Unlock()
+	if d.r != nil {
+		d.r.wordsFade = wordsFade{} // words cut off as they faded in: the page kept for them goes
+	}
 }

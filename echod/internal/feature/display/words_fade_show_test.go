@@ -117,6 +117,32 @@ func TestWordsAloneOnlyOnTheirOwnFrame(t *testing.T) {
 	}
 }
 
+// The page kept for the fade goes with its last step, and when the screensaver goes in the middle of it.
+func TestThePageKeptForTheWordsGoes(t *testing.T) {
+	photo := gradientPair(showWide, showHigh)
+	s := wordsFadeScenes(photo)["captions  "]
+	s.photoWordsShort = 128
+	d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))}
+	for name, end := range map[string]func(){
+		"the last step": func() {
+			if !d.r.wordsAgain(0, photo, s.now.Unix()) {
+				t.Error("the last step could not be drawn alone")
+			}
+		},
+		"the screensaver gone": d.saverDown,
+	} {
+		d.r.draw(s)
+		d.r.wordsSettle()
+		if d.r.wordsFade.base == nil {
+			t.Fatalf("%s: no page kept while the words fade in", name)
+		}
+		end()
+		if d.r.wordsFade.base != nil || d.r.wordsFade.pix != nil {
+			t.Errorf("%s: the page is still kept", name)
+		}
+	}
+}
+
 func BenchmarkWordsFade(b *testing.B) {
 	photo := gradientPair(show8Wide, show8High)
 	s := wordsFadeScenes(photo)["captions  "]

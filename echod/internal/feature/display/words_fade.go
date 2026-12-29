@@ -131,5 +131,8 @@ func (p *paint) wordsAgain(short int, photo *image.RGBA, second int64) bool {
 	if short != f.short {
 		f.lay(p.dst, short)
 	}
+	if short <= 0 {
+		*f = wordsFade{} // they are there: the page kept is not needed again
+	}
 	return true
 }

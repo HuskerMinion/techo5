@@ -4208,7 +4208,7 @@ func (d *Display) frame() (next time.Duration) {
 	// light, no Rainbow, no add-on's pictures) and nothing woke the loop: only that moves, until the second
 	// is over and the page is drawn whole again.
 	drawing := time.Now()
-	if wordsMay && (len(s.slideshowCaptions) > 0 || s.slideshowCollageTitle != "") && !d.poked && now.Unix() == d.wordsWholeAt && !d.dev.Wants() && d.r.wordsAgain(s.photoWordsShort, s.slideshowScreensaver, now.Unix()) {
+	if wordsMay && (len(s.slideshowCaptions) > 0 || s.slideshowCollageTitle != "") && !skyCovered(s) && !d.poked && now.Unix() == d.wordsWholeAt && !d.dev.Wants() && d.r.wordsAgain(s.photoWordsShort, s.slideshowScreensaver, now.Unix()) {
 		d.wordsMay = s.photoWordsShort > 0
 		if err := d.dev.Present(); err != nil {
 			slog.Warn("presenting the frame failed", "err", err)
@@ -4261,8 +4261,9 @@ func (d *Display) frame() (next time.Duration) {
 		beside = true
 		defer func() { next = min(next, max(rainbowFrame-time.Since(began), rainbowBreath)) }()
 	}
-	if s.photoWordsShort > 0 && s.slideshowScreensaver != nil && s.phase == "idle" && !beside && !s.saverCountdown && s.photoHide == nil && !d.r.artDrawn {
-		// Nothing but the words over the photo moves until the clock does (words_fade.go).
+	if s.photoWordsShort > 0 && s.slideshowScreensaver != nil && s.phase == "idle" && !beside && !s.saverCountdown && !skyCovered(s) && !d.r.artDrawn {
+		// Nothing but the words over the photo moves until the clock does (words_fade.go). Something over the
+		// page may go by itself within the second, so with it the frames are drawn whole.
 		d.r.wordsSettle()
 		d.wordsMay, d.wordsWholeAt = d.r.wordsFade.alone, now.Unix()
 	}
