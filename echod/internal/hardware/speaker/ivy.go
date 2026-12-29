@@ -21,6 +21,7 @@ var ivyCurve = sparrowCurve
 func init() {
 	if layout.Ivy() {
 		DriverTuning = false
+		ToneWithoutTuning = true
 		periodStep = 1024
 		minPeriods = 6
 		volumeCurves = map[Output][VolumeSteps + 1]float64{OutputSpeaker: ivyCurve, OutputHeadphone: ivyCurve}

@@ -43,6 +43,7 @@ func onSparrow[T any](sparrow, other T) T {
 func init() {
 	if layout.Sparrow() {
 		DriverTuning = false
+		ToneWithoutTuning = true
 		periodStep = 1024
 		minPeriods = 6
 		volumeCurves = map[Output][VolumeSteps + 1]float64{OutputSpeaker: sparrowCurve, OutputHeadphone: sparrowCurve}

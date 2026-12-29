@@ -2763,8 +2763,10 @@ device (Shows, Spot and Dots).
 Filters run in the tuning's tone stage right after Bass and Treble (or the vendor's UserEQ on tunings
 that have one), before the speaker's FIR/IIR EQ and compressor/limiter. Where a tuning plays words
 and alarms flat (`FlatAlerts`), the add-on's peaking filters play flat too, and return once words or
-the ring ends. With no filters set, or with every filter's gain at `0`, the audio output is unchanged
-sample for sample.
+the ring ends. The Lenovo Smart Clock and Smart Display 7 have no tuning; there the filters run in a tone
+stage of their own, with a limiter after it. On the other devices without a tuning (the ones that show no
+Bass and Treble) the filters are taken and change nothing. With no filters set, or with every filter's
+gain at `0`, the audio output is unchanged sample for sample.
 
 Only one add-on may hold `sound.tone` on a device at a time. While one add-on holds it, a second
 add-on's `tone.set` is refused with `busy` (and a second add-on's `tone.clear` leaves the holder's

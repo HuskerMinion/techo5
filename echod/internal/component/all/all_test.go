@@ -383,6 +383,13 @@ var registered = []string{
 	"calendar_week_starts_monday",
 }
 
+// Bass and Treble are left out where the board has nothing to play them with (speaker.ToneAvailable).
+func init() {
+	if !speaker.ToneAvailable() {
+		notOnThisDevice = append(notOnThisDevice, "bass", "treble")
+	}
+}
+
 func TestEveryComponentStillRegisters(t *testing.T) {
 	var got []string
 	for _, e := range component.Default().Entities() {

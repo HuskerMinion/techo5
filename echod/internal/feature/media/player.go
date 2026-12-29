@@ -560,7 +560,7 @@ func build() *Player {
 			slog.Error("saving the ducking level failed", "err", err)
 		}
 	}
-	// The tone control is the tuning's own stage, so what it is set to is kept whether or not the
+	// The tone control is mostly the tuning's own stage, so what it is set to is kept whether or not the
 	// tuning is on: a device that cannot tune today still remembers what somebody asked for.
 	p.bass.OnCommand = func(v float32) { p.SetBass(float64(v)) }
 	p.treble.OnCommand = func(v float32) { p.SetTreble(float64(v)) }
@@ -704,9 +704,12 @@ func (p *Player) SetLouderSpeech(on bool) {
 }
 
 func (p *Player) Entities() []esphome.Entity {
-	out := []esphome.Entity{p.mp, p.vol, p.jack, p.resampling, p.onTurn, p.duck, p.asp, p.bass, p.treble,
+	out := []esphome.Entity{p.mp, p.vol, p.jack, p.resampling, p.onTurn, p.duck, p.asp,
 		p.quiet, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel,
 		p.nextTrack, p.previousTrack}
+	if p.ToneAvailable() {
+		out = append(out, p.bass, p.treble)
+	}
 	// Asked as the entities are listed (once, as the API starts): the mixer if it opens by then,
 	// which leaves out a board that turned out not to have the amplifier, or still may have it.
 	if p.gain != nil && (speaker.GainAvailable() || speaker.GainPossible()) {
@@ -879,6 +882,13 @@ func (p *Player) SetSpeakerEQ(want bool) {
 	}
 	slog.Info("setting changed", "setting", p.asp.ObjectID, "using", settled, "asked", want)
 }
+
+// ToneAvailable is whether Bass and Treble are put up at all: they are left out on a board where they
+// would do nothing (speaker.ToneAvailable).
+func (p *Player) ToneAvailable() bool { return speaker.ToneAvailable() }
+
+// ToneNeedsEQ is whether they work only with Speaker EQ on, being a stage of the driver tuning.
+func (p *Player) ToneNeedsEQ() bool { return speaker.DriverTuning }
 
 // SetBass sets the bass in dB, from Home Assistant's number or the screen's row, and both show it.
 func (p *Player) SetBass(db float64) { p.setTone(p.bass, config.Set().Speaker().Bass, db) }
