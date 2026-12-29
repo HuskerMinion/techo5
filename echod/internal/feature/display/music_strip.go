@@ -70,18 +70,23 @@ func (r *renderer) stripRect() image.Rectangle {
 	return image.Rect(r.s(24), r.h-r.s(108), r.w-r.s(24), r.h-r.s(14))
 }
 
-// stripButtons are the strip's controls: back, play or pause, forward, and the X at its right.
-func (r *renderer) stripButtons() (back, play, next, closeX image.Rectangle) {
+// stripButtons are the strip's controls: back, play or pause, forward, and the X at its right. The round
+// buttons sit at the strip's right end, the speaker just clear of the X's corner and the Library before it
+// when the strip has one (library), so the song's words have all the room to their left.
+func (r *renderer) stripButtons(library bool) (back, play, next, closeX image.Rectangle) {
 	b := r.stripRect()
-	cy := (b.Min.Y + b.Max.Y) / 2
-	rad := r.s(33)
-	at := func(cx int) image.Rectangle { return image.Rect(cx-rad, cy-rad, cx+rad, cy+rad) }
-	mid := b.Min.X + b.Dx()*5/8
-	gap := r.s(86)
-	back, play, next = at(mid-gap), at(mid), at(mid+gap)
 	cr := r.s(17)
 	cx, ccy := b.Max.X-r.s(26), b.Min.Y+r.s(24)
 	closeX = image.Rect(cx-cr, ccy-cr, cx+cr, ccy+cr)
+	cy := (b.Min.Y + b.Max.Y) / 2
+	rad, gap := r.s(33), r.s(86)
+	at := func(cx int) image.Rectangle { return image.Rect(cx-rad, cy-rad, cx+rad, cy+rad) }
+	// next is one step before the speaker, or two with the Library between them.
+	nx := r.stripVolume().Min.X + rad - gap
+	if library {
+		nx -= gap
+	}
+	back, play, next = at(nx-2*gap), at(nx-gap), at(nx)
 	return back, play, next, closeX
 }
 
@@ -89,31 +94,30 @@ func (r *renderer) stripButtons() (back, play, next, closeX image.Rectangle) {
 // in, a finger's width rather than the mark's. The X alone is 34 px on a Show 5, about 4 mm.
 func (r *renderer) stripCloseHit() image.Rectangle {
 	b := r.stripRect()
-	_, _, _, x := r.stripButtons()
-	return image.Rect(x.Min.X-r.s(14), b.Min.Y, b.Max.X, x.Max.Y+r.s(14))
+	cr, cx, ccy := r.s(17), b.Max.X-r.s(26), b.Min.Y+r.s(24)
+	return image.Rect(cx-cr-r.s(14), b.Min.Y, b.Max.X, ccy+cr+r.s(14))
 }
 
-// stripLibrary is the strip's Library button, back to the music library: round like the three, one
-// step on from forward, clear of the X in the corner above.
+// stripVolume is the strip's speaker, which opens the volume slider: the last of the round buttons, a
+// little clear of where a tap takes the X.
+func (r *renderer) stripVolume() image.Rectangle {
+	b := r.stripRect()
+	cy := (b.Min.Y + b.Max.Y) / 2
+	rad := r.s(33)
+	vx := r.stripCloseHit().Min.X - r.s(8) - rad
+	return image.Rect(vx-rad, cy-rad, vx+rad, cy+rad)
+}
+
+// stripLibrary is the strip's Library button, back to the music library: round like the others, one
+// step before the speaker.
 func (r *renderer) stripLibrary() image.Rectangle {
-	_, _, next, _ := r.stripButtons()
-	return next.Add(image.Pt(r.s(86), 0))
-}
-
-// stripVolume is the strip's speaker, which opens the volume slider: one step on from Library when the
-// strip has it, else in Library's place.
-func (r *renderer) stripVolume(library bool) image.Rectangle {
-	_, _, next, _ := r.stripButtons()
-	if library {
-		return r.stripLibrary().Add(image.Pt(r.s(86), 0))
-	}
-	return next.Add(image.Pt(r.s(86), 0))
+	return r.stripVolume().Add(image.Pt(-r.s(86), 0))
 }
 
 // stripSong is the strip's picture and words: a tap there brings the full page back.
-func (r *renderer) stripSong() image.Rectangle {
+func (r *renderer) stripSong(library bool) image.Rectangle {
 	b := r.stripRect()
-	back, _, _, _ := r.stripButtons()
+	back, _, _, _ := r.stripButtons(library)
 	return image.Rect(b.Min.X, b.Min.Y, back.Min.X-r.s(8), b.Max.Y)
 }
 
@@ -137,7 +141,7 @@ func (r *renderer) musicStrip(s scene) {
 		r.text(r.title, note, art.Min.X+(art.Dx()-r.width(r.title, note))/2, art.Max.Y-r.s(16), amber)
 	}
 
-	// Two lines: the song, then who and from where. Paused says so in place of the source.
+	// Two lines: the song, then who and from where. Paused says so in front of them.
 	station := rd.Now
 	if station == "" {
 		station = rd.Chosen
@@ -151,12 +155,13 @@ func (r *renderer) musicStrip(s scene) {
 	if s.paused {
 		sub = joinDot(tr("drawer_paused"), sub)
 	}
-	back, play, next, closeX := r.stripButtons()
+	back, play, next, closeX := r.stripButtons(s.libraryWord != "")
 	tx := art.Max.X + r.s(14)
 	room := back.Min.X - r.s(12) - tx
-	r.text(r.small, r.clipTo(r.small, headline, room), tx, b.Min.Y+r.s(42), cream)
+	r.marq.now, r.marq.still = s.now, s.showDrawer || s.appsPop || s.showSheet
+	r.marqueeText(r.small, headline, tx, b.Min.Y+r.s(42), room, cream)
 	if sub != "" {
-		r.text(r.tiny, r.clipTo(r.tiny, sub, room), tx, b.Min.Y+r.s(76), amber)
+		r.marqueeText(r.tiny, sub, tx, b.Min.Y+r.s(76), room, amber)
 	}
 
 	// The controls are the buttons the rest of the program draws, icons and all: the strip had a look of
@@ -172,7 +177,7 @@ func (r *renderer) musicStrip(s scene) {
 	if s.libraryWord != "" {
 		r.transportButton(r.stripLibrary(), "bookshelf", false)
 	}
-	r.transportButton(r.stripVolume(s.libraryWord != ""), "volume-high", false)
+	r.transportButton(r.stripVolume(), "volume-high", false)
 
 	// The cross is the icon font's too, so the strip's small way out is drawn the way every other
 	// control on the screen is.

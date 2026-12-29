@@ -48,7 +48,7 @@ func TestShowNowPlayingStepsRadioStations(t *testing.T) {
 
 			var back, next image.Rectangle
 			if tc.strip {
-				back, _, next, _ = d.r.stripButtons()
+				back, _, next, _ = d.r.stripButtons(false)
 			} else {
 				back, _, next = d.r.musicButtons(tc.modern)
 			}

@@ -436,8 +436,9 @@ func (c *compiler) cardItself(card raw) node {
 			return nil
 		}
 		fades := uint64(0)
-		if on, _ := card["techo5_fade"].(bool); on && w.still() { // TECHO5's own option, as techo5_weather is
+		if on, _ := card["techo5_fade"].(bool); on && (w.still() || w.camera != "") { // TECHO5's own option, as techo5_weather is
 			fades = fadeCards.Add(1)
+			c.follow(w.camera) // whether it is a camera that may fade is in its state (pictureNode.mayFade)
 		}
 		if kind == "picture-elements" {
 			// Its picture is often the whole page, drawn as wide as the screen: kept that wide.
@@ -1042,6 +1043,9 @@ var fadeCards atomic.Uint64
 func (p pictureNode) picture(l look) Picture {
 	sh := l.pictures[p.want.key()]
 	pic := Picture{Name: p.name, Image: sh.img, TooLarge: sh.tooLarge, Failed: sh.failed, Tap: p.tap, Weather: p.weather, Fade: p.fade}
+	if !p.mayFade(l) {
+		pic.Fade = 0
+	}
 	if sh.img == nil {
 		pic.Shape = sh.size
 	}
@@ -1051,6 +1055,17 @@ func (p pictureNode) picture(l look) Picture {
 		}
 	}
 	return pic
+}
+
+// mayFade is whether the picture is one that changes now and then: any but a camera's, and of the
+// cameras only Home Assistant's local_file, which shows a file and names it in its state. The others are
+// a new picture every few seconds, and always in the middle of a fade.
+func (p pictureNode) mayFade(l look) bool {
+	if p.want.camera == "" {
+		return true
+	}
+	file, _ := l.states[p.want.camera].Attrs["file_path"].(string)
+	return file != ""
 }
 
 func (p pictureNode) blocks(l look) []Block {

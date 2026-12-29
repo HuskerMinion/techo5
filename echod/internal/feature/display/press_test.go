@@ -92,9 +92,9 @@ func pressCases() []pressCase {
 				return r.timersAt
 			}},
 		{"strip-play", scene{now: at, phase: "idle", strip: true, playing: true, radio: song},
-			func(r *renderer) image.Rectangle { _, play, _, _ := r.stripButtons(); return play }},
+			func(r *renderer) image.Rectangle { _, play, _, _ := r.stripButtons(false); return play }},
 		{"strip-close", scene{now: at, phase: "idle", strip: true, playing: true, radio: song},
-			func(r *renderer) image.Rectangle { _, _, _, x := r.stripButtons(); return x }},
+			func(r *renderer) image.Rectangle { _, _, _, x := r.stripButtons(false); return x }},
 		{"calendar-done", calendarScenes()["calendar-month"], func(r *renderer) image.Rectangle {
 			r.calMu.Lock()
 			defer r.calMu.Unlock()

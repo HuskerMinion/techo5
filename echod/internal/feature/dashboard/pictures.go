@@ -166,8 +166,14 @@ func fetchPicture(ctx context.Context, w wanted, was keeping) (sh shot, k keepin
 		if err != nil {
 			return shot{failed: true}, keeping{}, false, err
 		}
+		// A camera that sent the same bytes again, as one on a file does until the file changes, is not
+		// decoded and drawn again.
+		k = keeping{sum: sumOf(b)}
+		if was.sum != 0 && was.sum == k.sum {
+			return shot{}, k, true, nil
+		}
 		sh, err := decodePicture(ctx, b, w)
-		return sh, keeping{}, false, err
+		return sh, k, false, err
 	}
 	u := w.url
 	if strings.HasPrefix(u, mediaSource) {
@@ -205,15 +211,20 @@ func fetchPicture(ctx context.Context, w wanted, was keeping) (sh shot, k keepin
 		return shot{noStore: k.noStore}, k, true, nil
 	}
 	k = keepingFrom(u, f)
-	h := fnv.New64a()
-	_, _ = h.Write(f.Body)
-	k.sum = h.Sum64()
+	k.sum = sumOf(f.Body)
 	if was.sum != 0 && was.sum == k.sum {
 		return shot{noStore: k.noStore}, k, true, nil
 	}
 	sh, err = decodePicture(ctx, f.Body, w)
 	sh.noStore = k.noStore
 	return sh, k, false, err
+}
+
+// sumOf is a picture's bytes' hash (keeping.sum).
+func sumOf(b []byte) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write(b)
+	return h.Sum64()
 }
 
 // decodePicture is a fetched picture decoded and shrunk to as wide as it is kept, unless it would take

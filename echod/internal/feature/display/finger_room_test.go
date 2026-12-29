@@ -12,7 +12,7 @@ import (
 func TestTheStripsCloseHasAFingersRoom(t *testing.T) {
 	for _, panel := range showPanels() {
 		r := newRenderer(image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high)))
-		_, _, next, x := r.stripButtons()
+		_, _, next, x := r.stripButtons(false)
 		hit := r.stripCloseHit()
 		if !x.In(hit) {
 			t.Errorf("%s: the X %v is outside where it is tapped %v", panel.name, x, hit)
@@ -23,9 +23,47 @@ func TestTheStripsCloseHasAFingersRoom(t *testing.T) {
 		if !hit.In(r.stripRect()) {
 			t.Errorf("%s: %v reaches off the strip %v", panel.name, hit, r.stripRect())
 		}
-		for name, b := range map[string]image.Rectangle{"forward": next, "the library": r.stripLibrary()} {
+		_, _, nextLib, _ := r.stripButtons(true)
+		for name, b := range map[string]image.Rectangle{"forward": next, "forward beside the Library": nextLib,
+			"the library": r.stripLibrary(), "the speaker": r.stripVolume()} {
 			if hit.Overlaps(b) {
 				t.Errorf("%s: the X's %v reaches %s at %v", panel.name, hit, name, b)
+			}
+		}
+	}
+}
+
+// The strip's round buttons sit at its right end, each in the strip and clear of the next, with or without
+// the Library, and leave the song's words the strip to the left of them: more than they had without it.
+func TestTheStripsButtonsLeaveTheWordsTheirRoom(t *testing.T) {
+	for _, panel := range showPanels() {
+		r := newRenderer(image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high)))
+		b := r.stripRect()
+		for _, library := range []bool{false, true} {
+			back, play, next, _ := r.stripButtons(library)
+			row := []image.Rectangle{back, play, next}
+			if library {
+				row = append(row, r.stripLibrary())
+			}
+			row = append(row, r.stripVolume())
+			for i, btn := range row {
+				if !btn.In(b) {
+					t.Errorf("%s library %v: button %d %v is off the strip %v", panel.name, library, i, btn, b)
+				}
+				if i > 0 && btn.Min.X < row[i-1].Max.X+r.s(8) {
+					t.Errorf("%s library %v: button %d %v crowds the one before %v", panel.name, library, i, btn, row[i-1])
+				}
+			}
+			// Where the words ended before, when the buttons stood from five eighths of the strip on.
+			was := b.Min.X + b.Dx()*5/8 - r.s(86) - r.s(33) - r.s(8) - b.Min.X
+			words := r.stripSong(library).Dx()
+			// Without the Library the speaker's step is the words'; with it the row was already as long as
+			// the strip had room for (its speaker reached into the X's corner), and stays about as it was.
+			if want := was + r.s(60); !library && words < want {
+				t.Errorf("%s: the words have %d px, want at least %d (%d before)", panel.name, words, want, was)
+			}
+			if want := was - r.s(20); library && words < want {
+				t.Errorf("%s with the Library: the words have %d px, want at least %d (%d before)", panel.name, words, want, was)
 			}
 		}
 	}
