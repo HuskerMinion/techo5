@@ -5,6 +5,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"math"
 	"strconv"
 	"time"
@@ -20,12 +21,29 @@ type point struct {
 	v  float64
 }
 
-// loadHistory is the numeric history of entities over the last hours.
-func loadHistory(ctx context.Context, live *hass.Live, entities []string, hours int) map[string][]point {
+// loadHistory is the numeric history of the graphed entities, each over its own last hours. Entities
+// with the same hours are asked for together: one time for all of them would be the longest, and one long
+// graph would then have every busy sensor on the page send as much.
+func loadHistory(ctx context.Context, live *hass.Live, graphs map[string]int) map[string][]point {
 	out := map[string][]point{}
-	if len(entities) == 0 {
-		return out
+	for hours, entities := range byHours(graphs) {
+		maps.Copy(out, loadHours(ctx, live, entities, hours))
 	}
+	return out
+}
+
+// byHours is the graphed entities by how many hours their graphs show.
+func byHours(graphs map[string]int) map[int][]string {
+	out := map[int][]string{}
+	for id, hours := range graphs {
+		out[hours] = append(out[hours], id)
+	}
+	return out
+}
+
+// loadHours is the numeric history of entities over the last hours.
+func loadHours(ctx context.Context, live *hass.Live, entities []string, hours int) map[string][]point {
+	out := map[string][]point{}
 	raw, err := live.Call(ctx, map[string]any{
 		"type":                     "history/history_during_period",
 		"start_time":               time.Now().Add(-time.Duration(hours) * time.Hour).UTC().Format(time.RFC3339),
