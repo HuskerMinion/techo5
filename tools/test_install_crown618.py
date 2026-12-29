@@ -24,7 +24,7 @@ spec.loader.exec_module(crown)
 crown.shared = inst                     # one copy of the shared code: the one the fakes and patches know
 CROWN = inst.CROWN
 SHOW49 = show5.SHOW49
-LCM = 'lcm=1-jd936x_wxga_dsi_vdo_crown_st_kd_hsd'
+LCM = 'lcm=1-jd936x_wxga_dsi_vdo_crown_st_kd_inx'
 
 
 class FakeShow8(show5.FakeShow):
@@ -71,16 +71,21 @@ class Parts(Base):
     def test_only_what_ran_on_a_real_unit_is_called_tested(self):
         tested = {p.key: [w for w, r in p.table.items() if r == inst.TESTED] for p in CROWN.hardware}
         self.assertEqual(tested, {
-            'panel': ['ili9881c_wxga_dsi_vdo_crown_boe'], 'revision': ['pvt'], 'cpu': ['die 1 rev 12'], 'amp': ['rt5616'],
+            'panel': ['jd936x_wxga_dsi_vdo_crown_st_inx', 'jd936x_wxga_dsi_vdo_crown_st_kd_hsd',
+                      'ili9881c_wxga_dsi_vdo_crown_boe'], 'revision': ['pvt'], 'cpu': ['die 1 rev 12'], 'amp': ['rt5616'],
             'mic': ['tlv320aic3101 + tlv320aic3101'], 'light': ['alsps'], 'touch': ['fts'], 'camera': ['ov9734']})
         self.assertEqual({r for p in CROWN.hardware for r in p.table.values()}, {inst.TESTED, inst.BUILT})
         self.refused('--untested-parts', untested_parts=False)      # another glass still asks
         self.no_unit_writes()
 
     def test_a_unit_of_tested_parts_is_not_asked(self):
-        self.unit.lcm = 'lcm=1-ili9881c_wxga_dsi_vdo_crown_boe'
-        self.go(untested_parts=False)
-        self.assertEqual(self.unit.head_sha(len(base.IMG618)), sha(base.IMG618))
+        for glass in ('ili9881c_wxga_dsi_vdo_crown_boe', 'jd936x_wxga_dsi_vdo_crown_st_inx',
+                      'jd936x_wxga_dsi_vdo_crown_st_kd_hsd'):
+            with self.subTest(glass):
+                self.unit = FakeShow8(self.backups)
+                self.unit.lcm = 'lcm=1-' + glass
+                self.go(untested_parts=False)
+                self.assertEqual(self.unit.head_sha(len(base.IMG618)), sha(base.IMG618))
 
     def test_the_table_has_every_revision_and_glass_of_the_6_18_kernel(self):
         t = {p.key: p.table for p in CROWN.hardware}

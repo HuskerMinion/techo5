@@ -195,7 +195,8 @@ class Parts(Base):
         self.assertIn('board revision: evt - tested on 6.18', self.report())
 
     def test_another_glass_or_revision_is_built_not_tested(self):
-        for attr, val in (('dmesg', [self.unit.dmesg[0], '[HX8379c] panel id 1']), ('dmesg', self.unit.dmesg[:1]),
+        for attr, val in (('dmesg', [self.unit.dmesg[0], '[HX8379c] panel id 0']),
+                          ('dmesg', [self.unit.dmesg[0], '[HX8379c] panel id 2']), ('dmesg', self.unit.dmesg[:1]),
                           ('revision', 'hvt'), ('revision', 'dvt'), ('revision', 'pvt'), ('revision', 'proto')):
             self.unit = FakeSpot(self.backups)
             setattr(self.unit, attr, val)
@@ -204,17 +205,24 @@ class Parts(Base):
             self.no_unit_writes()
             self.assertIn('built, not tested', self.report())
 
+    def test_the_glass_reported_working_asks_nothing(self):
+        self.unit.dmesg = [self.unit.dmesg[0], '[HX8379c] panel id 1']
+        with unittest.mock.patch.object(inst, 'interactive', lambda: False):
+            self.go()
+        self.assertNotIn('WARNING', self.out.getvalue())
+        self.assertIn('screen glass: panel id 1 - tested on 6.18', self.report())
+
     def test_the_glass_id_on_the_command_line_counts_before_the_log(self):
         self.unit.dmesg = self.unit.dmesg[:1]
         self.unit.cmdline_extra = 'nt35521_id=3'
         self.go()
         self.assertIn('screen glass: panel id 3 - tested', self.report())
         self.unit = FakeSpot(self.backups)
-        self.unit.cmdline_extra = 'nt35521_id=1'
+        self.unit.cmdline_extra = 'nt35521_id=2'
         self.unit.dmesg = self.unit.dmesg[:1]                        # no line in the log to differ from
         with unittest.mock.patch.object(inst, 'interactive', lambda: False):
             self.refused('--untested-parts')
-        self.assertIn('screen glass: panel id 1 - built, not tested', self.report())
+        self.assertIn('screen glass: panel id 2 - built, not tested', self.report())
 
     def test_a_glass_id_the_command_line_and_the_log_disagree_on_is_not_tested(self):
         for cmdline, log in ((3, 1), (1, 3)):

@@ -507,12 +507,13 @@ def crown_mics(facts):
 
 
 # The 1st gen Show 8. Its releases, 4.9 installer, partitions, Wi-Fi chip and the parts of its root filesystem are the
-# 1st gen Show 5's. TESTED is what has worked on 6.18 on a real unit: a pvt with the ili9881c boe glass. A panel the
-# kernel cannot name would be driven as another glass, so only the names the kernel has are here.
+# 1st gen Show 5's. TESTED is what has worked on 6.18 on a real unit: a pvt with the ili9881c boe glass, or a unit in a
+# hardware report (the st_inx glass: #1329, sharp since v1.6.91; st_kd_hsd: #1332). A panel the kernel cannot name
+# would be driven as another glass, so only the names the kernel has are here.
 CROWN_HARDWARE = (
     Part('panel', 'screen', lcm_name, dict(
-        {'jd936x_wxga_dsi_vdo_crown_st_' + g: BUILT for g in ('inx', 'boe', 'kd_inx', 'kd_hsd', 'proto_inx', 'proto_kd_inx',
-                                                              'proto_kd_hsd')},
+        {'jd936x_wxga_dsi_vdo_crown_st_' + g: BUILT for g in ('boe', 'kd_inx', 'proto_inx', 'proto_kd_inx', 'proto_kd_hsd')},
+        jd936x_wxga_dsi_vdo_crown_st_inx=TESTED, jd936x_wxga_dsi_vdo_crown_st_kd_hsd=TESTED,
         ili9881c_wxga_dsi_vdo_crown_hsd=BUILT, ili9881c_wxga_dsi_vdo_crown_boe=TESTED), 'panel'),
     Part('revision', 'board revision', board_revision,
          {'pvt': TESTED, 'dvt': BUILT, 'evt_1_1': BUILT, 'evt': BUILT, 'proto': BUILT}, 'revision'),
