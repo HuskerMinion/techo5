@@ -3324,7 +3324,9 @@ device's own sound taken out where its echo cancellation is on. The flags are:
 | `0x0004` | The device can tell a person from its own speaker right now. |
 | `0x0008` | A person is talking over the speaker. Only with `0x0004`. It is a hint: a loud answer can set it. |
 
-`near_speech` in `talk.start` says whether this device can set the last two at all.
+`near_speech` in `talk.start` says whether this device can set the last two at all. How well a device hears
+somebody over its own voice depends on the model and the volume, and isn't measured on all of them. The wake
+word cuts in as well.
 
 Your voice goes back in pieces, each with a 12-byte big-endian header:
 

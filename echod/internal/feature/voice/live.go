@@ -325,7 +325,9 @@ func (c *conversation) liveFlags() uint16 {
 	if c.speaker.Sounding() || c.sound.Busy() {
 		flags |= addonapi.MicFlagSpeakerPlaying
 	}
-	if near := liveNear(); near.Active && near.Converged {
+	// A person heard counts before the canceller has converged too, as it does on a call: behind a quiet
+	// answer it may never converge.
+	if near := liveNear(); near.Active && (near.Converged || near.Near) {
 		flags |= addonapi.TalkFlagNearKnown
 		if near.Near {
 			flags |= addonapi.TalkFlagNearSpeech

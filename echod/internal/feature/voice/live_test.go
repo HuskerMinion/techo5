@@ -455,3 +455,25 @@ func TestNoLiveTurnOnTheAddonsOwnWord(t *testing.T) {
 		}
 	}
 }
+
+// A person heard over the speaker is passed on before the canceller has converged, and nobody heard then is
+// "not known".
+func TestLiveNearBeforeTheCancellerConverges(t *testing.T) {
+	r := newLiveRig(t)
+	const known, person = addonapi.TalkFlagNearKnown, addonapi.TalkFlagNearSpeech
+	for _, tc := range []struct {
+		near mic.NearOverEchoInfo
+		want uint16
+	}{
+		{mic.NearOverEchoInfo{}, 0},
+		{mic.NearOverEchoInfo{Active: true}, 0},
+		{mic.NearOverEchoInfo{Active: true, Near: true}, known | person},
+		{mic.NearOverEchoInfo{Active: true, Converged: true}, known},
+		{mic.NearOverEchoInfo{Active: true, Converged: true, Near: true}, known | person},
+	} {
+		liveNear = func() mic.NearOverEchoInfo { return tc.near }
+		if got := r.c.liveFlags(); got != tc.want {
+			t.Errorf("%+v: flags %#x, want %#x", tc.near, got, tc.want)
+		}
+	}
+}
