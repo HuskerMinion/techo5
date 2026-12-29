@@ -46,7 +46,10 @@ func TestLidarSensorsExposeRawLightAndThreeTemperatures(t *testing.T) {
 		}
 	}
 
-	s.sample()
+	if !s.light() {
+		t.Error("the first counts were not sent")
+	}
+	s.sampleTemps()
 	if got := s.visible.Get(); got != 432 {
 		t.Errorf("visible = %v, want 432", got)
 	}
@@ -58,6 +61,29 @@ func TestLidarSensorsExposeRawLightAndThreeTemperatures(t *testing.T) {
 		if got := s.temps[i].sensor.Get(); got != want {
 			t.Errorf("temp[%d] (%s) = %v, want %v", i, s.temps[i].addr, got, want)
 		}
+	}
+
+	for _, tc := range s.temps {
+		if !tc.sensor.DisabledByDefault {
+			t.Errorf("%s is on by default, unlike the other Dots' board temperature", tc.sensor.ObjectID)
+		}
+	}
+
+	// Counts that waver are not sent, and what is sent is measured against what was sent last.
+	write("sys/bus/iio/devices/iio:device0/in_illuminance_raw", "440\n")
+	write("sys/bus/iio/devices/iio:device0/in_intensity_ir_raw", "92\n")
+	if s.light() || s.visible.Get() != 432 || s.ir.Get() != 89 {
+		t.Errorf("a waver was sent: %v, %v", s.visible.Get(), s.ir.Get())
+	}
+	write("sys/bus/iio/devices/iio:device0/in_illuminance_raw", "0\n")
+	if !s.light() || s.visible.Get() != 0 {
+		t.Errorf("the light going out was not sent: %v", s.visible.Get())
+	}
+
+	// A first count of 0 is one, not the sensor's silence.
+	write("sys/bus/iio/devices/iio:device0/in_intensity_ir_raw", "0\n")
+	if dark := newLidarSensors(metrics.Reader{Root: root}); !dark.light() {
+		t.Error("a dark room's first counts were not sent")
 	}
 
 	// Ensure lidar does not expose the calibrated Lux entity.

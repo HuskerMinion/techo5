@@ -4,6 +4,7 @@ package diag
 
 import (
 	"context"
+	"math"
 	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
@@ -36,6 +37,9 @@ type lidarSensors struct {
 	visible *esphome.Sensor
 	ir      *esphome.Sensor
 	temps   []lidarTempChip
+
+	// The counts sent last, not known before the first. followLight's alone.
+	hadVisible, hadIR metrics.Reading
 }
 
 func newLidarSensors(r metrics.Reader) *lidarSensors {
@@ -46,6 +50,8 @@ func newLidarSensors(r metrics.Reader) *lidarSensors {
 				Name:     name,
 				Icon:     "mdi:thermometer",
 				Category: esphome.CategoryDiagnostic,
+				// As the other Dots' board temperature is.
+				DisabledByDefault: true,
 			},
 			Unit:        "°C",
 			DeviceClass: "temperature",
@@ -103,62 +109,58 @@ func (s *lidarSensors) start(ctx context.Context) {
 	safe.Go("lidar temperature sensors", func() { s.pollTemps(ctx) })
 }
 
-func (s *lidarSensors) sample() {
-	if s == nil {
-		return
-	}
-	s.sampleLight()
-	s.sampleTemps()
-}
-
-func (s *lidarSensors) sampleLight() {
-	vis, ir := s.reader.TSL2540Raw()
-	set(s.visible, vis)
-	set(s.ir, ir)
-}
-
 func (s *lidarSensors) sampleTemps() {
 	for _, t := range s.temps {
 		set(t.sensor, s.reader.I2CHwmonTemp(t.addr, t.driver))
 	}
 }
 
-// followLight publishes raw visible and IR counts as room lighting changes, using the same
-// rate-limiting cadence as lux_dot.go.
+// followLight publishes raw visible and IR counts as room lighting changes, at the pace of lux_dot.go. It alone
+// writes the two.
 func (s *lidarSensors) followLight(ctx context.Context) {
-	s.sampleLight()
 	t := time.NewTicker(luxPoll)
 	defer t.Stop()
+	now := time.Now()
 	var sent time.Time
 	var between time.Duration
 	for {
-		var now time.Time
+		if now.Sub(sent) >= luxGap(between) && s.light() {
+			if !sent.IsZero() {
+				between = now.Sub(sent)
+			}
+			sent = now
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case now = <-t.C:
 		}
-		if now.Sub(sent) < luxGap(between) {
-			continue
-		}
-		vis, ir := s.reader.TSL2540Raw()
-		changed := false
-		if vis.Known && luxWorthSending(float64(s.visible.Get()), vis.Value) {
-			s.visible.Set(float32(vis.Value))
-			changed = true
-		}
-		if ir.Known && luxWorthSending(float64(s.ir.Get()), ir.Value) {
-			s.ir.Set(float32(ir.Value))
-			changed = true
-		}
-		if !changed {
-			continue
-		}
-		if !sent.IsZero() {
-			between = now.Sub(sent)
-		}
-		sent = now
 	}
+}
+
+// light reads both counts and publishes those worth sending, and is whether there were any. A count's first
+// reading always goes, 0 in a dark room too.
+func (s *lidarSensors) light() bool {
+	vis, ir := s.reader.TSL2540Raw()
+	one := func(e *esphome.Sensor, had *metrics.Reading, now metrics.Reading) bool {
+		if !now.Known || had.Known && !countWorthSending(had.Value, now.Value) {
+			return false
+		}
+		*had = now
+		e.Set(float32(now.Value))
+		return true
+	}
+	sentVis := one(s.visible, &s.hadVisible, vis)
+	sentIR := one(s.ir, &s.hadIR, ir)
+	return sentVis || sentIR
+}
+
+// countLeast is the smallest change of a raw count that is sent: a few counts are the sensor's own noise.
+const countLeast = 5
+
+// countWorthSending is luxWorthSending for raw counts: the same share of what was sent last, and countLeast.
+func countWorthSending(had, now float64) bool {
+	return math.Abs(now-had) >= max(countLeast, luxStep*had)
 }
 
 func (s *lidarSensors) pollTemps(ctx context.Context) {
