@@ -1,7 +1,10 @@
 package sendspin
 
 import (
+	"bytes"
+	"log/slog"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -319,6 +322,55 @@ func TestDriftCorrectionLeavesSmallErrorsAlone(t *testing.T) {
 	}
 	if o.corrected != 0 || o.frame != 1000 {
 		t.Fatalf("corrected %d, frame %d", o.corrected, o.frame)
+	}
+}
+
+// The correction line comes once a second for as long as something plays: at info it is for the first
+// one after an anchor and for a room that is off, and a room in step keeps it at debug.
+func TestTheCorrectionLineIsAtInfoOnlyWhenItSaysSomething(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	o := listening(t)
+	line := func(off int64) string {
+		t.Helper()
+		buf.Reset()
+		o.nextReport = 0
+		o.now = func() int64 { return microsFor(off) }
+		o.Render(heard, frames(1))
+		for _, l := range strings.Split(buf.String(), "\n") {
+			if strings.Contains(l, `"sendspin correction"`) {
+				return l
+			}
+		}
+		t.Fatalf("no correction line in %q", buf.String())
+		return ""
+	}
+
+	for _, c := range []struct {
+		what, level string
+		off         int64
+	}{
+		{"the first after an anchor", "INFO", 0},
+		{"in step", "DEBUG", 0},
+		{"off, inside snapBand", "DEBUG", snapBand / 2},
+		{"late past snapBand", "INFO", 2 * snapBand},
+		{"early past snapBand", "INFO", -2 * snapBand},
+		{"in step again", "DEBUG", 0},
+	} {
+		if l := line(c.off); !strings.Contains(l, "level="+c.level) {
+			t.Errorf("%s: want %s, got %s", c.what, c.level, l)
+		}
+	}
+
+	// A new anchor has its first line at info again.
+	o.anchored = false
+	o.p, o.clock = speaker.New(), NewClock()
+	o.frameFor(0)
+	if o.told {
+		t.Error("a new anchor kept the old one's told")
 	}
 }
 
