@@ -13,6 +13,5 @@ import (
 func init() {
 	if layout.Sparrow() {
 		arch = runtime.GOARCH + "-sparrow"
-		boardRootfs = "sparrow"
 	}
 }

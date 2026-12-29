@@ -14,6 +14,5 @@ import (
 func init() {
 	if layout.Ivy() {
 		arch = runtime.GOARCH + "-ivy"
-		boardRootfs = "ivy"
 	}
 }
