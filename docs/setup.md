@@ -1696,7 +1696,10 @@ Under Settings → **Sound**, or on the device's Assist satellite in Home Assist
   Assistant, on the Dot: what the ring shows while the device listens, waits on an answer and
   replies. An automation can show another for the step a request is in, without changing these, with
   [`voice_effect`](actions.md#show-an-effect-on-the-ring-during-a-request).
-- **Quiet hours** and **Do not disturb**.
+- **Quiet hours** and **Do not disturb**. Pick one of the listed quiet hours, or **Custom** for your own start
+  and end: on the screen, on the setup page (Sound), or with **Quiet hours start** and **Quiet hours end** in
+  Home Assistant, to the quarter hour. On a Dot, use the setup page or Home Assistant. Setting a start or an
+  end turns quiet hours on; **Off** turns them off.
 
 **End of speech pause** (0.6 to 2 seconds, 0.6 by default; the device's microphone settings in Home
 Assistant, beside **End of speech on the device**) is how long you have to stay quiet before the

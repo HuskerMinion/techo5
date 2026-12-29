@@ -3,6 +3,8 @@
 package display
 
 import (
+	"slices"
+
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 )
@@ -32,29 +34,26 @@ func quietSub() string {
 	return tr("ui_the_device_s_own_tones_only_alarms_still_sound")
 }
 
-// quietIndex is which preset is in force, for the picker's tick.
-func quietIndex() int {
-	cur := config.Get().Speaker.QuietHours
-	for i, p := range quietPresets {
-		if p == cur {
-			return i
-		}
-	}
-	return -1
-}
+// quietIndex is which choice is in force, for the picker's tick.
+func quietIndex() int { return slices.Index(media.Get().QuietChoices(), media.Get().Quiet()) }
 
-// quietLabels are those presets as the picker shows them.
+// quietLabels are those presets as the picker shows them, and Custom, which picks a start and an end as the
+// night's does (sheet.go).
 func quietLabels() []string {
-	out := make([]string, len(quietPresets))
-	for i, p := range quietPresets {
-		out[i] = nightText(p)
+	out := make([]string, 0, len(quietPresets)+1)
+	for _, p := range quietPresets {
+		out = append(out, nightText(p))
 	}
-	return out
+	return append(out, tr("night_custom"))
 }
 
 // chooseQuiet puts the i'th preset in force, as Home Assistant does, so its select follows. Its
-// choices are the presets in the same order.
-func chooseQuiet(i int) {
+// choices are the presets in the same order, then Custom, which saves nothing before its last list.
+func (d *Display) chooseQuiet(i int) {
+	if i == len(quietPresets) {
+		d.openPicker("quietfromh")
+		return
+	}
 	if opts := media.Get().QuietChoices(); i >= 0 && i < len(opts) {
 		media.Get().SetQuiet(opts[i])
 	}

@@ -84,6 +84,8 @@ type Player struct {
 	gainApply    func(int) error
 	gainMu       sync.Mutex
 	quiet        *esphome.Select
+	quietStart   *esphome.Select
+	quietEnd     *esphome.Select
 
 	// night is the night volume, the most quiet hours play at (night.go).
 	night *esphome.Number
@@ -416,7 +418,7 @@ func build() *Player {
 			},
 		},
 	}
-	p.quiet = newQuiet()
+	p.quiet, p.quietStart, p.quietEnd = newQuiet(p)
 	p.night = newNight()
 	p.voiceVol = newLaneOffset("voice_volume", "Voice volume", "mdi:account-voice")
 	p.callVol = newLaneOffset("call_volume", "Call volume", "mdi:phone-in-talk")
@@ -453,7 +455,7 @@ func build() *Player {
 
 	// The player itself stays on the device: it is what people reach for. These are how it behaves.
 	bases := []*esphome.Base{&p.resampling.Base, &p.onTurn.Base, &p.duck.Base, &p.jack.Base, &p.asp.Base,
-		&p.bass.Base, &p.treble.Base, &p.quiet.Base, &p.night.Base, &p.voiceVol.Base, &p.callVol.Base, &p.nearMiss.Base, &p.haSounds.Base, &p.louder.Base, &p.clearer.Base}
+		&p.bass.Base, &p.treble.Base, &p.quiet.Base, &p.quietStart.Base, &p.quietEnd.Base, &p.night.Base, &p.voiceVol.Base, &p.callVol.Base, &p.nearMiss.Base, &p.haSounds.Base, &p.louder.Base, &p.clearer.Base}
 	if speaker.HasJack {
 		bases = append(bases, &p.output.Base)
 	}
@@ -705,7 +707,7 @@ func (p *Player) SetLouderSpeech(on bool) {
 
 func (p *Player) Entities() []esphome.Entity {
 	out := []esphome.Entity{p.mp, p.vol, p.jack, p.resampling, p.onTurn, p.duck, p.asp,
-		p.quiet, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel,
+		p.quiet, p.quietStart, p.quietEnd, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel,
 		p.nextTrack, p.previousTrack}
 	if p.ToneAvailable() {
 		out = append(out, p.bass, p.treble)
@@ -748,21 +750,10 @@ func OutputChoices() []string {
 func (p *Player) Output() string          { return p.output.Get() }
 func (p *Player) SetOutput(choice string) { p.output.OnCommand(choice) }
 
-// QuietChoices are the Quiet hours choices, as Home Assistant lists them, Off first; Quiet is the one
-// in force, and SetQuiet chooses one, as Home Assistant does.
+// QuietChoices are the Quiet hours choices, as Home Assistant lists them, Off first and Custom last, and
+// SetQuiet chooses one, as Home Assistant does.
 func (p *Player) QuietChoices() []string { return p.quiet.Options }
 func (p *Player) SetQuiet(choice string) { p.quiet.OnCommand(choice) }
-
-// Quiet is read from what is saved.
-func (p *Player) Quiet() string {
-	cur := config.Get().Speaker.QuietHours
-	for _, w := range quietWindows {
-		if w == cur {
-			return quietLabel(w)
-		}
-	}
-	return quietOff
-}
 
 // applyOutputMode routes playback and publishes the selected option on devices with a jack.
 func (p *Player) applyOutputMode(mode config.OutputMode) {
@@ -858,7 +849,8 @@ func (p *Player) Restore(c config.Config) {
 	slog.Info("restored", "what", p.asp.ObjectID, "using", settled, "asked", want)
 	p.stereo.Set(speaker.Get().SetStereo(c.Speaker.Stereo))
 
-	restoreQuiet(p.quiet, c)
+	p.showQuiet()
+	slog.Info("restored", "what", p.quiet.ObjectID, "using", c.Speaker.QuietHours)
 	p.night.Set(float32(c.Speaker.NightVolume))
 	p.voiceVol.Set(float32(c.Speaker.VoiceOffset))
 	p.callVol.Set(float32(c.Speaker.CallOffset))
