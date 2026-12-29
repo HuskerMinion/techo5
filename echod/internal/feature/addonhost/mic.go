@@ -61,7 +61,9 @@ type hostMic struct {
 	mu              sync.Mutex
 	dev             micDevice
 	stopTap         func()
-	activeNames     []string
+	micIDs          []string // the add-ons with mic.start under way
+	talking         string   // the add-on in a live voice turn (talk.go), or empty
+	activeNames     []string // the names of both
 	listeningSensor *esphome.BinarySensor
 	namesSensor     *esphome.TextSensor
 }
@@ -148,32 +150,13 @@ func (h *Host) startMicWith(dev micDevice) {
 }
 
 func (h *Host) micActiveChanged(ids []string) {
-	// Serialize the whole update (display names, tap start/stop, and both Home Assistant sensors)
-	// so concurrent ActiveChanged calls can never apply out of order and leave the sensors stale.
 	h.mic.updateMu.Lock()
-
-	nameMap := h.names()
-	displayNames := make([]string, 0, len(ids))
-	for _, id := range ids {
-		name := nameMap[id]
-		if name == "" {
-			name = id
-		}
-		displayNames = append(displayNames, name)
-	}
-	slices.Sort(displayNames)
-
 	var oldStop func()
-	var dev micDevice
-	var sensor *esphome.BinarySensor
-	var namesSensor *esphome.TextSensor
 
 	h.mic.mu.Lock()
-	h.mic.activeNames = displayNames
-	sensor = h.mic.listeningSensor
-	namesSensor = h.mic.namesSensor
+	h.mic.micIDs = slices.Clone(ids)
 	if len(ids) > 0 && h.mic.stopTap == nil {
-		dev = h.mic.dev
+		dev := h.mic.dev
 		if dev.listenStamped != nil {
 			done := make(chan struct{})
 			frames, unlisten := dev.listenStamped("add-on mic")
@@ -206,15 +189,40 @@ func (h *Host) micActiveChanged(ids []string) {
 	if oldStop != nil {
 		oldStop()
 	}
-	if sensor != nil {
-		sensor.Set(len(ids) > 0)
-	}
-	if namesSensor != nil {
-		namesSensor.Set(fitHAState(strings.Join(displayNames, ", "), 255))
-	}
+	h.showListeningLocked()
 	h.mic.updateMu.Unlock()
 
 	MicListeningChanged.Emit(struct{}{})
+}
+
+// showListeningLocked puts who hears the room now on the names the screen shows and on both Home Assistant
+// sensors. The caller holds updateMu, so that changes at the same moment can't leave a sensor stale.
+func (h *Host) showListeningLocked() {
+	nameMap := h.names()
+	h.mic.mu.Lock()
+	ids := slices.Clone(h.mic.micIDs)
+	if t := h.mic.talking; t != "" && !slices.Contains(ids, t) {
+		ids = append(ids, t)
+	}
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		name := nameMap[id]
+		if name == "" {
+			name = id
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	h.mic.activeNames = names
+	sensor, namesSensor := h.mic.listeningSensor, h.mic.namesSensor
+	h.mic.mu.Unlock()
+
+	if sensor != nil {
+		sensor.Set(len(names) > 0)
+	}
+	if namesSensor != nil {
+		namesSensor.Set(fitHAState(strings.Join(names, ", "), 255))
+	}
 }
 
 // micCallTail is how long after a call, camera talk-back, or takes recording ends that frames are
@@ -318,7 +326,10 @@ func micFrameFlags(d micDevice, callQuietUntil *time.Time) (uint16, bool) {
 // MicListening reports whether any add-on is actively receiving room audio right now (for the
 // device pill on Shows and Spot).
 func (h *Host) MicListening() bool {
-	return len(h.srv.MicListeners()) > 0
+	h.mic.mu.Lock()
+	talking := h.mic.talking != ""
+	h.mic.mu.Unlock()
+	return talking || len(h.srv.MicListeners()) > 0
 }
 
 // MicListeners returns the sorted display names of add-ons actively receiving room audio now.

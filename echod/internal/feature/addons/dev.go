@@ -117,5 +117,8 @@ func asksOf(man catalog.Manifest) catalog.Asks {
 	if man.Assistant != nil {
 		a.Sends = man.Assistant.Sends
 	}
+	if man.Talk != nil {
+		a.TalkSends = man.Talk.Sends
+	}
 	return a
 }

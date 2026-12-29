@@ -43,9 +43,10 @@ func Shown(a Addon, v Version) string {
 		HACall                    []string              `json:",omitempty"`
 		Drawer                    *bool                 `json:",omitempty"`
 		Assistant                 *addonapi.Assistant   `json:",omitempty"`
+		Talk                      *addonapi.TalkTerms   `json:",omitempty"`
 		Libraries                 []addonapi.LibraryUse `json:",omitempty"`
 	}{a.ID, a.Name, a.Author, v.Version, v.Ports, v.Root, v.MemoryMB, v.DiskMB, v.TmpMB, files, v.API, v.Capabilities,
-		v.Commands, v.Entities, v.HARead, v.HACall, v.Drawer, v.Assistant, v.Libraries})
+		v.Commands, v.Entities, v.HARead, v.HACall, v.Drawer, v.Assistant, v.Talk, v.Libraries})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:16])
 }

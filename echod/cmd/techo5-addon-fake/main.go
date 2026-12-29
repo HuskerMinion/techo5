@@ -164,6 +164,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 			return err
 		}
 	}
+	d.micSamples = micSamples
 	fm := newFakeMic(d, micSamples)
 	s.SetMic(fm)
 	defer fm.close()
@@ -183,7 +184,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Assistant: m.Assistant.Names(), Entities: m.Entities,
 		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), UploadsDir: d.uploadsDir, HARead: m.HARead, HACall: m.HACall,
 		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks, StandsIn: m.StandsIn,
-		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelCamera1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelNowPlaying1, addonapi.LevelVideoStream1, addonapi.LevelCategory1, addonapi.LevelAssistant1, addonapi.LevelListen1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, nowplaying1, videostream1, category1, assistant1 and listen1 would be
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelCamera1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelNowPlaying1, addonapi.LevelVideoStream1, addonapi.LevelCategory1, addonapi.LevelAssistant1, addonapi.LevelListen1, addonapi.LevelTalk1}}) // as a listing that requires device1, sound1, volume1, weather1, calendar1, upload1, face1, radio1, look1, look2, mic1, wake1, audio1, nowplaying1, videostream1, category1, assistant1, listen1 and talk1 would be
 	if err != nil {
 		return err
 	}
@@ -284,6 +285,10 @@ type fake struct {
 
 	// Add-on wake words (wake1, wake.go), as registered by the add-on and selected from the keyboard.
 	wake *fakeWake
+
+	// Live voice (talk1, talk.go): the turn that is open, and -mic's sound, which it hears.
+	talking    *fakeTalk
+	micSamples []int16
 }
 
 type fakeTimer struct {
@@ -765,6 +770,8 @@ const help = `the keyboard's commands:
   voice heard WORDS     the words heard in this turn, for an add-on granted voice.transcripts
   voice reply WORDS     the reply in this turn, likewise
   voice turn WORDS      a whole turn: listening, thinking with WORDS heard, replying "Done." (then with audio), then idle, and its turn event
+  talk [SECONDS]        somebody says the wake word the add-on answers (talk): it hears -mic's sound, or quiet
+  talk stop             the stop word ends that conversation
   answer ENTITY...      an answer is about these entities (answer.entities)
   answer state ENTITY STATE [JSON] one of them is in this state, with these attributes (answer.state)
   select ID [1|2]       select a registered add-on wake word in slot 1 (default) or 2 and send wake.active
@@ -901,6 +908,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.say("transport %s: the add-on answered ok: %v", rest, d.srv.Transport(d.id, rest))
 		case "voice":
 			d.voiceKeys(rest)
+		case "talk":
+			d.talkKeys(rest)
 		case "answer":
 			d.answerKeys(rest)
 		case "select", "unselect":

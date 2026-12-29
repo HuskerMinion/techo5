@@ -49,6 +49,7 @@ var CapabilityLines = map[string]string{
 	addonapi.CapAnswerControl:    "web_addon_cap_answer_control",
 	addonapi.CapMicListen:        "web_addon_cap_mic_listen",
 	addonapi.CapWakeDetect:       "web_addon_cap_wake_detect",
+	addonapi.CapTalk:             "web_addon_cap_talk",
 	addonapi.CapHARead:           "web_addon_cap_ha_read",
 	addonapi.CapHACall:           "web_addon_cap_ha_call",
 	addonapi.CapLibraryRead:      "web_addon_cap_library_read",

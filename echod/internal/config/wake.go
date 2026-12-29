@@ -1,8 +1,14 @@
 package config
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
-var errWakeMode = errors.New("wake word: choose either a wake call or realtime voice")
+// errOwnWord is an add-on asked to answer a wake word it listens for itself: it would open its own turns.
+var errOwnWord = errors.New("wake word: this add-on listens for that word itself, so it can't answer it too")
+
+var errWakeMode = errors.New("wake word: choose one of a wake call, realtime voice and an add-on")
 
 // Wake is the wake word configuration, indexed by Home Assistant's wake word slot.
 type Wake struct {
@@ -224,7 +230,7 @@ type WakeWord struct {
 	// CallContact is a phone book contact, by its first name, that a wake of this slot calls in place
 	// of opening a turn, while the phone is idle (feature/voice). Empty, the default, is the usual
 	// assistant. The number stays in the phone book. Like Realtime, it is the device's own choice: never
-	// in a settings file, and never together with Realtime.
+	// in a settings file, and never together with Realtime or Talk.
 	CallContact string `json:"call_contact,omitempty"`
 
 	ID string `json:"id"`
@@ -280,6 +286,10 @@ type WakeWord struct {
 
 	// Realtime is this slot answered by realtime voice (config.Realtime) in place of its assistant.
 	Realtime bool `json:"realtime,omitempty"`
+
+	// Talk is the id of the add-on that answers this slot with live voice (addonapi "talk1") in place of its
+	// assistant. The device's own choice as Realtime is, and never together with it or CallContact.
+	Talk string `json:"talk,omitempty"`
 }
 
 const (
@@ -447,7 +457,7 @@ type WakeWriter struct {
 }
 
 // CallContact chooses the contact a wake of the slot calls, or none with "". Refused for a slot set for
-// realtime voice, checked in the same update as it is written.
+// realtime voice or an add-on's, checked in the same update as it is written.
 func (w WakeWriter) CallContact(v string) error {
 	if w.slot < 0 {
 		return errSlot(w.slot)
@@ -458,7 +468,7 @@ func (w WakeWriter) CallContact(v string) error {
 			c.Wake.Words = append(c.Wake.Words, DefaultWakeWord())
 		}
 		word := &c.Wake.Words[w.slot]
-		if v != "" && word.Realtime {
+		if v != "" && (word.Realtime || word.Talk != "") {
 			conflict = true
 			return
 		}
@@ -470,16 +480,67 @@ func (w WakeWriter) CallContact(v string) error {
 	return err
 }
 
+// Talk chooses the add-on that answers the slot with live voice, or none with "". Refused for a slot with
+// no wake word, for one set for realtime voice or a wake call, and for a word that add-on listens for.
+func (w WakeWriter) Talk(addon string) error {
+	if w.slot < 0 {
+		return errSlot(w.slot)
+	}
+	var refused error
+	err := w.st.Update(func(c *Config) {
+		if w.slot == 0 && len(c.Wake.Words) == 0 {
+			c.Wake.Words = append(c.Wake.Words, DefaultWakeWord())
+		}
+		if w.slot >= len(c.Wake.Words) {
+			refused = errSlot(w.slot)
+			return
+		}
+		word := &c.Wake.Words[w.slot]
+		switch {
+		case addon != "" && (word.Realtime || word.CallContact != ""):
+			refused = errWakeMode
+		case addon != "" && word.Addon == addon:
+			refused = errOwnWord
+		case addon != "" && w.slot > 0 && word.ID == "":
+			refused = errSlot(w.slot)
+		default:
+			word.Talk = addon
+		}
+	})
+	if err == nil {
+		err = refused
+	}
+	return err
+}
+
+// ForgetTalk takes a removed add-on off every slot it answers, which their usual assistant has again.
+func (w Writer) ForgetTalk(addon string) error {
+	has := func(word WakeWord) bool { return addon != "" && word.Talk == addon }
+	if !slices.ContainsFunc(w.st.Get().Wake.Words, has) {
+		return nil
+	}
+	return w.st.Update(func(c *Config) {
+		for i := range c.Wake.Words {
+			if has(c.Wake.Words[i]) {
+				c.Wake.Words[i].Talk = ""
+			}
+		}
+	})
+}
+
 func (w WakeWriter) ID(v string) error {
 	return w.Choice(v, "")
 }
 
 // Choice sets the slot's wake word ID and owning add-on ID (empty for non-add-on words) in one
-// write to state.json.
+// write to state.json. An add-on that answered the slot no longer does once the word is its own.
 func (w WakeWriter) Choice(id, addon string) error {
 	return w.word(func(word *WakeWord) {
 		word.ID = id
 		word.Addon = addon
+		if addon != "" && word.Talk == addon {
+			word.Talk = ""
+		}
 	})
 }
 

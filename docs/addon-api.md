@@ -16,7 +16,8 @@ state, its alarms and timers, its clock and units, and that it is about to be st
 [addon-api-plan.md](addon-api-plan.md); later levels have plans of their own:
 [face1-plan.md](face1-plan.md) (`face1`, `radio1`), [libraries-plan.md](libraries-plan.md)
 (`library1`), [mic1-plan.md](mic1-plan.md) (`mic1`) and [addon-wake-plan.md](addon-wake-plan.md)
-(`wake1`).
+(`wake1`). An add-on can also answer a wake word itself, with live voice: see
+[Live voice](#live-voice-talk1) (`talk1`).
 
 Everything here is checked by the daemon on every request. An add-on gets only the capabilities its
 catalog entry lists, which the owner saw on the consent screen before ticking the box.
@@ -124,6 +125,7 @@ Each is one line on the consent screen, word for word:
 | `answer.control` | **Controls the Home Assistant entities an answer is about when somebody touches its page or card, and is told their state for as long as that goes on: lights, switches, fans, humidifiers, heating and cooling, blinds, playback and volume. Never locks, alarms, scenes or scripts, and it opens nothing Home Assistant has as a door, garage, gate or window.** | `answer.call` (requires `answer1`; only beside `answer.entities` and `screen`) |
 | `mic.listen` | **Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.** | `mic.start`, `mic.stop`, `mic.status`; `mic.state` events and `mic.sock` (requires `mic1`; Shows, Spot and Dots) |
 | `wake.detect` | **Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.** | `wake.register`, `wake.unregister`, `wake.status`, `wake.report`; `wake.active` events (requires `mic1` and `wake1`; only beside `mic.listen`; Shows, Spot and Dots) |
+| `talk` | **Answers a wake word you choose for it. From then until the conversation ends, everything said near this device goes to this add-on as sound, and it can send it to an internet service.** Under it, also in bold: **Where the sound goes, in its author's words: *your `sends`*** | `talk.ready`, `talk.state`, `talk.flush`, `talk.end`; the `talk.start` and `talk.ended` events, and a socket for each turn (requires `talk1`; Shows, Spot and Dots) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
 | `ha.call` | **Asks Home Assistant to run these actions, on the entities it reads and no others: *light.turn_on*.** | `ha.call` (stage 3, requires `voice1`) |
 | `buttons` | Is told when this device's buttons are pressed; the device still does what it always does. | the `button` event (stage 4, requires `device1`) |
@@ -3272,6 +3274,111 @@ wake words and engine in its README. An add-on that relies on a helper outside T
 (such as an engine that needs root) names that helper and what it runs as in its README and listing;
 the catalog lists only the unprivileged add-on.
 
+## Live voice (`talk1`)
+
+With `talk`, your add-on answers a wake word itself, in place of the owner's assistant. It hears the
+room and speaks back at the same time, so people can talk over an answer. Which model you use, how
+you sign in and what sound format it wants are up to you.
+
+`addon.json` and the catalog entry both say where the sound goes:
+
+```json
+"capabilities": ["talk", "settings"],
+"talk": {"sends": "To Example AI, with the key you enter. They bill you for it"}
+```
+
+`sends` is at most 160 characters. Name every service the sound can go to, or say that it goes to a server
+the owner sets. It is on the consent screen in bold, and other words for it ask the owner again. The catalog
+entry requires `api1` and `talk1`. You don't need `mic.listen` or `audio.play`.
+
+The owner picks the wake word under **Wake words it answers** on your add-on's card. Until then you
+hear nothing.
+
+### A turn
+
+1. Send `talk.ready` once you can take a turn: `{"ready": true}`. If you can't, say why in a few words:
+   `{"ready": false, "reason": "Not signed in"}`. The card shows it. A new connection starts as not ready.
+2. Somebody says the wake word or presses the device's button. You get `talk.start`:
+
+   ```json
+   {"turn": 3, "socket": "talk-3.sock", "language": "en-US", "seconds": 300, "near_speech": true}
+   ```
+
+3. Connect to that socket within 5 seconds. It is in the folder of `TECHO5_ADDON_API`. What was said since
+   the wake word is waiting for you.
+4. Read the room from it and write your answer to it, until the turn ends.
+5. You get `talk.ended` with the reason.
+
+Only somebody in the room can start a turn. An add-on can't, and neither can Home Assistant. An add-on that
+listens for a wake word of its own ([`wake.detect`](#wake-words-wake1)) can't answer that word. If you aren't
+ready, the device plays its failure tone and no sound goes anywhere.
+
+### The sound
+
+The room comes as [`mic.sock` frames](#socket-and-frame-format-micsock) do: 16 kHz mono, 20 ms each, with the
+device's own sound taken out where its echo cancellation is on. The flags are:
+
+| Flag | Means |
+| --- | --- |
+| `0x0001` | The device's speaker is playing. |
+| `0x0004` | The device can tell a person from its own speaker right now. |
+| `0x0008` | A person is talking over the speaker. Only with `0x0004`. It is a hint: a loud answer can set it. |
+
+`near_speech` in `talk.start` says whether this device can set the last two at all. How well a device hears
+somebody over its own voice depends on the model and the volume, and isn't measured on all of them. The wake
+word cuts in as well.
+
+Your voice goes back in pieces, each with a 12-byte big-endian header:
+
+| Bytes | Type | Meaning |
+| --- | --- | --- |
+| `0..3` | `uint32` | Epoch: 0 at first, then the one the last `talk.flush` answered |
+| `4..7` | `uint32` | Sample rate: 16000, 24000 or 48000. Keep to one within an epoch. |
+| `8..9` | `uint16` | `0x0001` on the last piece of an answer, which may be empty |
+| `10..11` | `uint16` | How many samples follow, at most 4800 |
+| `12..` | `int16` (little-endian) | 16-bit mono |
+
+Send as fast as you like. The device keeps a few seconds and then makes you wait.
+
+### Ops
+
+| Op | What it does |
+| --- | --- |
+| `talk.state` `{"turn": 3, "state": "thinking"}` | Says what you are doing: `listening`, `thinking` or `speaking`. The ring and the screen follow it. While your voice is heard the device shows that by itself. Answers `played_ms` and `buffered_ms`. |
+| `talk.flush` `{"turn": 3}` | Drops your voice that was not heard yet, for when somebody talks over it. Answers `played_ms`, where to tell your model it was cut off, `dropped_ms`, and the `epoch` to send from here on. |
+| `talk.end` `{"turn": 3, "reason": "goodbye"}` | You are done. The room's sound stops at once, and what you already sent is still played. With `"failed": true` the rest is dropped and the device plays its failure tone. |
+
+`talk.ended` gives one of these reasons:
+
+| Reason | Means |
+| --- | --- |
+| `done` | Your own `talk.end`. |
+| `stopped` | Somebody said the stop word or a wake word, or pressed the button. |
+| `taken` | A call, an alarm, a timer or an announcement. |
+| `muted` | The microphones were muted. |
+| `time` | The `seconds` were used up. |
+| `error` | You said `failed`, never connected, hung up or broke the format. |
+
+In Go: `Client.TalkReady`, `TalkStartOf`, `Client.DialTalk`, then `Talk.Hear`, `Say`, `Flush`, `State`, `End`
+and `Fail`. [`echod/cmd/techo5-addon-echo`](../echod/cmd/techo5-addon-echo) is a small add-on to start from:
+it says back what it hears, stops when you talk over it, and uses no service.
+
+### What the device sees to
+
+- Muted means no sound at all. A call or a ring ends the turn.
+- A turn lasts 5 minutes at most. Its time counts toward the minutes a day set under **Realtime voice**.
+- During a turn your add-on is shown as listening, on the screen and in Home Assistant, as with
+  [room audio](#privacy-boundary).
+- TECHO5 records nothing of it. If you are too slow to read, frames are dropped and `seq` shows the gap.
+- The owner's Home Assistant doesn't take part. Your add-on can't control the house through `talk`.
+
+### Catalog review rule for `talk`
+
+An add-on may send room audio off the device only during a conversation the user opened with its wake word
+or a button on the device. Its consent line and README must name every service it can send to, or say that it
+goes to a server the user sets. The README also says who pays for the service. The rule for `mic.listen`
+stays as it is.
+
 ## Hardware video stream (`videostream1`)
 
 Every device takes `videostream1` in the catalog, but only one with a hardware video decoder and a DRM
@@ -3419,7 +3526,8 @@ done, and takes from the keyboard what a device would send: `command NAME [JSON]
 `shutdown [WHY]` send `near_miss`, `button`, `device.state`, `alarms`, `locale` and `shutdown`; `weather [TEMP|off]`
 changes the fake's forecast and sends `weather`; `assistant NAME [JSON]` calls a command as the voice
 assistant does, and prints what the model would be told; `calendar [TITLE|off]` changes the fake's calendar and
-sends `calendar`; `help` lists them all. `-settings values.json`
+sends `calendar`; `talk [SECONDS]` opens a live voice turn, in which the add-on hears `-mic`'s sound, and `talk stop`
+ends it; `help` lists them all. `-settings values.json`
 gives it settings to start with, and `-family spot` or `dot` changes the device hello describes (a dot
 refuses the screen, as a Dot does).
 

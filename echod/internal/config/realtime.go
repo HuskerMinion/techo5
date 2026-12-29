@@ -107,7 +107,7 @@ func (w WakeWriter) Realtime(on bool) error {
 	conflict := false
 	err := w.st.Update(func(c *Config) {
 		switch {
-		case on && w.slot < len(c.Wake.Words) && c.Wake.Words[w.slot].CallContact != "":
+		case on && w.slot < len(c.Wake.Words) && (c.Wake.Words[w.slot].CallContact != "" || c.Wake.Words[w.slot].Talk != ""):
 			conflict = true
 		case w.slot > 0 && w.slot < len(c.Wake.Words) && on && c.Wake.Words[w.slot].ID == "":
 			none = true // a slot with no word in it: nothing would wake it
