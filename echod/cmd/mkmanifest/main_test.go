@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -680,5 +683,90 @@ func TestBrownie49TreeFlashBytes(t *testing.T) {
 	}
 	if got := m.Rootfs["arm-brownie"].TreeFlashBytes; got != 70000000 {
 		t.Errorf("tree_flash_bytes %d", got)
+	}
+}
+
+// A release elsewhere of the same version: its rootfs and assets are named at their own addresses, beside this
+// release's, and only when that manifest carries this key's signature.
+func TestAnotherReleaseIsIncluded(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name, body string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	key := put("key", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	otherKey := put("other-key", base64.StdEncoding.EncodeToString(append(make([]byte, 31), 1)))
+	arm := put("echod-arm", "show")
+	view, viewBoot := put("techo5-rootfs-view.tar.gz", "view"), put("techo5-boot-view.img", "boot")
+	const there = "https://example/lenovo/download/v1.2.3"
+	lenovo := func(version, from, signedWith string) string {
+		t.Helper()
+		out := filepath.Join(dir, "lenovo.json")
+		if err := run(update.Manifest{Version: version}, from, map[string]string{"arm": arm},
+			map[string]string{"arm-view": view}, []string{viewBoot}, out); err != nil {
+			t.Fatal(err)
+		}
+		if err := sign(out, signedWith); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	m := update.Manifest{Version: "v1.2.3"}
+	if err := includeRelease(&m, lenovo("v1.2.3", there, key), key); err != nil {
+		t.Fatal(err)
+	}
+	show, out := put("techo5-rootfs.tar.gz", "s"), filepath.Join(dir, "manifest.json")
+	if err := run(m, "https://example/download/v1.2.3", map[string]string{"arm": arm},
+		map[string]string{"arm": show}, []string{put("techo5-boot.img", "b")}, out); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got update.Manifest
+	if err := json.Unmarshal(encoded, &got); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("view"))
+	if b := got.Rootfs["arm-view"]; b.URL != there+"/techo5-rootfs-view.tar.gz" || b.Size != 4 || b.SHA256 != hex.EncodeToString(sum[:]) {
+		t.Errorf("the other release's rootfs is named as %+v", b)
+	}
+	if u := got.Assets["techo5-boot-view.img"].URL; u != there+"/techo5-boot-view.img" {
+		t.Errorf("the other release's asset at %q", u)
+	}
+	if u := got.Rootfs["arm"].URL; u != "https://example/download/v1.2.3/techo5-rootfs.tar.gz" {
+		t.Errorf("this release's rootfs at %q", u)
+	}
+	if len(got.Rootfs) != 2 || len(got.Assets) != 2 || !strings.HasPrefix(got.Binaries["arm"].URL, "https://example/download/") {
+		t.Errorf("unexpected entries: %+v", got)
+	}
+
+	// The same rootfs or asset given here as well is refused, never quietly one of the two.
+	for name, args := range map[string][2]string{"rootfs": {view, show}, "asset": {"", viewBoot}} {
+		m := update.Manifest{Version: "v1.2.3"}
+		if err := includeRelease(&m, lenovo("v1.2.3", there, key), key); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(m, "https://example/d", map[string]string{"arm": arm}, map[string]string{"arm-view": args[0]},
+			[]string{args[1]}, out); err == nil || !strings.Contains(err.Error(), "-include") {
+			t.Errorf("a %s given twice: %v", name, err)
+		}
+	}
+	for name, c := range map[string]struct{ version, from, signedWith, key, want string }{
+		"another version": {"v1.2.4", there, key, key, "not v1.2.3"},
+		"another key":     {"v1.2.3", there, otherKey, key, "not signed"},
+		"no key":          {"v1.2.3", there, key, "", "needs -sign-key"},
+		"not over https":  {"v1.2.3", "http://example", key, key, "no usable address"},
+	} {
+		m := update.Manifest{Version: "v1.2.3"}
+		if err := includeRelease(&m, lenovo(c.version, c.from, c.signedWith), c.key); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

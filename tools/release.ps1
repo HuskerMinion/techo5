@@ -130,6 +130,11 @@ param(
     # published as lk2nd-<tag>-techo5-thinksmart-<version>-source.tar.gz.
     [string]$ThinkSmartLk2nd = '',
     [string]$ThinkSmartLk2ndSource = '',
+    # The ThinkSmart View's files come from techo5-lenovo's release of this same version, published first
+    # (its tools/release-lenovo.py), instead of from the six parameters above. This release's signed manifest then
+    # names them at their addresses there, so a View that asks this repository keeps getting its updates and an
+    # older checkout's install-thinksmart.py its images. Without either, ThinkSmart Views stay where they are.
+    [switch]$Lenovo,
     # The release signing key (ed25519 seed, base64). Devices take a manifest only with its signature, so
     # a release cannot be published without it. Keep it off every repository and backed up: $env:TECHO5_SIGN_KEY.
     [string]$SignKey = $env:TECHO5_SIGN_KEY,
@@ -697,6 +702,31 @@ if ($ThinkSmartLk2nd) {
 if ($ThinkSmartLk2ndSource -and -not $ThinkSmartLk2nd) { throw "-ThinkSmartLk2ndSource goes with -ThinkSmartLk2nd" }
 if (-not $SignKey -or -not (Test-Path $SignKey)) { throw "no release signing key: set TECHO5_SIGN_KEY or pass -SignKey" }
 $repo = 'HuskerMinion/techo5'
+# What techo5-lenovo's release publishes, taken from the release itself: it has to be out, not a draft, and hold
+# every file its manifest names at the size named, or Views would be offered an update they cannot fetch.
+# mkmanifest checks its signature and version (-include).
+$lenovoManifest = ''
+if ($Lenovo) {
+    if (@($thinkSmartSet + @($ThinkSmartSystem, $ThinkSmartLk2nd, $ThinkSmartLk2ndSource) | Where-Object { $_ })) { throw "-Lenovo takes the ThinkSmart View's files from techo5-lenovo's release: give no -ThinkSmart files with it" }
+    $lenovoRepo = 'HuskerMinion/techo5-lenovo'
+    $lenovoDir = Join-Path ([System.IO.Path]::GetTempPath()) "techo5-lenovo-$PID"
+    New-Item -ItemType Directory -Force $lenovoDir | Out-Null
+    & gh release download $Version --repo $lenovoRepo -p manifest.json -p manifest.json.sig -D $lenovoDir --clobber
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $lenovoDir 'manifest.json.sig'))) { throw "$lenovoRepo has no release $Version with a signed manifest: publish it first, or leave -Lenovo out" }
+    $lenovoManifest = Join-Path $lenovoDir 'manifest.json'
+    $lenovoRelease = (& gh release view $Version --repo $lenovoRepo --json isDraft,assets) -join "`n" | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $lenovoRelease.isDraft) { throw "$lenovoRepo's release $Version is not published" }
+    $m = Get-Content -Raw $lenovoManifest | ConvertFrom-Json
+    foreach ($e in @($m.rootfs.PSObject.Properties) + @($m.assets.PSObject.Properties) | Where-Object { $_ }) {
+        $n = Split-Path -Leaf $e.Value.url
+        if ($e.Value.url -ne "https://github.com/$lenovoRepo/releases/download/$Version/$n") { throw "$lenovoRepo's manifest names $n at $($e.Value.url), which is not its release $Version" }
+        $there = $lenovoRelease.assets | Where-Object { $_.name -eq $n }
+        if (-not $there -or $there.size -ne $e.Value.size -or ($there.digest -and $there.digest -ne "sha256:$($e.Value.sha256)")) { throw "$lenovoRepo's release $Version does not hold $n as its manifest names it" }
+    }
+    Write-Host "== ThinkSmart View: from $lenovoRepo $Version"
+} elseif (-not $ThinkSmartRootfs) {
+    Write-Warning "no -Lenovo and no -ThinkSmartRootfs: ThinkSmart Views are not offered this release"
+}
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 # The add-on catalog is signed and published at the end, once the release is up (below). Its checks run
 # here first as a dry run, so a techo5-addons checkout that is missing or not at its origin/main, or a
@@ -959,6 +989,7 @@ try {
     # Under the signature, not just in SHA256SUMS: install-show.py writes a boot image to a unit, and
     # nothing signs SHA256SUMS, so whatever could serve a substituted list could serve the image too.
     foreach ($a in $bootAssets + $agentAssets) { $mk += @('-asset', $a) }
+    if ($lenovoManifest) { $mk += @('-include', $lenovoManifest) }
     & $Go @mk
     if ($LASTEXITCODE -ne 0) { throw 'mkmanifest failed' }
     Get-Content (Join-Path $bin 'manifest.json')

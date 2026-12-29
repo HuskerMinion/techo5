@@ -495,8 +495,9 @@ The Show release also carries the Show 8 2nd gen (athena) and Skylight files: `-
 `-AthenaImage`, `-AthenaBoot` and `-AthenaKernelSource` for the first, `-SkylightRootfs`,
 `-SkylightStore`, `-SkylightBoot`, `-SkylightInstaller` and `-SkylightKernelSource` for the second
 (`-NoSkylight` to leave them out). The ThinkSmart View's six files go in the same way (`-ThinkSmartRootfs` and the five
-`tools/linux/thinksmart/release-images.sh` prints with it), and athena's U-Boot from CI as `-AthenaUBoot`
-and `-AthenaUBootSource`. The param block in `tools/release.ps1` says what each one is.
+`tools/linux/thinksmart/release-images.sh` prints with it). Once
+[techo5-lenovo](https://github.com/HuskerMinion/techo5-lenovo) has published the same version, `-Lenovo` names the
+files of that release instead. athena's U-Boot goes in from CI as `-AthenaUBoot` and `-AthenaUBootSource`. The param block in `tools/release.ps1` says what each one is.
 
 The Show 5 2nd gen on Linux 6.18 (cronos) goes in the same release as `-Cronos618Rootfs`, `-Cronos618Boot`,
 `-Cronos618Source` and `-Cronos618WifiSource` (build.sh's `mt76x8_wlan-cronos-source.tar.xz`, the Wi-Fi module's complete source,
