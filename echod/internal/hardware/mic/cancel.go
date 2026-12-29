@@ -250,6 +250,11 @@ type canceller struct {
 	diagMu sync.Mutex
 	diag   nearDiag
 
+	// chime is what lets a filter new to the room learn from a wake sound (chime_learn.go), and louder
+	// is what hands on the microphone while the filter makes things worse (louder.go).
+	chime  chimeLearn
+	louder louder
+
 	// hold counts down the samples still to filter after the loopback went quiet. Reader-only.
 	hold int
 }
@@ -497,6 +502,7 @@ func (c *canceller) fitTaps(taps int) {
 	}
 	f.SetAdapting(c.adapting.Load())
 	c.filter.Store(&filterSlot{f})
+	c.chime.forget()
 	f.SetAdapting(c.adapting.Load()) // a SetAdapting between the two lines above reached the old filter
 	slog.Info("echo cancellation filter length", "from", old.Taps(), "to", taps)
 }
@@ -522,6 +528,7 @@ func (c *canceller) resetStats() {
 	c.winCount = 0
 	c.leak = 0
 	c.leakSet = false
+	c.louder = louder{}
 	floor := max(c.roomFloor, c.levels().minFloorMS)
 	c.diagMu.Lock()
 	c.diag = nearDiag{roomFloor: floor, failed: "idle"}
@@ -596,6 +603,9 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 		c.updateFloor(meanSquare(mic))
 		if c.active.Swap(false) {
 			attrs := []any{"best_db", float64(c.best.Load()) / 1000, "last_db", float64(c.erle.Load()) / 1000}
+			if c.louder.frames > 0 { // how long the microphone was handed on in the filter's place
+				attrs = append(attrs, "passed_ms", c.louder.frames*FrameSamples*1000/Rate)
+			}
 			if c.who != "" {
 				attrs = append(attrs, "for", c.who)
 			}
@@ -617,6 +627,10 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 		slog.Info("echo cancellation running", attrs...)
 	}
 
+	// Every frame, so a SetAdapting from elsewhere at the same moment is never lost for more than one.
+	if f, on := c.filter.Load(), c.adapting.Load() || c.chime.now(monoNS(c.clock())); f.Adapting() != on {
+		f.SetAdapting(on)
+	}
 	out, erleDB, err := c.process(mic, c.ref)
 	if err != nil {
 		slog.Error("echo cancellation failed", "err", err)
@@ -640,6 +654,10 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 	}
 	c.mono = c.mono[:len(out)]
 	copy(c.mono, out)
+	if c.ext == nil {
+		c.chime.note(monoNS(c.clock()), c.ref, erleDB)
+		c.louder.fix(mic, c.mono)
+	}
 	return c.mono
 }
 

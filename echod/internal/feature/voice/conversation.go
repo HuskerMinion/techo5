@@ -1554,7 +1554,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	if !c.be.Ready() {
 		slog.Warn("no voice pipeline ready, ignoring wake", "slot", slot+1, "backend", c.be.Name())
 		if n.chimed.IsZero() {
-			wakeChime(slot, n.followUp)
+			soundWake(slot, n.followUp)
 		}
 		why := FailedNoAssistant
 		if _, home := c.be.(ha); home {
@@ -1666,7 +1666,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	wantWake := !n.continued && onHA && c.wantsWakeAudio(n, phrase, slot)
 	mayHold := wantWake && !cr.addon && !c.isAddonSlot(slot)
 	if n.chimed.IsZero() && !mayHold && (n.longer == nil || !n.longer.again) {
-		wakeChime(slot, n.followUp)
+		soundWake(slot, n.followUp)
 	}
 	begin := func() error { return nil }
 	if !n.continued {
@@ -1804,13 +1804,13 @@ func (c *conversation) start(n nextTurn) (started bool) {
 				} else {
 					unlisten()
 					if mayHold && n.chimed.IsZero() {
-						wakeChime(slot, n.followUp)
+						soundWake(slot, n.followUp)
 					}
 					c.send("start", func() error { return be.Start(asked) })
 				}
 			} else {
 				if mayHold && n.chimed.IsZero() {
-					wakeChime(slot, n.followUp)
+					soundWake(slot, n.followUp)
 				}
 				c.send("start", func() error { return be.Start(asked) })
 			}
@@ -2353,6 +2353,8 @@ func (c *conversation) clearPending() {
 // echo removed at all ("echo cancellation idle best_db=0"), and a "stop" said over it had the device's
 // whole voice to be heard through (#901). The reply is the device talking, so it learns then, and a
 // "stop" over it is a moment of an answer otherwise all echo.
+//
+// The wake sound itself is the exception, for a canceller that doesn't know the room yet (soundWake).
 func (c *conversation) adapt() { setAdapting(!(c.holding && c.phase == phaseListening)) }
 
 // setAdapting is the canceller's switch; a test stands in to watch it.
@@ -2414,7 +2416,7 @@ func (c *conversation) playHeldChime(why string) {
 	c.clearHeldChime()
 	if wakeword.Tones(c.slot, c.followUp) {
 		slog.Info("wake sound played", "slot", c.slot+1, "why", why)
-		wakeChime(c.slot, c.followUp)
+		soundWake(c.slot, c.followUp)
 	}
 	if notify != nil {
 		close(notify)
@@ -2638,6 +2640,20 @@ func (c *conversation) postWokeToken(slot int, at time.Time, heard wakeClarity, 
 
 // wakeChime plays a turn's wake sound; a test stands in to count them.
 var wakeChime = wakeword.Chime
+
+// soundWake plays a turn's wake sound and tells the echo canceller when it is heard: one new to the room
+// learns from it, though the turn it opens has learning off (adapt, mic.LearnChime).
+func soundWake(slot int, followUp bool) {
+	wakeChime(slot, followUp)
+	if !wakeword.Tones(slot, followUp) {
+		return
+	}
+	from := time.Now().Add(speaker.Get().Latency() + speaker.Get().WakeDelay())
+	learnChime(from, from.Add(wakeword.ChimeLength(slot, followUp)+captureLag))
+}
+
+// learnChime is the canceller's side of it; a test stands in to watch it.
+var learnChime = func(from, to time.Time) { mic.Get().LearnChime(from, to) }
 
 // wakeClarity is how far a wake word stood out from the room here, in dB, as Nearest device measured it to
 // weigh the wake against the other devices (#727). measured is false for a wake it did not weigh, Nearest

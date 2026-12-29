@@ -457,7 +457,7 @@ func (v *Voice) ChimeNow(slot int) time.Time {
 	if v.turn.willCheckWake(slot) {
 		return time.Time{}
 	}
-	wakeChime(slot, false)
+	soundWake(slot, false)
 	return time.Now()
 }
 
