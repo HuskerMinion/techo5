@@ -43,7 +43,8 @@ func init() {
 
 // Names is every program an echod can be run as, in every build: the ones a build does not carry are
 // refused by name, never taken for echod itself.
-var Names = []string{"btbridge", "ubiblock"}
+// One board's own (programs_lidar.go) are named in its build only.
+var Names = append([]string{"btbridge", "ubiblock"}, boardNames...)
 
 // Main is a program's entry point: its arguments without the program name, and its exit status.
 type Main func(args []string) int
