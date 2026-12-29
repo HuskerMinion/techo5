@@ -7,7 +7,7 @@ Thanks for wanting to help. Bug reports, testing on your own devices and pull re
 Open an issue with:
 
 - the device and its generation (for example Echo Show 8 2nd gen, Echo Dot 3rd gen, Skylight Calendar 15
-  or ThinkSmart View) and the TECHO5 version
+  or ThinkSmart View, or a Lenovo Smart Display 8) and the TECHO5 version
 - what you did, what you expected, and what happened
 - the device's diagnostics, if you can get them: on its setup page, **Status** → **Download diagnostics**
   ([docs/setup.md](docs/setup.md#questions-and-problems)); with SSH on, the whole log is `/data/techo5-linux/techo5.log`

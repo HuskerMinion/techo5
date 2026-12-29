@@ -118,6 +118,7 @@ Assistant. [Setting it up](docs/setup.md) covers all of it.
 | <img src="docs/images/badges/cannoli.png" alt="" width="36" align="absmiddle"> **Echo Dot, 5th gen with clock** (2022, `cheesecake`) | AEOCZ | [install-cannoli.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cannoli.md) | New, run on very few units |
 | <img src="docs/images/badges/churro.png" alt="" width="36" align="absmiddle"> **Echo Pop, 1st gen** (2023, `churro`) | C2H4R9 | [install-churro.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-churro.md) | Working on a few units. One that Fire OS has updated needs an extra option, and some can't be installed yet ([check yours](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-churro.md#which-units-can-be-installed)) |
 | **Lenovo ThinkSmart View**, no unlock | CD-18781Y | [install-thinksmart.md](docs/install-thinksmart.md) | Working on several units (ported by [@tfitts](https://github.com/tfitts)) |
+| **Lenovo Smart Display 8** (`amber`) | SD-8501F | [install-amber.md](https://github.com/HuskerMinion/techo5-lenovo/blob/main/docs/install-amber.md) | Working on one unit; the installer starts from Lenovo's software, and you build the image (ported by [@trader987](https://github.com/trader987)) |
 | **Lenovo Smart Clock, 1st gen** (`sparrow`) | CD-24501F | [install-sparrow.md](docs/install-sparrow.md) | Working on two units; the installer builds the image on your computer (ported by [@SwayneManor](https://github.com/SwayneManor)) |
 | **Skylight Calendar 15**, no unlock | 150-CAL | [install-skylight.md](docs/install-skylight.md) | Working on one unit; screen and speaker, no microphone |
 | **Meta Portal**, no unlock | Portal (2nd gen) | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel) | Tested on one |
@@ -214,6 +215,7 @@ settings and the Echo Spot.
 | Echo 4th gen | 6 |
 | Echo Dot 5th gen, Echo Pop | 3 |
 | Lenovo ThinkSmart View | 2 |
+| Lenovo Smart Display 8 | 4, two at a time |
 | Lenovo Smart Clock, 1st gen | 2 |
 
 On my Show 5 it hears me fine from across the room. With music playing I have to raise my voice. It
@@ -235,7 +237,7 @@ Want a wake word that isn't in the list? [Train one](docs/training-wake-word.md)
 | Layer | What |
 |---|---|
 | Boot | The device's own bootloader, a kernel, and a rescue system |
-| Kernel | TECHO5's own mainline Linux on the Show 8 2nd gen, Echo Pop, ThinkSmart View and Skylight, and as a choice on the Show 5 1st and 2nd gen, the Spot, and the Dot 4 with or without a clock. The others run the 3.18 to 5.4 kernel made for the device, rebuilt or as it came |
+| Kernel | TECHO5's own mainline Linux on the Show 8 2nd gen, Echo Pop, ThinkSmart View, Smart Display 8 and Skylight, and as a choice on the Show 5 1st and 2nd gen, the Spot, and the Dot 4 with or without a clock. The others run the 3.18 to 5.4 kernel made for the device, rebuilt or as it came |
 | System | Alpine Linux, read-only. Most devices have two slots, and a new version has to start properly before it stays |
 | Daemon | `echod`, one Go program: audio, wake word, screen, touch, camera, Bluetooth, updates |
 | Home Assistant | The native ESPHome API: voice satellite, media player, camera, update, settings |

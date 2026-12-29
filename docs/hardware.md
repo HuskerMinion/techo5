@@ -495,8 +495,9 @@ image).
 
 Every screen model in the table shows TECHO5's logo at power-on, before the daemon's own splash: from
 its bootloader, or on the Skylight from the kernel. The ThinkSmart View and the
-Smart Clock are not in the table: their installers write no logo. The Shows and the Spot then show
-the same small mark, moving, until the clock is up. All of it is our work, with our own tools:
+Smart Clock are not in the table: their installers write no logo. On the Smart Display 8 it is lk2nd's. The
+Shows and the Spot then show the same small mark, moving, until the clock is up. All of it is our work, with
+our own tools:
 
 | Model | Where the logo lives | Done on our units | Written by |
 | --- | --- | --- | --- |
@@ -506,6 +507,7 @@ the same small mark, moving, until the clock is up. All of it is our work, with 
 | Spot (rook) | kaeru's copy of LK in `expdb`, the 480×480 logo's 12096-byte slot at 431416 | 2026-09-16 | `install-spot.py` (techo5-spot), by default |
 | Show 8 2nd gen (athena) | LK itself (`lk`, p18; there is no `expdb`), the 6105-byte wordmark slot at 0x85CBC, LK loaded at 0x56000000 | 2026-10-15, both units | `install-athena.py` (`put_logo`), by default |
 | Skylight | the kernel's own boot logo (fbcon, `tools/linux/skylight/kernel/mklogo.py`) | 2026-10-17 | the Skylight's boot image |
+| Smart Display 8 (amber) | lk2nd in `boot_a`, which draws it on the panel it turns on ([techo5-lenovo](https://github.com/HuskerMinion/techo5-lenovo/tree/main/tools/linux/amber/lk2nd) `tools/linux/amber/lk2nd`, patches 0003 and 0004); `/init` draws it again for the kernel | 2026-12-20 | `install-amber.py` (techo5-lenovo), with lk2nd from its `tools/linux/amber/lk2nd/build.sh` |
 
 Each installer writes only the logo slot, only over the exact bootloader it was made for (checked by
 sha256 first), reads the result back from the flash and puts its saved copy back if it is wrong.
@@ -590,6 +592,10 @@ This page is about the Show 5 (cronos). The other devices have their own notes:
 - Skylight Calendar 15: [install-skylight.md](install-skylight.md),
   [tools/linux/skylight/README.md](../tools/linux/skylight/README.md) and
   [tools/linux/skylight/kernel/README.md](../tools/linux/skylight/kernel/README.md).
+- Lenovo Smart Display 8 (amber): in [techo5-lenovo](https://github.com/HuskerMinion/techo5-lenovo),
+  [install-amber.md](https://github.com/HuskerMinion/techo5-lenovo/blob/main/docs/install-amber.md), [amber-details.md](https://github.com/HuskerMinion/techo5-lenovo/blob/main/docs/amber-details.md)
+  and [tools/linux/amber/README.md](https://github.com/HuskerMinion/techo5-lenovo/blob/main/tools/linux/amber/README.md), with the kernel's and lk2nd's own
+  READMEs under it.
 - Echo Show 5 1st gen and Echo Show 8 1st gen: they install from this repository, as
   [install.md](install.md) describes; the Show 5 1st gen's hardware notes are in
   [techo5-checkers](https://github.com/HuskerMinion/techo5-checkers).
