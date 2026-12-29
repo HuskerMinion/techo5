@@ -553,6 +553,47 @@ func (r *paint) addonBar(name, icon string, bar, closeAt image.Rectangle, pal sc
 	r.addonClose(closeAt, pal)
 }
 
+// addonBarTime is where the time (txt) goes in the page's name bar: at its end, before the way out or, when
+// end is not 0, before the device's own pill, which keeps its place. It is empty when the name, whole, and the
+// chips in the bar leave no room for it: nothing moves or is cut to fit the time in. The round face's bar has
+// no room beside the name.
+func (r *paint) addonBarTime(txt, name string, chips *sceneLayout, bar, closeAt image.Rectangle, end int) (font.Face, image.Rectangle) {
+	m := r.sceneMetrics()
+	f := sceneFace(r.faceKey(), m.text[1], false)
+	if r.round || bar.Empty() || txt == "" {
+		return f, image.Rectangle{}
+	}
+	in, gap := r.s(cardInBase), r.s(14)
+	stop := bar.Max.X - in
+	if !closeAt.Empty() {
+		stop = closeAt.Min.X - gap
+	}
+	if end > 0 {
+		stop = min(stop, end-gap)
+	}
+	from := bar.Min.X + in + 2*r.s(18) + gap + r.width(sceneFace(r.faceKey(), m.text[1], true), name)
+	if chips != nil && chips.room.Overlaps(bar) {
+		for i := range chips.boxes {
+			_, at := chips.at(i, nil, image.Point{})
+			from = max(from, at.Max.X)
+		}
+	}
+	at := image.Rect(stop-r.width(f, txt), bar.Min.Y, stop, bar.Max.Y)
+	if at.Min.X < from+r.s(24) {
+		return f, image.Rectangle{}
+	}
+	return f, at
+}
+
+// addonBarClock draws the time in the name bar, where there is room for it (addonBarTime).
+func (r *paint) addonBarClock(now time.Time, name string, chips *sceneLayout, bar, closeAt image.Rectangle, end int, pal scenePalette) {
+	txt := clockText(now)
+	if f, at := r.addonBarTime(txt, name, chips, bar, closeAt, end); !at.Empty() {
+		cy := bar.Min.Y + bar.Dy()/2
+		r.text(f, txt, at.Min.X, cy+(f.Metrics().Ascent.Ceil()-f.Metrics().Descent.Ceil())/2, pal.text)
+	}
+}
+
 // addonClose is the page's way out, a × in a round button: on the name bar, or over a whole-screen
 // page's scene, drawn after it, so nothing in a scene can cover or move it. Nothing for an empty place
 // (a held page has none).

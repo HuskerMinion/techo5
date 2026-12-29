@@ -61,6 +61,10 @@ const (
 	slideshowFade      = xfade.Time
 	slideshowSwipeFade = 400 * time.Millisecond
 	SlideshowFrame     = xfade.Frame
+
+	// The words over a photo come in wordsSteps steps, one each wordsStep, once the photo is up.
+	wordsStep  = 100 * time.Millisecond
+	wordsSteps = 10
 )
 
 // slideshowMaxFolders and slideshowMaxPhotos bound how much of a library one walk keeps in memory
@@ -2598,8 +2602,8 @@ func slideshowCaptions(h config.Slideshow, ids []string) []PhotoCaption {
 
 // SlideshowCaptions is when and where the photos up were taken, for Screensaver mode to write over
 // them; none in any other mode, and none while a photo fades in: the last one's words go as the fade
-// starts, and the new one's come once it is up (discussion 1351). Single memory photos still return their YearsAgo line even when
-// regular captions are turned off.
+// starts, and the new one's come once it is up, fading in (discussion 1351, SlideshowWords). Single memory
+// photos still return their YearsAgo line even when regular captions are turned off.
 func (f *Feature) SlideshowCaptions() []PhotoCaption {
 	h := config.Get().Home.Slideshow
 	if h.Mode != config.SlideshowScreensaver || f.SlideshowArtActive() {
@@ -3424,6 +3428,23 @@ func (f *Feature) SlideshowTransitioning() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.slideshowFading()
+}
+
+// SlideshowWords is how far short of there the words over the photo are, in 256ths: they fade in once the
+// photo has (SlideshowCaptions, SlideshowCollageTitle). next is how long until their next step, 0 when they
+// are there. A photo that did not fade in has its words at once.
+func (f *Feature) SlideshowWords() (short int, next time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.slideshow.prev == nil {
+		return 0, 0
+	}
+	up := max(time.Since(f.slideshow.at)-f.slideshowFadeNow(), 0)
+	step := int(up/wordsStep) + 1
+	if step >= wordsSteps {
+		return 0, 0
+	}
+	return 256 - 256*step/wordsSteps, time.Duration(step)*wordsStep - up
 }
 
 // slideshowFading is whether the photo up is still fading in over the last one. Called with f.mu held.

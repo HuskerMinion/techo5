@@ -294,11 +294,11 @@ func athenaRunning() *athenaKernel {
 func athenaWrite(m *alsa.Mixer, name string, v uint32) bool {
 	c, err := m.Lookup(name)
 	if err != nil {
-		slog.Warn("athena: mixer control not on this unit", "control", name)
+		openLog.warn("athena: mixer control not on this unit", "control", name)
 		return false
 	}
 	if err := m.Set(c, v); err != nil {
-		slog.Error("athena: mixer write failed", "control", name, "err", err)
+		openLog.error("athena: mixer write failed", "control", name, "err", err)
 		return false
 	}
 	return true
@@ -338,7 +338,7 @@ func athenaGainWrite(m *alsa.Mixer, name string, db int) bool {
 func athenaInit(k *athenaKernel) {
 	m, err := alsa.OpenMixer(Card)
 	if err != nil {
-		slog.Error("opening the mixer failed", "err", err)
+		openLog.error("opening the mixer failed", "err", err)
 		return
 	}
 	defer m.Close()
@@ -367,7 +367,7 @@ func athenaInit(k *athenaKernel) {
 	slog.Info("athena: converter set up", "controls", len(k.controls), "failed", failed, "software_mute", cut)
 	if skipped {
 		if off, err := athenaCodecRead(); err == nil && off {
-			slog.Warn("athena: the converter's channels are off; the daemon's mute holds them")
+			openLog.warn("athena: the converter's channels are off; the daemon's mute holds them")
 		}
 	}
 }
@@ -546,7 +546,7 @@ func openAthena() (capture, error) {
 			micRate = rate
 			break
 		}
-		slog.Warn("athena: microphones refused a rate", "rate", rate, "err", err)
+		openLog.warn("athena: microphones refused a rate", "rate", rate, "err", err)
 	}
 	if err != nil {
 		if ref != nil {
@@ -594,7 +594,7 @@ func openAthenaRef(k *athenaKernel) *alsa.Capture {
 		Periods:    periodsOr(k.refPeriods, athenaRefPeriods),
 	})
 	if err != nil {
-		slog.Warn("athena: no playback reference", "device", k.refDevice, "err", err)
+		openLog.warn("athena: no playback reference", "device", k.refDevice, "err", err)
 		return nil
 	}
 	return ref
@@ -607,7 +607,7 @@ func athenaRefRoutes(k *athenaKernel) bool {
 	}
 	m, err := alsa.OpenMixer(Card)
 	if err != nil {
-		slog.Warn("athena: no playback reference", "err", err)
+		openLog.warn("athena: no playback reference", "err", err)
 		return false
 	}
 	ok := true
@@ -616,7 +616,7 @@ func athenaRefRoutes(k *athenaKernel) bool {
 	}
 	_ = m.Close()
 	if !ok {
-		slog.Warn("athena: no playback reference, its routes could not be set")
+		openLog.warn("athena: no playback reference, its routes could not be set")
 	}
 	return ok
 }
@@ -723,7 +723,7 @@ func startPair(ref, mics pairStream, refRate, micRate, ring int) error {
 			return err
 		}
 		if try == pairTries {
-			slog.Warn("athena: the two captures could not be lined up")
+			openLog.warn("athena: the two captures could not be lined up")
 			return nil
 		}
 		ahead, ok := pairAhead(ref.Delay, mics.Delay, refRate, micRate)

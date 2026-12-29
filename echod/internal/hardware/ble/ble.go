@@ -33,6 +33,10 @@ const (
 // kernel stops it to connect a device, and a connection it is still making is left alone (initiating).
 var retakeAfter = 2 * time.Second
 
+// retakeTries is how often in a row taking the scan back may fail before it is left: hci0 refuses every
+// command until its power-on is through.
+const retakeTries = 15
+
 // How much of the time the radio listens, in units of 0.625 ms: 18.75 ms out of every 200 ms. Wifi
 // and Bluetooth share one antenna here, so a window equal to the interval never gives it back.
 const (
@@ -92,6 +96,8 @@ type Radio struct {
 	// retake is the timer that turns the scan and the beacon on again after another socket turned them
 	// off (parse).
 	retake *time.Timer
+	// retakeFailed counts the retakes in a row the controller could not be written to.
+	retakeFailed int
 	// initiating says the kernel has sent LE Create Connection and the connection is not complete yet.
 	// Set and cleared by the reader, read by retake's timer.
 	initiating atomic.Bool
@@ -167,6 +173,7 @@ func (r *Radio) Start(scan, active bool, advertisement []byte, found func(Advert
 	r.stop, r.finished, r.open = cancel, make(chan []byte, 1), true
 	r.scanning, r.active = scan, active
 	r.beacon, r.beaconOff = append([]byte(nil), advertisement...), false
+	r.retakeFailed = 0
 	held := r.held
 	r.held = nil
 
@@ -550,6 +557,14 @@ func (r *Radio) sent(pkt []byte) {
 		return
 	}
 	switch binary.LittleEndian.Uint16(pkt[1:]) {
+	case cmdReset:
+		// The kernel powers the controller on, which starts with a reset: the scan and the beacon are gone.
+		r.initiating.Store(false)
+		r.mu.Lock()
+		r.retakeFailed = 0
+		r.beaconOff = len(r.beacon) != 0
+		r.retakeLater()
+		r.mu.Unlock()
 	case cmdLECreateConnection:
 		r.initiating.Store(true)
 	case cmdLEScanEnable:
@@ -591,8 +606,14 @@ func (r *Radio) retakeLater() {
 			// The last resume starts them again.
 		default:
 			slog.Debug("ble: scan taken back from the kernel")
-			if err := r.restart(); err != nil {
-				slog.Debug("ble: taking the scan back", "err", err)
+			err := r.restart()
+			if err == nil {
+				r.retakeFailed = 0
+				return
+			}
+			slog.Debug("ble: taking the scan back", "err", err)
+			if r.retakeFailed++; r.retakeFailed < retakeTries {
+				r.retake.Reset(retakeAfter)
 			}
 		}
 	})

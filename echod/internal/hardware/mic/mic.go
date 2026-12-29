@@ -57,6 +57,11 @@ type Source struct {
 	// the boot code, which can see the voice and speaker packages this one cannot import.
 	aspState atomic.Pointer[func() uint16]
 
+	// seeded is the saved mute applied, once, before the first open. tookAt is when Android's audio service
+	// was last stopped to take the device (stopDue), guarded by mu.
+	seeded sync.Once
+	tookAt time.Time
+
 	// The hardware, taken by Start and let go by Close. Nil in between: the handle outlives the
 	// device so that a restart can take it again without every listener being rebuilt.
 	devMu sync.Mutex
@@ -204,7 +209,7 @@ func init() {
 	// After the speaker: both are held for the life of the process, and the playback path is the one
 	// the vendor's own services fight over.
 	component.Register(component.Hardware, Get(), component.Order(7),
-		component.Supervise(service.Restart(time.Second, 30*time.Second)))
+		component.Supervise(service.Restart(time.Second, 30*time.Second), service.RetryStart()))
 }
 
 // Get is the array. There is one, and everything that wants frames subscribes to it.
@@ -229,10 +234,14 @@ func (s *Source) Start(ctx context.Context) error {
 	// Before the device is opened, so that a unit whose mute is the daemon's own is already cutting
 	// when the first frame arrives. The mute feature restores the same value later in the Device
 	// phase; this is only about the frames captured before it gets there. See privacy.Seed.
-	privacy.Seed(config.Get().Microphone.Muted)
+	// Once: a start tried again later must not undo what the mute feature has set by then.
+	s.seeded.Do(func() {
+		saved := config.Get().Microphone
+		privacy.Seed(saved.Muted || saved.MutedByButton)
+	})
 
 	err := s.open()
-	if err == nil || !errors.Is(err, alsa.ErrBusy) {
+	if err == nil || !errors.Is(err, alsa.ErrBusy) || !s.mayTakeFromAndroid(time.Now()) {
 		return err
 	}
 
@@ -268,6 +277,28 @@ func (s *Source) Start(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// androidStopEvery is the shortest time between two stops of Android's audio service to take the capture
+// device from it. A start that keeps failing is tried again every 30 s (service.RetryStart), and each
+// stop takes the vendor's audio down for the speaker too.
+const androidStopEvery = time.Hour
+
+// mayTakeFromAndroid is whether a busy device may be taken by stopping Android's audio service at now:
+// only on Android, where there is such a service, and once in androidStopEvery.
+func (s *Source) mayTakeFromAndroid(now time.Time) bool {
+	return MediaService != "" && layout.OnAndroid() && s.stopDue(now)
+}
+
+// stopDue is whether androidStopEvery has gone by since it last said so.
+func (s *Source) stopDue(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.tookAt.IsZero() && now.Sub(s.tookAt) < androidStopEvery {
+		return false
+	}
+	s.tookAt = now
+	return true
 }
 
 // Acquire is New and Start together, for a tool that wants the array for the length of one command.

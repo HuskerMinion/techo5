@@ -93,6 +93,9 @@ type Proxy struct {
 	// steer is held for the whole of a tune and of lending the radio out or taking it back, so a tune
 	// that began before the radio was lent cannot stop it once it is.
 	steer sync.Mutex
+	// failed is what the radio last failed to start with, empty once it has: a radio that never starts is
+	// tried every radioRetryMax, and says why once. Under steer.
+	failed string
 }
 
 var (
@@ -198,7 +201,8 @@ func build() *Proxy {
 		component.Reconnect.Emit(struct{}{})
 	}
 
-	safe.Go("ble radio", b.settle)
+	board := layout.Board // read here: a test may set another once this has returned
+	safe.Go("ble radio", func() { b.settle(board) })
 	safe.Go("ble reports", b.deliver)
 	if openCentral != nil {
 		safe.Go("ble links", b.links.watch)
@@ -446,8 +450,8 @@ func waitForController(board, marker string) {
 
 // settle serializes radio changes on one goroutine. Requests react immediately to proxy state, and
 // the iBeacon payload is fixed from the factory MAC.
-func (b *Proxy) settle() {
-	waitForController(layout.Board, "/run/techo5/bt-settled")
+func (b *Proxy) settle(board string) {
+	waitForController(board, "/run/techo5/bt-settled")
 	settleRadio(b.wanted, func() bool { return b.tune(b.beacon) }, time.After)
 }
 
@@ -498,12 +502,18 @@ func (b *Proxy) tune(beacon beaconState) bool {
 			slog.Debug("ble scan waiting for permission or adapter", "err", err)
 			return false
 		}
-		slog.Error("ble radio failed to start", "err", err)
+		level := slog.LevelError
+		if err.Error() == b.failed {
+			level = slog.LevelDebug
+		}
+		b.failed = err.Error()
+		slog.Log(context.Background(), level, "ble radio failed to start", "err", err)
 		if scan {
 			_ = b.proxy.Report(esphome.ScannerFailed)
 		}
 		return false
 	}
+	b.failed = ""
 	if len(beacon.advertisement) != 0 {
 		slog.Info("ble iBeacon advertising", "minor", beacon.minor)
 	}

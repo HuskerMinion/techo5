@@ -93,7 +93,18 @@ func skyBehind(s scene) bool {
 // off — the wash plus a clock, small (cornerClock) or normal size (the same layout bigClock uses,
 // without its weather and timers, which belong to the ordinary idle page).
 func (r *renderer) slideshowScreensaverPage(s scene) {
-	defer r.photoCountdown(s)
+	r.fadeWords(s.photoWordsShort, s.slideshowScreensaver, s.now.Unix(), func(words bool) {
+		page := s
+		if !words {
+			page.slideshowCaptions, page.slideshowCollageTitle = nil, ""
+		}
+		r.screensaverPhoto(page)
+	})
+	r.photoCountdown(s)
+}
+
+// screensaverPhoto is the screensaver's photo with its words and clock.
+func (r *renderer) screensaverPhoto(s scene) {
 	if s.slideshowOverlay == config.SlideshowOverlayOff {
 		draw.Draw(r.dst, r.dst.Rect, s.slideshowScreensaver, s.slideshowScreensaver.Bounds().Min, draw.Src)
 		r.artWeather(s)

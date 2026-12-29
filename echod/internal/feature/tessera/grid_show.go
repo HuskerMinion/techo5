@@ -10,7 +10,7 @@ var screenGrid = func() grid {
 	if layout.Ivy() {
 		return gridForSize(1024, 600)
 	}
-	return gridFor(layout.Show8() || layout.ThinkSmart(), layout.Skylight())
+	return gridFor(layout.Show8() || layout.ThinkSmart() || layout.Amber(), layout.Skylight())
 }
 
 // screenDPI is the density of this Show's glass, which the add-on's editor sizes its preview by: 960 by
@@ -19,7 +19,7 @@ func screenDPI() int {
 	switch {
 	case layout.Show5():
 		return 195
-	case layout.Show8() || layout.ThinkSmart():
+	case layout.Show8() || layout.ThinkSmart() || layout.Amber():
 		return 189
 	case layout.Ivy():
 		return 170

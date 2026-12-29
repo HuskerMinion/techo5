@@ -56,7 +56,7 @@ The unlock can take several tries. That's normal. When it's done, the unit has T
 | 7082 | The unlock works and the installer takes it. No full install reported yet ([#263](https://github.com/HuskerMinion/techo5/issues/263)). |
 | PS7571/5131 | A working install was reported ([techo5-athena#11](https://github.com/HuskerMinion/techo5-athena/issues/11)). |
 | PS75751/7809 | Users report the unlock and a full install ([techo5-athena#6](https://github.com/HuskerMinion/techo5-athena/issues/6)). |
-| 7860 | Users report the unlock working (same issue). |
+| 7860 | One user reports the unlock working, without details. Others haven't got it to work yet (same issue). |
 
 If the installer doesn't know your version, see
 [A Fire OS version the installer doesn't know](#a-fire-os-version-the-installer-doesnt-know).
@@ -153,7 +153,21 @@ rm -rf /store/userdata/ota_package/*
 sync
 ```
 
-Then press Install again. If that folder is empty, open an issue.
+Then press Install again.
+
+If that folder is empty, or you want more room for add-ons, you can also delete Fire OS's app cache, about
+100 MB. TECHO5 doesn't use it, and Android normally builds it again if you go back to Fire OS:
+
+```
+rm -rf /store/userdata/dalvik-cache/*
+sync
+```
+
+Leave the other folders alone. `techo5` is TECHO5's own, with your settings and add-ons, and the rest
+belongs to Fire OS. The installer's backup doesn't include userdata, so it can't bring back anything you
+delete there. Don't do a factory reset either: it erases `techo5` too.
+
+Still not enough room? Remove an add-on you don't use, or open an issue.
 
 ## Which screen
 

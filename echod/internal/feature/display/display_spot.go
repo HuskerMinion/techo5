@@ -2223,6 +2223,14 @@ func (d *Display) frame() (next time.Duration) {
 			}
 		}
 	}
+	// The words over a photo that has just faded in, fading in themselves (words_fade.go).
+	var wordsNext time.Duration
+	if len(s.slideshowCaptions) > 0 || s.slideshowCollageTitle != "" {
+		s.photoWordsShort, wordsNext = home.Get().SlideshowWords()
+	}
+	if s.photoWordsShort > 0 {
+		defer func() { next = min(next, wordsNext) }()
+	}
 	// Only while the screensaver is what shows: under the red night clock or the light before an alarm
 	// the photo is still picked but never drawn, and the countdown would redraw the night for nothing.
 	if s.saverCountdown && !s.redClock && s.sunrise == 0 {

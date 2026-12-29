@@ -101,6 +101,12 @@ Sensor**, for example
 with device class **Temperature** and unit **°C**; the `none` keeps the helper unknown while the
 Dot is restarting instead of logging an error).
 
+On an Echo 4th gen, **Board temperature** is the same kind of sensor: the board's own, raw, updated about
+once a minute and disabled by default. On the one unit I measured, idle, it read 7 to 9 °C above the room.
+It followed the furnace, but not a slow rise of the room over a night, so don't use it as a room
+thermometer. Playback for longer than a few minutes isn't measured. A unit without this sensor doesn't
+show the entity.
+
 Three more come from the eMMC, the soldered flash that is the first part of an old Echo to wear out.
 **Flash life used** is the chip's own estimate of how much of its rated life is gone, in steps of ten
 percent: 30 means 20 to 30 percent used, and anything over 100 means past its rated life.

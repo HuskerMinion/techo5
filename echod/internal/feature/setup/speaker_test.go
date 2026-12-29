@@ -74,6 +74,44 @@ func TestSpeakerAndVoiceSavesOnlyWhatChanged(t *testing.T) {
 	}
 }
 
+// Quiet hours of somebody's own: the times count when they are changed or Custom is chosen, a choice from the
+// list wins over them, and times that cannot be used save nothing at all.
+func TestQuietHoursOfYourOwnFromThePage(t *testing.T) {
+	f, c := in(t)
+	save := func(quiet, was, start, end string) string {
+		t.Helper()
+		to := post(t, f, c, url.Values{"what": {"speaker"}, "tab": {"sound"}, "quiet": {quiet}, "was_quiet": {was},
+			"quietstart": {start}, "was_quietstart": {"22:00"}, "quietend": {end}, "was_quietend": {"07:00"},
+			"dnd": {"yes"}, "was_dnd": {"false"}})
+		return to.Query().Get("problem")
+	}
+	off, preset := media.Get().QuietChoices()[0], media.Get().QuietChoices()[2]
+	for _, s := range []struct{ quiet, was, start, end, want string }{
+		{off, off, "22:00", "07:00", ""},
+		{off, off, "21:30", "07:00", "21:30-07:00"},
+		{media.QuietCustom, off, "19:00", "07:00", "19-7"},
+		{preset, off, "21:30", "07:00", "22-6"},
+	} {
+		if err := config.Set().Speaker().QuietHours(""); err != nil {
+			t.Fatal(err)
+		}
+		if problem := save(s.quiet, s.was, s.start, s.end); problem != "" {
+			t.Fatalf("%+v: %s", s, problem)
+		}
+		if got := config.Get().Speaker.QuietHours; got != s.want {
+			t.Errorf("%+v saved %q", s, got)
+		}
+	}
+	if err := config.Set().Home().DoNotDisturb(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, end := range []string{"19:00", ""} {
+		if save(media.QuietCustom, off, "19:00", end) == "" || config.Get().Speaker.QuietHours != "22-6" || config.Get().Home.DoNotDisturb {
+			t.Errorf("19:00 to %q: quiet hours %q, do not disturb %v", end, config.Get().Speaker.QuietHours, config.Get().Home.DoNotDisturb)
+		}
+	}
+}
+
 // Choosing a wake word that is not set up saves the rest of the form, says which word is used instead, and
 // the page shows that word as the one chosen.
 func TestSavingAWordNotSetUpSaysWhatIsHeardInstead(t *testing.T) {

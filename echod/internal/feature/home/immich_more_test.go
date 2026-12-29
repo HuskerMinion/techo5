@@ -412,6 +412,28 @@ func TestNoWordsWhileAPhotoFades(t *testing.T) {
 	}
 }
 
+// Once the photo is up its words come in a tenth at a time; a photo that did not fade in has them at once.
+func TestWordsFadeInAfterThePhoto(t *testing.T) {
+	f := &Feature{}
+	if short, next := f.SlideshowWords(); short != 0 || next != 0 {
+		t.Errorf("with no fade: %d short, next %v", short, next)
+	}
+	f.slideshow.prev = image.NewRGBA(image.Rect(0, 0, 1, 1))
+	for _, c := range []struct {
+		after time.Duration // since the photo is up
+		want  int
+	}{{0, 231}, {450 * time.Millisecond, 128}, {850 * time.Millisecond, 26}, {900 * time.Millisecond, 0}, {time.Hour, 0}} {
+		for _, swiped := range []bool{false, true} {
+			f.slideshow.swiped = swiped
+			f.slideshow.at = time.Now().Add(-f.slideshowFadeNow() - c.after)
+			short, next := f.SlideshowWords()
+			if short != c.want || (next > 0) != (short > 0) || next > wordsStep {
+				t.Errorf("%v after the photo, swiped %v: %d short, next %v, want %d", c.after, swiped, short, next, c.want)
+			}
+		}
+	}
+}
+
 // The days are kept only as days, and only in order; what was set stays when they are refused.
 func TestSetImmichDays(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))

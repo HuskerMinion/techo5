@@ -230,6 +230,9 @@ of running well, the slot is kept. Then [add it to Home Assistant](getting-start
 
 For a mute that nothing on the device can undo, use the button. The camera goes off with either one.
 
+**Echo 4th gen, Echo Dot 3rd to 5th gen, Echo Pop and Echo Input:** the same two mutes. The ring (the Echo Input's
+one light) shows either one.
+
 **Show 5 1st gen and Show 8 1st gen:** there's one mute, the hardware one. Home Assistant and the screen can turn
 it on, but only the button turns it off.
 
@@ -546,7 +549,7 @@ python3 tools/install-crown618.py --host <address> --ssh-key ~/.ssh/<your key> -
 Then run it without `--dry-run`. It keeps the Show's own 4.9 boot image on your computer, in
 `backups/<serial>/`, and on the Show. Keep that folder.
 
-6.18 has run on one 1st gen Show 8. These Shows don't all have the same screen glass and board revision, so the
+6.18 has run on several 1st gen Show 8s, with three different screens. These Shows don't all have the same screen glass and board revision, so the
 dry run may say **Built, not tested** for yours. That means 6.18 has what the part needs, but nobody has run it.
 To go on, type `UNTESTED` when the installer asks, or pass `--untested-parts` in a script.
 [If your hardware isn't supported yet](#if-your-hardware-isnt-supported-yet) explains the results. If you try

@@ -35,7 +35,18 @@ func (r *roundRenderer) artWeather(s roundScene) {
 // off — the wash plus a clock, small or normal size. No weather, no timers, no status label: those
 // belong to clockFace's ordinary idle face, not the photo-frame look.
 func (r *roundRenderer) slideshowScreensaverFace(s roundScene) {
-	defer r.photoCountdown(s)
+	r.fadeWords(s.photoWordsShort, s.slideshowScreensaver, s.now.Unix(), func(words bool) {
+		page := s
+		if !words {
+			page.slideshowCaptions, page.slideshowCollageTitle = nil, ""
+		}
+		r.screensaverPhoto(page)
+	})
+	r.photoCountdown(s)
+}
+
+// screensaverPhoto is the screensaver's photo with its words and clock.
+func (r *roundRenderer) screensaverPhoto(s roundScene) {
 	if s.slideshowOverlay == config.SlideshowOverlayOff {
 		draw.Draw(r.dst, r.dst.Rect, s.slideshowScreensaver, s.slideshowScreensaver.Bounds().Min, draw.Src)
 		r.artWeather(s)

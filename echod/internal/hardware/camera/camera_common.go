@@ -593,6 +593,21 @@ func (c *Camera) startFailed(err error, stopped chan struct{}) (wedged bool) {
 // mutePoll is how often a running camera checks the mute.
 const mutePoll = 300 * time.Millisecond
 
+// Blocked is whether the camera is there but held off by the privacy switch or the lens cover, so
+// that what watches the room can turn to another sensor meanwhile. A switch that cannot be read counts
+// as on, as acquire fails closed on it.
+func Blocked() bool {
+	if !Available() {
+		return false
+	}
+	m, err := muteSwitch()
+	if err != nil {
+		return true
+	}
+	muted, err := m.Get()
+	return err != nil || muted || coverClosed()
+}
+
 // coverClosed is the lens cover, a variable so a test can close it.
 var coverClosed = func() bool { return lenscover.Get().Covered() }
 

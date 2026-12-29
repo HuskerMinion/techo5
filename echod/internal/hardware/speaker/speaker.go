@@ -394,10 +394,11 @@ const OutputExtra = time.Millisecond
 // keeps it at, and the card after it; the tuning's and the upsampler's delay come on top.
 const DefaultLatency = time.Duration(period*periods)*time.Second/Rate + OutputExtra
 
-// LateBy is what the path adds after the ring now: OutputExtra, the tuning's delay while it plays (its
-// limiters' look-ahead, asp.Chain.Delay) and the upsampler's, where the card runs faster than Rate.
+// LateBy is what the path adds after the ring now: OutputExtra and the board's own (boardOutputLate),
+// the tuning's delay while it plays (its limiters' look-ahead, asp.Chain.Delay) and the upsampler's,
+// where the card runs faster than Rate.
 func (p *Player) LateBy() time.Duration {
-	return OutputExtra + time.Duration(p.tuneLate.Load()+p.upLate.Load())
+	return OutputExtra + boardOutputLate + time.Duration(p.tuneLate.Load()+p.upLate.Load())
 }
 
 // Latency is how long a frame rendered now waits before it is heard: the frames the card still had
@@ -1305,7 +1306,8 @@ func (p *Player) Run(ctx context.Context) error {
 				// sent is post-tuning: only the upsampler, the ring ahead of it, and OutputExtra sit
 				// between sent and the speaker, but for a split board's crossover and limiters
 				// (spreadDrivers), which come after it.
-				echoref.Push(sent, Rate, at.Add(time.Duration(d)*time.Second/Rate+OutputExtra+time.Duration(p.upLate.Load())))
+				echoref.Push(sent, Rate, at.Add(time.Duration(d)*time.Second/Rate+OutputExtra+boardOutputLate+
+					time.Duration(p.upLate.Load())))
 			}
 		} else {
 			p.ring.Store(nil)

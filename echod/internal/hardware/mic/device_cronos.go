@@ -3,10 +3,11 @@
 package mic
 
 import (
-	"errors"
+	"fmt"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
+	"github.com/HuskerMinion/techo5/echod/internal/service"
 )
 
 // The Echo Show 5 2nd gen (cronos) capture path: two microphones into a TLV320AIC3101, through an
@@ -106,7 +107,7 @@ func onShow8[T any](show5, show8 T) T {
 // converter is another part with controls of its own (athenaControls).
 var adcs = func() []string {
 	switch {
-	case layout.Athena(), layout.Skylight(), layout.ThinkSmart(), layout.Sparrow(), layout.Ivy():
+	case layout.Athena(), layout.Skylight(), layout.ThinkSmart(), layout.Sparrow(), layout.Ivy(), layout.Amber():
 		return nil
 	case layout.Crown():
 		return []string{"A", "B"}
@@ -118,13 +119,14 @@ var adcs = func() []string {
 // Skylight Calendar 15. Its RK809 codec has a capture path, but nothing is wired to it, so recording
 // would only feed silence to the wake word. The service group logs the error and carries on without
 // the microphone.
-var ErrNoMicrophone = errors.New("mic: this device has no microphone")
+var ErrNoMicrophone = fmt.Errorf("mic: microphone %w", service.ErrAbsent)
 
 // openDevice is the capture as the reader sees it: on athena, or on a board of this build that sets
 // its own boardKernel, the microphones and the reference made into one frame (athena.go); anywhere
 // else the one device, with the software reference in place of the loopback where that is wanted
 // (softref_cronos.go).
 func openDevice() (capture, error) {
+	pickAmberPair()
 	if layout.Skylight() {
 		return nil, ErrNoMicrophone
 	}

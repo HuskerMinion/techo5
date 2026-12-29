@@ -135,7 +135,7 @@ func ivyWake() (err error) {
 // does not stop the capture; the watch tries once more when the switch is on and nothing is heard.
 func ivyWakeAtOpen() {
 	if err := ivyWake(); err != nil {
-		slog.Error("ivy: setting up the microphone converter failed", "err", err)
+		openLog.error("ivy: setting up the microphone converter failed", "err", err)
 	}
 }
 

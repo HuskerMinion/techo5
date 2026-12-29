@@ -13,7 +13,7 @@ const (
 )
 
 func init() {
-	if !layout.ThinkSmart() {
+	if !layout.ThinkSmartKernel() {
 		return
 	}
 	unblankOnOpen = true

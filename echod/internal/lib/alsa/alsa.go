@@ -275,9 +275,9 @@ func (c *Capture) Read(buf []byte) (int, error) {
 	}
 	if err := ioctl(c.f.Fd(), ioctlReadi, unsafe.Pointer(&x)); err != nil {
 		if err == syscall.EPIPE {
-			_ = ioctlArgless(c.f.Fd(), ioctlPrepare)
-			_ = ioctlArgless(c.f.Fd(), ioctlStart)
-			return 0, ErrOverrun
+			return 0, overrun(
+				func() error { return ioctlArgless(c.f.Fd(), ioctlPrepare) },
+				func() error { return ioctlArgless(c.f.Fd(), ioctlStart) })
 		}
 		return 0, err
 	}
@@ -297,6 +297,19 @@ func (c *Capture) Delay() (int, error) {
 func (c *Capture) Close() error {
 	_ = ioctlArgless(c.f.Fd(), ioctlDrop)
 	return c.f.Close()
+}
+
+// overrun gets a stream going again whose ring wrapped, and returns ErrOverrun. A stream that will not
+// go again is another error, for the caller to open the device anew: reading on would get EPIPE at
+// once every time, and never a sound.
+func overrun(prepare, start func() error) error {
+	if err := prepare(); err != nil {
+		return fmt.Errorf("alsa: prepare after an overrun: %w", err)
+	}
+	if err := start(); err != nil {
+		return fmt.Errorf("alsa: start after an overrun: %w", err)
+	}
+	return ErrOverrun
 }
 
 // ErrOverrun means the hardware ring wrapped before we read it; audio was lost.

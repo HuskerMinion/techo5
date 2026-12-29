@@ -493,6 +493,10 @@ type Display struct {
 	// picWholeAt is the second the page was last drawn whole in: the weather over a dashboard's picture
 	// moves alone until it is over (picture_weather.go).
 	picWholeAt int64
+	// wordsMay is the last frame having ended with only the words over a photo moving (words_fade.go), drawn
+	// whole in the second wordsWholeAt.
+	wordsMay     bool
+	wordsWholeAt int64
 	// fades and picturesDrawn are the frame loop's own (picture_fade.go): a fade's cost, and whether the
 	// frame being drawn got as far as a page.
 	fades         fadeTally
@@ -3428,6 +3432,8 @@ func (d *Display) frame() (next time.Duration) {
 	began := time.Now()
 	marqMay := d.marqMay // the last frame's, for this one's lines to move alone (marquee.go)
 	d.marqMay = false
+	wordsMay := d.wordsMay
+	d.wordsMay = false
 	// PANEL PORTRAIT SEAM: a Panel turned since the last frame is sized again here. Nothing elsewhere.
 	d.portraitBegin()
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
@@ -4022,6 +4028,14 @@ func (d *Display) frame() (next time.Duration) {
 			}
 		}
 	}
+	// The words over a photo that has just faded in, fading in themselves (words_fade.go).
+	var wordsNext time.Duration
+	if len(s.slideshowCaptions) > 0 || s.slideshowCollageTitle != "" {
+		s.photoWordsShort, wordsNext = home.Get().SlideshowWords()
+	}
+	if s.photoWordsShort > 0 {
+		defer func() { next = min(next, wordsNext) }()
+	}
 	// Only while the screensaver is what shows: under the red night clock or the light before an alarm
 	// the photo is still picked but never drawn, and the countdown would redraw the night for nothing.
 	if s.saverCountdown && !s.redClock && s.sunrise == 0 {
@@ -4194,6 +4208,14 @@ func (d *Display) frame() (next time.Duration) {
 	// light, no Rainbow, no add-on's pictures) and nothing woke the loop: only that moves, until the second
 	// is over and the page is drawn whole again.
 	drawing := time.Now()
+	if wordsMay && (len(s.slideshowCaptions) > 0 || s.slideshowCollageTitle != "") && !skyCovered(s) && !d.poked && now.Unix() == d.wordsWholeAt && !d.dev.Wants() && d.r.wordsAgain(s.photoWordsShort, s.slideshowScreensaver, now.Unix()) {
+		d.wordsMay = s.photoWordsShort > 0
+		if err := d.dev.Present(); err != nil {
+			slog.Warn("presenting the frame failed", "err", err)
+		}
+		d.answerShots()
+		return time.Until(now.Truncate(idleFrame).Add(idleFrame))
+	}
 	if s.showDash && !d.poked && d.clockCalm && now.Unix() == d.picWholeAt && !d.dev.Wants() && d.r.picturesAgain(s.now, func() { d.r.dashHandle(s) }) {
 		drawn := time.Since(drawing)
 		if err := d.dev.Present(); err != nil {
@@ -4238,6 +4260,12 @@ func (d *Display) frame() (next time.Duration) {
 		// have the processor for a moment.
 		beside = true
 		defer func() { next = min(next, max(rainbowFrame-time.Since(began), rainbowBreath)) }()
+	}
+	if s.photoWordsShort > 0 && s.slideshowScreensaver != nil && s.phase == "idle" && !beside && !s.saverCountdown && !skyCovered(s) && !d.r.artDrawn {
+		// Nothing but the words over the photo moves until the clock does (words_fade.go). Something over the
+		// page may go by itself within the second, so with it the frames are drawn whole.
+		d.r.wordsSettle()
+		d.wordsMay, d.wordsWholeAt = d.r.wordsFade.alone, now.Unix()
 	}
 	d.shotPlain = s.redClockFace() || d.r.marked
 	unskinned(d.dev, d.shotPlain)

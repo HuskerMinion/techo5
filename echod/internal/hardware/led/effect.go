@@ -202,6 +202,9 @@ func init() {
 			if e.Kinds == 0 {
 				e.Kinds = list.kinds
 			}
+			if own, ok := barMotions[e.Name]; ok {
+				e.New = own
+			}
 			effects = append(effects, e)
 		}
 	}
@@ -332,12 +335,29 @@ func runDriverEffect(ctx context.Context, r *Ring, c Content, under Frame, quiet
 func reverse(frame Frame) Frame {
 	return func(elapsed time.Duration) []Color {
 		in := frame(elapsed)
+		if Lights != Segments {
+			return mirrorBar(in)
+		}
 		out := make([]Color, len(in))
 		for i, c := range in {
 			out[(len(in)-i)%len(in)] = c
 		}
 		return out
 	}
+}
+
+// mirrorBar is a frame of a bar seen from the other end: each LED shows what the one as far from the other
+// end showed. LEDs do not all cover as many segments, so it is the LEDs that change places.
+func mirrorBar(in []Color) []Color {
+	leds := make([]Color, Lights)
+	for k := range leds {
+		c := &leds[Lights-1-k]
+		from, to := share(k, Lights)
+		for _, s := range in[from:to] { // as classFrame puts segments on an LED
+			c.R, c.G, c.B = max(c.R, s.R), max(c.G, s.G), max(c.B, s.B)
+		}
+	}
+	return Spread(leds)
 }
 
 // play runs an animation for d, or until ctx is canceled when d is zero.
