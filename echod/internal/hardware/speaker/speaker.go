@@ -961,8 +961,12 @@ func (p *Player) Reopen() {
 	slog.Info("speaker path written again")
 }
 
-// watchJack tracks the physical headphone jack and updates playback routing.
+// watchJack tracks the physical headphone jack and updates playback routing. Without a switch in the jack
+// there is nothing to track, and SetOutputMode does all the routing.
 func (p *Player) watchJack(ctx context.Context) {
+	if !hasJackDetect {
+		return
+	}
 	t := time.NewTicker(jackPoll)
 	defer t.Stop()
 
