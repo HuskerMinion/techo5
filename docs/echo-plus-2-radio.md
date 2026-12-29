@@ -10,8 +10,10 @@ a network you depend on over to it.
 ## Zigbee or Thread
 
 The radio runs one or the other, not both. Choose with **Radio protocol**, on the Echo's device page in Home
-Assistant. Changing it loads other firmware onto the radio, which takes under a minute. Leave the Echo plugged
-in while it does.
+Assistant or on its setup page. Changing it loads other firmware onto the radio, which takes under a minute.
+Leave the Echo plugged in while it does.
+
+If the state says the firmware could not be loaded, turn the radio off and on again. It tries once more.
 
 | Setting | Firmware | Use it with |
 | --- | --- | --- |
