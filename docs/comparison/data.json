@@ -71,6 +71,10 @@
      "https://github.com/ygelfand/echolocal"
     ],
     [
+     "ygelfand/LANovo",
+     "https://github.com/ygelfand/LANovo"
+    ],
+    [
      "ygelfand/echolocal-ha",
      "https://github.com/ygelfand/echolocal-ha"
     ],
@@ -79,7 +83,7 @@
      "https://github.com/ygelfand/libcountertop"
     ]
    ],
-   "focus": "\"Turn an Amazon Echo Dot or Echo Show into a local Home Assistant voice satellite, speaker and display\", as \"a pure-Go replacement for Amazon's services\" that Home Assistant adopts through the ESPHome native API. The optional integration covers what ESPHome can't express: wake word library, custom tones, turn recordings, groups and health.",
+   "focus": "\"Turn an Amazon Echo Dot or Echo Show into a local Home Assistant voice satellite, speaker and display\", as \"a pure-Go replacement for Amazon's services\" that Home Assistant adopts through the ESPHome native API. The optional integration covers what ESPHome can't express: wake word library, custom tones, turn recordings, groups and health. LANovo, by the same author, does the same for Lenovo Smart Displays, the JBL Link View, the ThinkSmart View and the Smart Clocks.",
    "also": [
     "33 GPU audio visuals for screen saver and assistant states",
     "Wallpaper poster that changes hourly, daily or on each wake",
@@ -100,8 +104,11 @@
     "Native YouTube app on the Echo Show (0.0.15)",
     "Plex app, and a Mealie recipes app with a step-by-step cook mode by voice (0.0.17)",
     "Jellyfin and Twitch apps on the Echo Show (0.0.18)",
-    "Live TV (IPTV) app (0.0.19); channel categories, favorites and a dock that shows when someone comes near (0.0.20 pre-release)",
-    "Subtitle files drawn over any video, closed captions in the Live TV app, and what is playing sent on to another Cast device (0.0.20 dev builds, pre-release)"
+    "Live TV (IPTV) app (0.0.19); channel categories, favorites and a dock that shows when someone comes near (0.0.20)",
+    "Subtitle files drawn over any video, closed captions in the Live TV app, and what is playing sent on to another Cast device (0.0.20)",
+    "Full duplex audio per doorbell, optional; seek for Sendspin music (0.0.20)",
+    "LANovo: the Smart Clock 2's charging base in Home Assistant, with its night light as a light and phone charging and docked sensors",
+    "LANovo: a knock on top of the Smart Clock 2 snoozes or stops; USB power on the Smart Clock 1st gen to charge a phone"
    ]
   },
   {
@@ -1725,7 +1732,7 @@
     "https://github.com/Gamer92000/echo-dot-assist/commits/main"
    ],
    "releases": [
-    "v2026.12.28.223955, 2026-12-28; 234 GitHub releases: 6 stable, 228 pre-releases (\"beta\" from main, latest v2026.12.29.024322-beta, 2026-12-29)",
+    "v2026.12.28.223955, 2026-12-28; 242 GitHub releases: 6 stable, 236 pre-releases (\"beta\" from main, latest v2026.12.29.222019-beta, 2026-12-29)",
     "",
     "https://github.com/Gamer92000/echo-dot-assist/releases"
    ],
@@ -1735,7 +1742,7 @@
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/LICENSE"
    ],
    "devices": [
-    "Released (v2026.12.28.223955): Echo Dot 2 (biscuit), Echo Dot 3 (2018, donut), Echo Dot 4 (brownie), Echo 2 (radar), Echo Input (cupcake), Echo Show 5 1st and 2nd gen (checkers, cronos), Echo Show 8 1st and 2nd gen (crown, athena). Marked as being worked on, with bundles in the release: Echo Dot 5th gen (cannoli, runs on two units; its guided setup has not run on a real Dot yet), Echo 4th gen (laser, runs on one unit, manual install; voice not tried from the current install layer; Thread and Zigbee radio). In open PRs, not released: Echo Dot 3 (2019, crumpet, #380 and #437), Echo Dot 4 with clock (ganache, #436), Echo Pop (churro, #448)",
+    "Released (v2026.12.28.223955): Echo Dot 2 (biscuit), Echo Dot 3 (2018, donut), Echo Dot 4 (brownie), Echo 2 (radar), Echo Input (cupcake), Echo Show 5 1st and 2nd gen (checkers, cronos), Echo Show 8 1st and 2nd gen (crown, athena). Marked as being worked on, with bundles in the release: Echo Dot 5th gen (cannoli, runs on two units; its guided setup has not run on a real Dot yet), Echo 4th gen (laser, runs on one unit, manual install; voice not tried from the current install layer; Thread and Zigbee radio). In beta only: Echo Dot 5 with clock (cheesecake, #322; three units, no guided setup). In open PRs, not released: Echo Dot 3 (2019, crumpet, #380 and #437), Echo Dot 4 with clock (ganache, #436), Echo Pop (churro, #448)",
     "",
     "https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.28.223955/README.md#supported-echos"
    ],
@@ -2552,37 +2559,37 @@
   },
   "echolocal": {
    "type": [
-    "Replacement software on the device (echod) plus host CLI installer (echolocal); optional HACS integration with dashboard and card",
+    "Replacement software on the device plus a host CLI installer: EchoLocal (echod, echolocal) for Amazon Echos and LANovo (lanovod, lanovo) for Lenovo and JBL displays; optional HACS integration shared by both, with dashboard and card",
     "",
     "https://github.com/ygelfand/echolocal/blob/0.0.9/README.md"
    ],
    "started": [
-    "echolocal 2026-07-26; echolocal-ha (was echolocal-hacs) 2026-08-04; libcountertop 2026-10-06 (split out of echolocal)",
+    "echolocal 2026-07-26; echolocal-ha (was echolocal-hacs) 2026-08-04; LANovo 2026-10-02; libcountertop 2026-10-06 (split out of echolocal)",
     "",
     "https://github.com/ygelfand/echolocal/commits/main"
    ],
    "releases": [
-    "echolocal 0.0.19, 2026-12-18: 19 releases plus 47 pre-releases (latest 0.0.20-dev.1798516166, 2026-12-29). echolocal-ha (renamed from echolocal-hacs) v0.0.40, 2026-12-26: 40 releases. libcountertop: 3 pre-releases (engine-full-2, 2026-12-19; kroko-en-1, 2026-10-29; engine-full-1, 2026-10-24; engine binaries)",
+    "echolocal 0.0.20, 2026-12-29: 20 releases plus 48 pre-releases (latest 0.0.21-dev.1798569867, 2026-12-29). LANovo 0.0.14, 2026-12-29: 13 releases plus 50 pre-releases (latest 0.0.15-dev.1798569861, 2026-12-29). echolocal-ha (renamed from echolocal-hacs) v0.0.40, 2026-12-26: 40 releases. libcountertop: 3 pre-releases (engine-full-2, 2026-12-19; kroko-en-1, 2026-10-29; engine-full-1, 2026-10-24; engine binaries)",
     "",
-    "https://github.com/ygelfand/echolocal/releases/tag/0.0.19"
+    "https://github.com/ygelfand/echolocal/releases/tag/0.0.20"
    ],
    "license": [
-    "echolocal MIT; echolocal-ha MIT; libcountertop (shared library) AGPL-3.0",
+    "echolocal MIT; echolocal-ha MIT; LANovo AGPL-3.0; libcountertop (shared library) AGPL-3.0",
     "",
     "https://github.com/ygelfand/echolocal/blob/0.0.12/LICENSE"
    ],
    "devices": [
-    "Echo Dot 2nd gen (Fire OS 6), Echo Show 5 1st/2nd gen, Echo Show 8 1st/2nd gen. Experimental: Echo 2 (radar, 0.0.15) and, in the 0.0.20 pre-release only, Echo Dot 3rd gen (2018, donut)",
+    "EchoLocal: Echo Dot 2nd gen (Fire OS 6), Echo Show 5 1st/2nd gen, Echo Show 8 1st/2nd gen; Experimental: Echo 2 (radar, 0.0.15) and Echo Dot 3rd gen (2018, donut, 0.0.20). LANovo: Lenovo Smart Display 10, 8 and 7, JBL Link View, Lenovo ThinkSmart View, Lenovo Smart Clock 1st gen and Smart Clock 2",
     "",
-    "https://github.com/ygelfand/echolocal/blob/0.0.19/README.md#devices"
+    "https://github.com/ygelfand/LANovo/blob/0.0.14/README.md#devices"
    ],
    "on-device": [
-    "Fire OS stays, Amazon services disabled; echod (Go) plus small native helpers run as init services; no separate server needed",
+    "EchoLocal: Fire OS stays, Amazon services disabled; echod (Go) plus small native helpers run as init services. LANovo: the stock Android base stays, with the Android framework stopped; lanovod (Go) plus small native helpers run as init services. No separate server needed",
     "",
     "https://github.com/ygelfand/echolocal/blob/0.0.12/internal/parts/echolocal.rc"
    ],
    "install": [
-    "Unlock/root and TWRP via XDA guides; USB to a PC with Android platform-tools (adb); run echolocal CLI (macOS, Linux, Windows); HACS optional",
+    "EchoLocal: Unlock/root and TWRP via XDA guides; USB to a PC with Android platform-tools (adb); run echolocal CLI (macOS, Linux, Windows). LANovo: unlock via XDA guides and flash the Android 8.1 debug firmware (Smart Displays, Link View), EDL (ThinkSmart View), fastboot (Smart Clock) or mtkclient over debug pads, then fastboot (Smart Clock 2); then the lanovo CLI over USB. HACS optional",
     "",
     "https://github.com/ygelfand/echolocal/blob/0.0.11/docs/src/content/docs/start/before.mdx#L15-L18"
    ],
@@ -2598,7 +2605,7 @@
    ],
    "ui-languages": [
     "Yes",
-    "English, German, Italian, Dutch and Vietnamese; Traditional Chinese in pre-release",
+    "English, German, Italian, Dutch, Vietnamese and Traditional Chinese (0.0.20)",
     "https://github.com/ygelfand/echolocal/blob/0.0.19/docs/src/content/docs/use/reference.mdx#L27"
    ],
    "porting": [
@@ -2853,17 +2860,17 @@
    ],
    "lyrics": [
     "Yes",
-    "timed lyrics from LRCLIB in the player; in release 0.0.13, not in the docs yet",
+    "timed lyrics from LRCLIB in the player (0.0.13)",
     "https://github.com/ygelfand/libcountertop/blob/2981792387f3/pkg/media/lyrics/lrclib.go"
    ],
    "video": [
     "Yes",
-    "from cast apps; cast off by default; Shows only; a Stremio app is in pre-release 0.0.20-dev.1798064920, not in a stable release yet",
+    "from cast apps; cast off by default; Shows only; a Stremio app since 0.0.20",
     "https://github.com/ygelfand/echolocal/blob/0.0.11/internal/feature/chromecast/screen.go"
    ],
    "nursery-monitor": [
-    "Not found",
-    "No live room-microphone stream to a phone or browser found.",
+    "Partly",
+    "Shows and the LANovo displays with a camera: the camera's RTSP stream carries the room sound to another app; no baby monitor page",
     ""
    ],
    "speaker-tuning": [
@@ -2897,9 +2904,9 @@
     "https://github.com/ygelfand/libcountertop/blob/b9aa28bf371a/pkg/settings/schema/home.go"
    ],
    "orientation": [
-    "Not found",
-    "",
-    ""
+    "Partly",
+    "LANovo only: the Smart Display 10 and 8, the ThinkSmart View and the Smart Clocks turn by themselves; no setting to force it",
+    "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L22"
    ],
    "keep-screen-on": [
     "Yes",
@@ -2928,7 +2935,7 @@
    ],
    "photos": [
     "Yes",
-    "Immich and Google Photos shared albums; description, place and date on each photo (0.0.20 dev builds, pre-release)",
+    "Immich and Google Photos shared albums; description, place and date on each photo (0.0.20)",
     "https://github.com/ygelfand/libcountertop/blob/0bf6876a44d9/pkg/settings/schema/photos.go"
    ],
    "immich": [
@@ -2998,7 +3005,7 @@
    ],
    "screen-control": [
     "Partly",
-    "brightness only; no screen on/off entity found",
+    "brightness, plus Sleep and Wake buttons for the screen saver; no direct on/off entity found",
     "https://github.com/ygelfand/libcountertop/blob/b9aa28bf371a/pkg/settings/schema/screen.go"
    ],
    "camera-view": [
@@ -3043,12 +3050,12 @@
    ],
    "intercom": [
     "Yes",
-    "also calls Kiosk Satellite devices with a shared intercom key (0.0.20 dev builds, pre-release)",
+    "also calls Kiosk Satellite devices with a shared intercom key (0.0.20)",
     "https://github.com/ygelfand/echolocal/tree/0.0.9/internal/feature/call"
    ],
    "broadcast": [
     "Yes",
-    "records until you stop talking, plays on every device; live, hold to talk, to one device or all (0.0.20 dev builds, pre-release)",
+    "records until you stop talking, plays on every device; live, hold to talk, to one device or all (0.0.20)",
     "https://github.com/ygelfand/echolocal/blob/0.0.12/internal/feature/broadcast/broadcast.go"
    ],
    "auto-answer": [
@@ -3112,9 +3119,9 @@
     ""
    ],
    "proximity": [
-    "Not found",
-    "",
-    ""
+    "Partly",
+    "LANovo displays only: proximity and presence sensors, and waking the screen when someone walks up",
+    "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/dashboards.mdx#L102"
    ],
    "room-loudness": [
     "Yes",
@@ -3193,7 +3200,7 @@
    ],
    "alarms": [
     "Yes",
-    "repeat days and snooze; set through HA actions",
+    "repeat days and snooze; set in the Alarms app on the Shows or through HA actions",
     "https://github.com/ygelfand/libcountertop/blob/0bf6876a44d9/pkg/assistant/alarm/actions.go"
    ],
    "reminders": [
@@ -7686,8 +7693,36 @@
     "more": true
    },
    {
+    "id": "smart-display-10",
+    "name": "Lenovo Smart Display 10",
+    "more": true
+   },
+   {
+    "id": "smart-display-8",
+    "name": "Lenovo Smart Display 8",
+    "more": true
+   },
+   {
+    "id": "smart-display-7",
+    "name": "Lenovo Smart Display 7",
+    "more": true
+   },
+   {
+    "id": "jbl-link-view",
+    "name": "JBL Link View",
+    "more": true
+   },
+   {
     "id": "smart-clock",
     "name": "Lenovo Smart Clock 1st gen",
+    "lacks": [
+     "camera"
+    ],
+    "more": true
+   },
+   {
+    "id": "smart-clock-2",
+    "name": "Lenovo Smart Clock 2",
     "lacks": [
      "camera"
     ],
@@ -7843,6 +7878,11 @@
      "progress",
      "open PR #448, not merged; its author reports voice working on one unit",
      "https://github.com/Gamer92000/echo-dot-assist/pull/448"
+    ],
+    "echo-dot-5-clock": [
+     "progress",
+     "cheesecake: in beta since v2026.12.29.170005-beta, not in a stable release yet; its README says the port runs on three units, with the clock and timers on the LED display; no guided setup",
+     "https://github.com/Gamer92000/echo-dot-assist/pull/322"
     ]
    },
    "echolocal": {
@@ -7852,9 +7892,9 @@
      "https://github.com/ygelfand/echolocal/blob/0.0.11/README.md"
     ],
     "echo-dot-3": [
-     "progress",
-     "donut, marked Experimental, in pre-release 0.0.20-dev.1798298745 (2026-12-26), not in a stable release yet; run on its author's two Dots; needs a Dot already unlocked with TWRP, and USB wires on test pads",
-     "https://github.com/ygelfand/echolocal/pull/230"
+     "yes",
+     "donut, listed as Experimental, since 0.0.20 (2026-12-29); needs a Dot already unlocked with TWRP, and USB wires on test pads",
+     "https://github.com/ygelfand/echolocal/releases/tag/0.0.20"
     ],
     "echo-dot-3-later": [
      "unknown",
@@ -7915,6 +7955,41 @@
      "unknown",
      "",
      "https://github.com/ygelfand/echolocal/blob/0.0.11/README.md#devices"
+    ],
+    "smart-display-10": [
+     "yes",
+     "through LANovo, the same author's version for Lenovo displays; needs an unlock and the Android 8.1 debug firmware",
+     "https://github.com/ygelfand/LANovo/blob/0.0.14/README.md#devices"
+    ],
+    "smart-display-8": [
+     "yes",
+     "through LANovo, the same author's version for Lenovo displays; needs an unlock and the Android 8.1 debug firmware",
+     "https://github.com/ygelfand/LANovo/blob/0.0.14/README.md#devices"
+    ],
+    "smart-display-7": [
+     "yes",
+     "through LANovo, the same author's version for Lenovo displays; needs an unlock and the Android 8.1 debug firmware",
+     "https://github.com/ygelfand/LANovo/blob/0.0.14/README.md#devices"
+    ],
+    "jbl-link-view": [
+     "yes",
+     "through LANovo, the same author's version for Lenovo displays; needs an unlock and the Android 8.1 debug firmware",
+     "https://github.com/ygelfand/LANovo/blob/0.0.14/README.md#devices"
+    ],
+    "thinksmart-view": [
+     "yes",
+     "through LANovo, the same author's version for Lenovo displays; flashed over EDL with LANovo's boot image",
+     "https://github.com/ygelfand/LANovo/blob/0.0.14/README.md#devices"
+    ],
+    "smart-clock": [
+     "yes",
+     "through LANovo, the same author's version for Lenovo displays; needs an unlock, installed from fastboot; since 0.0.9",
+     "https://github.com/ygelfand/LANovo/blob/0.0.14/README.md#devices"
+    ],
+    "smart-clock-2": [
+     "yes",
+     "through LANovo, the same author's version for Lenovo displays; unlocked with mtkclient over the clock's debug pads, installed from fastboot; since 0.0.13",
+     "https://github.com/ygelfand/LANovo/blob/0.0.14/README.md#devices"
     ]
    },
    "echomuse": {
@@ -8069,6 +8144,36 @@
      "no",
      "its guide says the image is not for the clock model",
      "https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/090e9b99398042e22e41d4d20af66e6abfbdc07c/docs/echo-dot-5th-gen.md"
+    ],
+    "thinksmart-view": [
+     "yes",
+     "not in its docs; the maintainer tests on one, and a user reports it on LineageOS (issues 1674, 1199)",
+     "https://github.com/jxlarrea/kiosk-satellite/issues/1674"
+    ],
+    "smart-display-10": [
+     "yes",
+     "user reports only, on Google's Android Things 8.1 debug firmware (issue 1184)",
+     "https://github.com/jxlarrea/kiosk-satellite/issues/1184"
+    ],
+    "smart-display-8": [
+     "yes",
+     "user reports only, on Android Things 8.1 (issues 1358, 1568)",
+     "https://github.com/jxlarrea/kiosk-satellite/issues/1358"
+    ],
+    "smart-display-7": [
+     "yes",
+     "user reports only, on Android Things 8.1; its proximity sensor is supported in the app (issue 1675)",
+     "https://github.com/jxlarrea/kiosk-satellite/issues/1675"
+    ],
+    "smart-clock": [
+     "yes",
+     "user reports only, on the stock Android Things 8.1; its proximity sensor is supported in the app (issues 1315, 1674)",
+     "https://github.com/jxlarrea/kiosk-satellite/issues/1674"
+    ],
+    "smart-clock-2": [
+     "yes",
+     "user reports only, on the stock Android 10; the wake word needs Google's Cast app turned off (issues 851, 1597)",
+     "https://github.com/jxlarrea/kiosk-satellite/issues/1597"
     ]
    },
    "techo5": {
@@ -8186,6 +8291,16 @@
      "yes",
      "tools/install-sparrow.py builds the image on your computer from the clock's own backup and Lenovo's update; two units",
      "https://github.com/HuskerMinion/techo5-lenovo/blob/v1.6.91/docs/install-sparrow.md"
+    ],
+    "smart-display-7": [
+     "progress",
+     "community port; the installer has run on one unit with the factory firmware, and nobody has tried it on the retail firmware yet",
+     "https://github.com/HuskerMinion/techo5-lenovo/blob/v1.6.91/docs/install-ivy.md"
+    ],
+    "smart-display-8": [
+     "progress",
+     "community port; the installer is in an open pull request, not in a release",
+     "https://github.com/HuskerMinion/techo5-lenovo/pull/2"
     ]
    },
    "view-assist": {
@@ -8256,7 +8371,7 @@
     ],
     "thinksmart-view": [
      "yes",
-     "Lenovo ThinkSmart View/Smart Display",
+     "Listed in its supported devices",
      "https://dinki.github.io/View-Assist/docs/supported-devices"
     ],
     "xiaomi-clock": [
@@ -8273,6 +8388,21 @@
      "unknown",
      "Also pairs a screen with an ESPHome voice satellite (such as the Home Assistant Voice PE) as its microphone and speaker",
      "https://dinki.github.io/View-Assist/docs/supported-devices"
+    ],
+    "smart-display-10": [
+     "yes",
+     "in its docs, with a warning: the WebView update it needs no longer works on a freshly flashed display (View-Assist issue 480)",
+     "https://dinki.github.io/View-Assist/docs/supported-devices/android-devices/lenovo-smart-display"
+    ],
+    "smart-display-8": [
+     "yes",
+     "in its docs, with a warning: the WebView update it needs no longer works on a freshly flashed display (View-Assist issue 480)",
+     "https://dinki.github.io/View-Assist/docs/supported-devices/android-devices/lenovo-smart-display"
+    ],
+    "smart-display-7": [
+     "yes",
+     "in its docs, with a warning about updating WebView; a user reports the app on one (ViewAssist_Companion_App issue 398)",
+     "https://dinki.github.io/View-Assist/docs/supported-devices/android-devices/lenovo-smart-display"
     ]
    },
    "libreecho": {
@@ -8394,10 +8524,32 @@
     {
      "devs": [
       "echo-dot-2",
+      "echo-dot-3",
       "echo-2"
      ],
      "a": "No",
      "n": "On-device keyword commands are available on Shows only."
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view"
+     ],
+     "a": "Partly",
+     "n": "On-device keyword commands only (\"radar\", \"mirror\" and recipe steps), no general assistant.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/voice.mdx#L152"
+    },
+    {
+     "devs": [
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Partly",
+     "n": "On-device keyword commands only (\"radar\" and recipe steps), no general assistant.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/voice.mdx#L152"
     }
    ],
    "bluetooth-in": [
@@ -8414,10 +8566,25 @@
     {
      "devs": [
       "echo-dot-2",
+      "echo-dot-3",
       "echo-2"
      ],
      "a": "No",
      "n": "Bluetooth A2DP speaker mode is available on Shows only."
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Bluetooth A2DP speaker mode; off by default.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/music.mdx#L19"
     }
    ],
    "airplay": [
@@ -8434,20 +8601,57 @@
     {
      "devs": [
       "echo-dot-2",
+      "echo-dot-3",
       "echo-2"
      ],
      "a": "No",
      "n": "AirPlay receiver is available on Shows only."
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "AirPlay receiver with screen mirroring, audio and video; off by default.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/music.mdx#L87"
     }
    ],
    "cast-receiver": [
     {
      "devs": [
       "echo-dot-2",
+      "echo-dot-3",
       "echo-2"
      ],
      "a": "Partly",
      "n": "Audio only on the Echo Dot and Echo 2nd gen; off by default."
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock"
+     ],
+     "a": "Yes",
+     "n": "Off by default; the README calls it experimental.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/README.md#L137"
+    },
+    {
+     "devs": [
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Off by default; the README calls it experimental, and protected video does not play on this model.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L97"
     }
    ],
    "radio": [
@@ -8464,10 +8668,25 @@
     {
      "devs": [
       "echo-dot-2",
+      "echo-dot-3",
       "echo-2"
      ],
      "a": "No",
      "n": "Internet radio player is available on Shows only."
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Built-in radio app; needs Radio Browser in Home Assistant.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/apps.mdx#L135"
     }
    ],
    "video-calls": [
@@ -8484,16 +8703,39 @@
     {
      "devs": [
       "echo-dot-2",
+      "echo-dot-3",
       "echo-2"
      ],
      "a": "Partly",
      "n": "Audio calls only on the Dot and Echo 2nd gen."
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view"
+     ],
+     "a": "Yes",
+     "n": "Video between displays that have a camera.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/intercom.mdx#L17"
+    },
+    {
+     "devs": [
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Partly",
+     "n": "Audio calls only; video needs a camera on both ends.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/intercom.mdx#L17"
     }
    ],
    "led-ring": [
     {
      "devs": [
       "echo-dot-2",
+      "echo-dot-3",
       "echo-2"
      ],
      "a": "Yes",
@@ -8508,12 +8750,34 @@
      ],
      "a": "No",
      "n": "LED ring control from HA is available on the Echo Dot and Echo 2nd gen only."
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock"
+     ],
+     "a": "No",
+     "n": "These devices have no light ring.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L21"
+    },
+    {
+     "devs": [
+      "smart-clock-2"
+     ],
+     "a": "No",
+     "n": "No light ring; the night light on its charging base is a light in Home Assistant.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L90"
     }
    ],
    "ring-styles": [
     {
      "devs": [
       "echo-dot-2",
+      "echo-dot-3",
       "echo-2"
      ],
      "a": "Yes",
@@ -8528,6 +8792,1027 @@
      ],
      "a": "No",
      "n": "LED ring styles are available on the Echo Dot and Echo 2nd gen only."
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "No",
+     "n": "These devices have no light ring.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L21"
+    }
+   ],
+   "os-replaced": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view"
+     ],
+     "a": "No",
+     "n": "The maker's Android Things base stays, in its debug build; lanovod runs on it.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/before.mdx#L38"
+    },
+    {
+     "devs": [
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "No",
+     "n": "The maker's Android stays, with a LANovo boot image; lanovod runs on it.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L20"
+    }
+   ],
+   "ui-languages": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "English, German, Italian, Dutch, Vietnamese and Traditional Chinese.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/reference.mdx#L25"
+    }
+   ],
+   "no-wake-start": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "\"Talk now\" on the screen, or the Wake button in Home Assistant.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/voice.mdx#L48"
+    }
+   ],
+   "cancel-turn": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "A tap on the screen cancels.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/getting-around.mdx#L54"
+    }
+   ],
+   "arbitration": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "LANovo displays and EchoLocal devices settle it between them; the loudest answers.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/internal/feature/arbitration/arbitration.go#L30"
+    }
+   ],
+   "noise-suppression": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "On by default, with a switch.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/microphones.mdx#L14"
+    }
+   ],
+   "mic-gain": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock"
+     ],
+     "a": "Yes",
+     "n": "Gain setting plus automatic leveling.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/microphones.mdx#L12"
+    },
+    {
+     "devs": [
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Automatic leveling; no gain setting on this model.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/internal/feature/microphone/microphone.go#L98"
+    }
+   ],
+   "mic-array": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Partly",
+     "n": "The two microphone channels are always averaged; there is no choice of mode.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/internal/hardware/mic/mic.go#L296"
+    }
+   ],
+   "wake-clips": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Not found",
+     "n": "No saved wake clips, and no open LANovo pull request for them; the EchoLocal one does not cover LANovo.",
+     "u": "https://github.com/ygelfand/LANovo/pulls"
+    }
+   ],
+   "vendor-frontend": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Partly",
+     "n": "Amazon and Google (\"Hey Google\") wake word engines are options beside its own; no vendor microphone processing.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/voice.mdx#L34"
+    }
+   ],
+   "bluetooth-out": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Several speakers or headphones at once, a level for each, and Home Assistant actions to scan, connect and forget.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/music.mdx#L131"
+    }
+   ],
+   "line-out": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "No",
+     "n": "These devices have no 3.5 mm jack.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/reference.mdx#L458"
+    }
+   ],
+   "equalizer": [
+    {
+     "devs": [
+      "jbl-link-view"
+     ],
+     "a": "Partly",
+     "n": "Speaker EQ on/off switch.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/reference.mdx#L481"
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Not found",
+     "n": "The speaker EQ switch is on the JBL Link View only.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/reference.mdx#L477"
+    }
+   ],
+   "speaker-gain": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Not found",
+     "n": "No speaker gain setting found.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/reference.mdx#L458"
+    }
+   ],
+   "now-playing": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Full player with artwork and controls, plus a mini player.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/music.mdx#L180"
+    }
+   ],
+   "follow-player": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "The Music app picks any Music Assistant speaker to show and control, with volume, queue and grouping; needs the EchoLocal and Music Assistant integrations.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/music.mdx#L67"
+    }
+   ],
+   "lyrics": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Lyrics from LRCLIB in the player.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/music.mdx#L185"
+    }
+   ],
+   "video": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "From cast apps, AirPlay and its own YouTube, Plex, Jellyfin, Twitch, IPTV and Stremio apps.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/apps.mdx#L477"
+    }
+   ],
+   "speaker-tuning": [
+    {
+     "devs": [
+      "jbl-link-view"
+     ],
+     "a": "Partly",
+     "n": "One shipped profile with EQ, a crossover and limiters, not stepped by volume.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/internal/board/opal.go#L29"
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "smart-clock"
+     ],
+     "a": "Partly",
+     "n": "One fixed amplifier table for the model.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/internal/board/board.go#L157"
+    },
+    {
+     "devs": [
+      "thinksmart-view",
+      "smart-clock-2"
+     ],
+     "a": "Not found",
+     "n": "The stock kernel driver sets up the amplifier; LANovo ships no profile for it.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/internal/board/penghu.go#L36"
+    }
+   ],
+   "ha-dashboard": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "A chosen Home Assistant dashboard, its own Native and Rings dashboards, or Tessera pages.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/dashboards.mdx#L161"
+    }
+   ],
+   "orientation": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2"
+     ],
+     "a": "Not found",
+     "n": "Nothing found for the Echo Shows."
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "thinksmart-view",
+      "smart-clock"
+     ],
+     "a": "Yes",
+     "n": "Turns by itself with the motion sensor and reports it to Home Assistant; no setting to force it.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L22"
+    },
+    {
+     "devs": [
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Turns by itself with the motion sensor on clocks built with the supported part; no setting to force it.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L95"
+    },
+    {
+     "devs": [
+      "smart-display-7",
+      "jbl-link-view"
+     ],
+     "a": "No",
+     "n": "Landscape only.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L22"
+    }
+   ],
+   "photos": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Immich and Google Photos shared albums, with an option to show each photo's date, and with Immich its place and description.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/photos.mdx#L161"
+    }
+   ],
+   "auto-brightness": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock"
+     ],
+     "a": "Yes",
+     "n": "The backlight follows the light sensor; on by default.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/settings.mdx#L113"
+    },
+    {
+     "devs": [
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "On clocks built with the supported light sensor; some have another part.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L95"
+    }
+   ],
+   "screen-control": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Partly",
+     "n": "Brightness, plus Sleep and Wake buttons for the screen saver, which can be set to turn the screen off; no direct on/off switch.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/settings.mdx#L207"
+    }
+   ],
+   "camera-view": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Partly",
+     "n": "Cameras app: snapshot grid, live video one camera at a time.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/apps.mdx#L515"
+    }
+   ],
+   "camera-sound": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "In the live view of Home Assistant cameras, through the EchoLocal integration, and from doorbells.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/apps.mdx#L520"
+    }
+   ],
+   "device-camera-entity": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view"
+     ],
+     "a": "Yes",
+     "n": "A camera entity with still pictures.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/camera.mdx#L44"
+    },
+    {
+     "devs": [
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "No",
+     "n": "This clock has no camera.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L23"
+    }
+   ],
+   "device-camera-stream": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view"
+     ],
+     "a": "Yes",
+     "n": "RTSP with ONVIF discovery and an optional password; off by default.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/camera.mdx#L9"
+    },
+    {
+     "devs": [
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "No",
+     "n": "This clock has no camera.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L23"
+    }
+   ],
+   "camera-preview": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view"
+     ],
+     "a": "Yes",
+     "n": "Mirror app and a preview in the camera settings.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/apps.mdx#L510"
+    },
+    {
+     "devs": [
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "No",
+     "n": "This clock has no camera.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L23"
+    }
+   ],
+   "camera-vision": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view"
+     ],
+     "a": "Not found",
+     "n": "Presence uses the proximity sensor, not the camera.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/dashboards.mdx#L110"
+    },
+    {
+     "devs": [
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "No",
+     "n": "This clock has no camera.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L23"
+    }
+   ],
+   "intercom": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Also with EchoLocal devices, and with Kiosk Satellite devices that share an intercom key (off by default).",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/intercom.mdx#L91"
+    }
+   ],
+   "broadcast": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Recorded, live (hold to talk) or spoken by the assistant from your words, to every device.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/intercom.mdx#L80"
+    }
+   ],
+   "buttons": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Not found",
+     "n": "The volume buttons only change the volume; no button events in Home Assistant.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/internal/feature/buttons/buttons.go#L43"
+    }
+   ],
+   "light-sensor": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock"
+     ],
+     "a": "Yes",
+     "n": "Ambient light sensor in lux.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/internal/feature/sensors/sensors.go#L290"
+    },
+    {
+     "devs": [
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "On clocks built with the supported light sensor; some have another part.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L95"
+    }
+   ],
+   "proximity": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2",
+      "echo-dot-2",
+      "echo-dot-3",
+      "echo-2"
+     ],
+     "a": "Not found",
+     "n": "Nothing found for the Echos."
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view"
+     ],
+     "a": "Yes",
+     "n": "Proximity and Presence sensors in Home Assistant; can wake the screen when someone walks up.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/dashboards.mdx#L102"
+    },
+    {
+     "devs": [
+      "smart-clock"
+     ],
+     "a": "Yes",
+     "n": "Proximity and Presence sensors in Home Assistant; notices only a hand within about 10 cm.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L67"
+    },
+    {
+     "devs": [
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Proximity and Presence sensors in Home Assistant, on clocks built with the supported sensor.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L95"
+    }
+   ],
+   "room-loudness": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Not found",
+     "n": "The docs list room level sensors, but the 0.0.14 code has none.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/microphones.mdx#L17"
+    }
+   ],
+   "camera-shutter": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view"
+     ],
+     "a": "Yes",
+     "n": "A Camera covered sensor follows the shutter.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/privacy.mdx#L24"
+    },
+    {
+     "devs": [
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "No",
+     "n": "This clock has no camera.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/devices.mdx#L23"
+    }
+   ],
+   "ring-visualizer": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "No",
+     "n": "No light ring; its music visuals are on the screen.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/README.md#L61"
+    }
+   ],
+   "ha-events": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Turn, alarm, music ducking, stop word, Tessera alert and update events; no button events.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/entities.mdx#L114"
+    }
+   ],
+   "alarms": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Repeat days and snooze; set on the screen, the web page, by voice or with Home Assistant actions.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/messages.mdx#L71"
+    }
+   ],
+   "wake-light": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "The screen brightens up to 30 minutes before the alarm.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/messages.mdx#L80"
+    }
+   ],
+   "update-rollback": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Partly",
+     "n": "Pick an earlier version by hand on the screen or in Home Assistant; no automatic fallback found.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/updates.mdx#L70"
+    }
+   ],
+   "screenshot": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Live screen view and remote control on the web page, and /api/v1/screen.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/web.mdx#L202"
+    }
+   ],
+   "auto-recover": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "init restarts lanovod.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/internal/parts/lanovod.rc#L1"
+    }
+   ],
+   "recovery": [
+    {
+     "devs": [
+      "thinksmart-view"
+     ],
+     "a": "Partly",
+     "n": "No rescue mode; going back means reflashing the stock firmware or your backup over EDL.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/before.mdx#L87"
+    },
+    {
+     "devs": [
+      "smart-clock-2"
+     ],
+     "a": "Partly",
+     "n": "No rescue mode; the way back is the full mtkclient backup made before the install.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/before.mdx#L129"
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "smart-clock"
+     ],
+     "a": "Not found",
+     "n": "No rescue mode or way back is documented for this model; the setup links to its XDA thread.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/start/before.mdx#L27"
+    }
+   ],
+   "peer-list": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Partly",
+     "n": "Intercom device list, with no links to their pages.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/intercom.mdx#L10"
+    }
+   ],
+   "vendor-services-off": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "The Android framework, Google's apps, telemetry and vendor updates are stopped.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/internal/parts/lanovod.rc#L131"
+    }
+   ],
+   "inbound-firewall": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Not found",
+     "n": "No firewall code found.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/internal/component/all/all.go#L41"
+    }
+   ],
+   "sendspin-pairing": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Not found",
+     "n": "The open pull request for it is for EchoLocal only.",
+     "u": "https://github.com/ygelfand/LANovo/pulls"
+    }
+   ],
+   "privacy-indicators": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Partly",
+     "n": "On-screen visuals show when it listens; marks show a muted microphone or a closed shutter; no mark for the camera in use found.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/privacy.mdx#L17"
+    }
+   ],
+   "custom-pages": [
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view",
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Yes",
+     "n": "Up to six of your own Home Assistant dashboards or Tessera pages as apps.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/features/apps.mdx#L89"
+    }
+   ],
+   "nursery-monitor": [
+    {
+     "devs": [
+      "echo-show-5-1",
+      "echo-show-5-2",
+      "echo-show-8-1",
+      "echo-show-8-2"
+     ],
+     "a": "Partly",
+     "n": "No baby monitor page; the camera stream carries the room sound to another app when it is turned on."
+    },
+    {
+     "devs": [
+      "echo-dot-2",
+      "echo-dot-3",
+      "echo-2"
+     ],
+     "a": "Not found",
+     "n": "No live room sound stream found."
+    },
+    {
+     "devs": [
+      "smart-display-10",
+      "smart-display-8",
+      "smart-display-7",
+      "jbl-link-view",
+      "thinksmart-view"
+     ],
+     "a": "Partly",
+     "n": "No baby monitor page; the camera stream carries the room sound to another app when it is turned on.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/docs/src/content/docs/use/reference.mdx#L454"
+    },
+    {
+     "devs": [
+      "smart-clock",
+      "smart-clock-2"
+     ],
+     "a": "Not found",
+     "n": "No live room sound stream; the stream server needs a camera.",
+     "u": "https://github.com/ygelfand/LANovo/blob/0.0.14/internal/feature/rtspd/rtspd.go#L36"
     }
    ]
   },

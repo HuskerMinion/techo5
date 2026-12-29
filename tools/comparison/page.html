@@ -211,7 +211,7 @@ const byDevAns = (k, r) => {
   if (!G || !st.dev.size) return null;
   const per = [...st.dev].filter(id => lists(k, id)).map(id => [id, G.find(g => g.devs.includes(id))]);
   if (!per.length || per.some(([, g]) => !g)) return null;
-  const u = ans(k, r.id)[2];
+  const u = per.map(([, g]) => g.u).find(Boolean) || ans(k, r.id)[2]; // a group's own source, when it has one
   if (new Set(per.map(([, g]) => g.a)).size === 1) return [per[0][1].a, [...new Set(per.map(([, g]) => g.n))].join(" "), u, true];
   return ["Partly", per.map(([id, g]) => `${short(id)}: ${g.a}. ${g.n.replace(/\.?$/, ".")}`).join(" "), u, true];
 };
