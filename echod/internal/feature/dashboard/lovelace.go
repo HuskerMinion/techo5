@@ -524,7 +524,8 @@ func apexSeries(card raw) (series []any, title string) {
 			series = append(series, s)
 		}
 	}
-	if header, _ := card["header"].(raw); header["show"] != false {
+	// The card draws no header unless it is told to.
+	if header, _ := card["header"].(raw); header["show"] == true {
 		title = str(header, "title")
 	}
 	return series, title
@@ -704,16 +705,17 @@ func hoursOf(card raw, fallback int) int {
 	return fallback
 }
 
-// spanMost is the most of an apexcharts-card's graph_span that is read, in hours: the 10 days Home
-// Assistant keeps history for unless told otherwise. The card takes a month or a year from the
-// long-term statistics, which the device does not read.
-const spanMost = 10 * 24
+// spanMost is the most of an apexcharts-card's graph_span that is read, in hours. Home Assistant sends
+// every state of that time in one message, and a few sensors that report every few seconds make more of
+// a longer one than the connection takes.
+const spanMost = 48
 
 // spanPart is a number and its unit in a graph_span.
 var spanPart = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*([a-z]+)`)
 
 // spanUnits are the hours in each unit of a graph_span, without a plural's s.
 var spanUnits = map[string]float64{
+	"ms": 1.0 / 3600e3, "msec": 1.0 / 3600e3, "millisecond": 1.0 / 3600e3,
 	"s": 1.0 / 3600, "sec": 1.0 / 3600, "second": 1.0 / 3600, "m": 1.0 / 60, "min": 1.0 / 60, "minute": 1.0 / 60,
 	"h": 1, "hr": 1, "hour": 1, "d": 24, "day": 24, "w": 7 * 24, "wk": 7 * 24, "week": 7 * 24,
 	"mo": 365.25 * 2, "mth": 365.25 * 2, "month": 365.25 * 2, "y": 365.25 * 24, "yr": 365.25 * 24, "year": 365.25 * 24,

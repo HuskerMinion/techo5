@@ -560,8 +560,10 @@ func TestAnApexchartsCardIsItsSeriesGraphs(t *testing.T) {
 		{card: `{"type": "custom:apexcharts-card", "graph_span": "7d", "header": {"show": true, "title": "Warmth"}, "grid_options": {"rows": 4},
 			"series": [{"entity": "sensor.room", "name": "Inside", "color": "blue"}, {"entity": "sensor.attic"}, {"entity": "sensor.room", "name": "Yesterday", "offset": "-1d"}]}`,
 			heading: "Warmth", graphs: []Graph{{Name: "Inside", Color: haColors["blue"], High: 2}, {Name: "Attic", High: 2}},
-			hours: map[string]int{"sensor.room": 168, "sensor.attic": 168}},
+			hours: map[string]int{"sensor.room": 48, "sensor.attic": 48}},
 		{card: `{"type": "custom:apexcharts-card", "header": {"show": false, "title": "Hidden"}, "series": [{"entity": "sensor.room"}]}`,
+			graphs: []Graph{{Name: "Room"}}, hours: map[string]int{"sensor.room": 24}},
+		{card: `{"type": "custom:apexcharts-card", "header": {"title": "Not asked for"}, "series": [{"entity": "sensor.room"}]}`,
 			graphs: []Graph{{Name: "Room"}}, hours: map[string]int{"sensor.room": 24}},
 		{card: `{"type": "custom:apexcharts-card", "series": [{"entity": "sensor.room", "offset": "-1d"}]}`, tile: "Apexcharts card"},
 		{card: `{"type": "custom:apexcharts-card"}`, tile: "Apexcharts card"},
@@ -600,8 +602,9 @@ func TestAnApexchartsCardIsItsSeriesGraphs(t *testing.T) {
 
 func TestAGraphSpanIsReadInHours(t *testing.T) {
 	for span, want := range map[string]int{
-		"24h": 24, "7d": 168, "1h30min": 2, "1d12h": 36, "90 min": 2, "1.5 days": 36, "2 Weeks": 240, "1w": 168,
-		"3600s": 1, "1month": 240, "1y": 240, "": 24, "soon": 24, "0h": 24,
+		"24h": 24, "2d": 48, "1h30min": 2, "1d12h": 36, "90 min": 2, "1.5 days": 36, "3600s": 1,
+		"500ms": 1, "7200000 milliseconds": 2, "2h500ms": 3,
+		"7d": 48, "2 Weeks": 48, "1month": 48, "1y": 48, "": 24, "soon": 24, "0h": 24,
 	} {
 		if got := hoursOf(raw{"graph_span": span}, 24); got != want {
 			t.Errorf("%q: %d hours, want %d", span, got, want)
