@@ -1,0 +1,50 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/mediatek: leave the Echo Show 8's display on at a restart
+
+A restart of the 1st gen Echo Show 8 (crown) took 46 s in place of about
+15: mediatek-drm's shutdown got stuck until the watchdog ended it, and the
+kernel's log was lost each time. Timed on a unit with other watchdog
+lengths for each step, it stops in the panel driver's disable(), which
+sends the panel its switch-off commands over DSI. The same commands work
+while the system runs. Why they hang the SoC in a restart is not known.
+
+The reset that follows stops the display anyway, so a restart now leaves
+it on, as mainline did before this driver had a shutdown. A power-off is
+unchanged: it still tries to switch the display off, and may hang the same
+way (not tested). Other boards are unchanged.
+
+Run on one unit: two restarts of 14.6 and 14.7 s, each with a complete log
+and a clean picture after it.
+
+Origin: TECHO5 crown 6.18
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <linux/component.h>
++#include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/of_platform.h>
+@@ -1280,6 +1281,17 @@
+ {
+ 	struct mtk_drm_private *private = platform_get_drvdata(pdev);
+ 
++	/*
++	 * Echo Show 8 1st gen (crown): during a restart the panel's switch-off
++	 * commands hang the SoC until the watchdog ends it. The reset stops the
++	 * display anyway, so leave it on. Not tested: whether a power-off hangs.
++	 */
++	if (system_state == SYSTEM_RESTART &&
++	    of_machine_is_compatible("amazon,crown")) {
++		dev_info(&pdev->dev, "restart: the display is left on\n");
++		return;
++	}
++
+ 	drm_atomic_helper_shutdown(private->drm);
+ }
+ 
