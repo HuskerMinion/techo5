@@ -101,6 +101,9 @@ func TestContextEndsWhileTheProviderStarts(t *testing.T) {
 		time.AfterFunc(time.Duration(i)*200*time.Microsecond, cancel)
 		p, err := startProvider(ctx, cmd)
 		if err != nil {
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("context ended during the start: %v", err)
+			}
 			continue
 		}
 		if p.closing.Load() {

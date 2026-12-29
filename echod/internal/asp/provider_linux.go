@@ -146,7 +146,7 @@ func startProvider(ctx context.Context, cmd *exec.Cmd) (*Provider, error) {
 	if _, err = io.ReadFull(outR, ready[:]); err == nil && ready[0] != ReadyCaptureByte {
 		err = fmt.Errorf("byte %#x", ready[0])
 	}
-	if !cancel() && err == nil { // it is being closed already
+	if !cancel() { // it is being closed already, and the read may have failed only because of that
 		err = context.Cause(ctx)
 	}
 	if err != nil {
