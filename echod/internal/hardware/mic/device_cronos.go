@@ -107,7 +107,7 @@ func onShow8[T any](show5, show8 T) T {
 // converter is another part with controls of its own (athenaControls).
 var adcs = func() []string {
 	switch {
-	case layout.Athena(), layout.Skylight(), layout.ThinkSmart(), layout.Sparrow(), layout.Ivy():
+	case layout.Athena(), layout.Skylight(), layout.ThinkSmart(), layout.Sparrow(), layout.Ivy(), layout.Amber():
 		return nil
 	case layout.Crown():
 		return []string{"A", "B"}
@@ -126,6 +126,7 @@ var ErrNoMicrophone = fmt.Errorf("mic: microphone %w", service.ErrAbsent)
 // else the one device, with the software reference in place of the loopback where that is wanted
 // (softref_cronos.go).
 func openDevice() (capture, error) {
+	pickAmberPair()
 	if layout.Skylight() {
 		return nil, ErrNoMicrophone
 	}

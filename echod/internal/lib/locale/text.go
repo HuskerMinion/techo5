@@ -505,6 +505,7 @@ var uiEnglish = map[string]string{
 	"pop_up":                                    "Pop up",
 	"pop_ups":                                   "Pop-ups",
 	"presence_description":                      "The camera notices somebody near; nothing is kept",
+	"presence_description_near":                 "A sensor by the screen notices somebody close; nothing is kept",
 	"presence_heading":                          "Presence",
 	"presence_label":                            "Presence detection",
 	"presence_return":                           "Lights again when somebody comes near",
@@ -4267,6 +4268,7 @@ var uiTranslations = map[string]map[string]string{
 		"pop_up":                                    "Finestra emergent",
 		"pop_ups":                                   "Finestres emergents",
 		"presence_description":                      "La càmera nota si hi ha algú a prop; no es guarda res",
+		"presence_description_near":                 "Un sensor al costat de la pantalla nota algú a prop; no es desa res",
 		"presence_heading":                          "Presència",
 		"presence_label":                            "Detecció de presència",
 		"presence_return":                           "Torna a encendre's quan algú s'hi acosta",
@@ -7590,6 +7592,7 @@ var uiTranslations = map[string]map[string]string{
 		"pop_up":                                    "Finestra emergent",
 		"pop_ups":                                   "Finestres emergents",
 		"presence_description":                      "La càmera nota si hi ha algú a prop; no es guarda res",
+		"presence_description_near":                 "Un sensor al costat de la pantalla nota algú a prop; no es guarda res",
 		"presence_heading":                          "Presència",
 		"presence_label":                            "Detecció de presència",
 		"presence_return":                           "Torna a encendre's quan algú s'hi acosta",
@@ -10916,6 +10919,7 @@ var uiTranslations = map[string]map[string]string{
 		"pop_up":                                    "Ventana emergente",
 		"pop_ups":                                   "Ventanas emergentes",
 		"presence_description":                      "La cámara detecta si hay alguien cerca; no se guarda nada",
+		"presence_description_near":                 "Un sensor junto a la pantalla nota a alguien cerca; no se guarda nada",
 		"presence_heading":                          "Presencia",
 		"presence_label":                            "Detección de presencia",
 		"presence_return":                           "Vuelve a encenderse cuando alguien se acerca",
@@ -14415,6 +14419,7 @@ var uiTranslations = map[string]map[string]string{
 		"pop_up":                                    "Fenêtre contextuelle",
 		"pop_ups":                                   "Fenêtres contextuelles",
 		"presence_description":                      "La caméra détecte la présence d'une personne à proximité ; aucune donnée n'est conservée",
+		"presence_description_near":                 "Un capteur près de l’écran remarque quelqu’un tout près ; rien n’est conservé",
 		"presence_heading":                          "Présence",
 		"presence_label":                            "Détection de présence",
 		"presence_return":                           "Rallumer lorsque quelqu'un s'approche",
@@ -17697,6 +17702,7 @@ var uiTranslations = map[string]map[string]string{
 		"pop_up":                                    "Xanela emerxente",
 		"pop_ups":                                   "Xanelas emerxentes",
 		"presence_description":                      "A cámara nota que hai alguén preto; non se garda nada",
+		"presence_description_near":                 "Un sensor xunto á pantalla nota a alguén preto; non se garda nada",
 		"presence_heading":                          "Presenza",
 		"presence_label":                            "Detección de presenza",
 		"presence_return":                           "Acéndese de novo cando alguén se achega",
@@ -21030,6 +21036,7 @@ var uiTranslations = map[string]map[string]string{
 		"pop_up":                                    "Popup",
 		"pop_ups":                                   "Popup",
 		"presence_description":                      "La telecamera rileva quando qualcuno si avvicina; non viene conservato nulla",
+		"presence_description_near":                 "Un sensore accanto allo schermo nota qualcuno vicino; non viene salvato nulla",
 		"presence_heading":                          "Presenza",
 		"presence_label":                            "Rilevamento presenza",
 		"presence_return":                           "Si riaccende quando qualcuno si avvicina",
@@ -24795,7 +24802,8 @@ var uiTranslations = map[string]map[string]string{
 		// Pop-ups
 		"pop_ups": "Pop-ups",
 		// The camera notices somebody near; nothing is kept
-		"presence_description": "De camera merkt dat er iemand in de buurt is; er wordt niets bewaard",
+		"presence_description":      "De camera merkt dat er iemand in de buurt is; er wordt niets bewaard",
+		"presence_description_near": "Een sensor bij het scherm merkt iemand dichtbij op; er wordt niets bewaard",
 		// Presence
 		"presence_heading": "Aanwezigheid",
 		// Presence detection
@@ -28439,6 +28447,7 @@ var uiTranslations = map[string]map[string]string{
 		"pop_up":                                    "ポップアップ表示",
 		"pop_ups":                                   "ポップアップ",
 		"presence_description":                      "カメラで人の接近を検知。映像は保存しません",
+		"presence_description_near":                 "画面横のセンサーが近くの人を検知します。何も保存されません",
 		"presence_heading":                          "人感検知",
 		"presence_label":                            "人感検知",
 		"presence_return":                           "人が近づくと再び点灯",
@@ -32070,7 +32079,8 @@ var uiTranslations = map[string]map[string]string{
 		// Pop-ups
 		"pop_ups": "Pop-ups",
 		// The camera notices somebody near; nothing is kept
-		"presence_description": "Die Kamera bemerkt jemanden in der Nähe; nichts wird gespeichert",
+		"presence_description":      "Die Kamera bemerkt jemanden in der Nähe; nichts wird gespeichert",
+		"presence_description_near": "Ein Sensor am Bildschirm bemerkt jemanden in der Nähe; nichts wird gespeichert",
 		// Presence
 		"presence_heading": "Anwesenheit",
 		// Presence detection
@@ -35654,6 +35664,7 @@ var uiTranslations = map[string]map[string]string{
 		"pop_up":                                    "Afișare",
 		"pop_ups":                                   "Ferestre pop-up",
 		"presence_description":                      "Camera observă pe cineva aproape; nu se păstrează nimic",
+		"presence_description_near":                 "Un senzor de lângă ecran observă pe cineva aproape; nu se păstrează nimic",
 		"presence_heading":                          "Prezență",
 		"presence_label":                            "Detectare prezență",
 		"presence_return":                           "Se aprinde din nou când se apropie cineva",
@@ -39083,6 +39094,7 @@ var uiTranslations = map[string]map[string]string{
 		"pop_up":                                    "Açılır bildirim",
 		"pop_ups":                                   "Açılır bildirimler",
 		"presence_description":                      "Kamera yakındaki birini fark eder; hiçbir şey kaydedilmez",
+		"presence_description_near":                 "Ekranın yanındaki bir sensör yakındaki birini fark eder; hiçbir şey saklanmaz",
 		"presence_heading":                          "Varlık",
 		"presence_label":                            "Varlık algılama",
 		"presence_return":                           "Biri yaklaşınca tekrar aydınlanır",
@@ -42313,6 +42325,7 @@ var uiTranslations = map[string]map[string]string{
 		"pop_up":                                    "Okienko",
 		"pop_ups":                                   "Okienka",
 		"presence_description":                      "Kamera zauważa kogoś w pobliżu; nic nie jest zapisywane",
+		"presence_description_near":                 "Czujnik przy ekranie zauważa kogoś tuż obok; nic nie jest zapisywane",
 		"presence_heading":                          "Obecność",
 		"presence_label":                            "Wykrywanie obecności",
 		"presence_return":                           "Rozjaśnia się, gdy ktoś podejdzie",

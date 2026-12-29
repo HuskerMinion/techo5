@@ -26,14 +26,14 @@ var thinkSmartInit = append(thinkSmartRoutes, kctl{name: "Speaker Amp Master Pla
 
 // onThinkSmart picks the ThinkSmart View's value over any other.
 func onThinkSmart[T any](thinkSmart, other T) T {
-	if layout.ThinkSmart() {
+	if layout.ThinkSmartKernel() {
 		return thinkSmart
 	}
 	return other
 }
 
 func init() {
-	if layout.ThinkSmart() {
+	if layout.ThinkSmartKernel() {
 		DriverTuning = false
 		periodStep = 480
 	}

@@ -113,7 +113,10 @@ func boardInit() []kctl {
 	if layout.Sparrow() {
 		return sparrowOpen
 	}
-	if layout.ThinkSmart() {
+	if layout.Amber() {
+		return amberInit
+	}
+	if layout.ThinkSmartKernel() {
 		return thinkSmartInit
 	}
 	if layout.Skylight() {
@@ -248,7 +251,7 @@ var softRef = softRefHere()
 
 func softRefHere() bool {
 	return layout.AthenaMainline() || layout.Show5() || layout.Crown() || layout.ThinkSmart() || layout.Sparrow() ||
-		layout.Ivy()
+		layout.Ivy() || layout.Amber()
 }
 
 // onMainline picks the value for athena on TECHO5's mainline kernel over any other.

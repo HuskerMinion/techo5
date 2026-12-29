@@ -21,6 +21,11 @@ package camera
 // packing, least significant bits first with no padding, so each frame is packed again that way as
 // it comes (repackCAMSS), in the same pass as the column is dropped. It is the sensor's binned mode,
 // 1304 by 980, a quarter of the full frame, to keep that pass short.
+//
+// The Lenovo Smart Display 8 (amber) on the same kernel has an OmniVision OV5693 behind the same chain
+// (amberSensor). It stands upside down too, but the driver's flips stop the stream (no frame arrives
+// with either of them on, 2026-12-20), so the frame is turned in the repacking pass instead: lines
+// taken from the last, pixels from the end of each. Turned, its Bayer cell starts on red.
 
 import (
 	"errors"
@@ -40,12 +45,46 @@ import (
 var thinkSmartSensor = sensorSpec{w: 1296, h: 980, outW: 648, outH: 490, minShut: 4, frameLines: 2022,
 	maxShut: 2022, blackCap: 144, pedestal: 64, blueFirst: true, v4l2: true}
 
-const (
-	camssW, camssH = 1304, 980 // what the sensor hands over
-	camssLine      = 1632      // bytes a line as the video node writes it: 1630 padded to eight
-	camssSkip      = 1         // columns dropped at the start of a line
+// amberSensor is the OV5693 in its 2x2 binned mode, turned half a turn: 1296 by 972, the first pixel of
+// each cell red. The frame is stretched to 30 a second (camssSpec.vblank), so the shutter runs to 2068
+// lines of 16 us. Its black level is 16 a pixel (a dark frame's mean at the lowest gain, 2026-12-20).
+var amberSensor = sensorSpec{w: 1296, h: 972, outW: 648, outH: 486, minShut: 4, frameLines: 2068,
+	maxShut: 2068, blackCap: 48, pedestal: 16, v4l2: true}
 
-	mbusSGBRG10 = 0x300e     // MEDIA_BUS_FMT_SGBRG10_1X10: the cell with both flips on
+// camssSpec is what one board's sensor differs in on the chain.
+type camssSpec struct {
+	what      string // the sensor, for messages
+	prefix    string // its V4L2 subdevice's name starts so
+	w, h      uint32 // what the sensor hands over
+	line      int    // bytes a line as the video node writes it, padded to eight
+	skip      int    // columns dropped at the start of a line
+	mbus, pix uint32 // the Bayer order asked of every pad and of the video node
+	flip      bool   // the driver flips both ways
+	turn      bool   // the repacking turns the frame half a turn instead
+	vblank    int32  // VBLANK set once on opening, 0 to leave the driver's
+	gain      func(int) int32
+}
+
+var thinkSmartCAMSS = camssSpec{what: "S5KC505A", prefix: "s5kc505a ", w: 1304, h: 980,
+	line: 1632, skip: 1, mbus: mbusSGBRG10, pix: pixSGBRG10P, flip: true,
+	gain: func(g int) int32 { return int32(min(max(g/2, 32), 511)) }} // 32 is 1x here, 64 on the Show 5
+
+// amberCAMSS: the OV5693's analog gain counts whole steps that double the signal with the value up
+// to 32 and no further (measured 2026-12-20); 8, its default, is taken as the Show 5's 64. Its frame
+// at the binned size is 1038 lines, 60 a second; VBLANK 1104 makes it 2076, 30 a second.
+var amberCAMSS = camssSpec{what: "OV5693", prefix: "ov5693 ", w: 1296, h: 972,
+	line: 1624, skip: 0, mbus: mbusSBGGR10, pix: pixSBGGR10P, turn: true, vblank: 1104,
+	gain: func(g int) int32 { return int32(min(max(g/8, 1), 32)) }}
+
+func camssBoardSpec() camssSpec {
+	if layout.Amber() {
+		return amberCAMSS
+	}
+	return thinkSmartCAMSS
+}
+
+const (
+	mbusSGBRG10 = 0x300e     // MEDIA_BUS_FMT_SGBRG10_1X10: the S5KC505A's cell with both flips on
 	pixSGBRG10P = 0x41414770 // 'pGAA'
 
 	cidHFlip = 0x00980914 // V4L2_CID_HFLIP
@@ -59,7 +98,7 @@ const (
 )
 
 // camssBoard is whether this board's camera is behind qcom-camss.
-func camssBoard() bool { return layout.ThinkSmart() }
+func camssBoard() bool { return layout.ThinkSmartKernel() }
 
 // mioc is an ioctl number of the media controller's ('|').
 func mioc(dir, nr, size uintptr) uintptr { return dir<<30 | size<<16 | '|'<<8 | nr }
@@ -75,9 +114,10 @@ var camssSubdevs = [4]string{"msm_csiphy0", "msm_csid0", "msm_ispif0", "msm_vfe0
 
 func findCAMSS() (camssChain, error) {
 	var c camssChain
-	c.sensor, _ = v4l2Node(func(s string) bool { return strings.HasPrefix(s, "s5kc505a ") })
+	spec := camssBoardSpec()
+	c.sensor, _ = v4l2Node(func(s string) bool { return strings.HasPrefix(s, spec.prefix) })
 	if c.sensor == "" {
-		return c, errors.New("no S5KC505A (the kernel's device tree has no camera, or the sensor did not answer)")
+		return c, fmt.Errorf("no %s (the kernel's device tree has no camera, or the sensor did not answer)", spec.what)
 	}
 	for i, name := range camssSubdevs {
 		if c.subdev[i], _ = v4l2Node(func(s string) bool { return s == name }); c.subdev[i] == "" {
@@ -156,11 +196,12 @@ func openCAMSS() (*v4l2Cam, error) {
 	if err := camssLinks(); err != nil {
 		return nil, err
 	}
+	spec := camssBoardSpec()
 	v := &v4l2Cam{sensor: -1, seninf: -1, camsv: -1, video: -1, lay: v4l2Layout(),
 		buf: heapNew[[88]byte](), plane: heapNew[[64]byte](),
-		gain:     func(g int) int32 { return int32(min(max(g/2, 32), 511)) }, // 32 is 1x here, 64 on the Show 5
-		rawBytes: camssLine * camssH,
-		repack:   camssRepacker(),
+		gain:     spec.gain,
+		rawBytes: spec.line * int(spec.h),
+		repack:   camssRepacker(spec),
 	}
 	open := func(path string) (int, error) {
 		fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CLOEXEC, 0)
@@ -175,13 +216,16 @@ func openCAMSS() (*v4l2Cam, error) {
 	}
 	// The flips decide the Bayer order every pad is then asked for, so they go first.
 	for _, c := range []uint32{cidHFlip, cidVFlip} {
+		if !spec.flip {
+			break
+		}
 		if err := setCtrl(v.sensor, c, 1); err != nil {
 			v.close()
 			return nil, fmt.Errorf("camera flip: %w", err)
 		}
 	}
-	w, h := uint32(camssW), uint32(camssH)
-	if err := subdevFormat(v.sensor, 0, w, h, mbusSGBRG10); err != nil {
+	w, h := spec.w, spec.h
+	if err := subdevFormat(v.sensor, 0, w, h, spec.mbus); err != nil {
 		v.close()
 		return nil, fmt.Errorf("camera sensor format: %w", err)
 	}
@@ -191,9 +235,16 @@ func openCAMSS() (*v4l2Cam, error) {
 			return nil, err
 		}
 		v.more = append(v.more, fd)
-		if err := subdevFormat(fd, 0, w, h, mbusSGBRG10); err != nil {
+		if err := subdevFormat(fd, 0, w, h, spec.mbus); err != nil {
 			v.close()
 			return nil, fmt.Errorf("camera %s format: %w", camssSubdevs[i], err)
+		}
+	}
+	// The frame length after the format: setting the format puts the driver's own back.
+	if spec.vblank > 0 {
+		if err := setCtrl(v.sensor, cidVblank, spec.vblank); err != nil {
+			v.close()
+			return nil, fmt.Errorf("camera frame length: %w", err)
 		}
 	}
 	if v.video, err = open(chain.video); err != nil {
@@ -205,15 +256,15 @@ func openCAMSS() (*v4l2Cam, error) {
 	put32(f, 0, v4l2BufCaptureMplane)
 	put32(f, u, w)
 	put32(f, u+4, h)
-	put32(f, u+8, pixSGBRG10P)
+	put32(f, u+8, spec.pix)
 	put32(f, u+12, v4l2FieldNone)
 	if err := ioctl(v.video, vioc(3, 5, wordSize+200), unsafe.Pointer(&f[0])); err != nil {
 		v.close()
 		return nil, fmt.Errorf("camera video format: %w", err)
 	}
-	if pix, bpl := le32(f, u+8), le32(f, u+24); pix != pixSGBRG10P || int(bpl) != camssLine {
+	if pix, bpl := le32(f, u+8), le32(f, u+24); pix != spec.pix || int(bpl) != spec.line {
 		v.close()
-		return nil, fmt.Errorf("camera video format: %#x with %d bytes a line, want packed 10-bit at %d", pix, bpl, camssLine)
+		return nil, fmt.Errorf("camera video format: %#x with %d bytes a line, want packed 10-bit at %d", pix, bpl, spec.line)
 	}
 	if err := v.buffers(); err != nil {
 		v.close()
@@ -224,11 +275,42 @@ func openCAMSS() (*v4l2Cam, error) {
 
 // camssRepacker makes repackCAMSS's scratch once and returns it bound: one frame is repacked at a
 // time, into the same buffer, which the caller copies what it keeps from.
-func camssRepacker() func([]byte) []byte {
+func camssRepacker(spec camssSpec) func([]byte) []byte {
 	out := make([]byte, frameBytes)
+	if spec.turn {
+		return func(raw []byte) []byte {
+			repackCAMSSTurned(raw, out, spec.line, sensorW, sensorH)
+			return out
+		}
+	}
 	return func(raw []byte) []byte {
-		repackCAMSS(raw, out, camssLine, camssSkip, sensorW, sensorH)
+		repackCAMSS(raw, out, spec.line, spec.skip, sensorW, sensorH)
 		return out
+	}
+}
+
+// repackCAMSSTurned is repackCAMSS with the frame turned half a turn on the way: line y of the output
+// is line h-1-y of the input, read from its end, so pixel x is the input's w-1-x. w is a multiple of
+// four, and every line holds exactly w pixels from its start.
+func repackCAMSSTurned(raw, out []byte, line, w, h int) {
+	// Worked out a byte at a time from the input group's, with no pixel in between: a whole frame is
+	// turned 30 times a second, and the first version, through four 16-bit pixels, kept most of a
+	// core busy on the Smart Display 8.
+	n := w / 4 * 5 // bytes of a line, in and out
+	for y := 0; y < h; y++ {
+		in := raw[(h-1-y)*line:][:n:n]
+		o := out[y*n:][:n:n]
+		for gi, oi := n-5, 0; gi >= 0; gi, oi = gi-5, oi+5 {
+			// Output pixels oi/5*4.. are the input group's four, backwards: p0 is input 3, p3 input 0.
+			g := in[gi : gi+5 : gi+5]
+			q := o[oi : oi+5 : oi+5]
+			lo, g0, g1, g2, g3 := g[4], g[0], g[1], g[2], g[3]
+			q[0] = g3<<2 | lo>>6
+			q[1] = g3>>6 | g2<<4 | lo>>4&3<<2
+			q[2] = g2>>4 | g1<<6 | lo>>2&3<<4
+			q[3] = g1>>2 | lo&3<<6
+			q[4] = g0
+		}
 	}
 }
 
