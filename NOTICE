@@ -578,10 +578,11 @@ Mesa, https://mesa3d.org (MIT, with some files under other licenses)
   Every screen model's root filesystem carries Mesa 26.1.6's libraries in /usr/lib for its GPU helper
   (/usr/local/bin/techo5-gpu, TECHO5's own): built with only the panfrost driver, EGL, GLES and GBM by
   tools/linux/build-mesa.sh from https://mesa.freedesktop.org/archive/mesa-26.1.6.tar.xz (its SHA-512 is
-  in the build script). The Show 8 2nd gen's and the Skylight's are unmodified; the other Shows' and the
-  Echo Spot's are built with tools/linux/patches/mesa applied (build-mesa.sh --kbase), a backend for
-  Arm's kbase kernel driver. Patches 0001-0003 are bjakra's, from the sauerkraut5 fork of TECHO5
-  (https://github.com/bjakra/sauerkraut5), under the same MIT License as TECHO5; 0004 and 0005 are TECHO5's.
+  in the build script), with two later fixes of Mesa's own by Takuro Ashie (tools/linux/patches/mesa/fixes).
+  The Echo Spot's and the Shows' on Amazon's kernel are also built with tools/linux/patches/mesa applied
+  (build-mesa.sh --kbase), a backend for Arm's kbase kernel driver. Its patches 0001-0003 are bjakra's,
+  from the sauerkraut5 fork of TECHO5 (https://github.com/bjakra/sauerkraut5), under the same MIT License
+  as TECHO5; 0004 and 0005 are TECHO5's.
   So are, from the same fork and under the same terms, the GPU helper's framebuffer path (EGL
   surfaceless onto /dev/fb0 on the kbase boards), the tools that check the kbase path on a unit
   (tools/gpu/kbase) and the --kbase and --cross builds of build-mesa.sh (with

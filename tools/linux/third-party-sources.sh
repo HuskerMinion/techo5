@@ -44,7 +44,8 @@ cp "$L/shairport-sync-stdout-delay.patch" "$L/shairport-sync-ssrc0-fallback.patc
 cp "$L/build-ffmpeg.sh" "$L/build-ffmpeg-arm64.sh" "$L/build-shairport-sync.sh" "$L/build-librespot.sh" "$L/build-mesa.sh" "$L/mesa-armv7-cross.ini" "$STAGE/build-scripts/"
 cp "$ROOT/tools/jpeg/build.sh" "$STAGE/build-scripts/build-jpeg.sh"
 cp -r "$L/licenses" "$STAGE/licenses"
-mkdir -p "$STAGE/patches/mesa" && cp "$L"/patches/mesa/*.patch "$STAGE/patches/mesa/"
+mkdir -p "$STAGE/patches/mesa/fixes" && cp "$L"/patches/mesa/*.patch "$STAGE/patches/mesa/"
+cp "$L"/patches/mesa/fixes/*.patch "$STAGE/patches/mesa/fixes/"
 
 cat > "$STAGE/README.txt" <<EOF
 Third-party programs in TECHO5 $VERSION images, with their sources
@@ -69,9 +70,9 @@ build script names and checks by SHA-256. Their licenses are in licenses/.
   FFmpeg $FF, built without its GPL or nonfree parts, so under the LGPL 2.1 or later; see
   licenses/ffmpeg.
 - Mesa's libraries in /usr/lib (every screen model's images, for its GPU helper): Mesa $MESA, built
-  with only panfrost, EGL, GLES and GBM. The Show 8 2nd gen's and the Skylight's unmodified; the other
-  Shows' and the Echo Spot's with patches/mesa applied (build-mesa.sh --kbase: a backend for Arm's kbase
-  kernel driver; 0001-0003 by bjakra, from the sauerkraut5 fork of TECHO5, MIT); build-mesa.sh --cross
+  with only panfrost, EGL, GLES and GBM, and with two later fixes of Mesa's own (patches/mesa/fixes). The
+  Echo Spot's and the Shows' on Amazon's kernel also with patches/mesa applied (build-mesa.sh --kbase: a
+  backend for Arm's kbase kernel driver; 0001-0003 by bjakra, from the sauerkraut5 fork of TECHO5, MIT); build-mesa.sh --cross
   builds it with build-scripts/mesa-armv7-cross.ini (tools/linux/ in TECHO5). Mostly MIT, with some
   files under the other licenses in licenses/mesa (each source file names its own).
 - techo5-jpeg (/usr/local/bin; the Echo Show 8 2nd gen's images only), TECHO5's JPEG decoder, linked
