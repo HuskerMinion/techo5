@@ -1,3 +1,5 @@
+//go:build (!dot && !spot && !panel) || donut || cannoli
+
 package mic
 
 import (
