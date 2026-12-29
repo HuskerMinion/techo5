@@ -15,9 +15,10 @@
 # one folder. The device checks the release signature itself either way; this only catches a bad download
 # early.
 set -euo pipefail
+check() { if command -v sha256sum >/dev/null 2>&1; then sha256sum -c "$@"; else shasum -a 256 -c "$@"; fi; }
 
 if [ $# -lt 2 ] || [ $# -gt 3 ]; then
-  sed -n 2,14p "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n 2,16p "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 fi
 tag=$1
@@ -56,27 +57,24 @@ else
 fi
 
 if [ -f "$stage/SHA256SUMS" ]; then
-  if command -v sha256sum >/dev/null 2>&1; then
-    (cd "$stage" && sha256sum -c SHA256SUMS)
-  else
-    (cd "$stage" && shasum -a 256 -c SHA256SUMS)
-  fi
+  (cd "$stage" && check SHA256SUMS)
 else
   echo "mirror-release: this release has no SHA256SUMS; nothing to check the files against" >&2
 fi
-if [ -f "$dir/manifest.json" ]; then
+
+if [ -f "$stage/manifest.json" ]; then
   # Each file is an object with "url" and then "sha256", as echod/cmd/mkmanifest writes it, one to a line. Both are
   # empty at the top of a list without a build of the default kind (the Dots', the Spot's).
-  sed -nE 's/^ *"(url|sha256)": "([^"]*)",?$/\2/p' "$dir/manifest.json" | paste -d ' ' - - |
+  sed -nE 's/^ *"(url|sha256)": "([^"]*)",?$/\2/p' "$stage/manifest.json" | paste -d ' ' - - |
     { grep '^https://' || true; } | { grep -v "^https://github.com/$repo/releases/download/$tag/" || true; } |
     while read -r url sum; do
       name=${url##*/}
       case $name in ""|.*|*[!A-Za-z0-9._+-]*) echo "mirror-release: not a file name: $name" >&2; exit 1;; esac
-      if ! printf '%s  %s\n' "$sum" "$dir/$name" | sha256sum -c >/dev/null 2>&1; then
-        echo "downloading $name from ${url%/*}"
-        curl -g -fSL --retry 3 -o "$dir/$name" "$url"
-      fi
-      printf '%s  %s\n' "$sum" "$dir/$name" | sha256sum -c
+      # Already served and correct: no need to fetch it again.
+      if printf '%s  %s\n' "$sum" "$dir/$name" | check >/dev/null 2>&1; then continue; fi
+      echo "downloading $name from ${url%/*}"
+      curl -g -fSL --retry 3 -o "$stage/$name" "$url"
+      printf '%s  %s\n' "$sum" "$stage/$name" | check
     done
 fi
 rm -f "$dir/SHA256SUMS"   # don't leave an older release's list behind
