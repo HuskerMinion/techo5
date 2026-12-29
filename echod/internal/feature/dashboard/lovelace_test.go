@@ -5,6 +5,7 @@ package dashboard
 import (
 	"encoding/json"
 	"image/color"
+	"reflect"
 	"strconv"
 	"testing"
 
@@ -540,6 +541,74 @@ func TestHiddenState(t *testing.T) {
 	}
 	if tl := got["light.shown"]; tl.Value == "" {
 		t.Errorf("light.shown lost its value: %+v", tl)
+	}
+}
+
+// An apexcharts-card names its entities under series, its time as graph_span and its title in its
+// header. A series drawn at another time (offset) is left out, the device having only the history up to
+// now, and a card with nothing left to draw is a tile that names it.
+func TestAnApexchartsCardIsItsSeriesGraphs(t *testing.T) {
+	for _, c := range []struct {
+		card    string
+		heading string
+		graphs  []Graph
+		hours   map[string]int
+		tile    string
+	}{
+		{card: `{"type": "custom:apexcharts-card", "series": [{"entity": "sensor.room"}]}`,
+			graphs: []Graph{{Name: "Room"}}, hours: map[string]int{"sensor.room": 24}},
+		{card: `{"type": "custom:apexcharts-card", "graph_span": "7d", "header": {"show": true, "title": "Warmth"}, "grid_options": {"rows": 4},
+			"series": [{"entity": "sensor.room", "name": "Inside", "color": "blue"}, {"entity": "sensor.attic"}, {"entity": "sensor.room", "name": "Yesterday", "offset": "-1d"}]}`,
+			heading: "Warmth", graphs: []Graph{{Name: "Inside", Color: haColors["blue"], High: 2}, {Name: "Attic", High: 2}},
+			hours: map[string]int{"sensor.room": 48, "sensor.attic": 48}},
+		{card: `{"type": "custom:apexcharts-card", "header": {"show": false, "title": "Hidden"}, "series": [{"entity": "sensor.room"}]}`,
+			graphs: []Graph{{Name: "Room"}}, hours: map[string]int{"sensor.room": 24}},
+		{card: `{"type": "custom:apexcharts-card", "header": {"title": "Not asked for"}, "series": [{"entity": "sensor.room"}]}`,
+			graphs: []Graph{{Name: "Room"}}, hours: map[string]int{"sensor.room": 24}},
+		{card: `{"type": "custom:apexcharts-card", "series": [{"entity": "sensor.room", "offset": "-1d"}]}`, tile: "Apexcharts card"},
+		{card: `{"type": "custom:apexcharts-card"}`, tile: "Apexcharts card"},
+	} {
+		var card raw
+		if err := json.Unmarshal([]byte(c.card), &card); err != nil {
+			t.Fatal(err)
+		}
+		cc := &compiler{seen: map[string]bool{}, need: needs{graphs: map[string]int{}}}
+		l := &lovelaceSource{sects: [][]node{cc.cards([]any{card})}}
+		states := map[string]hass.LiveEntity{
+			"sensor.room":  {ID: "sensor.room", State: "21", Attrs: map[string]any{"friendly_name": "Room"}},
+			"sensor.attic": {ID: "sensor.attic", State: "25", Attrs: map[string]any{"friendly_name": "Attic"}},
+		}
+		heading, tile := "", ""
+		var graphs []Graph
+		for _, s := range l.sections(look{states: states}) {
+			for _, b := range s.Blocks {
+				heading += b.Heading
+				if b.Graph != nil {
+					graphs = append(graphs, Graph{Name: b.Graph.Name, Color: b.Graph.Color, High: b.Graph.High})
+				}
+				for _, tl := range b.Tiles {
+					tile += tl.Name
+				}
+			}
+		}
+		if heading != c.heading || tile != c.tile || !reflect.DeepEqual(graphs, c.graphs) {
+			t.Errorf("%s: heading %q, tile %q, graphs %+v", c.card, heading, tile, graphs)
+		}
+		if len(c.hours) != len(cc.need.graphs) || (len(c.hours) > 0 && !reflect.DeepEqual(cc.need.graphs, c.hours)) {
+			t.Errorf("%s: hours %v, want %v", c.card, cc.need.graphs, c.hours)
+		}
+	}
+}
+
+func TestAGraphSpanIsReadInHours(t *testing.T) {
+	for span, want := range map[string]int{
+		"24h": 24, "2d": 48, "1h30min": 2, "1d12h": 36, "90 min": 2, "1.5 days": 36, "3600s": 1,
+		"500ms": 1, "7200000 milliseconds": 2, "2h500ms": 3,
+		"7d": 48, "2 Weeks": 48, "1month": 48, "1y": 48, "": 24, "soon": 24, "0h": 24,
+	} {
+		if got := hoursOf(raw{"graph_span": span}, 24); got != want {
+			t.Errorf("%q: %d hours, want %d", span, got, want)
+		}
 	}
 }
 
