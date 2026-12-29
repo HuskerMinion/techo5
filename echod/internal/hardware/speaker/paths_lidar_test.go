@@ -2,7 +2,10 @@
 
 package speaker
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestTheEchoPlus2PlaysAt48kHz(t *testing.T) {
 	for _, out := range []Output{OutputSpeaker, OutputHeadphone, OutputBoth} {
@@ -77,6 +80,60 @@ func TestTheEchoPlus2TakesTheOwnersWordForTheJack(t *testing.T) {
 		p.outputMode = mode
 		if got := p.desiredOutput(DetectOutput()); got != want {
 			t.Errorf("mode %v: %s, want %s", mode, got, want)
+		}
+	}
+}
+
+// Opening the stream has the kernel let go of the amplifier. Anything of the codec written for the first time
+// after that pops, so the speaker's path has to be whole before it.
+func TestTheEchoPlus2SetsItsCodecBeforeTheStreamOpens(t *testing.T) {
+	open := map[string]kctl{}
+	for _, c := range formatFor(OutputSpeaker).open {
+		open[c.name] = c
+	}
+	for _, c := range slices.Concat(initSequence, pathSequence[OutputSpeaker]) {
+		switch c.name {
+		case "Output Route": // the kernel starts on the speaker
+		case "HP DAC Playback Switch": // the jack's, off as the codec starts
+			if c.level != 0 {
+				t.Error("the start lets go of the jack's mute with the speaker playing")
+			}
+		default:
+			if got, ok := open[c.name]; !ok || got.level != c.level || got.value != c.value {
+				t.Errorf("%s is written after the stream has opened, not before", c.name)
+			}
+		}
+	}
+	// The stream is opened again with the jack playing, and nothing may mute it then.
+	if _, ok := open["HP DAC Playback Switch"]; ok {
+		t.Error("opening the stream writes the jack's mute")
+	}
+	jack := pathSequence[OutputHeadphone]
+	if len(jack) != 2 || jack[0].name != "HP DAC Playback Switch" || jack[0].level != 1 || jack[1].value != "Line Out" {
+		t.Errorf("the jack's path is %v, want its mute let go before it is connected", jack)
+	}
+}
+
+// The codec's input resistors are lists of names, and a number written to one is refused.
+func TestTheEchoPlus2LineIn(t *testing.T) {
+	for _, r := range []string{"IN1_L to Left Mixer Positive Resistor", "IN1_R to Right Mixer Positive Resistor"} {
+		for _, w := range []struct {
+			seq  []kctl
+			want string
+		}{{boardLineIn.up, "10 kOhm"}, {boardLineIn.unroute, "Off"}} {
+			i := slices.IndexFunc(w.seq, func(c kctl) bool { return c.name == r })
+			if i < 0 || w.seq[i].value != w.want {
+				t.Errorf("%s: not set to %q", r, w.want)
+			}
+		}
+	}
+	// What the input turns on is turned off again with it.
+	for _, c := range boardLineIn.up {
+		if c.name == "Output Route" || c.name == "LO DAC Playback Switch" || c.name == "PGA Level Volume" {
+			continue // the speaker's own, and a level
+		}
+		if !slices.ContainsFunc(boardLineIn.unroute, func(u kctl) bool { return u.name == c.name }) {
+			t.Errorf("%s stays as it is when the input closes", c.name)
 		}
 	}
 }

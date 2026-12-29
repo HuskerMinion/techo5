@@ -3,6 +3,7 @@
 package speaker
 
 import (
+	"slices"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -32,40 +33,42 @@ const (
 // and line in is controlled manually through the Audio output choice in Home Assistant.
 func init() { hasJackDetect = false }
 
-// lidarPlaybackRoute connects DL1 (I05/I06) to I2S playback (O03/O04). The mainline AFE enables
-// these at probe; writing them on open keeps the route intact.
+// openSequence is everything the codec needs before the stream opens: DL1 (I05/I06) to the I2S output
+// (O03/O04), the mixers, the switches and the gains. Opening the stream powers the codec up and has the kernel
+// let go of the amplifier, so a switch written after that pops in the speaker, loudly on a cold start. The
+// jack's own switch is not here but in initSequence: the stream is also opened again with the jack playing.
 var openSequence = []kctl{
 	{name: "O03 I05 Switch", level: 1},
 	{name: "O04 I06 Switch", level: 1},
-}
-
-var initSequence = []kctl{
-	openSequence[0],
-	openSequence[1],
+	{name: "Speaker Channel", value: "Mix"},
+	{name: "LO Driver Gain Volume", level: 6},  // 0 dB
+	{name: "HP Driver Gain Volume", level: 11}, // +5 dB (line out level per UCM2)
+	{name: "PCM Playback Volume", level: 127},  // 0 dB; volume is applied in software
 	{name: "LOL Output Mixer L_DAC Switch", level: 1},
 	{name: "LOR Output Mixer R_DAC Switch", level: 1},
 	{name: "HPL Output Mixer L_DAC Switch", level: 1},
 	{name: "HPR Output Mixer R_DAC Switch", level: 1},
 	{name: "LO DAC Playback Switch", level: 1},
-	{name: "HP DAC Playback Switch", level: 1},
-	{name: "LO Driver Gain Volume", level: 6},  // 0 dB
-	{name: "HP Driver Gain Volume", level: 11}, // +5 dB (line out level per UCM2)
-	{name: "PCM Playback Volume", level: 127},  // 0 dB; volume is applied in software
-	{name: "Speaker Channel", value: "Mix"},
 }
 
+// initSequence is written once the stream is open. All of it but the jack's mute is there already.
+var initSequence = slices.Concat(openSequence, headphoneOff)
+
+// The jack's switch is let go before the route, while the jack is still disconnected, so that it does not
+// click in what is plugged in. The speaker's stays on with the jack playing: the route has the kernel power
+// the speaker's drivers and its amplifier down.
 var pathSequence = map[Output][]kctl{
 	OutputSpeaker: {
-		{name: "Output Route", value: "Speaker"},
 		{name: "LO DAC Playback Switch", level: 1},
+		{name: "Output Route", value: "Speaker"},
 	},
 	OutputHeadphone: {
-		{name: "Output Route", value: "Line Out"},
 		{name: "HP DAC Playback Switch", level: 1},
+		{name: "Output Route", value: "Line Out"},
 	},
 	OutputBoth: {
-		{name: "Output Route", value: "Speaker"},
 		{name: "LO DAC Playback Switch", level: 1},
+		{name: "Output Route", value: "Speaker"},
 	},
 }
 
@@ -87,7 +90,7 @@ func withSpeakerGain(seq []kctl, _ Output, _ int) []kctl { return seq }
 // speakerGainControls is nil while gainOnPath is false.
 func speakerGainControls(int) []kctl { return nil }
 
-// jackPoll is how often watchJack ticks; lidar has no hardware jack-detect switch (DetectOutput).
+// jackPoll is unused: with no switch in the jack there is nothing to watch (watchJack).
 const jackPoll = time.Second
 
 // DetectOutput always returns OutputSpeaker because lidar has no hardware jack-detect switch.
