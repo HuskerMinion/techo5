@@ -7,11 +7,13 @@
 #   dir   the folder to download into (made if missing)
 #   repo  owner/name on GitHub (default HuskerMinion/techo5)
 #
-# Uses `gh release download` when gh is installed, and curl against the releases API otherwise. When the
-# release has a SHA256SUMS file, every file listed in it is checked, and the script fails if one differs.
-# A file the release's manifest names in another repository's release (the ThinkSmart View's, in techo5-lenovo) is
-# downloaded too, and checked against the manifest: a device looks for every file in the one folder.
-# The device checks the release signature itself either way; this only catches a bad download early.
+# Uses `gh release download` when gh is installed and logged in, otherwise uses curl against the releases
+# API. Files are downloaded into a temporary folder inside <dir> and moved into place only if the downloads
+# succeed. When the release has a SHA256SUMS file, every file listed in it is checked, and the script fails
+# if one differs. A file the release's manifest names in another repository's release (the ThinkSmart View's,
+# in techo5-lenovo) is downloaded too, and checked against the manifest: a device looks for every file in the
+# one folder. The device checks the release signature itself either way; this only catches a bad download
+# early.
 set -euo pipefail
 
 if [ $# -lt 2 ] || [ $# -gt 3 ]; then
@@ -49,7 +51,7 @@ else
   [ -n "$urls" ] || { echo "mirror-release: no files found for $repo $tag" >&2; exit 1; }
   while IFS= read -r url; do
     echo "downloading ${url##*/}"
-    curl -g -fSL --retry 3 -o "$dir/${url##*/}" "$url"
+    curl -g -fSL --retry 3 -o "$stage/${url##*/}" "$url"
   done <<<"$urls"
 fi
 
@@ -77,4 +79,6 @@ if [ -f "$dir/manifest.json" ]; then
       printf '%s  %s\n' "$sum" "$dir/$name" | sha256sum -c
     done
 fi
+rm -f "$dir/SHA256SUMS"   # don't leave an older release's list behind
+mv -f "$stage"/* "$dir"/
 echo "mirror-release: $tag is in $dir"
