@@ -157,15 +157,16 @@ To ask for music by voice, see [Playing music by voice with Music Assistant](doc
 
 ## What's new
 
-**v1.6.90** (with spot-v1.4.90 and dot-v1.0.118):
+**v1.6.91** (with spot-v1.4.91 and dot-v1.0.119):
 
-- A new start logo on the Echo Shows and the Spot. It's small and sharp, and its waves move until the clock is up.
-- The 1st gen Echo Show 8 can move to TECHO5's own Linux 6.18, and you can go back.
-  ([guide](docs/install.md#the-1st-gen-show-8-on-linux-618))
-- Bass, Treble and Speaker EQ are on the setup page's Sound tab.
-- The first requests after an unmute are loud enough again.
-- A tap soon after an answer starts listening again.
-- The Echo 2nd gen can lend Home Assistant its Bluetooth connections. It's off until you turn it on.
+- The Echo Dot 5th gen with clock is supported, with its display.
+  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cannoli.md))
+- A picture card on a drawn dashboard can fade to its new picture. ([guide](docs/dashboards.md))
+- An add-on can hold a live voice conversation, on a wake word you give it.
+- The 1st gen Echo Show 8's camera works on units where the picture stayed black.
+- The Echo Show 5 on Linux 6.18 restarts on its own when Wi-Fi gets stuck.
+- The Echo Pop's light bar fills from left to right.
+- Lenovo's displays have their own repository, [techo5-lenovo](https://github.com/HuskerMinion/techo5-lenovo).
 
 Older changes are in [docs/whats-new.md](docs/whats-new.md). Every
 [release](https://github.com/HuskerMinion/techo5/releases) has the full list.

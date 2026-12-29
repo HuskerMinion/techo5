@@ -2,6 +2,17 @@
 
 Every bigger change from September to December 2026, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
 
+- 🕰️ **The Echo Dot 5th gen with clock, pictures that fade, and live voice for add-ons** (v1.6.91, spot-v1.4.91,
+  dot-v1.0.119). The Echo Dot 5th gen with clock is supported, with its display
+  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cannoli.md), [#1053](https://github.com/HuskerMinion/techo5/issues/1053), thanks
+  DieSchatten and graetzu). A picture card on a drawn dashboard can fade to its new picture ([#1349](https://github.com/HuskerMinion/techo5/issues/1349), thanks
+  bongkage). An add-on can hold a live voice conversation, on a wake word you give it ([#1276](https://github.com/HuskerMinion/techo5/issues/1276), thanks
+  getOffIt). The 1st gen Echo Show 8's camera works on units where the picture stayed black ([#1303](https://github.com/HuskerMinion/techo5/issues/1303), thanks
+  dabo53ck). The Echo Show 5 on Linux 6.18 restarts on its own when Wi-Fi gets stuck. The Echo Pop's light bar
+  fills from left to right, and it has five segment lights instead of twelve ([techo5-dot#219](https://github.com/HuskerMinion/techo5-dot/issues/219), thanks
+  thecodecommander2580). The Echo 2nd gen's Wi-Fi stays up on Linux 6.1 ([techo5-dot#211](https://github.com/HuskerMinion/techo5-dot/issues/211), thanks ghry5). The log no
+  longer grows without a limit ([#1343](https://github.com/HuskerMinion/techo5/issues/1343), thanks Nixo-ID). Lenovo's displays have their own repository,
+  [techo5-lenovo](https://github.com/HuskerMinion/techo5-lenovo).
 - 🌊 **A new start logo, the 1st gen Echo Show 8 on Linux 6.18, and tone controls on the setup page** (v1.6.90,
   spot-v1.4.90, dot-v1.0.118). The Echo Shows and the Spot start with a small, sharp TECHO5 logo whose waves
   move until the clock is up. On Linux 6.18 it also shows while an add-on opens ([#1299](https://github.com/HuskerMinion/techo5/issues/1299), thanks Mentai87).
