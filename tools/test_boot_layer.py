@@ -1665,6 +1665,18 @@ class WifiGuard(unittest.TestCase):
         self.assertNotIn('reboot', out)
         self.assertNotIn('keeper-beat', out)
 
+    def test_the_views_early_bluetooth_leaves_the_beat_alone(self):
+        # BT_EARLY runs beside the keeper, whose beat it must not write or remove.
+        out = self.run_it(r"""
+            sed -n '/^# --- Bluetooth/,/^# --- Network keeper/p' /t/boot.sh > /t/bt.sh
+            BT_EARLY=1; BT_MODULE=modules
+            t5_bt_early() { echo "early $* beat=$(cat /run/techo5/keeper-beat 2>/dev/null)"; }
+            t5_bt_up() { echo waited; }
+            rm -f /run/techo5/keeper-beat; . /t/bt.sh; ls /run/techo5
+            echo 1000 > /run/techo5/keeper-beat; . /t/bt.sh; echo "after=$(cat /run/techo5/keeper-beat)"
+        """)
+        self.assertEqual(out, 'early modules /var/log beat=\nearly modules /var/log beat=1000\nafter=1000\n')
+
     def keeper(self, setup):
         return self.run_it(r"""
             END=2500
