@@ -24,6 +24,7 @@ buy second-hand, go by that label. The listing, the box and the serial number ca
 | Echo Dot, 3rd gen (2018) | D9N29T | `donut` | [Echo Dot 3rd gen](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-donut.md) | Harder: you solder wires |
 | Echo Dot, 3rd gen (2019) | C78MP8 | `crumpet` | [Echo Dot 3rd gen, 2019](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-crumpet.md) | Harder: you solder wires |
 | Echo Input (2018) | C1125P | `cupcake` | [Echo Input](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cupcake.md) | Moderate |
+| Echo Plus, 2nd gen (2018) | L9D29R | `lidar` | [Echo Plus 2nd gen](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-lidar.md) | Harder: you wire up USB. New, run on one unit |
 | Echo Dot, 4th gen (2020) | B7W64E | `brownie` | [Echo Dot 4th gen](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-brownie.md) | Harder: you wire up USB |
 | Echo Dot, 4th gen with clock (2020) | B7W644 | `ganache` | [Echo Dot 4th gen with clock](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md) | Harder: you wire up USB |
 | Echo, 4th gen (2020) | L4S3RE | `laser` | [Echo 4th gen](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-laser.md) | Harder: you wire up USB |
