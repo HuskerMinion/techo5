@@ -100,17 +100,20 @@ const VolumeSteps = config.VolumeSteps
 // volumeCurves are attenuation in dB per volume step.
 //
 // TODO: Read Fire OS's VolumeCurves.xml from a lidar unit and measure per-step loudness on both the
-// internal speaker and the 3.5 mm line out; these curves are conservative placeholders until measured.
+// internal speaker and the 3.5 mm line out; the curve is made up until then.
 var volumeCurves = map[Output][VolumeSteps + 1]float64{
 	OutputSpeaker:   lidarPlaceholderCurve,
 	OutputHeadphone: lidarPlaceholderCurve,
 	OutputBoth:      lidarPlaceholderCurve,
 }
 
+// lidarPlaceholderCurve starts and ends where the other Dots' curves do. No step is bigger than the one
+// below it, from 3 dB at the bottom to 0.7 dB at the top. The top is 0 dB: the codec's own volume is at
+// 0 dB too, which is as loud as Fire OS plays.
 var lidarPlaceholderCurve = [VolumeSteps + 1]float64{
-	-90, -54, -50, -46, -42, -38, -34, -30, -27, -24,
-	-21, -18.5, -16, -14, -12, -10.5, -9, -7.8, -6.6, -5.6,
-	-4.8, -4.1, -3.5, -3.0, -2.5, -2.0, -1.6, -1.2, -0.8, -0.4, 0,
+	-90, -54, -51, -48, -45, -42, -39, -36, -33, -30,
+	-27.5, -25, -22.5, -20, -18, -16, -14, -12.5, -11, -9.5,
+	-8.25, -7, -6, -5, -4.2, -3.5, -2.8, -2.1, -1.4, -0.7, 0,
 }
 
 // The playback ring: six periods of 1024 frames at 48 kHz (128 ms, 24 KB). The mainline MT8516 AFE
