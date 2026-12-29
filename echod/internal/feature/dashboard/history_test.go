@@ -37,18 +37,22 @@ func TestEachGraphLoadsItsOwnHours(t *testing.T) {
 			var cmd struct {
 				ID       int       `json:"id"`
 				Start    time.Time `json:"start_time"`
+				End      time.Time `json:"end_time"`
 				Entities []string  `json:"entity_ids"`
 			}
 			if c.ReadJSON(&cmd) != nil {
 				return
 			}
 			hours := int(math.Round(time.Since(cmd.Start).Hours()))
-			states := map[string]any{}
+			states, refused := map[string]any{}, false
 			for _, id := range cmd.Entities {
 				asked[id] = hours
-				states[id] = []map[string]any{{"s": "21.5", "lu": float64(time.Now().Unix() - 60)}}
+				refused = refused || id == "sensor.gone"
+				if time.Since(cmd.End) < 30*time.Second { // the piece with the newest in it
+					states[id] = []map[string]any{{"s": "21.5", "lu": float64(time.Now().Unix() - 60)}}
+				}
 			}
-			_ = c.WriteJSON(map[string]any{"id": cmd.ID, "type": "result", "success": hours != 6, "result": states})
+			_ = c.WriteJSON(map[string]any{"id": cmd.ID, "type": "result", "success": !refused, "result": states})
 		}
 	}))
 	defer srv.Close()
@@ -60,13 +64,13 @@ func TestEachGraphLoadsItsOwnHours(t *testing.T) {
 	}
 	defer live.Close()
 
-	graphs := map[string]int{"sensor.room": 24, "sensor.attic": 24, "sensor.power": 48, "sensor.gone": 6}
-	got := loadHistory(ctx, live, graphs)
+	graphs := map[string]int{"sensor.room": 24, "sensor.attic": 24, "sensor.power": 48, "sensor.gone": 3}
+	got := loadHistory(ctx, live.Call, graphs)
 	if !reflect.DeepEqual(asked, graphs) {
 		t.Errorf("asked for %v hours, want %v", asked, graphs)
 	}
 	for id, hours := range graphs {
-		if want := hours != 6; (len(got[id]) == 1) != want {
+		if want := hours != 3; (len(got[id]) == 1) != want {
 			t.Errorf("%s: %d points, history wanted: %v", id, len(got[id]), want)
 		}
 	}

@@ -1079,7 +1079,7 @@ func (s *session) once() error {
 	lctx, lcancel := context.WithTimeout(ctx, 30*time.Second)
 	need, err := s.src.load(lctx, live)
 	theme := loadTheme(lctx, live)
-	history := loadHistory(lctx, live, need.graphs)
+	history := loadHistory(lctx, live.Call, need.graphs)
 	precision, listing := need.precision, need.listing
 	if err == nil && precision == nil {
 		// Without it a number is shown as trimNumber has it, which is how it was before the registry
