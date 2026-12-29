@@ -103,6 +103,40 @@ func WiFiAddresses() []net.IP {
 	return reachable(addrs)
 }
 
+// WiredAddresses is the addresses of Addresses on hardware that is not Wi-Fi: a USB Ethernet adapter's.
+func WiredAddresses() []net.IP {
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var ips []net.IP
+	for _, i := range ifs {
+		if i.Flags&net.FlagUp == 0 || !wired(i.Name) {
+			continue
+		}
+		if addrs, err := i.Addrs(); err == nil {
+			ips = append(ips, reachable(addrs)...)
+		}
+	}
+	return ips
+}
+
+// wired is whether an interface is hardware of its own (a VPN's or a bridge has no device) and neither a
+// USB gadget link nor Wi-Fi, the sign-in hotspot's included.
+func wired(name string) bool {
+	if name == layout.WifiInterface() || hotspotIface(name) || usbGadget(name) {
+		return false
+	}
+	dir := filepath.Join(netClass, name)
+	for _, radio := range []string{"phy80211", "wireless"} {
+		if _, err := os.Stat(filepath.Join(dir, radio)); err == nil {
+			return false
+		}
+	}
+	_, err := os.Stat(filepath.Join(dir, "device"))
+	return err == nil
+}
+
 // reachable is the addresses something else on the network could reach: loopback and link-local are
 // left out, since neither is an answer to "where is it".
 func reachable(addrs []net.Addr) []net.IP {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
@@ -69,13 +70,17 @@ const (
 // onIPv6 is whether the Wi-Fi is on an IPv6 network with no IPv4 (wifi.OnIPv6); a variable, for tests.
 var onIPv6 = wifi.OnIPv6
 
+// onWired is whether a USB Ethernet adapter has an address; a variable, for tests.
+var onWired = func() bool { return len(metrics.WiredAddresses()) > 0 }
+
 // noAddress is whether a device joined to its Wi-Fi with status st has no address to be reached at,
 // which opens the Wi-Fi page by itself noAddressWait after the start. A network that gives no IPv4
 // lease but where the device has its own IPv6 address and route is not that (#1063): the device is on
 // its network, and Home Assistant can reach it over IPv6. Only while joined, as the network keeper asks
 // it (boot.sh): an IPv6 address can outlast the link it came on. Only asked when there is no IPv4 address.
+// Nor is a device on a USB Ethernet adapter, which has no use for the Wi-Fi (D553).
 func noAddress(st wifi.Status) bool {
-	return st.Address == "" && !(st.Connected && onIPv6())
+	return st.Address == "" && !(st.Connected && onIPv6()) && !onWired()
 }
 
 // splashGivesWay is whether the splash ends now, elapsed since the start, and why, for the log: Home

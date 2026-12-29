@@ -119,3 +119,6 @@ func MulticastInterfaces() []net.Interface {
 	}
 	return out
 }
+
+// WiredAddresses is nil here: a tablet's networks are Android's.
+func WiredAddresses() []net.IP { return nil }
