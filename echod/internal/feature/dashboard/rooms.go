@@ -251,11 +251,9 @@ func describeIn(e hass.LiveEntity, name string, precision map[string]int, ha *ha
 			// The owner's precision, or the integration's, as Home Assistant's own cards show it:
 			// a price to the tenth of a cent is no use rounded to the dime.
 			t.Value = fixed(f, dp)
-		} else if n := number(e.State); n != "" && strings.Contains(e.State, ".") {
+		} else if err == nil && strings.Contains(e.State, ".") {
 			// With no precision set, two places are more than a glance wants; one is kept where the
 			// number is small.
-			var f float64
-			fmt.Sscanf(e.State, "%g", &f)
 			t.Value = trimNumber(f)
 		}
 		if unit, _ := e.Attrs["unit_of_measurement"].(string); unit != "" {
@@ -430,9 +428,11 @@ func climateOf(temp, humidity hass.LiveEntity) string {
 	return strings.Join(parts, "  ")
 }
 
+// number is s as a whole number, or nothing when s is not a number from end to end: "192.168.1.20" and
+// "2026.12.4" are text.
 func number(s string) string {
-	var f float64
-	if _, err := fmt.Sscanf(s, "%g", &f); err != nil {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
 		return ""
 	}
 	return fmt.Sprintf("%.0f", f)

@@ -38,6 +38,22 @@ func TestASensorKeepsItsDisplayPrecision(t *testing.T) {
 	}
 }
 
+// A state that only starts like a number is text, and shown whole: an address, a version, a time.
+func TestASensorOfTextIsShownWhole(t *testing.T) {
+	for _, state := range []string{"192.168.1.20", "2026.12.4", "1.6.87", "2026-12-24T18:30:00.250000+00:00", "3.5 of 8"} {
+		e := hass.LiveEntity{ID: "sensor.text", State: state, Attrs: map[string]any{}}
+		for _, precision := range []map[string]int{nil, {"sensor.text": 1}} {
+			if got := describe(e, "", precision).Value; got != state {
+				t.Errorf("%s with precision %v: %q", state, precision, got)
+			}
+		}
+	}
+	// Nor is it a room's temperature or humidity.
+	if got := climateOf(hass.LiveEntity{State: "21.6"}, hass.LiveEntity{State: "2026.12.4"}); got != "22°" {
+		t.Errorf("room %q, want 22°", got)
+	}
+}
+
 // Halfway is rounded away from zero, as Intl.NumberFormat in the browser does, not to even as strconv
 // does; a float only near halfway goes the way its exact value lies.
 func TestFixedRoundsAsTheBrowserDoes(t *testing.T) {
