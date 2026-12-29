@@ -16,9 +16,10 @@ func fresh(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	config.Use(filepath.Join(dir, "state.json"))
-	was, wasHass := stateDir, hass.Path
+	was, wasHass, wasLog, wasBoot := stateDir, hass.Path, logPath, bootLog
 	stateDir, hass.Path = dir, filepath.Join(dir, "hass.json")
-	t.Cleanup(func() { stateDir, hass.Path = was, wasHass })
+	logPath, bootLog = filepath.Join(dir, "logs", "techo5.log"), filepath.Join(dir, "run", "boot.log")
+	t.Cleanup(func() { stateDir, hass.Path, logPath, bootLog = was, wasHass, wasLog, wasBoot })
 	return dir
 }
 
