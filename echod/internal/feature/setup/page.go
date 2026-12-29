@@ -49,6 +49,15 @@ const maxDeckBody = 128 << 10
 // ownca.Check rather than that the form is too big.
 const maxOwnCABody = 9*ownCAPasteMost + maxBody
 
+// brainPromptMost and brainNewsMost are how many characters the assistant's instructions and its news
+// list take (brain.go). maxBrainBody is that form with both full, at nine bytes a character as above:
+// 4,000 letters of Chinese are 36,000 bytes as sent.
+const (
+	brainPromptMost = 4000
+	brainNewsMost   = 2000
+	maxBrainBody    = 9*(brainPromptMost+brainNewsMost) + maxBody
+)
+
 // cookieName is the session a press hands out over plain HTTP, and cookieTLS the one it hands out over
 // HTTPS (the TLS port). Two names, not one: a cookie set over HTTPS is Secure, and a browser neither sends
 // a Secure cookie to the plain port nor lets the plain port set one of the same name, so with one name a
@@ -281,6 +290,8 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		limit = maxOwnCABody
 	case "webtls":
 		limit = maxHTTPSBody
+	case "brain":
+		limit = maxBrainBody
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := r.ParseForm(); err != nil {

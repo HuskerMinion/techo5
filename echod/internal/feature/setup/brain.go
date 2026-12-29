@@ -65,7 +65,7 @@ func saveListening(r *http.Request) string {
 func brainSection(w http.ResponseWriter, token string) {
 	b := config.Get().Brain
 	sectionOpen(w, "brain", tr("web_brain_title"), brainSummary(b)...)
-	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
+	fmt.Fprint(w, `<form method="post" action="/setup/save?big=brain">`)
 	hidden(w, token, "brain")
 	fmt.Fprintf(w, `<label for="mode">%s</label>
 	 <select id="mode" name="mode">
@@ -95,10 +95,10 @@ func brainSection(w http.ResponseWriter, token string) {
 	 <input id="reader" name="reader" type="url" inputmode="url" value="%s" placeholder="http://192.168.1.20:8891" autocomplete="off">
 	 <p class="note">%s</p>
 	 <label for="news">%s</label>
-	 <textarea id="news" name="news" rows="3" maxlength="2000" placeholder="City Radio https://example.com/news.xml">%s</textarea>
+	 <textarea id="news" name="news" rows="3" maxlength="%d" placeholder="City Radio https://example.com/news.xml">%s</textarea>
 	 <p class="note">%s</p>
 	 <label for="prompt">%s</label>
-	 <textarea id="prompt" name="prompt" rows="3" maxlength="2000">%s</textarea>
+	 <textarea id="prompt" name="prompt" rows="3" maxlength="%d">%s</textarea>
 	 <p><button type="submit">%s</button></p></form>`,
 		tr("web_brain_answered_by"),
 		selected(b.Mode == config.BrainHomeAssistant), tr("web_brain_by_home_assistant"),
@@ -110,8 +110,8 @@ func brainSection(w http.ResponseWriter, token string) {
 		secretField("key", tr("web_brain_key"), "key", b.Key != "", "nokey"),
 		tr("web_brain_search"), html.EscapeString(b.Search), tr("web_brain_search_note"),
 		tr("web_brain_reader"), html.EscapeString(b.Reader), tr("web_brain_reader_note"),
-		tr("web_brain_news"), html.EscapeString(b.News), tr("web_brain_news_note"),
-		tr("web_brain_prompt"), html.EscapeString(b.Prompt), tr("web_save"))
+		tr("web_brain_news"), brainNewsMost, html.EscapeString(b.News), tr("web_brain_news_note"),
+		tr("web_brain_prompt"), brainPromptMost, html.EscapeString(b.Prompt), tr("web_save"))
 	sectionClose(w)
 }
 
