@@ -55,6 +55,14 @@ func TestClockFrameKeyHoldsForWhatThePageShows(t *testing.T) {
 	if clockFrameKey(a) != "" {
 		t.Fatal("a turn's frame has a key")
 	}
+	a.phase, a.slideshowCollageTitle = "idle", "On this day"
+	if clockFrameKey(a) == "" {
+		t.Fatal("a collage with its title there has no key")
+	}
+	a.photoWordsShort = 26
+	if clockFrameKey(a) != "" {
+		t.Fatal("a collage whose title is still fading in has a key: the frame could stay as it is")
+	}
 }
 
 // A frame that only moves the sky is the frame kept by the last whole one with the snow at its own
@@ -205,6 +213,7 @@ func TestClockKeyChangesWithThePage(t *testing.T) {
 		"trouble":         func(s *scene) { s.slideshowTrouble = "no photos" },
 		"press":           func(s *scene) { s.press.on = true },
 		"photo":           func(s *scene) { s.slideshow = image.NewRGBA(image.Rect(0, 0, showWide, showHigh)) },
+		"collage title":   func(s *scene) { s.slideshowCollageTitle = "On this day" },
 		"night dim":       func(s *scene) { s.nightDim = true },
 		"radio":           func(s *scene) { s.radio.Configured = !s.radio.Configured },
 		"card":            func(s *scene) { s.addonCard = &addonCardView{id: "x"} },
