@@ -230,6 +230,9 @@ of running well, the slot is kept. Then [add it to Home Assistant](getting-start
 
 For a mute that nothing on the device can undo, use the button. The camera goes off with either one.
 
+**Echo 4th gen, Echo Dot 3rd to 5th gen, Echo Pop and Echo Input:** the same two mutes. The ring (the Echo Input's
+one light) shows either one.
+
 **Show 5 1st gen and Show 8 1st gen:** there's one mute, the hardware one. Home Assistant and the screen can turn
 it on, but only the button turns it off.
 

@@ -30,9 +30,11 @@ import (
 // MUTE_STATUS_OD_L) on TECHO5's mainline 6.18 kernel.
 //
 // On a mainline kernel without gpio-privacy, the hardware mute latch state is exposed on "gpio-keys" as
-// SW_MUTE_DEVICE (0x0e). There, mainlineLatch reads the hardware latch from evdev and layers a
-// software mute on top so Home Assistant can toggle mute on and off while the physical button still
-// controls the real hardware latch and lifts any software mute on release.
+// SW_MUTE_DEVICE (0x0e).
+//
+// Either way Home Assistant's mute is a software one beside the latch (softMute), as on the 2nd gen
+// Show 5, so Home Assistant can take it off again. The latch stays the button's, and its release lifts
+// the software mute too.
 const (
 	gpioDir      = "/sys/devices/platform/gpio-privacy"
 	swMuteDevice = 0x0e
@@ -41,58 +43,37 @@ const (
 // gpioPrivacyDir is gpioDir; tests replace it to exercise both 4.9 (present) and mainline (absent) paths.
 var gpioPrivacyDir = gpioDir
 
-// errButtonOnly is Set asked to release a mute that only the button can release.
-var errButtonOnly = errors.New("privacy: this Echo releases its mute only with the button")
-
 // latch is the gpio-privacy mute.
-type latch struct{}
-
-func (latch) Get() (bool, error) { return reads(gpioPrivacyDir+"/state", "1") }
-
-// HardwareActs is true either way: the press has changed the latch before its key event arrives.
-func (latch) HardwareActs(bool) bool { return true }
-
-// Lag is how long after the key event the state is to be believed. Not measured yet; the Fire OS 6
-// keypad driver's figure (driver.go) until it is.
-func (latch) Lag() time.Duration { return 500 * time.Millisecond }
-
-// Set cuts the microphones, and does nothing when they are already where they are asked to be.
-// Releasing is the button's alone.
-func (l latch) Set(muted bool) error {
-	switch is, err := l.Get(); {
-	case err != nil:
-		return err
-	case is == muted:
-		return nil
-	case muted:
-		return write(gpioPrivacyDir+"/enable", "1")
-	}
-	return errButtonOnly
-}
-
-func (l latch) Toggle() (bool, error) {
-	is, err := l.Get()
-	if err != nil {
-		return false, err
-	}
-	return !is, l.Set(!is)
-}
+type latch struct{ softMute }
 
 // latchSwitch is the input device on which gpio-privacy reports the latch as SW_MUTE_DEVICE.
 const latchSwitch = "gpio-privacy-state"
 
-// OnMove calls fn each time the latch moves. It reports false where the driver has no such device.
+// OnMove calls fn each time the latch moves, its release having lifted the software mute first. Where the
+// driver has no such device (the Echo Input) the latch is polled. It reports false without the driver.
 func (latch) OnMove(fn func()) bool {
-	device, err := input.Find(latchSwitch)
-	if err != nil {
+	if !present(gpioPrivacyDir) {
 		return false
 	}
+	follow := func(read func() (input.Event, error)) {
+		followLatch(read, func(latched bool) {
+			latchMoved(latched)
+			fn()
+		})
+	}
+	device, err := input.Find(latchSwitch)
+	if err != nil {
+		next := pollLatch(donutLatch, latchPollStopped, latchPoll)
+		safe.Go("mute latch poll", func() { follow(next) })
+		return true
+	}
 	_ = device.Close()
-	watchSwitch(latchSwitch, func(read func() (input.Event, error)) {
-		followLatch(read, func(bool) { fn() })
-	})
+	watchSwitch(latchSwitch, follow)
 	return true
 }
+
+// latchPollStopped ends the poll of the latch. Only tests end it.
+var latchPollStopped = func() bool { return false }
 
 // followLatch calls moved with each new position of the mute switch, until a read fails.
 func followLatch(read func() (input.Event, error), moved func(latched bool)) {
@@ -107,8 +88,12 @@ func followLatch(read func() (input.Event, error), moved func(latched bool)) {
 	}
 }
 
-// donutLatch reads the hardware mute switch from mainline gpio-keys. Tests replace it.
+// donutLatch reads the button's latch: gpio-privacy's state file, or mainline's gpio-keys switch. Tests
+// replace it.
 var donutLatch = func() (bool, error) {
+	if present(gpioPrivacyDir) {
+		return reads(gpioPrivacyDir+"/state", "1")
+	}
 	dev, err := input.Find("gpio-keys")
 	if err != nil {
 		return false, fmt.Errorf("privacy: %w", err)
@@ -118,26 +103,41 @@ var donutLatch = func() (bool, error) {
 }
 
 var (
+	// donutOpen is whether the latch was open as the software mute went on and has not been on since. A
+	// release heard now is from before that mute, and doesn't lift it.
+	donutOpen     atomic.Bool
 	donutLifted   atomic.Bool
 	donutSoftMu   sync.Mutex
 	donutKeyGrace = 150 * time.Millisecond
 )
 
-// mainlineLatch tracks the hardware latch via gpio-keys SW_MUTE_DEVICE alongside a software mute.
-type mainlineLatch struct{}
+// softMute is the button's latch with a software mute beside it.
+type softMute struct{}
 
-func (mainlineLatch) Get() (bool, error) {
-	latched, err := donutLatch()
-	if err != nil {
-		return softwareCut.Load(), err
+// mainlineLatch is softMute on a kernel without gpio-privacy.
+type mainlineLatch struct{ softMute }
+
+// Get is muted when either mute is on.
+func (softMute) Get() (bool, error) {
+	if softwareCut.Load() {
+		return true, nil
 	}
-	return latched || softwareCut.Load(), nil
+	return donutLatch()
 }
 
-func (mainlineLatch) Latched() (bool, error) { return donutLatch() }
+func (softMute) Latched() (bool, error) { return latchOn() }
 
-// latchSet pulses the board's MUTE_SET line where software can reach it (latchset_brownie.go), and
-// latchSettle is how long the latch is given to show it took.
+// latchOn reads the latch, and notes that it has been on.
+func latchOn() (bool, error) {
+	on, err := donutLatch()
+	if err == nil && on {
+		donutOpen.Store(false)
+	}
+	return on, err
+}
+
+// latchSet pulses the board's MUTE_SET line where there is no gpio-privacy to do it and software can
+// reach the line (latchset_brownie.go), and latchSettle is how long the latch is given to show it took.
 var (
 	latchSet    func() error
 	latchSettle = 500 * time.Millisecond
@@ -146,15 +146,19 @@ var (
 // SetLatch sets the button's latch from software, as a press would, where the board has the line for
 // it: the first answer says whether it has. The latch only sets this way; the button alone releases
 // it (measured on the Echo Dot 4th gen, 2026-12-21).
-func (mainlineLatch) SetLatch() (bool, error) {
-	if latchSet == nil {
+func (softMute) SetLatch() (bool, error) {
+	set := latchSet
+	if present(gpioPrivacyDir) {
+		set = func() error { return write(gpioPrivacyDir+"/enable", "1") }
+	}
+	if set == nil {
 		return false, nil
 	}
-	if err := latchSet(); err != nil {
+	if err := set(); err != nil {
 		return true, err
 	}
 	for waited := time.Duration(0); ; waited += 25 * time.Millisecond {
-		if on, err := donutLatch(); err == nil && on {
+		if on, err := latchOn(); err == nil && on {
 			return true, nil
 		}
 		if waited >= latchSettle {
@@ -164,26 +168,30 @@ func (mainlineLatch) SetLatch() (bool, error) {
 	}
 }
 
-func (mainlineLatch) heldByTheDaemon() {}
+func (softMute) heldByTheDaemon() {}
 
-func (mainlineLatch) HardwareActs(bool) bool { return true }
+// HardwareActs is true either way: the press has changed the latch before its key event arrives.
+func (softMute) HardwareActs(bool) bool { return true }
 
-func (mainlineLatch) Lag() time.Duration { return 500 * time.Millisecond }
+// Lag is how long after the key event the state is to be believed. Not measured yet; the Fire OS 6
+// keypad driver's figure (driver.go) until it is.
+func (softMute) Lag() time.Duration { return 500 * time.Millisecond }
 
-func (mainlineLatch) Set(muted bool) error {
+func (softMute) Set(muted bool) error {
+	latched, err := latchOn()
 	if muted {
 		donutSoftMu.Lock()
 		defer donutSoftMu.Unlock()
+		donutOpen.Store(err == nil && !latched)
 		donutLifted.Store(false)
 		softwareCut.Store(true)
 		return codecCut(true)
 	}
-	latched, err := donutLatch()
 	if err != nil {
 		return err
 	}
 	if latched {
-		return errButtonOnly
+		return ErrButtonOnly
 	}
 	donutSoftMu.Lock()
 	defer donutSoftMu.Unlock()
@@ -191,7 +199,7 @@ func (mainlineLatch) Set(muted bool) error {
 	return codecCut(false)
 }
 
-func (m mainlineLatch) Toggle() (bool, error) {
+func (m softMute) Toggle() (bool, error) {
 	is, err := m.Get()
 	if err != nil {
 		return false, err
@@ -199,14 +207,13 @@ func (m mainlineLatch) Toggle() (bool, error) {
 	return !is, m.Set(!is)
 }
 
-func (mainlineLatch) Saved() bool          { return softwareCut.Load() }
-func (mainlineLatch) SoftwareMuted() bool  { return softwareCut.Load() }
-func (mainlineLatch) LiftedByButton() bool { return donutLifted.Swap(false) }
+func (softMute) SoftwareMuted() bool  { return softwareCut.Load() }
+func (softMute) LiftedByButton() bool { return donutLifted.Swap(false) }
 
 func donutLift() (lifted bool, err error) {
 	donutSoftMu.Lock()
 	defer donutSoftMu.Unlock()
-	if !softwareCut.Load() {
+	if !softwareCut.Load() || donutOpen.Load() {
 		return false, nil
 	}
 	softwareCut.Store(false)
@@ -253,18 +260,30 @@ func watchSwitch(device string, follow func(read func() (input.Event, error))) (
 
 func donutFollow(read func() (input.Event, error), fn func()) {
 	followLatch(read, func(latched bool) {
-		if !latched {
-			lifted, err := donutLift()
-			if err != nil {
-				slog.Error("privacy: lifting software mute with button failed", "err", err)
-			}
-			if lifted {
-				slog.Info("privacy: mute button lifted software mute with hardware latch")
-			}
-		}
+		latchMoved(latched)
 		time.Sleep(donutKeyGrace)
 		fn()
 	})
+}
+
+// latchMoved takes a move of the latch into account for the software mute beside it.
+func latchMoved(latched bool) {
+	if latched {
+		donutOpen.Store(false)
+		return
+	}
+	liftWithButton()
+}
+
+// liftWithButton takes the software mute off with the latch the button has just released.
+func liftWithButton() {
+	lifted, err := donutLift()
+	if err != nil {
+		slog.Error("privacy: lifting software mute with button failed", "err", err)
+	}
+	if lifted {
+		slog.Info("privacy: mute button lifted software mute with hardware latch")
+	}
 }
 
 // noLED stands in for a mute light the Dot 3 does not have: its ring shows the mute (the Echo Input's
@@ -283,14 +302,11 @@ func platformMute() (Mute, error) {
 		slog.Info("privacy: mute backend", "backend", "gpio-keys+software")
 		return mainlineLatch{}, nil
 	}
-	slog.Info("privacy: mute backend", "backend", "gpio-privacy")
+	slog.Info("privacy: mute backend", "backend", "gpio-privacy+software")
 	return latch{}, nil
 }
 
 func platformLight() (LED, error) { return noLED{}, nil }
 
-func seedSoftwareCut(muted bool) {
-	if useMainlineLatch() {
-		softwareCut.Store(muted)
-	}
-}
+// seedSoftwareCut puts the saved mute in force before capture opens. See privacy.Seed.
+func seedSoftwareCut(muted bool) { softwareCut.Store(muted) }

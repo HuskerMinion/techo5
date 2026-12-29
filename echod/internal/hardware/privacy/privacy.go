@@ -53,8 +53,8 @@ func present(path string) bool {
 
 // softwareCut is set by a device whose mute exists only in software (the Echo Spot), and for the
 // software mute over a hardware latch: the 2nd gen Show 8 on TECHO5's mainline kernel and the 2nd gen
-// Show 5 (platform_athena.go), and mainline Dots without gpio-privacy (platform_donut.go). Nothing else
-// ever sets it.
+// Show 5 (platform_athena.go), and the Echo Dot 3rd to 5th gen, the Echo Input, the Echo 4th gen and the
+// Echo Pop (platform_donut.go). Nothing else ever sets it.
 var softwareCut atomic.Bool
 
 // SoftwareCut reports whether the capture source must hand on silence: a software mute is on, or
@@ -86,7 +86,7 @@ func Hush() (release func()) {
 // word spoken in it started a turn on a device its owner believed was deaf. Short, and every boot.
 //
 // Only where the cut is software (the Spot, and the software mute over the hardware latch on the 2nd
-// gen Show 5, the 2nd gen Show 8 on TECHO5's mainline kernel and mainline Dots without gpio-privacy).
+// gen Show 5, the 2nd gen Show 8 on TECHO5's mainline kernel and the devices of platform_donut.go).
 // On the other Shows and Dots the hardware alone holds the microphones and nothing reads this; setting
 // it there would be worse than useless, because unmuting writes the latch rather than this flag and
 // the frames would stay silent afterwards.
@@ -147,9 +147,8 @@ func CodecCut() (cut, known bool, err error) {
 }
 
 // HeldByTheDaemon reports whether a mute has a part that only the running daemon holds: the Spot's
-// and a panel's software cut, and the software mute beside the latch on the 2nd gen Show 5 and on the
-// 2nd gen Show 8 on TECHO5's mainline kernel. Another process (the CLI) sees only its own copy of that part, so it must not
-// read it as the device's or set it.
+// and a panel's software cut, and the software mute beside a button's latch (softwareCut). Another process
+// (the CLI) sees only its own copy of that part, so it must not read it as the device's or set it.
 func HeldByTheDaemon(m Mute) bool {
 	_, ok := m.(interface{ heldByTheDaemon() })
 	return ok
