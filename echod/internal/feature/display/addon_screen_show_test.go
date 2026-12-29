@@ -1591,6 +1591,67 @@ func widePage() addonapi.Block {
 			weighted(addonapi.Button("next", "Next", "mdi:arrow-right"))))
 }
 
+// The time is at the end of the name bar, before the way out or the device's own pill. It goes when the name or
+// the chips leave no room, and never moves them.
+func TestAddonBarTime(t *testing.T) {
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
+	for _, panel := range showPanels()[:2] {
+		h := sampleHost(t, barCookingPage())
+		useHost(t, h)
+		img := image.NewRGBA(image.Rect(0, 0, panel.wide, panel.high))
+		d := &Display{on: true, poke: make(chan struct{}, 1), r: newRenderer(img)}
+		d.openAddon("meals", "Meals")
+		draw := func(now time.Time, name string, muted bool) (string, int) {
+			s := scene{now: now, phase: "idle", muted: muted, timers: sampleTimers()}
+			d.addonScene(&s, addonNow)
+			s.addonPage.pics, s.addonPage.name = picturesNow, name
+			d.r.draw(s)
+			return string(img.Pix), d.r.addonPillAt(s).Min.X
+		}
+		bar, closeAt, _ := d.r.addonPageRooms()
+		barChips := func() *sceneLayout { return d.r.addon.pageAt.bar }
+		later := addonNow.Add(time.Minute)
+
+		was, _ := draw(addonNow, "Meals", false)
+		_, at := d.r.addonBarTime(clockText(addonNow), "Meals", barChips(), bar, closeAt, 0)
+		if at.Empty() || at.Max.X >= closeAt.Min.X || at.Min.X < bar.Dx()/2 {
+			t.Fatalf("%s: the time at %v, the way out %v", panel.name, at, closeAt)
+		}
+		for i := range barChips().boxes {
+			if _, c := barChips().at(i, nil, image.Point{}); c.Overlaps(at) {
+				t.Errorf("%s: the time at %v is over a chip at %v", panel.name, at, c)
+			}
+		}
+		now, _ := draw(later, "Meals", false)
+		if now == was {
+			t.Errorf("%s: a minute later the page is the same picture", panel.name)
+		}
+		for y := range panel.high {
+			for x := range panel.wide {
+				if i := img.PixOffset(x, y); now[i:i+4] != was[i:i+4] && !image.Pt(x, y).In(at.Inset(-2)) {
+					t.Fatalf("%s: a minute changed the pixel at %d,%d, outside the time at %v", panel.name, x, y, at)
+				}
+			}
+		}
+
+		// The pill keeps its place; the time is before it, or not there.
+		_, pill := draw(addonNow, "Meals", true)
+		if pill <= 0 {
+			t.Fatalf("%s: no pill with the microphone off", panel.name)
+		}
+		if _, at := d.r.addonBarTime(clockText(addonNow), "Meals", nil, bar, closeAt, pill); at.Empty() || at.Max.X >= pill {
+			t.Errorf("%s: with a pill at %d the time is at %v", panel.name, pill, at)
+		}
+
+		// No room: a long name leaves the bar as it was without a time.
+		long := strings.Repeat("Meals from the Family Recipe Box ", 4)
+		was, _ = draw(addonNow, long, false)
+		if now, _ = draw(later, long, false); now != was {
+			t.Errorf("%s: the time was drawn beside a name with no room for it", panel.name)
+		}
+	}
+}
+
 // A page's bar chips are drawn in the name bar after the name, short of the way out, and the page keeps
 // its whole content; a tap on one is a tap on a chip. With a name too long for them beside it they are a
 // row at the top of the content instead, all of them, and the page starts under it. The device's pill
