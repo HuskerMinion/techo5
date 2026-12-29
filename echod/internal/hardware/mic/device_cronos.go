@@ -3,10 +3,11 @@
 package mic
 
 import (
-	"errors"
+	"fmt"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
+	"github.com/HuskerMinion/techo5/echod/internal/service"
 )
 
 // The Echo Show 5 2nd gen (cronos) capture path: two microphones into a TLV320AIC3101, through an
@@ -118,7 +119,7 @@ var adcs = func() []string {
 // Skylight Calendar 15. Its RK809 codec has a capture path, but nothing is wired to it, so recording
 // would only feed silence to the wake word. The service group logs the error and carries on without
 // the microphone.
-var ErrNoMicrophone = errors.New("mic: this device has no microphone")
+var ErrNoMicrophone = fmt.Errorf("mic: microphone %w", service.ErrAbsent)
 
 // openDevice is the capture as the reader sees it: on athena, or on a board of this build that sets
 // its own boardKernel, the microphones and the reference made into one frame (athena.go); anywhere

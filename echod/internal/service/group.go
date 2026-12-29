@@ -109,6 +109,23 @@ func (g *Group) Run(ctx context.Context) error {
 				g.stop(started, &wg)
 				return fmt.Errorf("service: %s: %w", e.svc.Name(), err)
 			}
+			if e.policy.retryStart && e.policy.restart && !errors.Is(err, ErrAbsent) {
+				e.set(StateRetrying, err)
+				slog.Error("service unavailable, trying again", "service", e.svc.Name(), "err", err)
+				started = append(started, e)
+				wg.Add(1)
+				safe.Go("service "+e.svc.Name(), func() {
+					defer wg.Done()
+					wait := e.policy.backoff
+					if !e.reacquire(running, &wait) {
+						e.set(StateStopped, nil)
+						return
+					}
+					slog.Info("service started late", "service", e.svc.Name(), "after", time.Since(began).Round(time.Second))
+					g.supervise(running, e)
+				})
+				continue
+			}
 			slog.Error("service unavailable, continuing without it", "service", e.svc.Name(), "err", err)
 			continue
 		}
@@ -168,6 +185,10 @@ func run(ctx context.Context, svc Service) (err error) {
 // goes. That read error is the mechanism working, not a crash, and reporting it as a crash both
 // misleads whoever reads the log and counts against a service that is behaving.
 var ErrRestart = errors.New("restart requested")
+
+// ErrAbsent is a Start saying that the device does not have what the service wants, so that trying again
+// is no use.
+var ErrAbsent = errors.New("not present on this device")
 
 // supervise runs one service, restarting it if that is its policy.
 func (g *Group) supervise(ctx context.Context, e *entry) {
@@ -235,7 +256,11 @@ func (g *Group) supervise(ctx context.Context, e *entry) {
 // failed acquire look like a service that crashed and gets it counted as a restart — a restart policy
 // standing in for the thing not being available yet. Waiting for an acquire that works keeps the
 // backoff honest and the logs readable.
+//
+// The same failure is logged once an hour: every line is a write to flash, and this can go on for days.
 func (e *entry) reacquire(ctx context.Context, wait *time.Duration) bool {
+	var told string
+	var toldAt time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -255,7 +280,10 @@ func (e *entry) reacquire(ctx context.Context, wait *time.Duration) bool {
 
 		if err := e.start(ctx); err != nil {
 			e.set(StateRetrying, err)
-			slog.Error("service could not be reacquired", "service", e.svc.Name(), "err", err)
+			if err.Error() != told || time.Since(toldAt) >= time.Hour {
+				told, toldAt = err.Error(), time.Now()
+				slog.Error("service could not be reacquired", "service", e.svc.Name(), "err", err)
+			}
 			continue
 		}
 		return true
