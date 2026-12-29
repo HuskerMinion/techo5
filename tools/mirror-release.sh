@@ -13,7 +13,7 @@
 # if one differs. A file the release's manifest names in another repository's release (the ThinkSmart View's,
 # in techo5-lenovo) is downloaded too, and checked against the manifest: a device looks for every file in the
 # one folder. The device checks the release signature itself either way; this only catches a bad download
-# early.
+# early. Files already in <dir> that match SHA256SUMS aren't downloaded again.
 set -euo pipefail
 check() { if command -v sha256sum >/dev/null 2>&1; then sha256sum -c "$@"; else shasum -a 256 -c "$@"; fi; }
 
@@ -43,21 +43,47 @@ stage=$(mktemp -d "$dir/.partial.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
 
-if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-  gh release download "$tag" --repo "$repo" --dir "$stage" --clobber
+use_gh=false
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then use_gh=true; fi
+if $use_gh; then
+  names=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name')
 else
   command -v curl >/dev/null 2>&1 || { echo "mirror-release: need logged-in gh or curl" >&2; exit 1; }
   api="https://api.github.com/repos/$repo/releases/tags/$tag"
-  urls=$(curl -fsSL "$api" | { grep -o '"browser_download_url": *"[^"]*"' || true; } | sed 's/.*"\(https[^"]*\)"$/\1/')
-  [ -n "$urls" ] || { echo "mirror-release: no files found for $repo $tag" >&2; exit 1; }
-  while IFS= read -r url; do
-    echo "downloading ${url##*/}"
-    curl -g -fSL --retry 3 -o "$stage/${url##*/}" "$url"
-  done <<<"$urls"
+  names=$(curl -fsSL "$api" | { grep -o '"browser_download_url": *"[^"]*"' || true; } | sed 's/.*\/\([^"\/]*\)"$/\1/')
 fi
+[ -n "$names" ] || { echo "mirror-release: no files found for $repo $tag" >&2; exit 1; }
+
+fetch() {
+  echo "downloading $1"
+  if $use_gh; then
+    gh release download "$tag" --repo "$repo" --pattern "$1" --dir "$stage"
+  else
+    curl -g -fSL --retry 3 -o "$stage/$1" "https://github.com/$repo/releases/download/$tag/$1"
+  fi
+}
+
+# True when the served copy already matches this release's SHA256SUMS.
+have() {
+  [ -f "$dir/$1" ] && [ -f "$stage/SHA256SUMS" ] || return 1
+  sum=$(awk -v n="$1" '$2==n || $2=="*"n {print $1; exit}' "$stage/SHA256SUMS")
+  [ -n "$sum" ] && printf '%s  %s\n' "$sum" "$dir/$1" | check >/dev/null 2>&1
+}
+
+if grep -qx SHA256SUMS <<<"$names"; then fetch SHA256SUMS; fi
+while IFS= read -r name <&3; do
+  case $name in SHA256SUMS) continue ;; manifest.json) ;; *) if have "$name"; then continue; fi ;; esac
+  fetch "$name"
+done 3<<<"$names"
 
 if [ -f "$stage/SHA256SUMS" ]; then
-  (cd "$stage" && check SHA256SUMS)
+  # Check the new copy where there is one, and the served copy otherwise.
+  while read -r sum name; do
+    name=${name#\*}
+    file=$stage/$name
+    [ -f "$file" ] || file=$dir/$name
+    printf '%s  %s\n' "$sum" "$file" | check
+  done <"$stage/SHA256SUMS"
 else
   echo "mirror-release: this release has no SHA256SUMS; nothing to check the files against" >&2
 fi
