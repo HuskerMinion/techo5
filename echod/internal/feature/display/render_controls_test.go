@@ -13,7 +13,7 @@ import (
 // way. The transport marks are covered by TestTheTransportIconSitsOnItsButton.
 func TestTheStarAndCrossSitOnTheirButtons(t *testing.T) {
 	r := testRenderer()
-	_, _, _, closeX := r.stripButtons()
+	_, _, _, closeX := r.stripButtons(false)
 	fav := r.favButton()
 
 	for _, c := range []struct {

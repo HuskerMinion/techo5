@@ -19,6 +19,7 @@ import (
 // talk. Over it: the weather top left, the time top right, the station, the song and who plays
 // it across the middle, and what a tap does at the bottom.
 func (r *renderer) nowPlaying(s scene) {
+	r.marq.now, r.marq.still = s.now, s.showDrawer || s.appsPop || s.showSheet
 	if s.modernMusic {
 		r.modernNowPlaying(s)
 		return
@@ -118,15 +119,16 @@ func (r *renderer) songLines(headline, sub string, timers nowPlayingTimersPlan) 
 		if r.width(face, headline) > fullW {
 			face = r.body
 		}
-		for i, line := range r.wrap(face, headline, fullW) {
-			if i == 2 {
-				break
-			}
-			r.text(face, line, r.margin, y, cream)
+		lines := r.wrap(face, headline, fullW)
+		if len(lines) > 2 {
+			lines = []string{lines[0], strings.Join(lines[1:], " ")}
+		}
+		for _, line := range lines {
+			r.marqueeText(face, line, r.margin, y, fullW, cream)
 			y += r.s(56)
 		}
 		if sub != "" {
-			r.text(r.body, sub, r.margin, y+r.s(6), dim)
+			r.marqueeText(r.body, sub, r.margin, y+r.s(6), fullW, dim)
 		}
 		return
 	}
@@ -147,12 +149,12 @@ func (r *renderer) songLines(headline, sub string, timers nowPlayingTimersPlan) 
 		if i > 0 {
 			lineW = r.classicLineWidth(face, y, timers)
 		}
-		r.text(face, r.clipTo(face, line, lineW), r.margin, y, cream)
+		r.marqueeText(face, line, r.margin, y, lineW, cream)
 		y += r.s(56)
 	}
 	if sub != "" {
 		subY := y + r.s(6)
-		r.text(r.body, r.clipTo(r.body, sub, r.classicLineWidth(r.body, subY, timers)), r.margin, subY, dim)
+		r.marqueeText(r.body, sub, r.margin, subY, r.classicLineWidth(r.body, subY, timers), dim)
 	}
 }
 

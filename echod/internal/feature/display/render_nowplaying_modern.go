@@ -110,10 +110,10 @@ func (r *renderer) modernNowPlaying(s scene) {
 		} else if cut := timers.clearX(y-capHeight(r.title), y+r.title.Metrics().Descent.Ceil()); cut > 0 {
 			lineW = min(lineW, max(cut-x, 0))
 		}
-		r.text(r.title, r.clipTo(r.title, line, lineW), x, y, ink)
+		r.marqueeText(r.title, line, x, y, lineW, ink)
 		y += r.s(47)
 	}
-	r.text(r.small, r.clipTo(r.small, artist, width), x, y-r.s(8), quiet)
+	r.marqueeText(r.small, artist, x, y-r.s(8), width, quiet)
 	if s.hasLyric && starting == "" {
 		line := s.lyric.Line
 		if line == "" {
