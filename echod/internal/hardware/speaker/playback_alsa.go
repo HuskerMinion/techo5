@@ -3,6 +3,7 @@
 package speaker
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -119,6 +120,35 @@ func reopenPlayback(m *alsa.Mixer, f cardFormat) (playback, error) {
 	pb, err := openStream(m, f)
 	if err != nil {
 		return nil, err // not a nil *alsa.Playback in a non-nil interface
+	}
+	return pb, nil
+}
+
+// openAuxPlayback routes and opens a secondary jack PCM stream on the card openDevice found.
+func openAuxPlayback(m *alsa.Mixer, j *jackStream) (playback, error) {
+	if m == nil {
+		return nil, errors.New("speaker: the mixer is not held")
+	}
+	if !applyTo(m, j.open) {
+		return nil, fmt.Errorf("speaker: routing aux playback device %d failed", j.device)
+	}
+	format := alsa.FormatS16_LE
+	if j.bits == 32 {
+		format = alsa.FormatS24_LE
+	}
+	cfg := alsa.Config{
+		Channels:   Channels,
+		Rate:       j.rate,
+		Format:     format,
+		Bits:       j.bits,
+		PeriodSize: hwPeriod(period * j.rate / Rate),
+		Periods:    max(periods, minPeriods),
+		StartFull:  true,
+	}
+	pb, err := alsa.OpenPlayback(opened.card, j.device, cfg)
+	if err != nil {
+		_ = applyTo(m, j.close)
+		return nil, err
 	}
 	return pb, nil
 }

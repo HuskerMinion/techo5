@@ -11,7 +11,7 @@ import (
 )
 
 // Output is one of the device's audio outputs: the internal speaker, the 3.5 mm line-out / headphone
-// jack, or (on TECHO5's mainline 6.18 arm64 kernel only, HasBoth) both at once.
+// jack, or both at once (HasBoth: dual-PCM DL2 + DL3 on 4.9, GASRC3 on mainline 6.18).
 type Output string
 
 const (
@@ -187,8 +187,14 @@ const (
 // DRAMHold is unused here.
 const DRAMHold = ""
 
-// startFull is off: no restart storm has been seen on this board.
-const startFull = false
+// startFull is on for Linux 4.9 units with MAX98396: after a mode switch or underrun, waiting for the
+// full ring keeps DL2 from restarting at one period and repeating underruns. Untested on mainline 6.18
+// and TAS5805M, so those keep it off.
+var startFull = brownieStartFull()
+
+func brownieStartFull() bool {
+	return !brownieMainline() && brownieMAX98396()
+}
 
 // softRef is on as a fallback: the capture reads the playback looped back on UL9 (mic/device_cannoli.go)
 // and turns the software reference off (echoref.Use), so this player only feeds it where that loopback's
@@ -273,9 +279,9 @@ var builtinMusicRows = map[string][VolumeSteps + 1]int{
 // HasJack is true: the 3.5 mm output is the SoC codec's line out, on both kernels.
 const HasJack = true
 
-// HasBoth is true on mainline 6.18, where GASRC3 converts for the line out while DL2 feeds the speaker. On
-// 4.9 the speaker's back end runs at 96 kHz alone and the jack's codec takes 48 at most.
-var HasBoth = brownieMainline()
+// HasBoth is true on both kernels: mainline 6.18 routes DL2 through GASRC3 to the line out, and 4.9
+// opens DL3 (pcmC0D2p) at 48 kHz untuned stereo alongside DL2 (pcmC0D1p) at 96 kHz for the speaker.
+const HasBoth = true
 
 // PlaybackDevice is DL2 Playback on mt-snd-card (see initSequence).
 const (

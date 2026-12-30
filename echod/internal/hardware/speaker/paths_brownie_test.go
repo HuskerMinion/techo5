@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"reflect"
-	"runtime"
 	"testing"
 	"time"
 
@@ -200,10 +199,9 @@ func TestTheDot4MixerPathsForBothRevisions(t *testing.T) {
 	})
 }
 
-func TestTheDot4HasAJackAndBothOnMainline(t *testing.T) {
-	want := runtime.GOARCH == "arm64"
-	if !HasJack || HasBoth != want {
-		t.Errorf("GOARCH=%s: HasJack=%v HasBoth=%v, want true and %v", runtime.GOARCH, HasJack, HasBoth, want)
+func TestTheDot4HasAJackAndBothOnBothKernels(t *testing.T) {
+	if !HasJack || !HasBoth {
+		t.Errorf("HasJack=%v HasBoth=%v, want true and true", HasJack, HasBoth)
 	}
 	if JackSleepPossible() != HasJack {
 		t.Errorf("JackSleepPossible()=%v, want %v", JackSleepPossible(), HasJack)

@@ -274,6 +274,14 @@ type Player struct {
 	// jackWakeFails is the jack's wakes that failed in a row (jackUp).
 	jackWakeFails atomic.Int32
 
+	// jackDual is true while a secondary untuned jack PCM stream (jack_dual.go) is open in OutputBoth.
+	// jackRaw, jackOut, jackDelay and jackFilled belong solely to the Run write loop.
+	jackDual   atomic.Bool
+	jackRaw    []byte
+	jackOut    []byte
+	jackDelay  jackDelayLine
+	jackFilled bool
+
 	// underruns is the card running out while we were away. Write blocks against the whole ring, so
 	// each one means the loop was starved for as long as the ring is deep.
 	underruns atomic.Uint64
@@ -708,12 +716,27 @@ func (p *Player) route() {
 		return
 	}
 	// The codec keeps its registers across a restart of the daemon, so the jack a previous run opened
-	// is still open: the speaker closes it, as setOutput does.
-	if p.out == OutputSpeaker {
+	// is still open: the speaker closes it, as setOutput does. In dual-PCM OutputBoth, keep the jack
+	// muted until the secondary stream is open.
+	if p.out == OutputSpeaker || p.jackWaiting() {
 		p.jackOff()
 	}
-	p.apply(p.path(p.out))
+	p.apply(p.activePath(p.out))
 	p.jackAwake()
+}
+
+// jackWaiting reports whether OutputBoth requires a secondary jack stream that is not open yet.
+func (p *Player) jackWaiting() bool {
+	return p.out == OutputBoth && jackFormatFor(p.out) != nil && !p.jackDual.Load()
+}
+
+// activePath returns headphoneOff while a dual-PCM OutputBoth waits for its secondary stream,
+// otherwise out's normal path. Called with pathMu held.
+func (p *Player) activePath(out Output) []kctl {
+	if out == OutputBoth && jackFormatFor(out) != nil && !p.jackDual.Load() {
+		return headphoneOff
+	}
+	return p.path(out)
 }
 
 // path is out's sequence, with the Speaker gain in it where the board writes that with the path
@@ -868,10 +891,10 @@ func (p *Player) setOutput(out Output) {
 			p.draining = false
 		}
 	}
-	if out == OutputSpeaker {
+	if out == OutputSpeaker || p.jackWaiting() {
 		p.apply(headphoneOff)
 	}
-	p.apply(p.path(out))
+	p.apply(p.activePath(out))
 	p.jackAwake()
 	p.pathMu.Unlock()
 
@@ -1153,6 +1176,50 @@ func (p *Player) Run(ctx context.Context) error {
 			return err
 		}
 	}
+	_, runMixer := p.device()
+	var aux *dualJack
+	var auxFailed *jackStream
+	openAux := func(want *jackStream) {
+		if want == nil || aux != nil || want.same(auxFailed) {
+			return
+		}
+		p.pathMu.Lock()
+		stillWant := jackFormatFor(p.out)
+		if !want.same(stillWant) {
+			p.pathMu.Unlock()
+			return
+		}
+		nj, err := startDualJack(runMixer, want)
+		p.pathMu.Unlock()
+		if err != nil {
+			slog.Error("speaker: opening dual jack stream failed; keeping speaker active alone",
+				"device", want.device, "rate", want.rate, "err", err)
+			auxFailed = want
+			return
+		}
+		aux = nj
+		p.jackDelay.reset()
+		p.jackDual.Store(true)
+	}
+	closeAux := func() {
+		if aux == nil {
+			return
+		}
+		spec := aux.spec
+		p.jackDual.Store(false)
+		aux.close(nil)
+		aux = nil
+		p.jackDelay.reset()
+		p.pathMu.Lock()
+		// Mute LineOut before disconnecting the crossbar so teardown stays pop-free.
+		if p.out != OutputHeadphone {
+			p.apply(headphoneOff)
+		}
+		p.apply(spec.close)
+		p.pathMu.Unlock()
+	}
+	defer closeAux()
+	openAux(jackFormatFor(out))
 	p.route()
 	// Written on every start, even at 0 dB: 110 (0 dB) is the TAS5805M driver's own default (probe
 	// sets its vol to 110, and every unmute writes that cached vol to the chip), so at 0 dB this
@@ -1221,6 +1288,19 @@ func (p *Player) Run(ctx context.Context) error {
 		default:
 		}
 
+		// Keep any secondary dual-PCM jack stream aligned with the selected output before reformatting
+		// the primary stream (on MT8512 4.9, DL3 must release O20/O21 before DL2 moves to 48 kHz).
+		wantJack := jackFormatFor(p.Output())
+		if wantJack == nil {
+			auxFailed = nil
+		}
+		if aux != nil && (aux.failed.Load() || !wantJack.same(aux.spec)) {
+			if aux.failed.Load() {
+				auxFailed = aux.spec
+			}
+			closeAux()
+		}
+
 		// The output moved to one the device is opened differently for: it is closed and opened
 		// again in the new format, here, where nothing else is writing to it.
 		if want := formatFor(p.Output()); !want.same(cur) {
@@ -1231,11 +1311,18 @@ func (p *Player) Run(ctx context.Context) error {
 			pb, cur = np, want
 			upFor(cur)
 		}
+		if wantJack != nil && aux == nil && !wantJack.same(auxFailed) {
+			openAux(wantJack)
+			if aux != nil {
+				p.route()
+			}
+		}
 
 		// An amplifier waking from its idle sleep (idle.go) is not ready for what is queued: the queue
 		// waits, and the card gets silence, until it is.
 		// Nor is a headphone path coming back from its own idle sleep (jack.go).
 		p.driven = false
+		p.jackFilled = false
 		hold := p.gate != nil && p.idleStep()
 		if HasJack && p.jackStep() {
 			hold = true
@@ -1253,6 +1340,15 @@ func (p *Player) Run(ctx context.Context) error {
 			s.push(buf)
 			to = silence
 			sinking = true
+		}
+		if aux != nil {
+			if p.jackFilled && !sinking && !hold {
+				aux.push(p.jackOut)
+			} else {
+				// Clear any tail held in jackDelay so exiting hold or sink playback never replays stale audio.
+				p.jackDelay.reset()
+				aux.push(silence)
+			}
 		}
 		sent := to
 		if ch := cur.chans(); ch != Channels {
@@ -1309,6 +1405,9 @@ func (p *Player) Run(ctx context.Context) error {
 		w := p.written.Add(period)
 		if err == nil && d >= 0 {
 			p.ring.Store(&ringReading{written: w, frames: int64(d), at: at})
+			if aux != nil {
+				aux.logSync(d, p.jackDelay.frames)
+			}
 			if softRef && echoref.InUse() {
 				// sent is post-tuning: only the upsampler, the ring ahead of it, and OutputExtra sit
 				// between sent and the speaker, but for a split board's crossover and limiters
@@ -1498,8 +1597,9 @@ func (p *Player) fill(buf []byte) {
 	drain := fed || p.fed
 	p.fed = fed
 
-	// The tuning is for the internal drivers, not a line-out or external sink. In Both mode,
-	// the shared mixer feeds the same tuned output to the speaker and the headphones.
+	// The tuning is for the internal drivers, not a line-out or external sink. In Both mode with a
+	// shared mixer, both outputs receive the same tuned signal; where a secondary jack PCM stream is
+	// active (jackDual), the jack receives its own untuned stereo copy delayed to match tuneLate + upLate.
 	// Publish tuneLate whenever the tuning is active on this output (even while idle) so Latency
 	// and Position already include the chain's delay before the first frame of a stream arrives.
 	willTune := speaker && p.hasTuning() && p.on.Load()
@@ -1513,6 +1613,12 @@ func (p *Player) fill(buf []byte) {
 		p.OnLate.Emit(struct{}{})
 	}
 	tuned := willTune && drain
+	jackDual := out == OutputBoth && !sinking && p.jackDual.Load()
+	p.jackFilled = jackDual
+	if jackDual && len(p.jackRaw) < period*Channels*2 {
+		p.jackRaw = make([]byte, period*Channels*2)
+		p.jackOut = make([]byte, period*Channels*2)
+	}
 
 	// There is one gain after the tuning, so two levels are made from it: the output goes at the
 	// louder of the two, and whichever lane is quieter is scaled down by the difference before the
@@ -1690,6 +1796,11 @@ func (p *Player) fill(buf []byte) {
 			l = int32(float32(l)*mediaK + bl*bellK)
 			r = int32(float32(r)*mediaK + br*bellK)
 		}
+		if jackDual {
+			jk := ramped(from.gain, gain, j)
+			binary.LittleEndian.PutUint16(p.jackRaw[i*2:], uint16(limit(float32(l)*OutputBoost*jk)))
+			binary.LittleEndian.PutUint16(p.jackRaw[(i+1)*2:], uint16(limit(float32(r)*OutputBoost*jk)))
+		}
 		// The real athena speaker wiring reverses the standard PCM L/R order.
 		// Apply this before either DSP branch so the same physical mapping is
 		// used with tuning enabled or disabled. The software reference taps
@@ -1718,6 +1829,11 @@ func (p *Player) fill(buf []byte) {
 		}
 		binary.LittleEndian.PutUint16(buf[i*2:], uint16(limit(float32(l)*OutputBoost*k)))
 		binary.LittleEndian.PutUint16(buf[(i+1)*2:], uint16(limit(float32(r)*OutputBoost*k)))
+	}
+	if jackDual {
+		dFrames := int(math.Round(float64(p.tuneLate.Load()+p.upLate.Load()) * Rate / float64(time.Second)))
+		p.jackDelay.setDelay(dFrames)
+		p.jackDelay.apply(p.jackRaw[:period*Channels*2], p.jackOut[:period*Channels*2])
 	}
 	if shaped {
 		p.plainTone.Process(p.plainLane, p.plainDry, plainWant)
