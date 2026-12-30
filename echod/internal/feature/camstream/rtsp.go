@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/rtph264"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/rtpjpeg"
 )
 
@@ -51,6 +52,10 @@ const (
 
 	// mtu is the most an RTP packet carries, comfortably inside one TCP segment's worth.
 	mtu = 1400
+
+	// playoutDelay is how long after it was taken an H.264 picture is sent: more than a picture takes to
+	// develop and encode (about 85 ms on a Show 5, 250 at the worst), so nearly every one goes on time.
+	playoutDelay = 300 * time.Millisecond
 )
 
 var errTooLong = errors.New("a request too long")
@@ -68,6 +73,9 @@ type session struct {
 	id      string
 	tries   int
 	authed  bool
+
+	codec     codec // what DESCRIBE said the stream is
+	described bool
 
 	playing bool
 	stop    func()      // lets the pictures go, while playing
@@ -228,9 +236,16 @@ func (s *session) handle(req request) bool {
 	}
 	switch req.method {
 	case "DESCRIBE":
-		sdp := "v=0\r\no=- " + randomDigits() + " 1 IN IP4 0.0.0.0\r\ns=TECHO5 camera\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n" +
-			"m=video 0 RTP/AVP " + strconv.Itoa(rtpjpeg.PayloadType) + "\r\na=rtpmap:" + strconv.Itoa(rtpjpeg.PayloadType) +
-			" JPEG/" + strconv.Itoa(rtpjpeg.ClockRate) + "\r\na=control:track1\r\n"
+		s.codec, s.described = s.f.streamCodec(), true
+		sdp := "v=0\r\no=- " + randomDigits() + " 1 IN IP4 0.0.0.0\r\ns=TECHO5 camera\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n"
+		if s.codec == codecH264 {
+			sdp += "m=video 0 RTP/AVP " + strconv.Itoa(rtph264.PayloadType) + "\r\na=rtpmap:" + strconv.Itoa(rtph264.PayloadType) +
+				" H264/" + strconv.Itoa(rtph264.ClockRate) + "\r\na=fmtp:" + strconv.Itoa(rtph264.PayloadType) + " " + s.f.fmtp() +
+				"\r\na=framerate:" + strconv.Itoa(h264FPS) + "\r\na=control:track1\r\n"
+		} else {
+			sdp += "m=video 0 RTP/AVP " + strconv.Itoa(rtpjpeg.PayloadType) + "\r\na=rtpmap:" + strconv.Itoa(rtpjpeg.PayloadType) +
+				" JPEG/" + strconv.Itoa(rtpjpeg.ClockRate) + "\r\na=control:track1\r\n"
+		}
 		base := strings.TrimSuffix(req.uri, "/") + "/"
 		return s.reply(req, "200 OK", []string{"Content-Type: application/sdp", "Content-Base: " + base}, sdp)
 	case "SETUP":
@@ -248,8 +263,15 @@ func (s *session) handle(req request) bool {
 			return s.reply(req, "454 Session Not Found", nil, "")
 		}
 		if !s.playing {
-			pics, stop, err := s.f.subscribe()
+			if !s.described {
+				s.codec = s.f.streamCodec()
+			}
+			pics, stop, err := s.f.subscribe(s.codec)
 			switch {
+			case errors.Is(err, errCodec):
+				// The stream changed codec since this viewer asked what it is (the encoder failed): it
+				// asks again when it comes back.
+				return s.reply(req, "503 Service Unavailable", nil, "")
 			case errors.Is(err, errFull):
 				return s.reply(req, "453 Not Enough Bandwidth", nil, "")
 			case err != nil:
@@ -277,7 +299,7 @@ func (s *session) handle(req request) bool {
 // send sends the pictures until they end or a write fails. A failed write, or the camera stopping by
 // itself, closes the connection, which ends the session; the session letting them go does not, as its
 // answer to TEARDOWN may still be on the way.
-func (s *session) send(pics <-chan rtpjpeg.Frame) {
+func (s *session) send(pics <-chan media) {
 	defer func() {
 		if !s.ending.Load() {
 			_ = s.conn.Close()
@@ -285,9 +307,28 @@ func (s *session) send(pics <-chan rtpjpeg.Frame) {
 	}()
 	ssrc := binary.BigEndian.Uint32(randomBytes(4))
 	seq := binary.BigEndian.Uint16(randomBytes(2))
-	start := time.Now()
+	var start time.Time
 	for pic := range pics {
-		ts := rtpClock(time.Since(start))
+		// The timestamp is when the camera took the picture, from the first this viewer got: sent
+		// times come in bursts, as each picture waits on its development and encode.
+		at := time.Now()
+		if sp, ok := pic.(stamped); ok && !sp.at.IsZero() {
+			at = sp.at
+			// An H.264 picture goes out playoutDelay after it was taken, not as soon as it is encoded,
+			// so the pictures arrive as evenly spaced as they were taken: a viewer that shows each
+			// as it comes (UniFi Protect's live view) sees the bursts of the encode as a stutter. One
+			// later than that goes at once.
+			if _, h264 := sp.media.(rtph264.Frame); h264 {
+				if wait := time.Until(at.Add(playoutDelay)); wait > 0 {
+					time.Sleep(wait)
+				}
+			}
+		}
+		if start.IsZero() {
+			start = at
+		}
+		ts := rtpClock(max(at.Sub(start), 0))
+		paced.out(time.Now())
 		for _, p := range pic.Packets(&seq, ts, ssrc, mtu) {
 			if !s.write(p) {
 				_ = s.conn.Close()

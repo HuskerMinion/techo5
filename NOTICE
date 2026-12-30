@@ -596,6 +596,14 @@ libjpeg-turbo, https://libjpeg-turbo.org (IJG License and Modified BSD License)
   https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.3/libjpeg-turbo-3.1.3.tar.gz (its
   SHA-512 is in the build script). Its licenses are in tools/linux/licenses/libjpeg-turbo and, where it is
   carried, /usr/share/licenses/libjpeg-turbo.
+
+openh264, https://www.openh264.org (BSD 2-Clause License)
+  Root filesystems built with it carry /usr/local/bin/techo5-h264 (TECHO5's own, tools/h264), the camera
+  stream's H.264 encoder, linked statically against openh264 2.6.0, built unmodified by tools/h264/build.sh
+  from https://github.com/cisco/openh264/archive/refs/tags/v2.6.0.tar.gz (its SHA-512 is in the build
+  script). Copyright (c) 2013, Cisco Systems. Its license is in tools/linux/licenses/openh264 and, where
+  it is carried, /usr/share/licenses/openh264. This build is from source, not Cisco's binary, so Cisco's
+  payment of the MPEG LA H.264 royalty does not extend to it.
   This software is based in part on the work of the Independent JPEG Group.
   The libjpeg library is copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.
   The TurboJPEG API library is under the Modified (3-clause) BSD License:

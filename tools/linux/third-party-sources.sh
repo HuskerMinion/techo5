@@ -22,8 +22,9 @@ FF=$(val build-ffmpeg.sh FFVER) FF_SHA=$(val build-ffmpeg.sh SHA256)
 LR=$(val build-librespot.sh VERSION) LR_SHA=$(val build-librespot.sh SHA256) LRC_SHA=$(val build-librespot.sh CONNECT_SHA256)
 MESA=$(val build-mesa.sh VERSION) MESA_SHA=$(val build-mesa.sh SHA512)
 JT=$(val ../jpeg/build.sh VERSION) JT_SHA=$(val ../jpeg/build.sh SHA512)
+OH=$(val ../h264/build.sh VERSION) OH_SHA=$(val ../h264/build.sh SHA512)
 [ "$FF" = "$(val build-shairport-sync.sh FF_VERSION)" ] || { echo "build-ffmpeg.sh and build-shairport-sync.sh name different FFmpegs" >&2; exit 1; }
-for v in SPS SPS_SHA NQ NQ_SHA FF FF_SHA LR LR_SHA LRC_SHA MESA MESA_SHA JT JT_SHA; do [ -n "${!v}" ] || { echo "no $v in the build scripts" >&2; exit 1; }; done
+for v in SPS SPS_SHA NQ NQ_SHA FF FF_SHA LR LR_SHA LRC_SHA MESA MESA_SHA JT JT_SHA OH OH_SHA; do [ -n "${!v}" ] || { echo "no $v in the build scripts" >&2; exit 1; }; done
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
@@ -40,9 +41,11 @@ fetch "librespot-$LR.crate" "https://crates.io/api/v1/crates/librespot/$LR/downl
 fetch "librespot-connect-$LR.crate" "https://crates.io/api/v1/crates/librespot-connect/$LR/download" "$LRC_SHA"
 fetch "mesa-$MESA.tar.xz" "https://mesa.freedesktop.org/archive/mesa-$MESA.tar.xz" "$MESA_SHA" sha512sum
 fetch "libjpeg-turbo-$JT.tar.gz" "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/$JT/libjpeg-turbo-$JT.tar.gz" "$JT_SHA" sha512sum
+fetch "openh264-$OH.tar.gz" "https://github.com/cisco/openh264/archive/refs/tags/v$OH.tar.gz" "$OH_SHA" sha512sum
 cp "$L/shairport-sync-stdout-delay.patch" "$L/shairport-sync-ssrc0-fallback.patch" "$L/shairport-sync-ma-format.patch" "$L/nqptp-run-as-user.patch" "$L/librespot-volume-fifo.patch" "$L/librespot-track-uid.patch" "$STAGE/patches/"
 cp "$L/build-ffmpeg.sh" "$L/build-ffmpeg-arm64.sh" "$L/build-shairport-sync.sh" "$L/build-librespot.sh" "$L/build-mesa.sh" "$L/mesa-armv7-cross.ini" "$STAGE/build-scripts/"
 cp "$ROOT/tools/jpeg/build.sh" "$STAGE/build-scripts/build-jpeg.sh"
+cp "$ROOT/tools/h264/build.sh" "$STAGE/build-scripts/build-h264.sh"
 cp -r "$L/licenses" "$STAGE/licenses"
 mkdir -p "$STAGE/patches/mesa/fixes" && cp "$L"/patches/mesa/*.patch "$STAGE/patches/mesa/"
 cp "$L"/patches/mesa/fixes/*.patch "$STAGE/patches/mesa/fixes/"
@@ -78,6 +81,9 @@ build script names and checks by SHA-256. Their licenses are in licenses/.
 - techo5-jpeg (/usr/local/bin; the Echo Show 8 2nd gen's images only), TECHO5's JPEG decoder, linked
   statically against libjpeg-turbo $JT, unmodified (build-scripts/build-jpeg.sh, from tools/jpeg/build.sh).
   The IJG License and the Modified BSD License; see licenses/libjpeg-turbo.
+- techo5-h264 (/usr/local/bin, where an image carries it), TECHO5's H.264 encoder for the camera stream,
+  linked statically against Cisco's openh264 $OH, unmodified (build-scripts/build-h264.sh, from
+  tools/h264/build.sh). The BSD 2-Clause License; see licenses/openh264.
 
 sources/
   ffmpeg-$FF.tar.xz           https://ffmpeg.org/releases/ffmpeg-$FF.tar.xz
@@ -86,6 +92,7 @@ sources/
   librespot-$LR.crate         https://crates.io/api/v1/crates/librespot/$LR/download
   mesa-$MESA.tar.xz           https://mesa.freedesktop.org/archive/mesa-$MESA.tar.xz
   libjpeg-turbo-$JT.tar.gz    https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/$JT/libjpeg-turbo-$JT.tar.gz
+  openh264-$OH.tar.gz         https://github.com/cisco/openh264/archive/refs/tags/v$OH.tar.gz
 
 The packages that come from Alpine Linux are Alpine's, with their sources at
 https://gitlab.alpinelinux.org/alpine/aports. TECHO5's own code and the rest of its notices are in

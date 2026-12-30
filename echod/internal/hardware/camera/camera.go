@@ -783,14 +783,38 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 		d.iv.stream(d, stop, frame)
 		return
 	}
+	// The loop has its own thread at a raised priority: it must write the next DMA target within the
+	// blanking after each frame starts. One written late has the sensor fill the same slot again, and
+	// the slot handed on next still holds the frame from a whole rotation before (staleSlot).
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	_ = unix.Setpriority(unix.PRIO_PROCESS, unix.Gettid(), -10)
+	free := make(chan []byte, handoff)
+	handed := make(chan []byte, handoff)
+	for range handoff {
+		free <- make([]byte, frameBytes)
+	}
+	worked := make(chan struct{})
+	go func() {
+		defer close(worked)
+		for buf := range handed {
+			frame(buf)
+			free <- buf
+		}
+	}()
+	defer func() { close(handed); <-worked }()
 	cam := d.cam
 	cur := 0
+	var prints [slots]uint64
+	staleRun := 0
 	cam.wr(regImgoBase, d.mva)
 	cam.mask(regTgVfCon, 0, 1) // VFDATA_EN
 	defer cam.mask(regTgVfCon, 1, 0)
 	last := cam.rd(regTgInterSt) >> 16 & 0xFF
 	first := true
 	quiet := time.Now()
+	var tick time.Time              // when the last frame started
+	period := 60 * time.Millisecond // the sensor's, learnt from the ticks
 	for {
 		select {
 		case <-stop:
@@ -798,6 +822,14 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 		default:
 		}
 		cnt := cam.rd(regTgInterSt) >> 16 & 0xFF
+		if cnt == last && !tick.IsZero() {
+			// Near the next frame's start, the register is watched without sleeping: a sleep's wake
+			// waits on the Go scheduler, which with every core busy is milliseconds, and the next
+			// target has to be written within the blanking.
+			if since := time.Since(tick); since > period-spinEarly && since < period+spinEarly {
+				continue
+			}
+		}
 		if cnt == last {
 			if time.Since(quiet) > 2*time.Second {
 				if first && hasOV9734() {
@@ -811,7 +843,14 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 			continue
 		}
 		last = cnt
-		quiet = time.Now()
+		now := time.Now()
+		if !tick.IsZero() {
+			if d := now.Sub(tick); d > period/2 && d < period*3/2 {
+				period += (d - period) / 8
+			}
+		}
+		tick = now
+		quiet = now
 		done := cur
 		cur = (cur + 1) % slots
 		cam.wr(regImgoBase, d.mva+uint32(cur*frameBytes))
@@ -819,8 +858,58 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 			first = false // the first tick is the start of the first frame, nothing is complete
 			continue
 		}
-		frame(d.buf[done*frameBytes : (done+1)*frameBytes])
+		slot := d.buf[done*frameBytes : (done+1)*frameBytes]
+		fp := slotPrint(slot)
+		if fp == prints[done] && staleRun == 0 {
+			// Not filled since it was last handed on: a frame from a rotation ago, and a viewer sees
+			// the picture jump back and catch up. One is left out; never two in a row, so a picture
+			// that does not change (a dark room's black) still goes.
+			staleRun++
+			staleSlots.Add(1)
+			continue
+		}
+		staleRun = 0
+		prints[done] = fp
+		// The loop only copies the frame out: what is done with it (exposure, development, every
+		// listener) runs beside it, and a slow one no longer keeps the loop from the next frame.
+		select {
+		case buf := <-free:
+			copy(buf, slot)
+			handed <- buf
+		default:
+			busyFrames.Add(1) // the work behind is two frames behind: this one is left out
+		}
 	}
+}
+
+// handoff is how many copied frames may wait for the work behind the capture loop.
+const handoff = 3
+
+// busyFrames counts frames left out because the work behind the capture loop was that far behind.
+var busyFrames atomic.Int64
+
+// spinEarly is how long before a frame is due the capture loop stops sleeping and watches for it, and
+// how long after it keeps watching: a few percent of a core.
+const spinEarly = 4 * time.Millisecond
+
+// staleSlots counts frames left out as a slot the sensor did not fill (stream): the loop was late.
+var staleSlots atomic.Int64
+
+// StaleSlots is how many frames have been left out since the daemon started: stale, or with the work
+// behind the capture loop too far behind to take them.
+func StaleSlots() int64 { return staleSlots.Load() + busyFrames.Load() }
+
+// slotPrint fingerprints a DMA slot by eight lines through it, the last among them: the sensor's
+// noise makes two frames' prints differ, and a slot it did not fill keeps the print it had.
+func slotPrint(slot []byte) uint64 {
+	h := uint64(14695981039346656037)
+	for i := 1; i <= 8; i++ {
+		line := sensorH*i/8 - 1
+		for _, b := range slot[line*bytesPerLine : (line+1)*bytesPerLine : (line+1)*bytesPerLine][:min(256, bytesPerLine)] {
+			h = (h ^ uint64(b)) * 1099511628211
+		}
+	}
+	return h
 }
 
 // skip: every frame is converted on the Show; the Smart Display 7 holds back its first (ivy.go).
@@ -1010,6 +1099,92 @@ func renderRows(img *image.RGBA, raw []byte, lut *[3][2048]uint8, from, to int) 
 			pix[j+1] = lut[1][g]
 			pix[j+2] = lut[2][b<<1]
 			pix[j+3] = 255
+		}
+	}
+}
+
+// YCbCr is the frame as Image has it, as a 4:2:0 YCbCr picture, developed straight from the sensor's
+// frame with no RGBA picture on the way: the H.264 stream's picture (feature/camstream), which its
+// encoder takes as it is. BT.601 with limited range, which is what a decoder takes an H.264 stream that
+// says nothing of its color to be. Rows are done in bands across two cores: the sensor's own loop has
+// to keep its turn while the stream runs, and the Show often has only two cores on. Not kept on the
+// frame: the stream is its one user, and hands the picture back with RecycleYCbCr once it is encoded.
+// Nil for a frame with nothing in it.
+func (f *Frame) YCbCr() *image.YCbCr {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.raw == nil {
+		return nil
+	}
+	lut := f.level().tables()
+	w, h := Width&^1, Height&^1
+	img, _ := ycbcrPool.Get().(*image.YCbCr)
+	if img == nil || img.Rect.Dx() != w || img.Rect.Dy() != h {
+		img = image.NewYCbCr(image.Rect(0, 0, w, h), image.YCbCrSubsampleRatio420)
+	}
+	pairs := h / 2
+	workers := min(2, runtime.GOMAXPROCS(0), pairs)
+	var wg sync.WaitGroup
+	for i := range workers {
+		from, to := i*pairs/workers, (i+1)*pairs/workers
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			renderYCbCrRows(img, f.raw, lut, w, from, to)
+		}()
+	}
+	wg.Wait()
+	return img
+}
+
+// ycbcrPool keeps the stream's pictures for the next frame: sixteen fresh 720 KB pictures a second keep
+// the collector busy enough to hold up the sensor's loop.
+var ycbcrPool sync.Pool
+
+// RecycleYCbCr hands back a picture YCbCr made, once nothing reads it any more.
+func RecycleYCbCr(img *image.YCbCr) {
+	if img != nil && img.SubsampleRatio == image.YCbCrSubsampleRatio420 {
+		ycbcrPool.Put(img)
+	}
+}
+
+// renderYCbCrRows paints output row pairs from to to (rows 2*from up to 2*to) of a 4:2:0 picture w wide:
+// each output pixel is one Bayer cell, as in renderRows, and each chroma sample the four pixels it covers.
+func renderYCbCrRows(img *image.YCbCr, raw []byte, lut *[3][2048]uint8, w, from, to int) {
+	var rows [4][]uint16
+	for i := range rows {
+		rows[i] = make([]uint16, sensorW)
+	}
+	lr, lg, lb := &lut[0], &lut[1], &lut[2]
+	swap := sensor.blueFirst
+	cell := func(r0, r1 []uint16, x int) (int32, int32, int32) {
+		r, g, b := r0[2*x], r0[2*x+1]+r1[2*x], r1[2*x+1]
+		if swap {
+			r, b = b, r
+		}
+		return int32(lr[r<<1]), int32(lg[g]), int32(lb[b<<1])
+	}
+	luma := func(r, g, b int32) uint8 { return uint8((66*r+129*g+25*b+128)>>8 + 16) }
+	for p := from; p < to; p++ {
+		y := 2 * p
+		for i := range rows {
+			line := 2*y + i
+			unpackLine(raw[line*bytesPerLine:(line+1)*bytesPerLine], rows[i])
+		}
+		y0 := img.Y[y*img.YStride:]
+		y1 := img.Y[(y+1)*img.YStride:]
+		cb := img.Cb[p*img.CStride:]
+		cr := img.Cr[p*img.CStride:]
+		for x := 0; x < w; x += 2 {
+			ra, ga, ba := cell(rows[0], rows[1], x)
+			rb, gb, bb := cell(rows[0], rows[1], x+1)
+			rc, gc, bc := cell(rows[2], rows[3], x)
+			rd, gd, bd := cell(rows[2], rows[3], x+1)
+			y0[x], y0[x+1] = luma(ra, ga, ba), luma(rb, gb, bb)
+			y1[x], y1[x+1] = luma(rc, gc, bc), luma(rd, gd, bd)
+			r, g, b := ra+rb+rc+rd, ga+gb+gc+gd, ba+bb+bc+bd
+			cb[x/2] = uint8((-38*r-74*g+112*b+512)>>10 + 128)
+			cr[x/2] = uint8((112*r-94*g-18*b+512)>>10 + 128)
 		}
 	}
 }

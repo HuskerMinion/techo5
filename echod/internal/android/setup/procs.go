@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // procs tells the Go runtime how many processors there really are. The kernel hotplugs them, so the
@@ -27,10 +28,54 @@ func procs() error {
 // keeps every core online, so there is nothing to hold.
 const hps = "/proc/hps"
 
-// MinCores holds at least n cores online.
+// cores is the floor the governor is held to: the configured minimum, or every core while anything
+// holds them (HoldAll). One floor, so the display giving its cores back does not take them from the
+// camera stream.
+var cores struct {
+	mu      sync.Mutex
+	base    int
+	holders map[string]bool
+}
+
+// MinCores holds at least n cores online, more while something holds them all.
 func MinCores(n int) error {
 	if n < 1 || n > Present() {
 		return fmt.Errorf("setup: %d cores is outside 1..%d", n, Present())
+	}
+	cores.mu.Lock()
+	defer cores.mu.Unlock()
+	cores.base = n
+	return applyCores()
+}
+
+// HoldAll holds every core online for who while on, as long as something does: the display while a
+// finger moves, the camera stream while it encodes. The governor wakes a parked core only once the
+// others have been busy a while, and a picture that waits for it is late.
+func HoldAll(who string, on bool) error {
+	cores.mu.Lock()
+	defer cores.mu.Unlock()
+	if cores.holders == nil {
+		cores.holders = map[string]bool{}
+	}
+	if cores.holders[who] == on {
+		return nil
+	}
+	if on {
+		cores.holders[who] = true
+	} else {
+		delete(cores.holders, who)
+	}
+	return applyCores()
+}
+
+// applyCores writes the floor; cores.mu is held.
+func applyCores() error {
+	n := cores.base
+	if len(cores.holders) > 0 {
+		n = Present()
+	}
+	if n < 1 {
+		return nil // no minimum restored yet, and nothing holds them
 	}
 	if _, err := os.Stat(hps); os.IsNotExist(err) {
 		return nil
