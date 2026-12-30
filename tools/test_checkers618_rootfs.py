@@ -669,8 +669,9 @@ class Crown(CheckersBuild):
             mine, theirs = ((LINUX / b / f).read_text() for b in ("crown618", "checkers618"))
             self.assertNotIn("checkers", mine)
             code = lambda s: [ln for ln in s.splitlines() if ln and not ln.startswith("#")]
+            # The JPEG encoder is the Show 5's alone: the Show 8's kernel does not have it on.
             self.assertEqual(code(mine), [ln.replace("checkers", "crown").replace("Show 5 1st gen", "Show 8 1st gen")
-                                          for ln in code(theirs)])
+                                          for ln in code(theirs) if ln != "JPEG_ENC_MODULE=mtk_jpeg"])
         self.assertTrue(os.access(LINUX / "crown618/build-rootfs.sh", os.X_OK))
         self.assertIn("SL_ROOTFS_KEY=arm-crown618", (LINUX / "mt8163/kernel/sysinit/sysinit-lib.sh").read_text())
         self.assertIn("display-backlight {", (LINUX / "mt8163/kernel/dts/mt8163-amazon-crown.dtsi").read_text())

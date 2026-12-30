@@ -31,6 +31,16 @@ func TestAFailedHardwareEncodeGoesToACore(t *testing.T) {
 	assertCoreEncode(t)
 }
 
+// The 1st gen Show 5 keeps its rate with the encoder.
+func TestTheShow5KeepsItsRateWithTheEncoder(t *testing.T) {
+	was, wasFaster := hwStream, hwFaster
+	hwStream, hwFaster = true, false
+	t.Cleanup(func() { hwStream, hwFaster = was, wasFaster })
+	if streamFPS() != maxFPS {
+		t.Fatalf("%d pictures a second, want %d", streamFPS(), maxFPS)
+	}
+}
+
 func assertCoreEncode(t *testing.T) {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 1056, 784))

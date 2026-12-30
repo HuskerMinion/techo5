@@ -32,10 +32,24 @@ const (
 	// well inside that while the stream is open.
 	streamFor = 5 * time.Second
 
-	// streamEvery paces the stream: the API link also carries voice, and the receiver is a
-	// browser thumbnail, not a monitor.
-	streamEvery = 500 * time.Millisecond
+	// slowEvery paces the stream where the cores encode it: the API link also carries voice, and the
+	// receiver is a browser thumbnail, not a monitor.
+	slowEvery = 500 * time.Millisecond
+
+	// encoderEvery is the same where the JPEG encoder makes the pictures at the same size (hwSameSize). Counted
+	// from a picture sent to the next frame of the sensor, it is about 7 a second, 2.5 Mbit/s of a lit room.
+	encoderEvery = 100 * time.Millisecond
 )
+
+// streamEvery is the least time between two pictures of a stream to Home Assistant.
+var streamEvery = streamEveryOn(hwSameSize)
+
+func streamEveryOn(hwSameSize bool) time.Duration {
+	if hwSameSize {
+		return encoderEvery
+	}
+	return slowEvery
+}
 
 // key is the entity key, the library's FNV-1 of the object id.
 func key(s string) uint32 {

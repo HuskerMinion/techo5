@@ -1,0 +1,95 @@
+From: Filip Orlowski <10419421+filiporlo@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 00:00:00 +0000
+Subject: [PATCH] media: mtk-jpeg: finish an encode that ran out of room
+
+When the JPEG does not fit in the capture buffer the encoder raises the
+stall interrupt and stops. mtk_jpeg_enc_irq() cancels the job timeout
+before it looks at the status, and returns without finishing the job when
+the done bit is not set. Nothing ends the job then: the encoder stays
+taken, and STREAMOFF and close() wait in v4l2_m2m_cancel_job() for good.
+
+On a stall, reset the encoder and give both buffers back with an error.
+Cancel the timeout only for an interrupt that ends the job.
+
+Tested on an Echo Show 5 1st gen: an encode into too small a buffer fails instead of hanging,
+and 200 encodes in a row after it succeed.
+
+Origin: seen on an Echo Show 5 1st gen (MT8163); the stall bit is from Amazon 4.9 jpeg_drv_reg.h
+---
+
+--- a/drivers/media/platform/mediatek/jpeg/mtk_jpeg_core.c
++++ b/drivers/media/platform/mediatek/jpeg/mtk_jpeg_core.c
+@@ -1556,12 +1556,12 @@
+ 	return 0;
+ }
+ 
+-static irqreturn_t mtk_jpeg_enc_done(struct mtk_jpeg_dev *jpeg)
++static irqreturn_t mtk_jpeg_enc_done(struct mtk_jpeg_dev *jpeg,
++				     enum vb2_buffer_state buf_state)
+ {
+ 	struct mtk_jpeg_ctx *ctx;
+ 	struct vb2_v4l2_buffer *src_buf, *dst_buf;
+-	enum vb2_buffer_state buf_state = VB2_BUF_STATE_ERROR;
+-	u32 result_size;
++	u32 result_size = 0;
+ 
+ 	ctx = v4l2_m2m_get_curr_priv(jpeg->m2m_dev);
+ 	if (!ctx) {
+@@ -1572,12 +1572,13 @@
+ 	src_buf = v4l2_m2m_src_buf_remove(ctx->fh.m2m_ctx);
+ 	dst_buf = v4l2_m2m_dst_buf_remove(ctx->fh.m2m_ctx);
+ 
+-	result_size = mtk_jpeg_enc_get_file_size(jpeg->reg_base,
+-						 jpeg->variant->support_34bit);
++	if (buf_state == VB2_BUF_STATE_DONE)
++		result_size = mtk_jpeg_enc_get_file_size(jpeg->reg_base,
++							 jpeg->variant->support_34bit);
++	else
++		jpeg->variant->hw_reset(jpeg->reg_base);
+ 	vb2_set_plane_payload(&dst_buf->vb2_buf, 0, result_size);
+ 
+-	buf_state = VB2_BUF_STATE_DONE;
+-
+ 	v4l2_m2m_buf_done(src_buf, buf_state);
+ 	v4l2_m2m_buf_done(dst_buf, buf_state);
+ 	v4l2_m2m_job_finish(jpeg->m2m_dev, ctx->fh.m2m_ctx);
+@@ -1803,20 +1804,22 @@
+ {
+ 	struct mtk_jpeg_dev *jpeg = priv;
+ 	u32 irq_status;
+-	irqreturn_t ret = IRQ_NONE;
+-
+-	cancel_delayed_work(&jpeg->job_timeout_work);
+ 
+ 	irq_status = readl(jpeg->reg_base + JPEG_ENC_INT_STS) &
+ 		     JPEG_ENC_INT_STATUS_MASK_ALLIRQ;
+ 	if (irq_status)
+ 		writel(0, jpeg->reg_base + JPEG_ENC_INT_STS);
+ 
+-	if (!(irq_status & JPEG_ENC_INT_STATUS_DONE))
+-		return ret;
++	/* Anything else does not end the job: leave it to the timeout */
++	if (!(irq_status & (JPEG_ENC_INT_STATUS_DONE |
++			    JPEG_ENC_INT_STATUS_STALL)))
++		return IRQ_NONE;
++
++	cancel_delayed_work(&jpeg->job_timeout_work);
+ 
+-	ret = mtk_jpeg_enc_done(jpeg);
+-	return ret;
++	/* A stall is a JPEG that does not fit in its buffer */
++	return mtk_jpeg_enc_done(jpeg, irq_status & JPEG_ENC_INT_STATUS_DONE ?
++				 VB2_BUF_STATE_DONE : VB2_BUF_STATE_ERROR);
+ }
+ 
+ static irqreturn_t mtk_jpeg_dec_irq(int irq, void *priv)
+--- a/drivers/media/platform/mediatek/jpeg/mtk_jpeg_enc_hw.h
++++ b/drivers/media/platform/mediatek/jpeg/mtk_jpeg_enc_hw.h
+@@ -13,6 +13,7 @@
+ #include "mtk_jpeg_core.h"
+ 
+ #define JPEG_ENC_INT_STATUS_DONE	BIT(0)
++#define JPEG_ENC_INT_STATUS_STALL	BIT(1)
+ #define JPEG_ENC_INT_STATUS_MASK_ALLIRQ	0x13
+ 
+ #define JPEG_ENC_DST_ADDR_OFFSET_MASK	GENMASK(3, 0)

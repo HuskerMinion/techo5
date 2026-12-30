@@ -367,6 +367,12 @@ if [ "${VENDOR_VDEC_STORE:-0}" = 1 ]; then
 	modprobe mtk-vcodec-legacy 2>/dev/null || log "vendor vdec: mtk-vcodec-legacy did not load; video decodes in software"
 fi
 
+# The hardware JPEG encoder where it is a module (JPEG_ENC_MODULE, device.conf). Not fatal: without it the cores
+# encode the camera's pictures.
+if [ -n "${JPEG_ENC_MODULE:-}" ]; then
+	modprobe "$JPEG_ENC_MODULE" 2>/dev/null || log "jpeg encoder: $JPEG_ENC_MODULE did not load; the cores encode"
+fi
+
 # --- Screen: the daemon paints it (feature/display); the bootloader's logo, or the mark above, stays until then.
 # `fbprobe -hold 1m` is still there for a bare-panel check from the console.
 
