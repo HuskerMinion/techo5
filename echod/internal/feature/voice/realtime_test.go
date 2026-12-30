@@ -26,7 +26,8 @@ type fakeSession struct {
 	results []string
 	notes   []string
 	closed  bool
-	hold    bool // Note sends nothing, as Gemini's does outside an activity
+	hold    bool     // Note sends nothing, as Gemini's does outside an activity
+	sent    []string // note, audio and end, in the order they were sent
 	events  chan realtime.Event
 }
 
@@ -36,10 +37,17 @@ func (s *fakeSession) StartOfSpeech() error { s.mu.Lock(); s.started++; s.mu.Unl
 func (s *fakeSession) Audio(p []int16) error {
 	s.mu.Lock()
 	s.audio += len(p)
+	s.sent = append(s.sent, "audio")
 	s.mu.Unlock()
 	return nil
 }
-func (s *fakeSession) EndOfSpeech() error { s.mu.Lock(); s.ended++; s.mu.Unlock(); return nil }
+func (s *fakeSession) EndOfSpeech() error {
+	s.mu.Lock()
+	s.ended++
+	s.sent = append(s.sent, "end")
+	s.mu.Unlock()
+	return nil
+}
 func (s *fakeSession) ToolResult(id, name, out string) error {
 	s.mu.Lock()
 	s.results = append(s.results, name+"="+out)
@@ -53,6 +61,7 @@ func (s *fakeSession) Note(text string) error {
 		return realtime.ErrNoteHeld
 	}
 	s.notes = append(s.notes, text)
+	s.sent = append(s.sent, "note")
 	s.mu.Unlock()
 	return nil
 }
@@ -104,6 +113,7 @@ func (g *fakeGate) Allow(readOnly bool) (bool, string) {
 func (g *fakeGate) Saw(outside bool)         { g.read = g.read || outside }
 func (g *fakeGate) LooksUp(name string) bool { return name != "set_timer" }
 func (g *fakeGate) EndRound()                { g.from = g.from || g.read }
+func (g *fakeGate) Read() bool               { return g.read }
 
 type fakeMCP struct {
 	mu    sync.Mutex
@@ -217,7 +227,7 @@ func TestARealtimeTurn(t *testing.T) {
 	for _, e := range evs {
 		kinds = append(kinds, e.kind)
 	}
-	// A question at the end opens no listening: the next turn would not know what it was.
+	// A question at the end opens no listening.
 	want := []eventKind{evHeard, evStreamAudio, evReplyText, evStreamEnd, evRunEnd}
 	if len(kinds) != len(want) {
 		t.Fatalf("posted %v, want %v", kinds, want)

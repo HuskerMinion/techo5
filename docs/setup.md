@@ -2049,7 +2049,19 @@ address, since your voice goes through it. A settings file never chooses a wake 
 voice, and one that moves it to another provider or relay leaves every wake word off it. A file saved
 before realtime voice existed leaves the device's realtime voice as it is.
 
-Each wake word turn opens a session of its own, so the model does not remember an earlier turn. With
+Each wake word turn opens a session of its own. For five minutes after an answer, the next one is told
+the last few exchanges first, so "switch it off again" finds a model that knows what "it" is: what the
+provider wrote down as heard, which tools the model called and with what, and what it answered, never
+what a tool answered, only whether it failed or was still running. Of a turn that looked something up
+outside the house (the web, a calendar, a to-do list, a script, an add-on) only your words and the calls
+up to the lookup are told, not the answer, and nothing of a follow-up after it, so nothing read there
+reaches a later turn. This is stricter than the assistant, which keeps such an answer: "and the day
+after?" with a new wake word after a weather report finds a model that knows your question but not the
+report. It is kept in the device's memory only, and telling it logs only how many exchanges, not their
+words. The stop word lets go of it, also when nothing is playing, and so do the action button when it
+stops something (with nothing to stop it asks a question, which is told them) and a restart; after a
+change of provider, key, relay, model, voice, Home Assistant token or house tools it is not told again.
+It goes to the provider as a few lines of text, billed as input. With
 **Follow-up time** set for the wake word (see **Listening after an answer**), the device listens again
 after a realtime answer, with the follow-up tone, and keeps the same session open through the
 follow-up, so the model has the conversation; **Follow-ups in a row** limits how many. At 0 seconds it
