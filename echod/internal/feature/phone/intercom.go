@@ -41,9 +41,9 @@ const (
 	intercomProtocol = "techo5-intercom/1" // the Upgrade asked for, and the handshake's prologue
 	intercomLabel    = "techo5-intercom psk"
 
-	// intercomRingFor is how long a call from another room rings: someone in the house is either
-	// there or not, and half a minute is long enough to walk to it.
-	intercomRingFor = 30 * time.Second
+	// intercomRingFor is how long a call from another room rings: a minute, as a phone call does
+	// (ringFor), so somebody in another room has time to get to it (#1374).
+	intercomRingFor = 60 * time.Second
 
 	// handshakeFor bounds the part of a call before it rings, so a connection that says nothing
 	// does not hold the line.
@@ -55,6 +55,10 @@ const (
 	nameMost    = 40 // runes of a caller's name that are shown
 	payloadMost = 2 * wideFrame
 )
+
+// ringAgain is how often a device that rings says so again. A caller on a release that rang for 30 seconds
+// gives up on a device it has heard nothing from for 40 (waitQuiet). A variable for the tests.
+var ringAgain = 15 * time.Second
 
 // What goes back and forth, one byte each.
 const (
@@ -390,6 +394,18 @@ func (p *Phone) intercomIn(w http.ResponseWriter, r *http.Request) {
 			f()
 		})
 	}
+	beside("intercom: still ringing", func() {
+		again := time.NewTicker(ringAgain)
+		defer again.Stop()
+		for {
+			select {
+			case <-again.C:
+				_ = l.say(msgRinging)
+			case <-rctx.Done():
+				return
+			}
+		}
+	})
 	tone := ringTone()
 	if dropIn {
 		// Drop In: a chime rather than a ring, and then it is answered by itself. The call page says
@@ -563,7 +579,9 @@ func (p *Phone) CallDevice(name string) error {
 
 	safe.Go("intercom: call", func() {
 		defer cancel()
-		unanswered := time.AfterFunc(dialFor, cancel)
+		// Counted from before the connection is made, so past the other end's own time to ring, which
+		// ends the call first.
+		unanswered := time.AfterFunc(waitQuiet, cancel)
 		l, err := dialDevice(ctx, peer, intercomKey())
 		if err != nil {
 			unanswered.Stop()
