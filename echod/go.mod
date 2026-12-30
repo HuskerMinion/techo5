@@ -85,3 +85,6 @@ require (
 )
 
 replace github.com/zserge/microwakeword => ./third_party/microwakeword
+
+// diago v0.32.0 with the SRTP fix from v0.42.0 (Fork keeps SDES state); see NOTICE.
+replace github.com/emiago/diago => ./third_party/diago
