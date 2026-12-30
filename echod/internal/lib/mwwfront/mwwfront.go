@@ -15,7 +15,10 @@
 // Pure Go on purpose: the daemon builds for 32-bit ARM, arm64 and Android without cgo.
 package mwwfront
 
-import "math"
+import (
+	"math"
+	"math/bits"
+)
 
 const (
 	// Channels is the number of features per window.
@@ -188,24 +191,9 @@ func Quantize(raw []uint16, out []int8) {
 	}
 }
 
-func msb32(x uint32) int {
-	if x == 0 {
-		return 0
-	}
-	n := 0
-	for x != 0 {
-		x >>= 1
-		n++
-	}
-	return n
-}
+func msb32(x uint32) int { return bits.Len32(x) }
 
-func msb64(x uint64) int {
-	if x>>32 != 0 {
-		return 32 + msb32(uint32(x>>32))
-	}
-	return msb32(uint32(x))
-}
+func msb64(x uint64) int { return bits.Len64(x) }
 
 func sqrt32(num uint32) uint32 {
 	if num == 0 {
