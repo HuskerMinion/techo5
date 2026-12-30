@@ -233,8 +233,9 @@ For a mute that nothing on the device can undo, use the button. The camera goes 
 **Echo 4th gen, Echo Dot 3rd to 5th gen, Echo Pop and Echo Input:** the same two mutes. The ring (the Echo Input's
 one light) shows either one.
 
-**Show 5 1st gen and Show 8 1st gen:** there's one mute, the hardware one. Home Assistant and the screen can turn
-it on, but only the button turns it off.
+**Show 5 1st gen and Show 8 1st gen:** the same two mutes. If only the software mute is on, a tap of the button
+turns it off, and the next tap is a hardware mute. Holding the button for half a second or more is a hardware mute
+right away.
 
 ## Updating the boot image
 

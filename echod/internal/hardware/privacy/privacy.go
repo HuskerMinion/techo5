@@ -20,8 +20,8 @@ type Mute interface {
 
 	// HardwareActs reports whether a button press has already changed the state by the time anything
 	// hears about it, which makes acting on the press a race against the driver. wasMuted is the
-	// state before the press: on the 1st gen Echo Show 5 the button releases the latch but does not
-	// set it, so the answer depends on which way the press goes.
+	// state before the press: on the 1st gen Echo Show 5 and Show 8 a tap releases the latch but does
+	// not set it, so the answer there is whether the press let the latch go.
 	HardwareActs(wasMuted bool) bool
 
 	// Lag is how long the state may take to catch up with a change, so that whatever publishes it
@@ -53,8 +53,9 @@ func present(path string) bool {
 
 // softwareCut is set by a device whose mute exists only in software (the Echo Spot), and for the
 // software mute over a hardware latch: the 2nd gen Show 8 on TECHO5's mainline kernel and the 2nd gen
-// Show 5 (platform_athena.go), and the Echo Dot 3rd to 5th gen, the Echo Input, the Echo 4th gen, the
-// Echo Pop and the Echo Plus 2nd gen (platform_donut.go). Nothing else ever sets it.
+// Show 5 (platform_athena.go), the 1st gen Show 5 and Show 8 (platform_gating.go), and the Echo Dot 3rd
+// to 5th gen, the Echo Input, the Echo 4th gen, the Echo Pop and the Echo Plus 2nd gen (platform_donut.go).
+// Nothing else ever sets it.
 var softwareCut atomic.Bool
 
 // SoftwareCut reports whether the capture source must hand on silence: a software mute is on, or
@@ -85,8 +86,9 @@ func Hush() (release func()) {
 // and powered on, the pre-roll history and wake detection heard the room for that window, and a wake
 // word spoken in it started a turn on a device its owner believed was deaf. Short, and every boot.
 //
-// Only where the cut is software (the Spot, and the software mute over the hardware latch on the 2nd
-// gen Show 5, the 2nd gen Show 8 on TECHO5's mainline kernel and the devices of platform_donut.go).
+// Only where the cut is software (the Spot, and the software mute over the hardware latch on the Show 5,
+// the 1st gen Show 8, the 2nd gen Show 8 on TECHO5's mainline kernel and the devices of
+// platform_donut.go).
 // On the other Shows and Dots the hardware alone holds the microphones and nothing reads this; setting
 // it there would be worse than useless, because unmuting writes the latch rather than this flag and
 // the frames would stay silent afterwards.

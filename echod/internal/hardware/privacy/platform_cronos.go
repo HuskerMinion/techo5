@@ -22,20 +22,19 @@ import (
 // a second "1", or a "0", leaves them cut, and only the physical button releases them. That is
 // the privacy design of the hardware rather than a gap in the driver, so Set(false) reports it
 // instead of pretending. TECHO5 leaves the latch to the button there and puts its own software mute
-// beside it, as on the 2nd gen Show 8 (softLatch, platform_athena.go): platform{} is the 1st gen
-// Show 5's and the 1st gen Show 8's mute, and the 2nd gen Show 8's on Amazon's kernel.
+// beside it, as on the 2nd gen Show 8 (softLatch, platform_athena.go) and on the 1st gen Show 5 and Show 8
+// (gatingMute, platform_gating.go): platform{} is the 2nd gen Show 8's mute on Amazon's kernel, and how
+// the 1st gen Shows' latch is set.
 //
 // The 1st gen (checkers) has the same latch behind Amazon's amazon-gating driver, with the same
 // state and enable files and the red light following the latch, but its button does not set the
 // latch: it only sends the key, and releases a latch that is set. Measured on a unit 2026-09-19
-// (techo5-checkers docs/hardware.md). So there a press with the microphones live is the
-// daemon's to act on, and a press while muted is only news.
+// (techo5-checkers docs/hardware.md). So there a press with the latch open is the
+// daemon's to act on, and a press that let the latch go is only news.
 //
 // The Show 8 (crown) carries the same amazon-gating driver, with the same state and enable files
 // and no gpio-privacy at all; read off a unit 2026-09-22, where the latch sat at 0 and enable was
-// write-only, as on checkers. Whether its button also only releases has not been measured — that
-// needs a finger on the unit while a capture is open — so it is assumed to match the driver it
-// shares. If it turns out to set the latch itself, gating() is the one place to correct.
+// write-only, as on checkers.
 //
 // The 2nd gen Show 8 (athena) is the 2nd gen Show 5's arrangement under Amazon's own kernel: the
 // gpio-privacy driver at the same path, with gpio-privacy-state and gpio-privacy-button input devices
@@ -69,10 +68,9 @@ type platform struct{}
 
 func (platform) Get() (bool, error) { return reads(state, "1") }
 
-// On the 2nd gen the button feeds the same latch, so by the time the key event arrives the state has
-// already changed, and acting on the press would toggle it straight back. An amazon-gating button
-// only releases: it has acted when the microphones were cut, and not when they were live.
-func (platform) HardwareActs(wasMuted bool) bool { return !gating() || wasMuted }
+// The button feeds the same latch, so by the time the key event arrives the state has already changed,
+// and acting on the press would toggle it straight back.
+func (platform) HardwareActs(bool) bool { return true }
 
 func (platform) Lag() time.Duration { return toggleLag }
 
@@ -140,6 +138,9 @@ func platformMute() (Mute, error) {
 		// gpio-privacy latch is the button's, and Home Assistant's and the screen's mute is software.
 		return softLatch{cronosButton}, nil
 	}
+	if gating() {
+		return gatingMute{}, nil
+	}
 	return platform{}, nil
 }
 
@@ -165,6 +166,8 @@ func reads(path, value string) (bool, error) {
 // holds from the first frame. Only the first time, because capture seeds again whenever it is
 // restarted, and by then the flag is softLatch's to keep: a button that has just lifted the mute would
 // otherwise be undone by a restart that read the setting before it was saved.
+//
+// The 1st gen Show 5 and Show 8 are seeded once too, where their latch is there to be read.
 func seedSoftwareCut(muted bool) {
 	if _, soft := boardMute.(software); soft {
 		softwareCut.Store(muted)
@@ -172,6 +175,9 @@ func seedSoftwareCut(muted bool) {
 	}
 	if (layout.AthenaMainline() || layout.Cronos()) && latchSeeded.CompareAndSwap(false, true) {
 		softwareCut.Store(muted)
+	}
+	if boardMute == nil && gating() && present(state) && latchSeeded.CompareAndSwap(false, true) {
+		gatingMute{}.seed(muted)
 	}
 }
 
