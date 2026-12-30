@@ -1333,6 +1333,8 @@ func (p *Player) Run(ctx context.Context) error {
 			if p.jackFilled && !sinking && !hold {
 				aux.push(p.jackOut)
 			} else {
+				// Clear any tail held in jackDelay so exiting hold or sink playback never replays stale audio.
+				p.jackDelay.reset()
 				aux.push(silence)
 			}
 		}

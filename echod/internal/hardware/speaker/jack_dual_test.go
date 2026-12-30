@@ -5,7 +5,10 @@ package speaker
 import (
 	"encoding/binary"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -270,5 +273,169 @@ func TestDualJackStopsAfterRepeatedUnderruns(t *testing.T) {
 	j.close(nil)
 	if !fake.closed {
 		t.Fatal("expected dualJack.close to close underlying playback")
+	}
+}
+
+type blockingJackPlayback struct {
+	started  chan struct{}
+	release  chan struct{}
+	writes   atomic.Int32
+	writeErr error
+	closed   atomic.Bool
+}
+
+func (f *blockingJackPlayback) Write(b []byte) (int, error) {
+	if f.writes.Add(1) == 1 {
+		close(f.started)
+		<-f.release
+	}
+	if f.writeErr != nil {
+		return 0, f.writeErr
+	}
+	return len(b), nil
+}
+func (f *blockingJackPlayback) Delay() (int, error) { return 0, nil }
+func (f *blockingJackPlayback) Close() error        { f.closed.Store(true); return nil }
+
+func TestDualJackCloseDropsQueuedBuffers(t *testing.T) {
+	origOpen := openJackPlayback
+	t.Cleanup(func() { openJackPlayback = origOpen })
+
+	fake := &blockingJackPlayback{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	openJackPlayback = func(*alsa.Mixer, *jackStream) (playback, error) { return fake, nil }
+
+	spec := &jackStream{device: 2, rate: Rate, bits: Bits}
+	j, err := startDualJack(nil, spec)
+	if err != nil {
+		t.Fatalf("startDualJack failed: %v", err)
+	}
+	periodBuf := make([]byte, period*Channels*2)
+	j.push(periodBuf)
+	<-fake.started
+	for range dualJackQueueDepth - 1 {
+		j.push(periodBuf)
+	}
+	closed := make(chan struct{})
+	go func() {
+		j.close(nil)
+		close(closed)
+	}()
+	deadline := time.Now().Add(time.Second)
+	for !j.closing.Load() {
+		if time.Now().After(deadline) {
+			close(fake.release)
+			t.Fatal("expected close to set closing flag")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(fake.release)
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("dualJack.close did not return promptly")
+	}
+	if got := fake.writes.Load(); got != 1 {
+		t.Fatalf("writes = %d, want 1 (queued buffers should be dropped on close)", got)
+	}
+	if !fake.closed.Load() {
+		t.Fatal("expected dualJack.close to close underlying playback")
+	}
+}
+
+func TestDualJackCloseDuringUnderrunStopsImmediately(t *testing.T) {
+	origOpen := openJackPlayback
+	t.Cleanup(func() { openJackPlayback = origOpen })
+
+	fake := &blockingJackPlayback{
+		started:  make(chan struct{}),
+		release:  make(chan struct{}),
+		writeErr: alsa.ErrUnderrun,
+	}
+	openJackPlayback = func(*alsa.Mixer, *jackStream) (playback, error) { return fake, nil }
+
+	spec := &jackStream{device: 2, rate: Rate, bits: Bits}
+	j, err := startDualJack(nil, spec)
+	if err != nil {
+		t.Fatalf("startDualJack failed: %v", err)
+	}
+	j.push(make([]byte, period*Channels*2))
+	<-fake.started
+	closed := make(chan struct{})
+	go func() {
+		j.close(nil)
+		close(closed)
+	}()
+	deadline := time.Now().Add(time.Second)
+	for !j.closing.Load() {
+		if time.Now().After(deadline) {
+			close(fake.release)
+			t.Fatal("expected close to set closing flag")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(fake.release)
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("dualJack.close did not return promptly")
+	}
+	if got := fake.writes.Load(); got != 1 {
+		t.Fatalf("writes = %d, want 1 (closing should skip underrun retries)", got)
+	}
+	if !fake.closed.Load() {
+		t.Fatal("expected dualJack.close to close underlying playback")
+	}
+}
+
+func TestJackDelayLineResetClearsTail(t *testing.T) {
+	var d jackDelayLine
+	in := make([]byte, 4*Channels*2)
+	out := make([]byte, len(in))
+	for i := range 4 {
+		binary.LittleEndian.PutUint16(in[i*4:], uint16(i+1))
+		binary.LittleEndian.PutUint16(in[i*4+2:], uint16(i+101))
+	}
+	d.setDelay(2)
+	d.apply(in, out)
+	d.reset()
+	clear(in)
+	d.apply(in, out)
+	for i, b := range out {
+		if b != 0 {
+			t.Fatalf("byte %d after reset = %d, want 0", i, b)
+		}
+	}
+}
+
+func TestBrownieStartFullScope(t *testing.T) {
+	origArch, origGlob := brownieArch, brownieMAX98396Glob
+	t.Cleanup(func() { brownieArch, brownieMAX98396Glob = origArch, origGlob })
+
+	dir := t.TempDir()
+	dev := filepath.Join(dir, "0-003d")
+	if err := os.Mkdir(dev, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	maxGlob := filepath.Join(dir, "[0-9]*-*")
+	noneGlob := filepath.Join(t.TempDir(), "[0-9]*-*")
+
+	brownieArch = "arm"
+	brownieMAX98396Glob = maxGlob
+	if !brownieStartFull() {
+		t.Error("4.9 MAX98396 should enable startFull")
+	}
+
+	brownieMAX98396Glob = noneGlob
+	if brownieStartFull() {
+		t.Error("4.9 TAS5805M should keep startFull off")
+	}
+
+	brownieArch = "arm64"
+	brownieMAX98396Glob = maxGlob
+	if brownieStartFull() {
+		t.Error("mainline 6.18 should keep startFull off")
 	}
 }

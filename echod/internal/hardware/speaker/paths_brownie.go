@@ -187,9 +187,14 @@ const (
 // DRAMHold is unused here.
 const DRAMHold = ""
 
-// startFull is on: after a mode switch or underrun, waiting for the full ring keeps DL2 and dual-PCM
-// DL3 from restarting at one period and repeating underruns.
-const startFull = true
+// startFull is on for Linux 4.9 units with MAX98396: after a mode switch or underrun, waiting for the
+// full ring keeps DL2 from restarting at one period and repeating underruns. Untested on mainline 6.18
+// and TAS5805M, so those keep it off.
+var startFull = brownieStartFull()
+
+func brownieStartFull() bool {
+	return !brownieMainline() && brownieMAX98396()
+}
 
 // softRef is on as a fallback: the capture reads the playback looped back on UL9 (mic/device_cannoli.go)
 // and turns the software reference off (echoref.Use), so this player only feeds it where that loopback's

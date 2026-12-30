@@ -82,6 +82,7 @@ type dualJack struct {
 	free      chan []byte
 	done      chan struct{}
 	failed    atomic.Bool
+	closing   atomic.Bool
 	lastDelay atomic.Int64 // -1 when unknown
 	pushed    int
 	dropped   atomic.Uint64
@@ -120,9 +121,19 @@ func startDualJack(m *alsa.Mixer, spec *jackStream) (*dualJack, error) {
 func (j *dualJack) loop() {
 	defer close(j.done)
 	for b := range j.ch {
+		if j.closing.Load() {
+			j.release(b)
+			j.drain()
+			return
+		}
 		rem := b
 		xruns := 0
 		for len(rem) > 0 {
+			if j.closing.Load() {
+				j.release(b)
+				j.drain()
+				return
+			}
 			n, err := j.pb.Write(rem)
 			if err == nil {
 				xruns = 0
@@ -179,7 +190,7 @@ func (j *dualJack) drain() {
 
 // push queues one interleaved stereo period at Rate without blocking the caller.
 func (j *dualJack) push(b []byte) {
-	if j == nil || j.failed.Load() {
+	if j == nil || j.failed.Load() || j.closing.Load() {
 		return
 	}
 	var dst []byte
@@ -229,6 +240,7 @@ func (j *dualJack) close(m *alsa.Mixer) {
 	if j == nil {
 		return
 	}
+	j.closing.Store(true)
 	close(j.ch)
 	<-j.done
 	_ = j.pb.Close()
