@@ -646,7 +646,8 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// Before the noise reduction and the leveling, which would take the room out and put gain back on.
 	s.noise.add(raw, frame)
 	// Before the noise reduction, which would lower the floor it is measured against.
-	s.standout.add(frame, standoutLeast(s.leveler.leastNow()), s.LevelHeld())
+	held := s.LevelHeld()
+	s.standout.add(frame, standoutLeast(s.leveler.leastNow()), held)
 
 	s.findFacing(raw, mics)
 
@@ -668,7 +669,6 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// Turning leveling off throws away what it learned, so a room it has adapted badly to is
 	// recovered by switching it off and on rather than by restarting anything.
 	on := s.leveling.Load()
-	held := s.LevelHeld()
 	if s.leveler.echoing && !echoing && on {
 		slog.Info("mic leveler: echo canceling ended", "gain_db", fmt.Sprintf("%.1f", s.leveler.gainDB()),
 			"speech_gain_db", fmt.Sprintf("%.1f", s.leveler.speechGainDB()), "held", held)

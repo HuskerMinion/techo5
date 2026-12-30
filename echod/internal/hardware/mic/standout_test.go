@@ -249,3 +249,63 @@ func TestTheFloorIsKeptOverACut(t *testing.T) {
 		t.Errorf("with no floor learned a cut microphone scores %.1f", got)
 	}
 }
+
+// The pop of an unmute is not a wake word: held, it scores nothing, wherever in a block the hold begins and
+// ends, and a word said right after the hold scores what it would have without one, the mean too.
+func TestAnUnmutePopDoesNotScore(t *testing.T) {
+	least := standoutLeast(quietest(20))
+	run := func(before, pop int) (popped, top, mean float64) {
+		s := New()
+		s.SetStandout(true)
+		r := rand.New(rand.NewPCG(7, 8))
+		for i := range 500 + before {
+			s.standout.add(steadyFrame(r, i, 0.3, 0), least, false)
+		}
+		for i := range pop {
+			s.standout.add(toneFrame(i, 30000), least, true)
+		}
+		for i := range 10 {
+			s.standout.add(steadyFrame(r, i, 0.3, 0), least, false)
+		}
+		popped = s.Standout(heardInTest)
+		for i := range 25 {
+			s.standout.add(steadyFrame(r, i, 0.3, 20), least, false)
+		}
+		return popped, s.Standout(heardInTest), s.StandoutMean(heardInTest)
+	}
+	_, wantTop, wantMean := run(0, 0)
+	for before := range standoutBlock {
+		for pop := 20; pop < 20+standoutBlock; pop++ {
+			popped, top, mean := run(before, pop)
+			if popped != 0 {
+				t.Errorf("%d frames into a block, a hold of %d scores its pop %.1f, want 0", before, pop, popped)
+			}
+			if math.Abs(top-wantTop) > 1 || math.Abs(mean-wantMean) > 1 {
+				t.Errorf("%d frames into a block, a word after a hold of %d scores %.1f (mean %.1f), want about %.1f (%.1f)",
+					before, pop, top, mean, wantTop, wantMean)
+			}
+		}
+	}
+}
+
+// The reader hands the standout the hold the leveler has.
+func TestTheReaderHoldsTheStandout(t *testing.T) {
+	s := New()
+	s.SetStandout(true)
+	s.HoldLevel()
+	s.standout.fresh.Store(false) // or the first frame would forget the floor put here
+	s.standout.floor = 2
+	raw := make([]byte, FrameSamples*Channels*Bits/8)
+	for i := range raw {
+		raw[i] = byte(i * 37)
+	}
+	for range 2 * standoutBlock {
+		s.broadcastWithCut(raw, false)
+	}
+	if s.standout.floor != 2 {
+		t.Errorf("held, the floor moved to %.1f", s.standout.floor)
+	}
+	if got := s.Standout(heardInTest); got != 0 {
+		t.Errorf("held, the reader scores %.1f, want 0", got)
+	}
+}

@@ -32,6 +32,7 @@ type standout struct {
 	floor float32
 	sum   float64
 	n     int
+	held  bool // the last frame was one of a hold (add)
 
 	mu     sync.Mutex
 	blocks [standoutBlocks]float32 // dB over the floor, newest at at-1
@@ -70,7 +71,9 @@ var (
 // add takes one frame of the mix. least is the lowest the floor may go at the analog gain now (standoutLeast).
 // held is the microphones cut, or let go of a moment ago (HoldLevel): the floor stays where the room had it,
 // since the silence, and the sound of the switch, are not the room. Taken for it, everything would stand out
-// from the silence for the minute the floor takes to climb back.
+// from the silence for the minute the floor takes to climb back. Nor does a held frame stand out: the pop of
+// an unmute reads near full scale and would win every wake word for the next two seconds. A block is all held
+// or not at all, so neither end of a hold carries the pop into a reading or thins out a word.
 func (s *standout) add(frame []int16, least float32, held bool) {
 	if !s.on.Load() || len(frame) == 0 {
 		return
@@ -81,6 +84,16 @@ func (s *standout) add(frame []int16, least float32, held bool) {
 	frameDur := float64(len(frame)) / Rate
 	down := float32(1 - math.Exp(-frameDur/floorFall.Seconds()))
 	up := float32(1 - math.Exp(-frameDur/floorRise.Seconds()))
+
+	if held != s.held {
+		s.held, s.sum, s.n = held, 0, 0
+		// Settled on this frame's first sample, or the filter would still ring from the pop in the first
+		// frame after it.
+		for i := range s.lp {
+			s.lp[i] = float32(frame[0])
+		}
+		s.hp = float32(frame[0])
+	}
 
 	var band float64
 	for _, v := range frame {
@@ -109,7 +122,7 @@ func (s *standout) add(frame []int16, least float32, held bool) {
 	// Clamped, since a floor of nothing (no least to hold it up) would make anything at all infinitely
 	// loud, and an infinity is not a number a claim can carry.
 	over := float32(0)
-	if mean := math.Sqrt(s.sum / float64(s.n)); s.floor > 0 && mean > float64(s.floor) {
+	if mean := math.Sqrt(s.sum / float64(s.n)); !held && s.floor > 0 && mean > float64(s.floor) {
 		over = float32(min(20*math.Log10(mean/float64(s.floor)), standoutMax))
 	}
 	s.sum, s.n = 0, 0
