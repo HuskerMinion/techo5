@@ -40,7 +40,7 @@ var notOnThisDevice = append([]string{
 	"screen_font", "screen_text_size", "screen_power", "screen_touched", "screen_ignores_room_lights", "tessera_screen",
 	"screen_camera_picture", "screen_camera_strips", "screen_camera_strips_shade",
 	"calendar_opens_on", "calendar_day_timeline", "calendar_coming_up_refined", "calendar_month_details", "calendar_event_icons", "calendar_countdowns", "calendar_week_view", "calendar_chip_size", "calendar_next_up", "calendar_dashboard_events", "calendar_next_up_within", "calendar_weather", "calendar_week_starts_monday",
-}, slices.Concat(noProxyConnections(), noLux(), noSecureConnections(), noSegments())...)
+}, slices.Concat(noProxyConnections(), noLux(), noRadioTemperature(), noHeadphones(), noEQ(), noSecureConnections(), noSegments())...)
 
 // speaker_gain is the codec's driver gain on the Dot (hardware/speaker/paths_dot.go), always there:
 // all_test.go's stand-in for a missing TAS5805M comes too late for the media player, built before it.
@@ -70,9 +70,10 @@ func matrixDisplay() []string {
 // which a test machine's is not.
 //
 // On the Echo Pop it is off: the amplifier's volume above 0 dB is gain the kernel refuses
-// (hardware/speaker/paths_churro.go).
+// (hardware/speaker/paths_churro.go). On the Echo Plus 2nd gen it is off too: no headroom above 0 dB has
+// been measured (hardware/speaker/paths_lidar.go).
 func speakerGain() []string {
-	if layout.Brownie() || layout.Churro() {
+	if layout.Brownie() || layout.Churro() || layout.Lidar() {
 		return nil
 	}
 	return []string{"speaker_gain"}
@@ -86,10 +87,10 @@ func actionButton() []string {
 	return nil
 }
 
-// bluetooth_secure_connections is not put up on the Echo Pop, nor on the Echo Dot 4th gen on mainline
-// 6.18 (arm64), which have them off for good (feature/btaudio/secureconn.go).
+// bluetooth_secure_connections is not put up on the Echo Pop, the Echo Plus 2nd gen, nor on the Echo Dot
+// 4th gen on mainline 6.18 (arm64), which have them off for good (feature/btaudio/secureconn.go).
 func noSecureConnections() []string {
-	if layout.Churro() || layout.Brownie() && runtime.GOARCH == "arm64" {
+	if layout.Churro() || layout.Lidar() || layout.Brownie() && runtime.GOARCH == "arm64" {
 		return []string{"bluetooth_secure_connections"}
 	}
 	return nil
@@ -104,10 +105,38 @@ func noSegments() []string {
 	return out
 }
 
-// lux is not put up on the Echo Pop, which has no light sensor (feature/diag/board_dot.go).
+// lux is not put up on the Echo Pop, which has no light sensor, nor on the Echo Plus 2nd gen, whose counts
+// are not made into lux (feature/diag/board_dot.go).
 func noLux() []string {
-	if layout.Churro() {
+	if layout.Churro() || layout.Lidar() {
 		return []string{"lux"}
+	}
+	return nil
+}
+
+// radio_temperature is not put up on the Echo Plus 2nd gen, whose Wi-Fi driver gives none
+// (feature/diag/board_dot.go).
+func noRadioTemperature() []string {
+	if layout.Lidar() {
+		return []string{"radio_temperature"}
+	}
+	return nil
+}
+
+// headphones, whether something is in the jack, is not put up on the Echo Plus 2nd gen, whose jack has no
+// switch to tell (speaker.HasJackDetect).
+func noHeadphones() []string {
+	if !speaker.HasJackDetect() {
+		return []string{"headphones"}
+	}
+	return nil
+}
+
+// speaker_eq and clearer_speech are not put up on the Echo Plus 2nd gen, which has no driver tuning yet
+// (media.Player.EQAvailable).
+func noEQ() []string {
+	if layout.Lidar() && !speaker.DriverTuning {
+		return []string{"speaker_eq", "clearer_speech"}
 	}
 	return nil
 }
@@ -118,16 +147,6 @@ func audioOutput() []string {
 		return []string{"audio_output"}
 	}
 	return nil
-}
-
-// bluetooth_proxy_connections is put up where the proxy lends connections through bluetoothd
-// (feature/bluetooth/central_cannoli.go, central_dot.go): the Echo Dot 5th gen and the Echo 2nd gen. The
-// older Dots' proxy makes none.
-func noProxyConnections() []string {
-	if layout.Cannoli() || layout.Radar() {
-		return nil
-	}
-	return []string{"bluetooth_proxy_connections"}
 }
 
 // presence, presence_detection and presence_sensitivity are put up where the speaker and the microphones

@@ -166,7 +166,7 @@ func (h Hangup) ModelID() string {
 // ThresholdAt is the score the hang-up word has to reach.
 func (h Hangup) ThresholdAt() float64 {
 	if h.Threshold <= 0 {
-		return DefaultThreshold
+		return DefaultThresholdFor(h.ID)
 	}
 	return h.Threshold
 }
@@ -244,6 +244,11 @@ type WakeWord struct {
 	// Threshold is the score a detection has to reach. Per word, because models disagree on scale.
 	Threshold float64 `json:"threshold"`
 
+	// ThresholdChosen records that the user set Threshold themselves, so an explicit 0.85 is kept
+	// instead of falling back to a word's own default. Omitted when untouched so older builds still
+	// read a valid Threshold on disk.
+	ThresholdChosen bool `json:"threshold_chosen,omitempty"`
+
 	// PlayingThreshold is the independent cutoff while echo cancellation is active. Zero means an
 	// older config: retain its original 0.10 allowance, including the 0.50 floor.
 	PlayingThreshold float64 `json:"playing_threshold,omitempty"`
@@ -294,12 +299,14 @@ type WakeWord struct {
 }
 
 const (
-	DefaultThreshold    = 0.85
-	DefaultPlayingSlack = 0.10
-	MinWakeThreshold    = 0.50
-	DefaultEffect       = "Pulse"
-	DefaultTone         = ToneHA
-	DefaultDelivery     = DeliveryWhole
+	DefaultThreshold                     = 0.85
+	HomeAssistantDefaultThreshold        = 0.75
+	HomeAssistantDefaultPlayingThreshold = 0.70
+	DefaultPlayingSlack                  = 0.10
+	MinWakeThreshold                     = 0.50
+	DefaultEffect                        = "Pulse"
+	DefaultTone                          = ToneHA
+	DefaultDelivery                      = DeliveryWhole
 
 	DefaultMaxListen = 15
 	DefaultMaxThink  = 90
@@ -312,13 +319,57 @@ const (
 	DefaultBuffer = 650
 )
 
-// PlayingThresholdAt is the effective playback cutoff. Missing settings retain the old formula,
-// so an existing custom threshold keeps exactly its former behavior after an update.
+// DefaultThresholdFor is the default quiet-room cutoff for a built-in wake word ID.
+func DefaultThresholdFor(id string) float64 {
+	if id == "home_assistant" {
+		return HomeAssistantDefaultThreshold
+	}
+	return DefaultThreshold
+}
+
+// DefaultPlayingThresholdFor is the default playback cutoff for a built-in wake word ID.
+func DefaultPlayingThresholdFor(id string) float64 {
+	if id == "home_assistant" {
+		return HomeAssistantDefaultPlayingThreshold
+	}
+	return max(DefaultThreshold-DefaultPlayingSlack, MinWakeThreshold)
+}
+
+func (w WakeWord) defaultID() string {
+	if w.Addon != "" {
+		return ""
+	}
+	return w.ID
+}
+
+// customThreshold reports whether this slot holds a user-chosen Threshold rather than the stored
+// default. Devices saved before ThresholdChosen existed wrote DefaultThreshold (0.85) on untouched
+// slots, so any other positive value is treated as user-chosen too.
+func (w WakeWord) customThreshold() bool {
+	if w.Threshold <= 0 {
+		return false
+	}
+	return w.ThresholdChosen || w.Threshold != DefaultThreshold
+}
+
+// ThresholdAt is the effective score a detection has to reach in a quiet room.
+func (w WakeWord) ThresholdAt() float64 {
+	if w.customThreshold() {
+		return w.Threshold
+	}
+	return DefaultThresholdFor(w.defaultID())
+}
+
+// PlayingThresholdAt is the effective playback cutoff. Missing settings retain the old formula for
+// a custom threshold, and use the word's own playback default when the slot is on defaults.
 func (w WakeWord) PlayingThresholdAt() float64 {
 	if w.PlayingThreshold > 0 {
 		return w.PlayingThreshold
 	}
-	return max(w.Threshold-DefaultPlayingSlack, MinWakeThreshold)
+	if w.customThreshold() {
+		return max(w.Threshold-DefaultPlayingSlack, MinWakeThreshold)
+	}
+	return DefaultPlayingThresholdFor(w.defaultID())
 }
 
 // DefaultWakeWord is a slot nobody has set: switched off, and everything else ready for when it is.
@@ -546,7 +597,10 @@ func (w WakeWriter) Choice(id, addon string) error {
 }
 
 func (w WakeWriter) Threshold(v float64) error {
-	return w.word(func(word *WakeWord) { word.Threshold = v })
+	return w.word(func(word *WakeWord) {
+		word.Threshold = v
+		word.ThresholdChosen = true
+	})
 }
 
 func (w WakeWriter) PlayingThreshold(v float64) error {

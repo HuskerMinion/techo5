@@ -84,6 +84,8 @@ type Player struct {
 	gainApply    func(int) error
 	gainMu       sync.Mutex
 	quiet        *esphome.Select
+	quietStart   *esphome.Select
+	quietEnd     *esphome.Select
 
 	// night is the night volume, the most quiet hours play at (night.go).
 	night *esphome.Number
@@ -416,7 +418,7 @@ func build() *Player {
 			},
 		},
 	}
-	p.quiet = newQuiet()
+	p.quiet, p.quietStart, p.quietEnd = newQuiet(p)
 	p.night = newNight()
 	p.voiceVol = newLaneOffset("voice_volume", "Voice volume", "mdi:account-voice")
 	p.callVol = newLaneOffset("call_volume", "Call volume", "mdi:phone-in-talk")
@@ -453,7 +455,7 @@ func build() *Player {
 
 	// The player itself stays on the device: it is what people reach for. These are how it behaves.
 	bases := []*esphome.Base{&p.resampling.Base, &p.onTurn.Base, &p.duck.Base, &p.jack.Base, &p.asp.Base,
-		&p.bass.Base, &p.treble.Base, &p.quiet.Base, &p.night.Base, &p.voiceVol.Base, &p.callVol.Base, &p.nearMiss.Base, &p.haSounds.Base, &p.louder.Base, &p.clearer.Base}
+		&p.bass.Base, &p.treble.Base, &p.quiet.Base, &p.quietStart.Base, &p.quietEnd.Base, &p.night.Base, &p.voiceVol.Base, &p.callVol.Base, &p.nearMiss.Base, &p.haSounds.Base, &p.louder.Base, &p.clearer.Base}
 	if speaker.HasJack {
 		bases = append(bases, &p.output.Base)
 	}
@@ -508,7 +510,7 @@ func build() *Player {
 			}
 		})
 	}
-	p.output.Set(outputAutomatic)
+	p.output.Set(automatic())
 	component.Bind(p.resampling, speaker.Resamplings(), speaker.Get().SetResampling,
 		config.Set().Speaker().Resampling)
 
@@ -705,8 +707,17 @@ func (p *Player) SetLouderSpeech(on bool) {
 
 func (p *Player) Entities() []esphome.Entity {
 	out := []esphome.Entity{p.mp, p.vol, p.jack, p.resampling, p.onTurn, p.duck, p.asp,
-		p.quiet, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel,
+		p.quiet, p.quietStart, p.quietEnd, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel,
 		p.nextTrack, p.previousTrack}
+	// Not where a jack has no switch to read (the Echo Plus 2nd gen): it would say empty for good.
+	if !speaker.HasJackDetect() {
+		out = slices.DeleteFunc(out, func(e esphome.Entity) bool { return e == esphome.Entity(p.jack) })
+	}
+	if !p.EQAvailable() {
+		out = slices.DeleteFunc(out, func(e esphome.Entity) bool {
+			return e == esphome.Entity(p.asp) || e == esphome.Entity(p.clearer)
+		})
+	}
 	if p.ToneAvailable() {
 		out = append(out, p.bass, p.treble)
 	}
@@ -736,7 +747,10 @@ func (p *Player) Entities() []esphome.Entity {
 // OutputChoices are the Audio output choices, as Home Assistant lists them; Output is the one in force,
 // and SetOutput chooses one, as Home Assistant does. Only on a device with a jack (speaker.HasJack).
 func OutputChoices() []string {
-	choices := []string{outputAutomatic, outputSpeaker, outputHeadphone}
+	choices := []string{outputSpeaker, outputHeadphone}
+	if speaker.HasJackDetect() {
+		choices = slices.Insert(choices, 0, outputAutomatic)
+	}
 	if speaker.HasBoth {
 		choices = append(choices, outputBoth)
 	}
@@ -745,24 +759,23 @@ func OutputChoices() []string {
 	}
 	return choices
 }
+
+// automatic is what the automatic mode is shown as: the speaker, which it is, where the jack cannot tell that
+// something is in it.
+func automatic() string {
+	if speaker.HasJackDetect() {
+		return outputAutomatic
+	}
+	return outputSpeaker
+}
+
 func (p *Player) Output() string          { return p.output.Get() }
 func (p *Player) SetOutput(choice string) { p.output.OnCommand(choice) }
 
-// QuietChoices are the Quiet hours choices, as Home Assistant lists them, Off first; Quiet is the one
-// in force, and SetQuiet chooses one, as Home Assistant does.
+// QuietChoices are the Quiet hours choices, as Home Assistant lists them, Off first and Custom last, and
+// SetQuiet chooses one, as Home Assistant does.
 func (p *Player) QuietChoices() []string { return p.quiet.Options }
 func (p *Player) SetQuiet(choice string) { p.quiet.OnCommand(choice) }
-
-// Quiet is read from what is saved.
-func (p *Player) Quiet() string {
-	cur := config.Get().Speaker.QuietHours
-	for _, w := range quietWindows {
-		if w == cur {
-			return quietLabel(w)
-		}
-	}
-	return quietOff
-}
 
 // applyOutputMode routes playback and publishes the selected option on devices with a jack.
 func (p *Player) applyOutputMode(mode config.OutputMode) {
@@ -782,7 +795,7 @@ func (p *Player) applyOutputMode(mode config.OutputMode) {
 	case config.OutputModeBoth:
 		if !speaker.HasBoth {
 			speaker.Get().SetOutputMode(speaker.OutputModeAuto)
-			p.output.Set(outputAutomatic)
+			p.output.Set(automatic())
 			return
 		}
 		speaker.Get().SetOutputMode(speaker.OutputModeBoth)
@@ -791,7 +804,7 @@ func (p *Player) applyOutputMode(mode config.OutputMode) {
 	case config.OutputModeLineIn:
 		if !speaker.HasLineIn {
 			speaker.Get().SetOutputMode(speaker.OutputModeAuto)
-			p.output.Set(outputAutomatic)
+			p.output.Set(automatic())
 			return
 		}
 		speaker.Get().SetOutputMode(speaker.OutputModeLineIn)
@@ -799,7 +812,7 @@ func (p *Player) applyOutputMode(mode config.OutputMode) {
 
 	default:
 		speaker.Get().SetOutputMode(speaker.OutputModeAuto)
-		p.output.Set(outputAutomatic)
+		p.output.Set(automatic())
 	}
 }
 
@@ -858,7 +871,8 @@ func (p *Player) Restore(c config.Config) {
 	slog.Info("restored", "what", p.asp.ObjectID, "using", settled, "asked", want)
 	p.stereo.Set(speaker.Get().SetStereo(c.Speaker.Stereo))
 
-	restoreQuiet(p.quiet, c)
+	p.showQuiet()
+	slog.Info("restored", "what", p.quiet.ObjectID, "using", c.Speaker.QuietHours)
 	p.night.Set(float32(c.Speaker.NightVolume))
 	p.voiceVol.Set(float32(c.Speaker.VoiceOffset))
 	p.callVol.Set(float32(c.Speaker.CallOffset))
@@ -869,6 +883,10 @@ func (p *Player) Restore(c config.Config) {
 	p.applyTone()
 	slog.Info("restored", "what", "tone", "bass", c.Speaker.Bass, "treble", c.Speaker.Treble)
 }
+
+// EQAvailable is whether Speaker EQ and Clearer speech are offered: not on the Echo Plus 2nd gen, which has no
+// tuning yet, so neither would do a thing.
+func (p *Player) EQAvailable() bool { return speaker.DriverTuning || layout.Board != "lidar" }
 
 // SpeakerEQ is whether Speaker EQ is asked for, in force or not (asp.OnCommand).
 func (p *Player) SpeakerEQ() bool { return config.Get().Speaker.ASPWanted() }

@@ -100,3 +100,70 @@ func TestAFollowUpCanHaveAToneOfItsOwn(t *testing.T) {
 		t.Errorf("the follow-up lasted %s, want the Ding's %s", d, want)
 	}
 }
+
+func TestHomeAssistantThresholdsAndEntities(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+
+	if err := config.Set().Wake(0).ID("home_assistant"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Wake(1).ID("computer"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := Threshold(0); got != config.HomeAssistantDefaultThreshold {
+		t.Errorf("Threshold(0) = %v, want %v", got, config.HomeAssistantDefaultThreshold)
+	}
+	if got := PlayingThreshold(0); got != config.HomeAssistantDefaultPlayingThreshold {
+		t.Errorf("PlayingThreshold(0) = %v, want %v", got, config.HomeAssistantDefaultPlayingThreshold)
+	}
+	if got := Threshold(1); got != config.DefaultThreshold {
+		t.Errorf("Threshold(1) = %v, want %v", got, config.DefaultThreshold)
+	}
+	if got := PlayingThreshold(1); got != 0.75 {
+		t.Errorf("PlayingThreshold(1) = %v, want 0.75", got)
+	}
+
+	w := Get()
+	w.Restore(config.Get())
+	if got := w.slots[0].threshold.Get(); got != float32(0.75) {
+		t.Errorf("slot 0 threshold entity = %v, want 0.75", got)
+	}
+	if got := w.slots[0].playingThreshold.Get(); got != float32(0.70) {
+		t.Errorf("slot 0 playing threshold entity = %v, want 0.70", got)
+	}
+	if got := w.slots[1].threshold.Get(); got != float32(0.85) {
+		t.Errorf("slot 1 threshold entity = %v, want 0.85", got)
+	}
+	if got := w.slots[1].playingThreshold.Get(); got != float32(0.75) {
+		t.Errorf("slot 1 playing threshold entity = %v, want 0.75", got)
+	}
+
+	if err := config.Set().Wake(0).ID("marvin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Wake(1).ID("home_assistant"); err != nil {
+		t.Fatal(err)
+	}
+	w.SyncThresholds()
+	if got := w.slots[0].threshold.Get(); got != float32(0.85) {
+		t.Errorf("slot 0 switched to marvin = %v, want 0.85", got)
+	}
+	if got := w.slots[0].playingThreshold.Get(); got != float32(0.75) {
+		t.Errorf("slot 0 playing switched to marvin = %v, want 0.75", got)
+	}
+	if got := w.slots[1].threshold.Get(); got != float32(0.75) {
+		t.Errorf("slot 1 switched to home_assistant = %v, want 0.75", got)
+	}
+	if got := w.slots[1].playingThreshold.Get(); got != float32(0.70) {
+		t.Errorf("slot 1 playing switched to home_assistant = %v, want 0.70", got)
+	}
+
+	w.SetThreshold(1, 0.85)
+	if !config.Get().Wake.Slot(1).ThresholdChosen {
+		t.Fatal("SetThreshold(1, 0.85) did not mark ThresholdChosen")
+	}
+	if got := float32(Threshold(1)); got != float32(0.85) {
+		t.Errorf("slot 1 explicit 0.85 = %v, want 0.85", got)
+	}
+}

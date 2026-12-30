@@ -69,6 +69,36 @@ func TestParse(t *testing.T) {
 			want: Network{SSID: `My;Net:One,"Two"\`, Passphrase: `a;b,c:d"e\f`, Type: TypeWPA},
 		},
 		{
+			name: "quotes around values that look like hex",
+			raw:  `WIFI:T:WPA;S:"cafe";P:"12345678";;`,
+			want: Network{SSID: "cafe", Passphrase: "12345678", Type: TypeWPA},
+		},
+		{
+			name: "quotes around values with a hex prefix, no trailing semicolon",
+			raw:  `WIFI:T:WPA;S:"0xCAFE";P:"0x12345678"`,
+			want: Network{SSID: "0xCAFE", Passphrase: "0x12345678", Type: TypeWPA},
+		},
+		{
+			name: "quotes around a value that ends in an escaped backslash",
+			raw:  `WIFI:T:WPA;S:"Home\\";P:"pass\;phrase\\";;`,
+			want: Network{SSID: `Home\`, Passphrase: `pass;phrase\`, Type: TypeWPA},
+		},
+		{
+			name: "escaped quotes belong to the value",
+			raw:  `WIFI:T:WPA;S:\"cafe\";P:\"12345678\";;`,
+			want: Network{SSID: `"cafe"`, Passphrase: `"12345678"`, Type: TypeWPA},
+		},
+		{
+			name: "a quote at one end only belongs to the value",
+			raw:  `WIFI:T:WPA;S:";P:"12345678\";;`,
+			want: Network{SSID: `"`, Passphrase: `"12345678"`, Type: TypeWPA},
+		},
+		{
+			name:    "nothing between the quotes of the name",
+			raw:     `WIFI:T:WPA;S:"";P:passphrase;;`,
+			wantErr: ErrMissingSSID,
+		},
+		{
 			name: "single trailing semicolon",
 			raw:  "WIFI:T:WPA;S:SingleSemi;P:passphrase;",
 			want: Network{SSID: "SingleSemi", Passphrase: "passphrase", Type: TypeWPA},

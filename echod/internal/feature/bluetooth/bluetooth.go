@@ -425,12 +425,12 @@ func (b *Proxy) apply() {
 	}
 }
 
-// The Pop starts echod and techo5-bt concurrently. Starting the raw BLE scan
+// The Pop and the Echo Plus 2nd gen start echod and techo5-bt concurrently. Starting the raw BLE scan
 // during controller power cycling can leave BlueZ unable to finish setting up
 // incoming connections. Wait only on the proxy worker, before its first tune.
 // Requests coalesce in wanted, so a hold or disable during boot still wins.
 func waitForController(board, marker string) {
-	if board != "churro" {
+	if board != "churro" && board != "lidar" {
 		return
 	}
 	const limit = 60 * time.Second

@@ -36,7 +36,8 @@ var (
 type server struct {
 	used *spinel.Counters // which frame counters Thread's keys have been used with, over all clients
 
-	path string
+	path      string
+	relayConn func(context.Context, net.Conn, *spinel.Counters) ending
 
 	// allowed is whether an address may use the radio, and away whether a connection came over the
 	// tailnet, which never may.
@@ -72,6 +73,9 @@ type session struct {
 func newServer(path string) *server {
 	return &server{
 		path: path, alive: alive, watch: watch, used: spinel.NewCounters(),
+		relayConn: func(ctx context.Context, conn net.Conn, used *spinel.Counters) ending {
+			return relay(ctx, conn, path, used)
+		},
 		allowed: func(netip.Addr) bool { return false }, away: func(string, string) bool { return false },
 		changed:  func() {},
 		refusals: budget{most: 3, window: 10 * time.Minute},
@@ -217,7 +221,7 @@ func (s *server) start(ctx context.Context, wg *sync.WaitGroup, c *net.TCPConn, 
 		if ok, held := s.visits.take(); ok {
 			slog.Info("zigbee: a client has the radio", "from", from, "not_logged_before", held)
 		}
-		s.ended(n, relay(ctx, c, s.path, s.used))
+		s.ended(n, s.relayConn(ctx, c, s.used))
 	})
 }
 

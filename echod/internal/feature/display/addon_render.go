@@ -113,6 +113,7 @@ func RenderAddonSceneAs(screen, name, on, form string, held, full bool, root add
 			if chips != nil {
 				p.drawScene(chips, nil, image.Point{}, pal, nil, nil)
 			}
+			p.addonBarClock(time.Now(), name, chips, bar, closeAt, 0, pal)
 		}
 	}
 	if p.round {

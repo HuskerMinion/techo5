@@ -226,6 +226,26 @@ func (f *Feature) setFollowed(ids []string) {
 	f.followSel.Set(followOption(config.Get().Home))
 	f.restartFollow()
 	f.Changed.Emit(struct{}{})
+	if !f.followKnown(followOption(config.Get().Home)) {
+		component.Reconnect.Emit(struct{}{})
+	}
+}
+
+// followRead notes the options Home Assistant has now read: it reads them as it connects.
+func (f *Feature) followRead() {
+	opts := f.followOpts.Get()
+	f.mu.Lock()
+	f.followTold = opts
+	f.mu.Unlock()
+}
+
+// followKnown is whether Home Assistant can show option: it was among the options as it last read them,
+// or it has read none yet and gets the current ones when it connects. A value outside the options it was
+// given shows as unknown there.
+func (f *Feature) followKnown(option string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.followTold == nil || slices.Contains(f.followTold, option)
 }
 
 // FollowChoices is what the screen's list offers, as the select does: each player's entity ("" for
@@ -272,12 +292,17 @@ func playerName(entity string, known []hass.Entity) string {
 }
 
 // refreshPlayers asks Home Assistant which media players it has, and offers them, on the weather list's
-// schedule.
+// schedule. The screen's list has them at once. Home Assistant reads the select's options only as it
+// connects, and asking it to connect again takes every entity of the device away for a moment, so that is
+// done for the first list after a start alone. Players come and go by themselves after that (a TV that
+// Music Assistant takes for a new player each time it is turned on), and a later list waits for the next
+// connection, or for a player on it to be chosen here (setFollowed).
 func (f *Feature) refreshPlayers() {
 	if !hasScreen {
 		return // following is for a page to show it on
 	}
 	f.mu.Lock()
+	first := f.playersAt.IsZero()
 	due := time.Since(f.playersAt) > sourcesEvery
 	f.mu.Unlock()
 	if !due || !hass.Get().Ready() {
@@ -305,8 +330,11 @@ func (f *Feature) refreshPlayers() {
 	if !f.followOpts.Set(followOptions(config.Get().Home)) {
 		return
 	}
-	// New options reach Home Assistant at the next connection.
-	f.rewire()
+	if first {
+		f.rewire()
+		return
+	}
+	f.Changed.Emit(struct{}{})
 }
 
 // restartFollow follows the players chosen now, if any. A player still chosen keeps what was heard of it

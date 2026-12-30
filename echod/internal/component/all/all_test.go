@@ -172,6 +172,8 @@ var registered = []string{
 	"phone_ring_sound",
 	"purge_cache",
 	"quiet_hours",
+	"quiet_hours_end",
+	"quiet_hours_start",
 	"radar_source",
 	"radio_artist",
 	"radio_station",

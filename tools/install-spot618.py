@@ -67,10 +67,11 @@ ROOK_HARDWARE = (
     shared.Part('panel', 'screen', shared.lcm_name, {'hx8379c_wvga_dsi_vdo': T}, 'panel'),
     # One name for four makers' glass; the straps tell them apart. The bootloader puts the id on the command line
     # (nt35521_id=), and the 4.9 driver logs it. 6.18 reads them itself and has
-    # all four (patch 0029). The tested unit has id 3; a log without the line is not guessed to be that one. If the
-    # command line and this start's log disagree, neither is taken as tested.
+    # all four (patch 0029). The tested unit has id 3; id 1 has worked on three Spots in hardware reports (#1264,
+    # techo5-spot#25). A log without the line is not guessed to be a tested one. If the command line and this start's
+    # log disagree, neither is taken as tested.
     shared.Part('glass', 'screen glass', shared.panel_glass,
-                dict({'panel id 0': B, 'panel id 1': B, 'panel id 2': B, 'panel id 3': T},
+                dict({'panel id 0': B, 'panel id 1': T, 'panel id 2': B, 'panel id 3': T},
                      **{'panel id %d on the command line, %d in the log' % (a, b): B
                         for a in range(4) for b in range(4) if a != b}), 'glass', missing=B),
     # The tested unit is an evt. hvt, dvt, pvt and proto differ from it in names and in the two volume keys, which are

@@ -27,7 +27,12 @@ import (
 func speakerSection(w http.ResponseWriter, token string) {
 	c := config.Get()
 	p := media.Get()
-	sectionOpen(w, "speaker", tr("web_speaker_title"), speakerSummary(p.Volume(), p.Quiet(), c.Home.DoNotDisturb)...)
+	quiet := p.Quiet()
+	if quiet == media.QuietCustom {
+		from, to := p.QuietTimes()
+		quiet = from + " – " + to
+	}
+	sectionOpen(w, "speaker", tr("web_speaker_title"), speakerSummary(p.Volume(), quiet, c.Home.DoNotDisturb)...)
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "speaker")
 	vol := p.Volume()
@@ -79,6 +84,13 @@ func speakerSection(w http.ResponseWriter, token string) {
 	}
 
 	choiceField(w, "quiet", tr("web_speaker_quiet_hours"), p.QuietChoices(), p.Quiet())
+	start, end := p.QuietTimes()
+	fmt.Fprint(w, `<div class="row">`)
+	for _, f := range [][3]string{{"quietstart", "ui_quiet_hours_start", start}, {"quietend", "ui_quiet_hours_end", end}} {
+		fmt.Fprintf(w, `<div><label for="%s">%s</label><input id="%s" name="%s" type="time" value="%s"><input type="hidden" name="was_%s" value="%s"></div>`,
+			f[0], html.EscapeString(tr(f[1])), f[0], f[0], f[2], f[0], f[2])
+	}
+	fmt.Fprint(w, `</div>`)
 	night := p.NightVolume()
 	fmt.Fprintf(w, `<label for="night">%s</label>
 	 <input id="night" name="night" type="number" min="0" max="%d" value="%d"><input type="hidden" name="was_night" value="%d">`,
@@ -99,7 +111,9 @@ func speakerSection(w http.ResponseWriter, token string) {
 	if !eq && p.ToneNeedsEQ() {
 		fmt.Fprintf(w, `<p>%s</p>`, html.EscapeString(tr("ui_needs_speaker_eq_which_is_off")))
 	}
-	fmt.Fprintf(w, `<p><label><input type="checkbox" name="eq" value="yes" style="width:auto"%s> %s</label><input type="hidden" name="was_eq" value="%t"></p>`, checkedIf(eq), tr("web_speaker_eq"), eq)
+	if p.EQAvailable() {
+		fmt.Fprintf(w, `<p><label><input type="checkbox" name="eq" value="yes" style="width:auto"%s> %s</label><input type="hidden" name="was_eq" value="%t"></p>`, checkedIf(eq), tr("web_speaker_eq"), eq)
+	}
 	if speaker.HasJack {
 		choiceField(w, "output", tr("web_speaker_audio_output"), media.OutputChoices(), p.Output())
 	}
@@ -204,6 +218,28 @@ func within(r *http.Request, name, bad string, most int) (n int, ok bool, proble
 	return n, true, ""
 }
 
+// quietAsked is what the page asks of quiet hours, to be put in force once the whole form is known to be good:
+// a choice from the list, or the start and the end when either was changed or Custom was chosen. A choice made
+// from the list wins over the times beside it.
+func quietAsked(r *http.Request, p *media.Player) (set func(), problem string) {
+	v, chosen := changed(r, "quiet")
+	if chosen && !oneOf(v, p.QuietChoices()) {
+		return nil, tr("web_speaker_unknown_quiet_hours")
+	}
+	if chosen && v != media.QuietCustom {
+		return func() { p.SetQuiet(v) }, ""
+	}
+	start, startChanged := changed(r, "quietstart")
+	end, endChanged := changed(r, "quietend")
+	if !chosen && !startChanged && !endChanged {
+		return func() {}, ""
+	}
+	if _, _, ok := config.ParseWindow(start + "-" + end); !ok {
+		return nil, tr("web_speaker_bad_quiet_times")
+	}
+	return func() { _ = p.SetQuietTimes(start, end) }, ""
+}
+
 func saveSpeaker(r *http.Request) string {
 	_ = r.ParseForm()
 	p := media.Get()
@@ -225,6 +261,10 @@ func saveSpeaker(r *http.Request) string {
 		return problem
 	}
 	gain, gainChanged, problem := gainLevel(r, p.SpeakerGainAvailable())
+	if problem != "" {
+		return problem
+	}
+	setQuiet, problem := quietAsked(r, p)
 	if problem != "" {
 		return problem
 	}
@@ -256,12 +296,7 @@ func saveSpeaker(r *http.Request) string {
 			safe.Go("wake word from the setup page", func() { voice.Get().ChooseWakeWord(v) })
 		}
 	}
-	if v, ok := changed(r, "quiet"); ok {
-		if !oneOf(v, p.QuietChoices()) {
-			return tr("web_speaker_unknown_quiet_hours")
-		}
-		p.SetQuiet(v)
-	}
+	setQuiet()
 	if nightChanged {
 		p.SetNightVolume(night)
 	}

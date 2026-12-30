@@ -14,6 +14,18 @@ import (
 // whole sequence is worked out once and looked up, which keeps the frame function free of state and
 // so still reversible and still restartable.
 func bounce(p Palette) Frame {
+	height := bounceHeight()
+	return func(elapsed time.Duration) []Color {
+		at := height(elapsed) * (Segments - 1)
+
+		out := make([]Color, Segments)
+		dot(out, at, p.Along(at/(Segments-1)), 1.5)
+		return out
+	}
+}
+
+// bounceHeight is how high the ball is at a moment, 0 on the ground to 1 where it is dropped from.
+func bounceHeight() func(elapsed time.Duration) float64 {
 	const (
 		first = 900 * time.Millisecond
 		keeps = 0.55
@@ -38,22 +50,16 @@ func bounce(p Palette) Frame {
 	}
 	cycle += rest
 
-	return func(elapsed time.Duration) []Color {
+	return func(elapsed time.Duration) float64 {
 		t := elapsed % cycle
-
-		var at float64
 		for _, a := range arcs {
 			if t < a.at || t >= a.at+a.d {
 				continue
 			}
 			// A parabola through the two ends of the bounce, peaking at its height in the middle.
 			x := 2*float64(t-a.at)/float64(a.d) - 1
-			at = a.height * (1 - x*x) * (Segments - 1)
-			break
+			return a.height * (1 - x*x)
 		}
-
-		out := make([]Color, Segments)
-		dot(out, at, p.Along(at/(Segments-1)), 1.5)
-		return out
+		return 0
 	}
 }

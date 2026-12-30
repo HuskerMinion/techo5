@@ -80,7 +80,8 @@ On nearly all of them:
   they share a house word.
 - [Add-ons](docs/setup.md#add-ons) from a signed catalog, or your own.
 
-The Echo 4th gen can also be Home Assistant's [Zigbee or Thread radio](docs/zigbee-thread.md).
+The Echo 4th gen can also be Home Assistant's [Zigbee or Thread radio](docs/zigbee-thread.md). So can the
+Echo Plus 2nd gen ([its guide](docs/echo-plus-2-radio.md)).
 
 The exceptions: the Skylight has no microphone, and TECHO5 Panel has no AirPlay, Spotify Connect,
 Bluetooth audio or add-ons.
@@ -111,6 +112,7 @@ Assistant. [Setting it up](docs/setup.md) covers all of it.
 | <img src="docs/images/badges/donut.png" alt="" width="36" align="absmiddle"> **Echo Dot, 3rd gen** (2018, `donut`) | D9N29T | [install-donut.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-donut.md) | Working on several units |
 | <img src="docs/images/badges/crumpet.png" alt="" width="36" align="absmiddle"> **Echo Dot, 3rd gen, 2019 model** (`crumpet`) | C78MP8 | [install-crumpet.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-crumpet.md) | Working on ten units (ported by [@Jer0](https://github.com/Jer0)) |
 | <img src="docs/images/badges/cupcake.png" alt="" width="36" align="absmiddle"> **Echo Input** (2018, `cupcake`) | C1125P | [install-cupcake.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cupcake.md) | Working on several units |
+| <img src="docs/images/badges/lidar.png" alt="" width="36" align="absmiddle"> **Echo Plus, 2nd gen** (2018, `lidar`) | L9D29R | [install-lidar.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-lidar.md) | New, run on one unit; has a [Zigbee and Thread radio](docs/echo-plus-2-radio.md) for Home Assistant |
 | <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen** (2020, `brownie`) | B7W64E | [install-brownie.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-brownie.md) | Working on several units; optional Linux 6.18 ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-brownie.md#dot-4-on-linux-618)) |
 | <img src="docs/images/badges/ganache.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen with clock** (2020, `ganache`) | B7W644 | [install-ganache.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md) | Working on several units; optional Linux 6.18 ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md#linux-618)) |
 | <img src="docs/images/badges/laser.png" alt="" width="36" align="absmiddle"> **Echo, 4th gen** (2020, `laser`) | L4S3RE | [install-laser.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-laser.md) | Working on three units; new [Zigbee and Thread radio](docs/zigbee-thread.md) for Home Assistant |
@@ -118,6 +120,7 @@ Assistant. [Setting it up](docs/setup.md) covers all of it.
 | <img src="docs/images/badges/cannoli.png" alt="" width="36" align="absmiddle"> **Echo Dot, 5th gen with clock** (2022, `cheesecake`) | AEOCZ | [install-cannoli.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cannoli.md) | New, run on very few units |
 | <img src="docs/images/badges/churro.png" alt="" width="36" align="absmiddle"> **Echo Pop, 1st gen** (2023, `churro`) | C2H4R9 | [install-churro.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-churro.md) | Working on a few units. One that Fire OS has updated needs an extra option, and some can't be installed yet ([check yours](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-churro.md#which-units-can-be-installed)) |
 | **Lenovo ThinkSmart View**, no unlock | CD-18781Y | [install-thinksmart.md](docs/install-thinksmart.md) | Working on several units (ported by [@tfitts](https://github.com/tfitts)) |
+| **Lenovo Smart Display 8** (`amber`) | SD-8501F | [install-amber.md](https://github.com/HuskerMinion/techo5-lenovo/blob/main/docs/install-amber.md) | Working on one unit; the installer starts from Lenovo's software, and you build the image (ported by [@trader987](https://github.com/trader987)) |
 | **Lenovo Smart Clock, 1st gen** (`sparrow`) | CD-24501F | [install-sparrow.md](docs/install-sparrow.md) | Working on two units; the installer builds the image on your computer (ported by [@SwayneManor](https://github.com/SwayneManor)) |
 | **Skylight Calendar 15**, no unlock | 150-CAL | [install-skylight.md](docs/install-skylight.md) | Working on one unit; screen and speaker, no microphone |
 | **Meta Portal**, no unlock | Portal (2nd gen) | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel) | Tested on one |
@@ -157,16 +160,17 @@ To ask for music by voice, see [Playing music by voice with Music Assistant](doc
 
 ## What's new
 
-**v1.6.91** (with spot-v1.4.91 and dot-v1.0.119):
+**v1.6.92** (with spot-v1.4.92 and dot-v1.0.120):
 
-- The Echo Dot 5th gen with clock is supported, with its display.
-  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cannoli.md))
-- A picture card on a drawn dashboard can fade to its new picture. ([guide](docs/dashboards.md))
-- An add-on can hold a live voice conversation, on a wake word you give it.
-- The 1st gen Echo Show 8's camera works on units where the picture stayed black.
-- The Echo Show 5 on Linux 6.18 restarts on its own when Wi-Fi gets stuck.
-- The Echo Pop's light bar fills from left to right.
-- Lenovo's displays have their own repository, [techo5-lenovo](https://github.com/HuskerMinion/techo5-lenovo).
+- The Echo Plus 2nd gen is supported.
+  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-lidar.md))
+- The Lenovo Smart Display 8 is supported. You build its image on your computer.
+  ([guide](https://github.com/HuskerMinion/techo5-lenovo/blob/main/docs/install-amber.md))
+- Set your own quiet hours, with a start and an end.
+- A title too long for the screen slides on Now Playing.
+- Drawn dashboards show graphs from an apexcharts-card. ([guide](docs/dashboards.md))
+- An intercom call rings for a minute.
+- "Home Assistant" as the wake word can wake the device now.
 
 Older changes are in [docs/whats-new.md](docs/whats-new.md). Every
 [release](https://github.com/HuskerMinion/techo5/releases) has the full list.
@@ -214,6 +218,7 @@ settings and the Echo Spot.
 | Echo 4th gen | 6 |
 | Echo Dot 5th gen, Echo Pop | 3 |
 | Lenovo ThinkSmart View | 2 |
+| Lenovo Smart Display 8 | 4, two at a time |
 | Lenovo Smart Clock, 1st gen | 2 |
 
 On my Show 5 it hears me fine from across the room. With music playing I have to raise my voice. It
@@ -235,7 +240,7 @@ Want a wake word that isn't in the list? [Train one](docs/training-wake-word.md)
 | Layer | What |
 |---|---|
 | Boot | The device's own bootloader, a kernel, and a rescue system |
-| Kernel | TECHO5's own mainline Linux on the Show 8 2nd gen, Echo Pop, ThinkSmart View and Skylight, and as a choice on the Show 5 1st and 2nd gen, the Spot, and the Dot 4 with or without a clock. The others run the 3.18 to 5.4 kernel made for the device, rebuilt or as it came |
+| Kernel | TECHO5's own mainline Linux on the Show 8 2nd gen, Echo Pop, ThinkSmart View, Smart Display 8 and Skylight, and as a choice on the Show 5 1st and 2nd gen, the Spot, and the Dot 4 with or without a clock. The others run the 3.18 to 5.4 kernel made for the device, rebuilt or as it came |
 | System | Alpine Linux, read-only. Most devices have two slots, and a new version has to start properly before it stays |
 | Daemon | `echod`, one Go program: audio, wake word, screen, touch, camera, Bluetooth, updates |
 | Home Assistant | The native ESPHome API: voice satellite, media player, camera, update, settings |

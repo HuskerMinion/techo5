@@ -1785,6 +1785,20 @@ func styleCycleEligibleSpot(s *roundScene, boring, nightGlow, answerUp bool) boo
 		s.addonCard == nil && s.photoHide == nil
 }
 
+// turnEq builds the equalizer view for a turn on its own face, or resets an add-on turn look's
+// phase timer once the turn is no longer shown (its own face, a cue, or a mid-turn add-on page).
+func (d *Display) turnEq(phase, cue string, turnOver bool, now time.Time) *eqView {
+	if equalizerOn() && (phase == "listening" || phase == "thinking" || phase == "replying" || phase == "lingering") {
+		eq := eqFor(phase, nightNow(now), now)
+		eq.wave = waveOn()
+		return eq
+	}
+	if !turnOver && cue == "" {
+		resetAddonTurnPhase()
+	}
+	return nil
+}
+
 func (d *Display) frame() (next time.Duration) {
 	began := time.Now()
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
@@ -1981,12 +1995,7 @@ func (d *Display) frame() (next time.Duration) {
 	s.cue, s.phase, s.heard, s.reply, s.turnOver = d.turnScene(s.phase, s.heard, s.reply, s.failed)
 	s.longer = longerOf(view, now)
 	s.said = voice.Spoken(s.reply, now)
-	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
-		s.eq = eqFor(s.phase, nightNow(now), now)
-		s.eq.wave = waveOn()
-	} else if !s.turnOver {
-		resetAddonTurnPhase()
-	}
+	s.eq = d.turnEq(s.phase, s.cue, s.turnOver, now)
 	s.muted, _ = mute.Get().Muted()
 	s.mutedSubtle = muteRingSubtle.Load()
 	s.linkDown = d.link.down(now)

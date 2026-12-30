@@ -90,21 +90,9 @@ such window. Run
 `python3 tools/update-boot.py --serial <serial> --address <address>` from the techo5-dot repo, with SSH
 switched on, to bring it up to date. It keeps the slots, the settings and the Home Assistant key.
 
-On an Echo Dot 5th gen, **Board temperature (near room)** reads the board's `ap_ntc0` thermistor raw,
-updated about once a minute and disabled by default. It tracks the room closely while idle, but reads
-above room temperature by an offset that differs per unit and runs a bit high for about an hour and a
-half after music plays. To estimate room temperature, enable the entity on the device's page in Home
-Assistant, measure the offset against a thermometer next to the Dot, and subtract it in a Home
-Assistant template sensor (**Settings → Devices & services → Helpers → Create helper → Template →
-Sensor**, for example
-`{% set t = states('sensor.kitchen_echo_board_temperature_near_room') | float(none) %}{{ (t - 5.5) | round(1) if t is not none else none }}`,
-with device class **Temperature** and unit **°C**; the `none` keeps the helper unknown while the
-Dot is restarting instead of logging an error).
-
-On an Echo 4th gen, **Board temperature** is the same kind of sensor: the board's own, raw, updated about
-once a minute and disabled by default. On the one unit I measured, idle, it read 7 to 9 °C above the room.
-It followed the furnace, but not a slow rise of the room over a night, so don't use it as a room
-thermometer. Playback for longer than a few minutes isn't measured. A unit without this sensor doesn't
+The Echo Dot 5th gen has **Board temperature (near room)**, and the Echo 4th gen has **Board temperature**.
+Both are off until you turn them on, and update about once a minute. They read warmer than the room, so see
+[Estimate the room's temperature](#estimate-the-rooms-temperature). An Echo 4th gen without the sensor doesn't
 show the entity.
 
 Three more come from the eMMC, the soldered flash that is the first part of an old Echo to wear out.
@@ -122,6 +110,38 @@ and shared settings do nothing on that device, so a new device that was never gi
 here, and an automation on `Not set` can raise a notification for it.
 It changes as soon as the word is saved on the setup page. It never shows the word itself, or
 anything about it.
+
+## Estimate the room's temperature
+
+The Echo Dot 5th gen and the Echo 4th gen can give you a rough room temperature. Their sensor sits on the
+board, which is warmer than the room. You measure the difference once, and Home Assistant subtracts it.
+
+1. In Home Assistant, open the Echo's device page. Turn on **Board temperature (near room)** on a Dot 5th gen, or
+   **Board temperature** on an Echo 4th gen. It's listed with the disabled entities.
+2. Put a thermometer next to the Echo, but not on it. Keep both out of the sun.
+3. Leave the Echo quiet for two hours. Music warms the board, and on a Dot 5th gen that takes about an hour and a
+   half to pass.
+4. Write down both numbers, and subtract the thermometer's from the Echo's. That's your offset. If the Echo says
+   29.5 and the thermometer says 21.5, the offset is 8.
+5. Do it again at another time of day. If the two offsets differ, use the middle.
+6. Go to **Settings → Devices & services → Helpers → Create helper → Template → Sensor**. Paste this in, with your
+   own entity and your own offset in place of `8`:
+
+   ```
+   {% set t = states('sensor.kitchen_echo_board_temperature') | float(none) %}{{ (t - 8) | round(1) if t is not none else none }}
+   ```
+
+7. Set the device class to **Temperature**, and the unit to the one Home Assistant shows for the Echo's sensor.
+
+Measure the offset in that same unit, °C or °F. Every Echo has its own offset, so measure each one. While the
+Echo restarts, the new sensor says *Unknown*.
+
+| Echo | What to expect |
+| --- | --- |
+| Echo Dot 5th gen | It follows the room closely while it's quiet. It reads a bit high for about an hour and a half after music. |
+| Echo 4th gen | A rough guide only. The one I measured read 7 to 9 °C (13 to 16 °F) above the room. It followed the furnace, but missed a slow rise overnight. I haven't measured it after long playback. |
+
+Don't run your heating or cooling from the Echo 4th gen's number.
 
 ## Stop every device at once
 

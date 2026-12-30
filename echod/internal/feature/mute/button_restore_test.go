@@ -5,12 +5,15 @@ import (
 	"testing"
 
 	esphome "github.com/ygelfand/go-esphome-device"
+
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/privacy"
 )
 
 // latchLine is a line whose button latch reads apart from its software mute and can be set again by
 // software where the board has the line for it, as the Echo Dot 4th gen's MUTE_SET.
 type latchLine struct {
-	savedLine
+	fakeLine
+	soft     bool
 	latched  bool
 	canSet   bool
 	setErr   error
@@ -19,6 +22,14 @@ type latchLine struct {
 
 func (l *latchLine) Get() (bool, error)     { return l.latched || l.soft, nil }
 func (l *latchLine) Latched() (bool, error) { return l.latched, nil }
+func (l *latchLine) SoftwareMuted() bool    { return l.soft }
+func (l *latchLine) Set(muted bool) error {
+	if !muted && l.latched {
+		return privacy.ErrButtonOnly
+	}
+	l.soft = muted
+	return nil
+}
 func (l *latchLine) SetLatch() (bool, error) {
 	l.setCalls++
 	if !l.canSet {

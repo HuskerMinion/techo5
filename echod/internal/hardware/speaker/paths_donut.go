@@ -262,15 +262,16 @@ func formatFor(out Output) cardFormat {
 // MediaService is the init service that owns Android's audio HAL on Fire OS.
 const MediaService = "media"
 
-// AmpSwitch is empty: the TAS2770 has no gate of its own on this card; its digital volume carries the
-// speaker's on and off (pathSequence).
+// AmpSwitch is empty: the card has no switch for the TAS2770. Its digital volume carries the speaker's
+// on and off (pathSequence), and idleGate puts it to sleep while nothing plays.
 const AmpSwitch = ""
 
 // MuteSwitch is empty: no separate amplifier mute.
 const MuteSwitch = ""
 
-// idleGate is none: nothing on this card to put to sleep (idle.go).
-var idleGate *ampGate
+// idleGate shuts the TAS2770 down while nothing has wanted the speaker for ampIdleAfter (idle.go,
+// amp_donut.go), nil on the Echo Input, which has no amplifier.
+var idleGate = donutIdleGate()
 
 // mayHaveTAS5805M is false: the amplifier is a TAS2770.
 const mayHaveTAS5805M = false

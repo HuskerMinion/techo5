@@ -216,10 +216,10 @@ func engineOf(m wake.Model) string {
 func wakeCutoff(saved config.Wake, id string) (cutoff float64, from string) {
 	for i, w := range saved.Words {
 		if w.ID == id && id != "" && w.Threshold > 0 {
-			return w.Threshold, fmt.Sprintf("Wake word %d's threshold", i+1)
+			return w.ThresholdAt(), fmt.Sprintf("Wake word %d's threshold", i+1)
 		}
 	}
-	return config.DefaultThreshold, "the default threshold"
+	return config.DefaultThresholdFor(id), "the default threshold"
 }
 
 // crossings counts detections as the daemon would see them: once each time the score reaches the cutoff,

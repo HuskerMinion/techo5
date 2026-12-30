@@ -41,6 +41,7 @@ var boardDeviceNames = map[string][]string{
 	"brownie":        {"brownie", "ganache"}, // ganache: the Echo Dot 4th gen with clock, unchecked
 	"laser":          {"laser"},              // unchecked: the Echo 4th gen, against no real file yet
 	"churro":         {"churro"},             // unchecked: the Echo Pop, against no real file yet
+	"lidar":          {"lidar"},              // unchecked: the Echo Plus 2nd gen, against no real file yet
 }
 
 // BoardMismatchError is CheckBoard's refusal of a file made for another device. Got is the

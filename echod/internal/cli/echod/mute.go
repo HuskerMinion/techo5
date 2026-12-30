@@ -31,10 +31,9 @@ func newMuteCmd() *cobra.Command {
 			}
 
 			// Where part of the mute is the running daemon's own (the Spot's and a panel's software
-			// cut, the software mute beside the latch on the 2nd gen Show 5 and on the 2nd gen Show 8
-			// on TECHO5's kernel), this process has only its own copy of it: setting it would move the
-			// hardware behind the daemon's back, or nothing at all, while Home Assistant and the screen
-			// said otherwise.
+			// cut, the software mute beside a button's latch), this process has only its own copy of it:
+			// setting it would move the hardware behind the daemon's back, or nothing at all, while Home
+			// Assistant and the screen said otherwise.
 			if privacy.HeldByTheDaemon(m) {
 				if len(args) == 1 {
 					return errors.New("on this device the microphone mute is held by the running daemon: " +

@@ -109,7 +109,8 @@ func TestTheProximitySensorWatchesForPresenceDetectionOnly(t *testing.T) {
 	t.Cleanup(func() { nearEvery = oldEvery })
 
 	f := Get()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	// Far longer than it takes: saving the settings below waits for the disk, over a second on a busy one.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	f.watchNear(ctx, nil) // returns at once
 	if ctx.Err() != nil || opened.Load() != 0 {

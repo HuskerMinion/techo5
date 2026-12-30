@@ -503,3 +503,42 @@ func TestWakeWordPickerResolvesByIDWhenListShifts(t *testing.T) {
 		t.Fatalf("resolveWakeWordChoice after redraw = %q, want hey_jarvis", got)
 	}
 }
+
+func TestWakeThresholdRowsUseWordDefaults(t *testing.T) {
+	useConfig(t, t.TempDir()+"/state.json")
+	restore := hasMicrophone
+	hasMicrophone = func() bool { return true }
+	t.Cleanup(func() { hasMicrophone = restore })
+
+	rowValue := func(id string) string {
+		t.Helper()
+		rows, _ := categoryRows(sheetView{st: settings{cat: catSound}})
+		for _, r := range rows {
+			if r.id == id {
+				return r.value
+			}
+		}
+		t.Fatalf("row %q not found on Sound card", id)
+		return ""
+	}
+
+	if err := config.Set().Wake(0).ID("home_assistant"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowValue("wakesens"); got != "0.75" {
+		t.Errorf("wakesens on home_assistant = %q, want 0.75", got)
+	}
+	if got := rowValue("wakesensplaying"); got != "0.70" {
+		t.Errorf("wakesensplaying on home_assistant = %q, want 0.70", got)
+	}
+
+	if err := config.Set().Wake(0).ID("computer"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowValue("wakesens"); got != "0.85" {
+		t.Errorf("wakesens on computer = %q, want 0.85", got)
+	}
+	if got := rowValue("wakesensplaying"); got != "0.75" {
+		t.Errorf("wakesensplaying on computer = %q, want 0.75", got)
+	}
+}

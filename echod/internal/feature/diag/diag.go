@@ -69,12 +69,13 @@ type Diag struct {
 	// pulling the plug.
 	restart *esphome.Button
 
-	temperature *esphome.Sensor
-	radioTemp   *esphome.Sensor
-	boardTemp   *boardTemp
-	cores       *esphome.Sensor
-	coresOnline *esphome.Sensor
-	load        *esphome.Sensor
+	temperature  *esphome.Sensor
+	radioTemp    *esphome.Sensor
+	boardTemp    *boardTemp
+	lidarSensors *lidarSensors
+	cores        *esphome.Sensor
+	coresOnline  *esphome.Sensor
+	load         *esphome.Sensor
 	// bootReason is why the device last started (lib/bootreason), there only on an image whose boot
 	// works it out.
 	bootReason *esphome.TextSensor
@@ -211,6 +212,7 @@ func (d *Diag) Entities() []esphome.Entity {
 		}
 	}
 	out = append(out, d.boardTemp.entities()...)
+	out = append(out, d.lidarSensors.entities()...)
 	if _, ok := bootreason.Last(); ok {
 		out = append(out, d.bootReason)
 	}
@@ -345,6 +347,7 @@ func (d *Diag) soon() {
 func (d *Diag) Run(ctx context.Context) error {
 	safe.Go("lux as it changes", func() { d.followLux(ctx) })
 	d.boardTemp.start(ctx)
+	d.lidarSensors.start(ctx)
 	for {
 		d.Sample()
 
@@ -639,6 +642,7 @@ func (d *Diag) hardware() {
 	d.temperature = temp("cpu_temperature", "CPU temperature", "mdi:thermometer")
 	d.radioTemp = temp("radio_temperature", "Radio temperature", "mdi:thermometer")
 	d.boardTemp = newBoardTemp(metrics.Reader{})
+	d.lidarSensors = newLidarSensors(metrics.Reader{})
 
 	count := func(id, name string) *esphome.Sensor {
 		return &esphome.Sensor{

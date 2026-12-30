@@ -2,6 +2,18 @@
 
 Every bigger change from September to December 2026, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
 
+- 📡 **The Echo Plus 2nd gen, the Lenovo Smart Display 8, and quiet hours of your own** (v1.6.92, spot-v1.4.92,
+  dot-v1.0.120). The Echo Plus 2nd gen is supported, and can be Home Assistant's Zigbee or Thread radio
+  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-lidar.md), thanks LeagueRaINi and davidwatters). The Lenovo Smart Display 8 is
+  supported, with an image you build yourself ([guide](https://github.com/HuskerMinion/techo5-lenovo/blob/main/docs/install-amber.md), [#1288](https://github.com/HuskerMinion/techo5/issues/1288), thanks trader987).
+  Quiet hours can have their own start and end ([#1379](https://github.com/HuskerMinion/techo5/issues/1379), thanks dabo53ck). Long titles slide on Now Playing
+  ([#1313](https://github.com/HuskerMinion/techo5/issues/1313), thanks trader987). Drawn dashboards show graphs from an apexcharts-card ([#1360](https://github.com/HuskerMinion/techo5/issues/1360), thanks ksuvar).
+  An intercom call rings for a minute ([#1374](https://github.com/HuskerMinion/techo5/issues/1374), thanks SK19XX). "Home Assistant" as the wake word can wake the
+  device ([#1385](https://github.com/HuskerMinion/techo5/issues/1385), thanks Telium-io). The Dots, the Echo 4th gen and the Echo Input can undo a mute that Home
+  Assistant made ([#1373](https://github.com/HuskerMinion/techo5/issues/1373), thanks apnar). The Echo Dot 2nd gen can lend Home Assistant its Bluetooth connections
+  ([techo5-dot#236](https://github.com/HuskerMinion/techo5-dot/issues/236), thanks 95gabor and Seji64). The Echo Spot reads its light right on Linux 6.18
+  ([techo5-spot#25](https://github.com/HuskerMinion/techo5-spot/issues/25), thanks goncal), and the Echo 2nd gen has Bluetooth again on Linux 6.1 ([techo5-dot#211](https://github.com/HuskerMinion/techo5-dot/issues/211), thanks
+  ghry5). The Echo Dot 5th gen's install has nothing left to compile.
 - 🕰️ **The Echo Dot 5th gen with clock, pictures that fade, and live voice for add-ons** (v1.6.91, spot-v1.4.91,
   dot-v1.0.119). The Echo Dot 5th gen with clock is supported, with its display
   ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cannoli.md), [#1053](https://github.com/HuskerMinion/techo5/issues/1053), thanks
