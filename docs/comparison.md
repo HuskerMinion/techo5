@@ -31,7 +31,7 @@ Projects are in alphabetical order.
 
 ## The projects
 
-**echo-dot-assist**
+**[echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist)**
 
 - What it is: Replacement software on the device: the hassmic daemon replaces the Alexa client on rooted Echo speakers and Echo Shows; firewall, setup scripts, HA blueprint ([source](https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/README.md#L5))
 - Started: 2026-09-21 ([source](https://github.com/Gamer92000/echo-dot-assist/commits/main))
@@ -41,7 +41,7 @@ Projects are in alphabetical order.
 - What runs on the device: Fire OS stays, with Amazon's audio front end and wake word engine; hassmic daemon replaces Alexa. Needs only Home Assistant ([source](https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/README.md))
 - Install: Guided scripts/setup.sh on a bare-metal Linux PC. Dot 2, Echo Shows, Echo Input: micro-USB; Dot 3: wires on test pads; Echo 2: soldering; these are unlocked by hand as the model's XDA thread says. Dot 4 and Dot 5: USB soldered to test pads, and the setup runs gamer-firebreak (the Dot 5's has not run on a real Dot yet) (an already unlocked Echo can be set up from Windows Git Bash; Echo 4: soldered test pads, firebreak, manual install) ([source](https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.28.223955/README.md#install))
 
-**EchoLocal**
+**[EchoLocal](https://github.com/ygelfand/echolocal)**
 
 - What it is: Replacement software on the device plus a host CLI installer: EchoLocal (echod, echolocal) for Amazon Echos and LANovo (lanovod, lanovo) for Lenovo and JBL displays; optional HACS integration shared by both, with dashboard and card ([source](https://github.com/ygelfand/echolocal/blob/0.0.9/README.md))
 - Started: echolocal 2026-07-26; echolocal-ha (was echolocal-hacs) 2026-08-04; LANovo 2026-10-02; libcountertop 2026-10-06 (split out of echolocal) ([source](https://github.com/ygelfand/echolocal/commits/main))
@@ -51,7 +51,7 @@ Projects are in alphabetical order.
 - What runs on the device: EchoLocal: Fire OS stays, Amazon services disabled; echod (Go) plus small native helpers run as init services. LANovo: the stock Android base stays, with the Android framework stopped; lanovod (Go) plus small native helpers run as init services. No separate server needed ([source](https://github.com/ygelfand/echolocal/blob/0.0.12/internal/parts/echolocal.rc))
 - Install: EchoLocal: Unlock/root and TWRP via XDA guides; USB to a PC with Android platform-tools (adb); run echolocal CLI (macOS, Linux, Windows). LANovo: unlock via XDA guides and flash the Android 8.1 debug firmware (Smart Displays, Link View), EDL (ThinkSmart View), fastboot (Smart Clock) or mtkclient over debug pads, then fastboot (Smart Clock 2); then the lanovo CLI over USB. HACS optional ([source](https://github.com/ygelfand/echolocal/blob/0.0.11/docs/src/content/docs/start/before.mdx#L15-L18))
 
-**EchoMuse**
+**[EchoMuse](https://github.com/wilbowes/EchoMuse)**
 
 - What it is: Replacement software on the Echo (Go firmware; own emOS userspace by default) plus a controller (HA add-on or Docker) with web dashboard; separate wake-word trainer. ([source](https://github.com/wilbowes/EchoMuse/blob/v2.19.0/README.md))
 - Started: 2026-05-01 (single repo) ([source](https://github.com/wilbowes/EchoMuse/commits/main))
@@ -61,7 +61,7 @@ Projects are in alphabetical order.
 - What runs on the device: emOS (own init/busybox on Amazon kernel, no Android) or FireOS 5 with root; EchoMuse Go firmware. Separate controller server required. ([source](https://github.com/wilbowes/EchoMuse/blob/v2.19.0/emos/README.md))
 - Install: Unlock/root over USB with third-party firebreak (macOS/Linux/Windows PC); then controller add-on/Docker; browser WebUSB wizard (Chrome/Edge) installs. ([source](https://github.com/wilbowes/EchoMuse/blob/v2.19.0/docs/quickstart.md))
 
-**Kiosk Satellite**
+**[Kiosk Satellite](https://github.com/jxlarrea/kiosk-satellite)**
 
 - What it is: Android app installed on a stock OS; optional plugin SDK; blueprint scripts for HA; separate LineageOS images for Echo 2nd gen, Echo Dot 2nd, 3rd and 5th gen, Echo Show 5 1st and 2nd gen and Echo Show 8 1st and 2nd gen ([source](https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/090e9b99398042e22e41d4d20af66e6abfbdc07c/docs/echo-dot-5th-gen.md))
 - Started: 2026-07-15 (app repo); 2026-09-10 (plugins repo); 2026-10-24 (LineageOS 18.1 Echo image repo) ([source](https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/commits/main))
@@ -71,7 +71,7 @@ Projects are in alphabetical order.
 - What runs on the device: Stock Android or Fire OS stays on tablets, Portals and other Android devices; the Echo 2nd gen, Echo Dot, Echo Show 5 and Echo Show 8 run its own Kiosk Satellite Edition LineageOS 18.1 image; the app and its foreground service run; no separate server ([source](https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.42/docs/echo-dot.md))
 - Install: Sideload APK; optional adb grants or device-owner command from a PC; Echo 2nd gen, Echo Dot, Echo Show 5 and Echo Show 8: unlock (Echo 2nd gen with the amonet unlock; Dot 2nd gen with firebreak on Linux, macOS or Windows; Dot 3rd gen with R0rt1z2's unlock and a USB cable soldered to test pads; Dot 5th gen with Gamer92000's firebreak fork and a USB cable soldered to test pads; Shows with fastbrick, Show 8 2nd gen with saiyaku), flash the image from TWRP with adb, app installs on first boot ([source](https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/090e9b99398042e22e41d4d20af66e6abfbdc07c/docs/unlocking.md#echo-dot-5th-gen))
 
-**LibreEcho**
+**[LibreEcho](https://github.com/aslater3/LibreEcho)**
 
 - What it is: Replacement software on the device: Linux 6.1 image with C daemons, a web control center and a signed OTA updater; no separate server. Five repos: product, platform, kernel, UI, docs ([source](https://github.com/aslater3/LibreEcho/blob/radar-puffin-v0.14.4/README.md))
 - Started: LibreEcho 2026-07-27; LibreEcho-Platform repo created 2026-07-13 (history from an older kernel tree begins 2021-08-25); LibreEcho-UI 2026-08-20 (repo created 2026-07-19); LibreEcho-Docs 2026-07-16; LibreEcho-Linux repo created 2026-10-20 (carries upstream kernel history from 2005) (First-commit dates from the GitHub commit lists) ([source](https://github.com/aslater3/LibreEcho/commits/main))
@@ -81,7 +81,7 @@ Projects are in alphabetical order.
 - What runs on the device: Stock OS is gone: a LibreEcho Linux 6.1 kernel and ramfs userspace run C daemons (web, audio engine, wake word, STT/TTS, ESPHome satellite and others); no separate server needed ([source](https://github.com/aslater3/LibreEcho-UI/blob/f50547a22cc749ce0ad2d4c1ac3d60a64986171d/README.md))
 - Install: Linux PC with bash, curl, Python 3, adb, fastboot; USB fastboot (Echo 2: pogo-pin adapter or soldered USB cable; Dot: micro-USB); run the one-shot installer script; locked units need a community Amonet unlock zip the user supplies (Installer checks the zip's SHA-256 and verifies each download) ([source](https://github.com/aslater3/LibreEcho/blob/radar-puffin-v0.14.4/README.md#install))
 
-**TECHO5**
+**[TECHO5](https://github.com/HuskerMinion/techo5)**
 
 - What it is: Replacement firmware: Alpine Linux image plus one Go daemon (echod) on Echo devices, Lenovo displays and the Skylight Calendar; the same daemon in an Android app (TECHO5 Panel) for tablets and the Portal; optional dashcast server and Deck PC agent ([source](https://github.com/HuskerMinion/techo5/blob/v1.6.92/README.md))
 - Started: techo5 2026-09-14; techo5-dot 2026-09-16; techo5-spot 2026-09-16; techo5-athena 2026-10-15; techo5-panel 2026-10-18 (public 2026-10-19) ([source](https://github.com/HuskerMinion/techo5/commits/main))
@@ -91,7 +91,7 @@ Projects are in alphabetical order.
 - What runs on the device: Echos, Lenovo displays and Skylight: no Android/Fire OS, Alpine Linux with the echod daemon; tablets and Portal: Android app with echod inside; no separate server needed (dashcast optional for streamed dashboards) ([source](https://github.com/HuskerMinion/techo5/blob/v1.6.92/docs/overview.md))
 - Install: Unlock (amonet; saiyaku for Show 8 gen 2; kamakiri-donut kit for Dot gen 3; kamakiri-cupcake kit over micro-USB, no soldering, for the Echo Input; firebreak for Dot gen 5, whose installer takes a unit already rooted keeping Fire OS 8888 as well as 8349 (techo5-dot, with dot-v1.0.107), with nothing to compile since dot-v1.0.120; for Dot gen 4, tools/install-brownie.py unlocks it from stock Fire OS through firebreak's Laser route, with USB wires on its pads once); the Dot gen 4 with clock (tools/install-ganache.py) and Echo gen 4 (tools/install-laser.py) the same way, no rooting first (dot-v1.0.113); Echo Pop: tools/install-churro.py from stock, no rooting first, on units with the factory 2023 boot chain only (techo5-dot, dot-v1.0.110); Show 5 and Show 8 gen 1 need LineageOS 18.1 drivers; USB; Python installer on Windows/Linux/macOS (--for-someone-else on every installer but the 2019 Dot gen 3's); Echo gen 2 and Dot gen 3 need soldering to pads; ThinkSmart View: EDL from stock Android; Smart Clock 1st gen: tools/install-sparrow.py, which builds the image from the clock's own backup; Smart Display 8: you build the image on Linux, then tools/install-amber.py backs the unit up over EDL and unlocks it; Echo Plus gen 2: unlocked first with davidwatters' echo-plus-2-unlock, USB wires on its board, then tools/install-lidar.py, run from Linux only so far (dot-v1.0.120); Skylight: no unlock, adb on stock firmware; tablets and Portal: no unlock, adb install of the Panel app; the Dot gen 3 2019: unlocked over its USB test points with echo-mt8167-installer first, then tools/install-crumpet.py from Linux or macOS (run on one unit that already had TECHO5, not yet on one with only Fire OS; no --for-someone-else yet, dot-v1.0.114) ([source](https://github.com/HuskerMinion/techo5/blob/v1.6.92/docs/getting-started.md))
 
-**View Assist**
+**[View Assist](https://github.com/dinki/View-Assist)**
 
 - What it is: HA integration plus dashboard, views and blueprints; optional VACA Android app with its own HA integration ([source](https://dinki.github.io/View-Assist/docs/intro))
 - Started: View-Assist 2024-03-07; integration 2025-02-01; VACA app source 2025-07-06; VACA integration 2025-07-08 ([source](https://github.com/dinki/View-Assist/commits/main))
@@ -105,7 +105,7 @@ Projects are in alphabetical order.
 
 ✅ supported &nbsp; 🔧 after putting another OS on it first &nbsp; 🚧 in progress &nbsp; ❌ the project says it isn't &nbsp; ❔ not found &nbsp; † see the notes. Each symbol links to its source.
 
-| Device | echo-dot-assist | EchoLocal | EchoMuse | Kiosk Satellite | LibreEcho | TECHO5 | View Assist |
+| Device | [echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist) | [EchoLocal](https://github.com/ygelfand/echolocal) | [EchoMuse](https://github.com/wilbowes/EchoMuse) | [Kiosk Satellite](https://github.com/jxlarrea/kiosk-satellite) | [LibreEcho](https://github.com/aslater3/LibreEcho) | [TECHO5](https://github.com/HuskerMinion/techo5) | [View Assist](https://github.com/dinki/View-Assist) |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | **Echo** |  |  |  |  |  |  |  |
 | Echo Dot 2nd gen | [✅](https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/devices/biscuit/README.md)† | [✅](https://github.com/ygelfand/echolocal/blob/0.0.11/README.md)† | [✅](https://github.com/wilbowes/EchoMuse/blob/v2.21.0/docs/faq.md#L175)† | [✅](https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.44/docs/echo-dot.md)† | [✅](https://github.com/aslater3/LibreEcho/blob/radar-puffin-v0.14.4/README.md#supported-devices)† | [✅](https://github.com/HuskerMinion/techo5-dot/blob/dot-v1.0.34/README.md#L35-L38)† | ❔ |
@@ -185,7 +185,7 @@ Projects are in alphabetical order.
 
 ✅ yes &nbsp; 🟡 partly &nbsp; ❌ no (the project says so) &nbsp; ❔ not found &nbsp; 🚧 in progress (not in a release yet) &nbsp; — doesn't apply &nbsp; † see the notes after the table. Each symbol links to its source.
 
-| **Basics** | echo-dot-assist | EchoLocal | EchoMuse | Kiosk Satellite | LibreEcho | TECHO5 | View Assist |
+| **Basics** | [echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist) | [EchoLocal](https://github.com/ygelfand/echolocal) | [EchoMuse](https://github.com/wilbowes/EchoMuse) | [Kiosk Satellite](https://github.com/jxlarrea/kiosk-satellite) | [LibreEcho](https://github.com/aslater3/LibreEcho) | [TECHO5](https://github.com/HuskerMinion/techo5) | [View Assist](https://github.com/dinki/View-Assist) |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | Replaces the device's OS | [❌](https://github.com/Gamer92000/echo-dot-assist/blob/v2026.10.17.151309/README.md)† | [❌](https://github.com/ygelfand/echolocal/blob/0.0.12/internal/android/services/packages.go)† | [🟡](https://github.com/wilbowes/EchoMuse/blob/v2.20.0/controller/CHANGELOG.md#L11)† | [🟡](https://github.com/jxlarrea/lineageos-echo-kiosk-satellite/blob/090e9b99398042e22e41d4d20af66e6abfbdc07c/docs/echo-dot-5th-gen.md)† | [✅](https://github.com/aslater3/LibreEcho/blob/radar-puffin-v0.14.4/README.md)† | [🟡](https://github.com/HuskerMinion/techo5/blob/v1.6.92/README.md)† | [🟡](https://github.com/msp1974/ViewAssist_Companion_App/wiki/Getting-Started)† |
 | Works with other display or microphone apps | [🟡](https://github.com/Gamer92000/echo-dot-assist/blob/v2026.12.08.160405/docs/GUIDE.md#L1128)† | [🟡](https://github.com/ygelfand/echolocal/blob/0.0.11/internal/feature/tessera/tessera.go)† | ❔ | [🟡](https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.44/docs/js-api.md#wake-word-handoff-protocol-voice-satellite)† | [🟡](https://github.com/aslater3/LibreEcho-UI/blob/f50547a22cc749ce0ad2d4c1ac3d60a64986171d/docs/HOME_ASSISTANT_VOICE.md)† | [🟡](https://github.com/HuskerMinion/techo5/blob/v1.6.92/docs/dashboards.md#tessera-screens-preview)† | [✅](https://dinki.github.io/View-Assist/docs/viewassist-setup/display-devices)† |

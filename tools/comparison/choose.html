@@ -257,7 +257,7 @@ function results() {
     : "Fits everything you asked for";
   const block = (t, xs) => xs.length ? `<p class="label" style="margin:10px 0 0">${t}</p><ul>${xs.map(line).join("")}</ul>` : "";
   return `<h2>Results</h2><p class="muted">Ordered by fewest misses, then fewest "not found", then fewest "partly". Not found means the reviewer didn't find it in the project's public repos; it may still be there, so it's worth asking the project.</p>` +
-    rs.map(r => `<section class="res card"><h3>${esc(r.p.name)} <span class="pill ${look(r)}" style="text-decoration:none">${head(r)}</span></h3>
+    rs.map(r => `<section class="res card"><h3><a href="${link(r.p.repos[0][1])}" target="_blank" rel="noopener" title="${esc(r.p.repos[0][0])} on GitHub">${esc(r.p.name)}</a> <span class="pill ${look(r)}" style="text-decoration:none">${head(r)}</span></h3>
       ${r.devs.length ? `<p class="muted" style="margin:0">${r.devs.map(x => `${esc(DV.find(d => d.id === x.id).name)}: ${DEVWORD[x.s[0]]}`).join(" · ")}</p>` : ""}
       ${block("Misses", r.miss)}${block("Partly", r.part)}${block("Not found", r.unsure)}
       ${r.ok.length ? `<details><summary class="muted">${r.ok.length} matched</summary><ul>${r.ok.map(line).join("")}</ul></details>` : ""}

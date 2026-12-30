@@ -50,6 +50,8 @@ a { color: var(--accent); }
 table { border-collapse: separate; border-spacing: 0; font-size: 14px; width: 100%; }
 th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); }
 thead th { position: sticky; top: 0; background: var(--panel); z-index: 2; font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); white-space: nowrap; }
+.repo1 { margin-top: -4px; } /* the main repo, right under the project's name */
+th a.repo { color: inherit; text-decoration: underline; text-underline-offset: 3px; } th a.repo:hover { color: var(--accent); }
 th.feat { position: sticky; left: 0; background: var(--panel); z-index: 1; text-align: left; font-weight: 400; min-width: 200px; max-width: 260px; }
 thead th.feat { z-index: 3; }
 tr.sec th { position: sticky; left: 0; font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--accent); background: var(--bg); text-align: left; }
@@ -221,6 +223,8 @@ tr.grp td { background: var(--bg); }
 <aside class="detail" id="detail" aria-live="polite" hidden></aside>
 <script>
 const D = /*DATA*/null;
+// A project's name, linked to its main GitHub repo: the first one in its list.
+const repo = p => `<a class="repo" href="${link(p.repos[0][1])}" target="_blank" rel="noopener" title="${esc(p.repos[0][0])} on GitHub">${esc(p.name)}</a>`;
 const P = D.projects, R = D.rows, C = D.cells, SECS = D.sections;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // Links only to https pages: a source from the data is never a script or a page of another kind.
@@ -344,7 +348,7 @@ function why() {
 function table() {
   why();
   const ps = shown();
-  let h = `<thead><tr><th class="feat">Feature</th>` + ps.map(p => `<th>${esc(p.name)}` +
+  let h = `<thead><tr><th class="feat">Feature</th>` + ps.map(p => `<th scope="col">${repo(p)}` +
     (st.dev.size === 1 ? [...st.dev].map(id => `<span class="dev pill d-${esc(dev(p.key, id)[0])}">${esc(DEVWORD[dev(p.key, id)[0]])}</span>`).join("")
       : [...st.dev].map(id => `<span class="dev pill d-${esc(dev(p.key, id)[0])}" title="${esc(short(id))}: ${esc(DEVWORD[dev(p.key, id)[0]])}">${esc(short(id))}</span>`).join("")) +
     `</th>`).join("") + "</tr></thead><tbody>";
@@ -391,6 +395,7 @@ function hideDetail(back) {
   if (cell) cell.focus({ preventScroll: true });
   opener = "";
 }
+const gh = ([n, u]) => `<a href="${link(u)}" target="_blank" rel="noopener">${esc(n)}</a>`;
 const TABS = ["features", "devices", "projects", "about"];
 function tab(t) {
   if (t === "how") t = "about";
@@ -407,7 +412,7 @@ let one = P[0].key;
 function oneProject() {
   const p = P.find(x => x.key === one);
   document.getElementById("onePick").innerHTML = P.map(x => `<button class="chip" aria-pressed="${x.key === one}" data-one="${esc(x.key)}">${esc(x.name)}</button>`).join("");
-  document.getElementById("one").innerHTML = `<div class="card"><h3>${esc(p.name)}</h3><p>${esc(p.focus)}</p><dl>` +
+  document.getElementById("one").innerHTML = `<div class="card"><h3>${esc(p.name)}</h3><p class="repo1">${gh(p.repos[0])}</p><p>${esc(p.focus)}</p><dl>${p.repos.length > 1 ? `<dt>Other repos</dt><dd>${p.repos.slice(1).map(gh).join(", ")}</dd>` : ""}` +
     facts.map(r => { const [a, n, u] = ans(p.key, r.id);
       return `<dt>${esc(r.name)}</dt><dd>${esc(a)}${n ? " (" + esc(n) + ")" : ""}${u ? ` <a href="${link(u)}" target="_blank" rel="noopener">source</a>` : ""}</dd>`; }).join("") +
     `</dl></div><div class="card"><h3>Also does</h3><p class="muted">Released features that no row covers, as the project's reviewer picked them.</p><ul>` +
@@ -422,7 +427,7 @@ function devDetail(k, id) {
   showDetail(`td.cell[data-dk="${k}"][data-dd="${id}"]`);
 }
 function devGrid() {
-  let h = "<thead><tr><th>Device</th>" + P.map(p => `<th>${esc(p.name)}</th>`).join("") + "</tr></thead><tbody>";
+  let h = "<thead><tr><th>Device</th>" + P.map(p => `<th scope="col">${repo(p)}</th>`).join("") + "</tr></thead><tbody>";
   for (const g of D.devices.groups) { h += `<tr class="grp"><th scope="colgroup">${esc(g.name)}</th>` + P.map(() => "<td></td>").join("") + "</tr>";
   for (const d of DV.filter(d => d.group === g.id)) h += `<tr><th scope="row">${esc(d.name)}</th>` + P.map(p => { const [s, n] = dev(p.key, d.id);
     return `<td class="cell" tabindex="0" data-dk="${esc(p.key)}" data-dd="${esc(d.id)}"><span class="pill d-${esc(s)}">${esc(DEVWORD[s])}</span>${n ? '<span class="dag">†</span>' : ""}</td>`; }).join("") + "</tr>"; }
