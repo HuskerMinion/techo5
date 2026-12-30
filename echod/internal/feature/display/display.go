@@ -3428,6 +3428,21 @@ func (d *Display) linesWait(kept bool, next time.Duration) time.Duration {
 	return min(own, second)
 }
 
+// turnEq builds the equalizer view for a turn on its own page, or resets an add-on turn look's
+// phase timer once the turn is no longer shown (its own page, a cue, a mid-turn add-on page, or
+// Rainbow's fading light).
+func (d *Display) turnEq(phase, cue string, turnOver bool, now time.Time) *eqView {
+	if equalizerOn() && (phase == "listening" || phase == "thinking" || phase == "replying" || phase == "lingering") {
+		eq := eqFor(phase, nightNow(now), now)
+		eq.wave = waveOn()
+		return eq
+	}
+	if !turnOver && cue == "" && !(d.r != nil && rainbowOn() && !nightNow(now) && d.r.rainbow.Light() >= 0.01) {
+		resetAddonTurnPhase()
+	}
+	return nil
+}
+
 func (d *Display) frame() (next time.Duration) {
 	began := time.Now()
 	marqMay := d.marqMay // the last frame's, for this one's lines to move alone (marquee.go)
@@ -3663,12 +3678,7 @@ func (d *Display) frame() (next time.Duration) {
 	s.cue, s.phase, s.heard, s.reply, s.turnOver = d.turnScene(s.phase, s.heard, s.reply, s.failed)
 	s.longer = longerOf(view, now)
 	s.said = voice.Spoken(s.reply, now)
-	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
-		s.eq = eqFor(s.phase, nightNow(now), now)
-		s.eq.wave = waveOn()
-	} else if !s.turnOver {
-		resetAddonTurnPhase()
-	}
+	s.eq = d.turnEq(s.phase, s.cue, s.turnOver, now)
 	// A stream this player is carrying is the room's when it is what is being heard: the page names it,
 	// and says what it is doing, though the audio never passes through this player's own stream. Both,
 	// not just playing: the page tests paused first, so a station left paused underneath would label

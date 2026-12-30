@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
@@ -153,4 +154,117 @@ func TestSpotAddonTurnOver(t *testing.T) {
 	if cueOn() || !equalizerOn() {
 		t.Errorf("over Rainbow on the Spot: cue %v, a face of its own %v", cueOn(), equalizerOn())
 	}
+}
+
+func spotColorPixels(img *image.RGBA, in image.Rectangle) (red, green int) {
+	for y := in.Min.Y; y < in.Max.Y; y++ {
+		for x := in.Min.X; x < in.Max.X; x++ {
+			c := img.RGBAAt(x, y)
+			switch {
+			case c.R > 200 && c.G < 60 && c.B < 60:
+				red++
+			case c.G > 200 && c.R < 60 && c.B < 60:
+				green++
+			}
+		}
+	}
+	return red, green
+}
+
+// Going through Display.turnScene and Display.turnEq as frame() does on the Spot, a look laid over
+// Cue, Captions or Page advances through its frames instead of sticking on frame 0, starts each new
+// phase from frame 0, settles a Once done look over Captions, and resets when the turn ends or a new
+// turn begins. An own-face fallback (TurnOverRainbow on Spot) also advances and resets on idle.
+func TestSpotAddonTurnOverAdvancesFrames(t *testing.T) {
+	previewFont(t)
+	whole := image.Rect(0, 0, side, side)
+	t0 := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
+	for _, over := range []string{addonapi.TurnOverCue, addonapi.TurnOverCaptions, addonapi.TurnOverPage} {
+		t.Run(over, func(t *testing.T) {
+			v := spotOverHost(t, over, nil)
+			v.pack.Phases[addonapi.TurnListening] = addonapi.TurnPhase{Frames: []string{"red", "green"}, FPS: 2, Once: true}
+			v.pack.Phases[addonapi.TurnThinking] = addonapi.TurnPhase{Frames: []string{"red", "green"}, FPS: 2, Once: true}
+			v.pack.Phases[addonapi.TurnDone] = addonapi.TurnPhase{Frames: []string{"red", "green"}, FPS: 2, Once: true}
+
+			img := image.NewRGBA(whole)
+			r := newRoundRenderer(img)
+			d := &Display{poke: make(chan struct{}, 1)}
+			step := func(phase, heard, reply string, at time.Time) (roundScene, int, int) {
+				cue, outPhase, h, rep, turnOver := d.turnScene(phase, heard, reply, "")
+				eq := d.turnEq(outPhase, cue, turnOver, at)
+				s := roundScene{now: at, phase: outPhase, cue: cue, heard: h, reply: rep, turnOver: turnOver, eq: eq}
+				r.draw(s)
+				red, green := spotColorPixels(img, whole)
+				return s, red, green
+			}
+
+			if _, red, green := step("listening", "", "", t0); red == 0 || green != 0 {
+				t.Fatalf("listening frame 0: red=%d green=%d, want red only", red, green)
+			}
+			if _, red, green := step("listening", "", "", t0.Add(600*time.Millisecond)); green == 0 || red != 0 {
+				t.Fatalf("listening frame 1: red=%d green=%d, want green only", red, green)
+			}
+
+			if _, red, green := step("thinking", "lights on", "", t0.Add(1200*time.Millisecond)); red == 0 || green != 0 {
+				t.Fatalf("thinking frame 0: red=%d green=%d, want red only", red, green)
+			}
+			if _, red, green := step("thinking", "lights on", "", t0.Add(1800*time.Millisecond)); green == 0 || red != 0 {
+				t.Fatalf("thinking frame 1: red=%d green=%d, want green only", red, green)
+			}
+
+			if over == addonapi.TurnOverCaptions {
+				if _, red, green := step("lingering", "lights on", "Turned on.", t0.Add(2400*time.Millisecond)); red == 0 || green != 0 {
+					t.Fatalf("done frame 0: red=%d green=%d, want red only", red, green)
+				}
+				s, red, green := step("lingering", "lights on", "Turned on.", t0.Add(3000*time.Millisecond))
+				if green == 0 || red != 0 {
+					t.Fatalf("done frame 1: red=%d green=%d, want green only", red, green)
+				}
+				if _, ok := r.packOverEvery(s); ok {
+					t.Error("Once done animation did not settle after its last frame")
+				}
+			}
+
+			// An idle frame resets the phase timer so the next turn starts from frame 0.
+			step("idle", "", "", t0.Add(4*time.Second))
+			if _, red, green := step("listening", "", "", t0.Add(10*time.Second)); red == 0 || green != 0 {
+				t.Fatalf("after idle reset, listening frame 0: red=%d green=%d, want red only", red, green)
+			}
+			if _, red, green := step("listening", "", "", t0.Add(10600*time.Millisecond)); green == 0 || red != 0 {
+				t.Fatalf("after idle reset, listening frame 1: red=%d green=%d, want green only", red, green)
+			}
+
+			// A new turn starting without an idle frame also resets via Display.changed.
+			d.view = voice.State{Phase: "lingering"}
+			d.changed(voice.State{Phase: "listening"})
+			if _, red, green := step("listening", "", "", t0.Add(20*time.Second)); red == 0 || green != 0 {
+				t.Fatalf("after changed(listening), frame 0: red=%d green=%d, want red only", red, green)
+			}
+		})
+	}
+
+	// Own-face fallback (TurnOverRainbow on Spot): advances on its own face and resets on idle.
+	t.Run("own_face", func(t *testing.T) {
+		v := spotOverHost(t, addonapi.TurnOverRainbow, nil)
+		v.pack.Phases[addonapi.TurnListening] = addonapi.TurnPhase{Frames: []string{"red", "green"}, FPS: 2, Once: true}
+		img := image.NewRGBA(whole)
+		r := newRoundRenderer(img)
+		d := &Display{poke: make(chan struct{}, 1)}
+		step := func(phase string, at time.Time) (int, int) {
+			cue, outPhase, h, rep, turnOver := d.turnScene(phase, "", "", "")
+			eq := d.turnEq(outPhase, cue, turnOver, at)
+			r.draw(roundScene{now: at, phase: outPhase, cue: cue, heard: h, reply: rep, turnOver: turnOver, eq: eq})
+			return spotColorPixels(img, whole)
+		}
+		if red, green := step("listening", t0); red == 0 || green != 0 {
+			t.Fatalf("own face frame 0: red=%d green=%d, want red only", red, green)
+		}
+		if red, green := step("listening", t0.Add(600*time.Millisecond)); green == 0 || red != 0 {
+			t.Fatalf("own face frame 1: red=%d green=%d, want green only", red, green)
+		}
+		step("idle", t0.Add(2*time.Second))
+		if red, green := step("listening", t0.Add(10*time.Second)); red == 0 || green != 0 {
+			t.Fatalf("own face after idle reset frame 0: red=%d green=%d, want red only", red, green)
+		}
+	})
 }
