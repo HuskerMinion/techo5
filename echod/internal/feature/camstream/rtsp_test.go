@@ -40,7 +40,7 @@ func server(t *testing.T) (*Feature, string, chan image.Image, chan bool) {
 	lazy := make(chan frame, 1)
 	go func() {
 		for img := range pics {
-			lazy <- func() image.Image { return img }
+			lazy <- frame{at: time.Now(), develop: func() image.Image { return img }}
 		}
 	}()
 	f.frames = func() (<-chan frame, func(), error) {

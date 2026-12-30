@@ -605,11 +605,11 @@ the last day is not kept out by that, only by wrong logins from its own address;
 address with a guesser (behind the same router, say) is refused with it.
 
 Where the image carries TECHO5's H.264 encoder (`techo5-h264`, tools/h264), the stream is **H.264**
-(Baseline, over TCP only): up to 12 pictures a second, a keyframe every 2 seconds, about 1.5 Mbit/s at
+(Baseline, over TCP only): up to 16 pictures a second, the Show 5 camera's own rate, a keyframe every 2 seconds, about 1.5 Mbit/s at
 800x600. That is what **UniFi Protect** needs to adopt it as a third-party ONVIF camera, and what every
 other recorder takes without re-encoding. The encode is on the cores (none of the kernels offer the
-SoC's video encoder to Linux): on a Show 5 about a third of one core for a still room, and up to two
-thirds with a lot of movement. If the encoder fails, the stream goes back to JPEG for 10 minutes.
+SoC's video encoder to Linux): on a Show 5, developing and encoding run side by side on two cores, and
+the device is about a third idle while the stream runs. If the encoder fails, the stream goes back to JPEG for 10 minutes.
 
 To add it to UniFi Protect: turn on **Camera streaming** and **Camera discovery (ONVIF)**, set the
 camera login, then in Protect open Settings → Advanced and turn on discovery of third-party cameras,

@@ -20,8 +20,8 @@
  * encoder again at the new one (with a keyframe). For each picture in, one record out:
  *
  *   "T5H1", u32 length, u8 flags (bit 0: a keyframe, with its SPS and PPS ahead of it), 3 bytes zero; then
- *   length bytes of Annex B (start codes and NAL units). A length of 0 is a picture the rate control
- *   skipped.
+ *   length bytes of Annex B (start codes and NAL units). A length of 0 is a picture the encoder
+ *   skipped, which with frame skipping off it should not do.
  *
  * Baseline profile, one slice, CAVLC, constant SPS/PPS ids, so a stream any recorder decodes and whose
  * parameter sets are the same each time it starts. Exit status: 0 at the end of its input, 1 for
@@ -113,7 +113,9 @@ static ISVCEncoder *open_encoder(int w, int h, float fps, int bps, int gop, int 
 	p.iTargetBitrate = bps;
 	p.iMaxBitrate = bps + bps / 2;
 	p.iRCMode = RC_BITRATE_MODE;
-	p.bEnableFrameSkip = true;
+	/* A recorder plays every picture it is sent: one the rate control skips is a stutter. Over budget,
+	 * the encoder raises the quantizer instead, and iMaxBitrate bounds what it spends. */
+	p.bEnableFrameSkip = false;
 	p.uiIntraPeriod = (unsigned)gop;
 	p.iTemporalLayerNum = 1;
 	p.iSpatialLayerNum = 1;

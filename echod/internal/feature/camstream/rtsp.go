@@ -303,9 +303,18 @@ func (s *session) send(pics <-chan media) {
 	}()
 	ssrc := binary.BigEndian.Uint32(randomBytes(4))
 	seq := binary.BigEndian.Uint16(randomBytes(2))
-	start := time.Now()
+	var start time.Time
 	for pic := range pics {
-		ts := rtpClock(time.Since(start))
+		// The timestamp is when the camera took the picture, from the first this viewer got: sent
+		// times come in bursts, as each picture waits on its development and encode.
+		at := time.Now()
+		if sp, ok := pic.(stamped); ok && !sp.at.IsZero() {
+			at = sp.at
+		}
+		if start.IsZero() {
+			start = at
+		}
+		ts := rtpClock(max(at.Sub(start), 0))
 		for _, p := range pic.Packets(&seq, ts, ssrc, mtu) {
 			if !s.write(p) {
 				_ = s.conn.Close()

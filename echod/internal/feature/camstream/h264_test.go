@@ -180,7 +180,7 @@ func TestH264FailureGoesBackToJPEG(t *testing.T) {
 func TestONVIFSaysH264(t *testing.T) {
 	f := &Feature{h264OK: func() bool { return true }}
 	body, ok := f.answer("GetProfiles", "", "192.0.2.10", true)
-	if !ok || !strings.Contains(body, "<tt:Encoding>H264</tt:Encoding>") || !strings.Contains(body, "<tt:GovLength>24</tt:GovLength>") {
+	if !ok || !strings.Contains(body, "<tt:Encoding>H264</tt:Encoding>") || !strings.Contains(body, "<tt:GovLength>32</tt:GovLength>") {
 		t.Fatalf("profiles:\n%s", body)
 	}
 	for _, op := range []string{"GetVideoEncoderConfigurations", "GetVideoSourceConfigurations", "GetVideoEncoderConfigurationOptions"} {
