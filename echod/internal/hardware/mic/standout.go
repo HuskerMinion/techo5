@@ -49,6 +49,17 @@ const (
 
 	// standoutMax is the most anything stands out, in dB: more than any voice over any room.
 	standoutMax = 90
+
+	// The floor here goes this far under quietest, and never under quietestLimit: 2 sample steps at the
+	// default gain, -84.3 dBFS. A voice a few meters from a Dot 4 or a Pop is under quietest's 16 steps in this
+	// band, so every device scored 0 and the name decided who answered (#1415).
+	//
+	// It stops there, and not at the room's own floor (roomQuietest), for two reasons. The frames are whole
+	// steps, and the rounding of a room quieter than that is a few tenths of one: a floor in it would measure
+	// how a board rounds. And the score is over the device's own room, so every dB the floor may fall is a dB
+	// more for a device in a silent room next door over the one spoken to, beside a fan. Where two quiet rooms
+	// both rest on it, the louder voice wins, which is the nearer device.
+	standoutUnderQuietestDB = 18.0
 )
 
 var (
@@ -56,8 +67,11 @@ var (
 	standoutHP = float32(1 - math.Exp(-2*math.Pi*levelLowHz/Rate))
 )
 
-// add takes one frame of the mix. least is the lowest the floor may go at the analog gain now.
-func (s *standout) add(frame []int16, least float32) {
+// add takes one frame of the mix. least is the lowest the floor may go at the analog gain now (standoutLeast).
+// held is the microphones cut, or let go of a moment ago (HoldLevel): the floor stays where the room had it,
+// since the silence, and the sound of the switch, are not the room. Taken for it, everything would stand out
+// from the silence for the minute the floor takes to climb back.
+func (s *standout) add(frame []int16, least float32, held bool) {
 	if !s.on.Load() || len(frame) == 0 {
 		return
 	}
@@ -80,10 +94,12 @@ func (s *standout) add(frame []int16, least float32) {
 		band += float64(x) * float64(x)
 	}
 	rms := float32(math.Sqrt(band / float64(len(frame))))
-	if s.floor == 0 {
-		s.floor = max(rms, least)
+	if !held {
+		if s.floor == 0 {
+			s.floor = max(rms, least)
+		}
+		s.floor = follow(s.floor, rms, down, up, least)
 	}
-	s.floor = follow(s.floor, rms, down, up, least)
 
 	s.sum += band / float64(len(frame))
 	s.n++
@@ -105,7 +121,12 @@ func (s *standout) add(frame []int16, least float32) {
 	s.mu.Unlock()
 }
 
-// leastNow is the lowest a floor may go at the analog gain now, for a meter of its own.
+// standoutLeast is the lowest the standout's floor may go where the leveler's may go to least.
+func standoutLeast(least float32) float32 {
+	return max(least*float32(math.Pow(10, -standoutUnderQuietestDB/20)), quietestLimit)
+}
+
+// leastNow is the lowest a floor that decides something may go at the analog gain now (quietest).
 func (l *leveler) leastNow() float32 { return math.Float32frombits(l.least.Load()) }
 
 // best is the most any reading in the last d stood over the floor, in dB.

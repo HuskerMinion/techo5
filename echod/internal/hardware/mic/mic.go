@@ -646,7 +646,7 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// Before the noise reduction and the leveling, which would take the room out and put gain back on.
 	s.noise.add(raw, frame)
 	// Before the noise reduction, which would lower the floor it is measured against.
-	s.standout.add(frame, s.leveler.leastNow())
+	s.standout.add(frame, standoutLeast(s.leveler.leastNow()), s.LevelHeld())
 
 	s.findFacing(raw, mics)
 

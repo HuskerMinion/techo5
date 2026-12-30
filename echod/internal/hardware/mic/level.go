@@ -280,8 +280,7 @@ func (l *leveler) observe(frame []int16) (rms, peak float32) {
 }
 
 // The floors track how quiet the room gets, and this is as low as a floor that decides something may go:
-// the one the gain's speech gate, the published level and how far a voice stood out (standout.go) are
-// measured against. Not because a room cannot be quieter, but because down there a frame's loudness says
+// the one the gain's speech gate and the published level are measured against. Not because a room cannot be quieter, but because down there a frame's loudness says
 // more about the converter and the rounding than about the room: with the microphones cut this band reads
 // 4 to 8 at the default gain on the board it was first measured on, and a floor of one quantisation step
 // puts that 12 to 15 dB over nothing — so the wobble of noise alone crosses whatever gate sits above it
@@ -293,13 +292,12 @@ func (l *leveler) observe(frame []int16) (rms, peak float32) {
 // a reason to lower this one, because everything measured against it was set with the floor resting here
 // in a quiet room. Let the floor fall another 25 to 30 dB and each of them moves by that much: the level's
 // sensitivity and its span (levelTopDB) would put ordinary speech 50 dB over the floor and pin the ring,
-// and start the level on sounds that read nothing today; the gain's speech gate would open on the faint
-// sounds between words and carry the gain to its ceiling, bringing the room up with it; and a device
-// whose converters round a quiet room to almost nothing would stand out further than one across the room
-// for that alone. Below a step the frames are also mostly rounding, a few stray steps among zeros, so the
+// and start the level on sounds that read nothing today; and the gain's speech gate would open on the faint
+// sounds between words and carry the gain to its ceiling, bringing the room up with it. Below a step the frames are also mostly rounding, a few stray steps among zeros, so the
 // lower the floor goes the more of what crosses a gate over it is the rounding. Lowering it for these
 // devices means measuring all of that again. What it was too high for is showing the room, and the floor
-// published for that has a least of its own (roomQuietest).
+// published for that has a least of its own (roomQuietest), as has how far a voice stood out, which it left at
+// nothing (standoutUnderQuietestDB, #1415).
 //
 // It moves with the analog gain because that gain is ahead of the converter and lifts its noise along with
 // the room. A fixed number would be right at one setting and wrong across the range: too low near the
