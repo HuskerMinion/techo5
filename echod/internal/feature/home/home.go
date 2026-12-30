@@ -140,6 +140,7 @@ type Feature struct {
 	followOpts *component.Options // followSel's options
 	players    []hass.Entity
 	playersAt  time.Time
+	followTold []string // followSel's options as Home Assistant last read them, nil before it has connected
 
 	lyricsSw *esphome.Switch // the words on Now Playing (lyrics.go)
 
@@ -415,6 +416,7 @@ func Get() *Feature {
 		shared = &Feature{poke: make(chan struct{}, 1), metaPoke: make(chan struct{}, 1), nowPoke: make(chan struct{}, 1)}
 		shared.buildWeatherSelect()
 		shared.buildFollowSelect()
+		component.Subscribed.Listen(func(struct{}) { shared.followRead() })
 		shared.buildLyricsSwitch()
 		shared.buildRadarSelect()
 		shared.buildAlertsSwitch()
