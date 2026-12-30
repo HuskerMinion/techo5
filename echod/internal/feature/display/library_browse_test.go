@@ -5,6 +5,8 @@ package display
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"image"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -105,6 +107,60 @@ func TestBrowsePagesReadTheirPath(t *testing.T) {
 	}
 	if len(paths) != 2 || paths[0] != nil || paths[1] != "fs://Rock" {
 		t.Errorf("paths asked = %v; want the top, then fs://Rock", paths)
+	}
+}
+
+// An opened list has its first part, and the next as it is scrolled to; an entry left out of the page
+// doesn't move where the next part starts.
+func TestAnOpenedListLoadsMore(t *testing.T) {
+	noLibrary(t)
+	const total = 1100
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var c struct {
+			Args struct{ Limit, Offset int }
+		}
+		if r.URL.Path != "/api" || json.NewDecoder(r.Body).Decode(&c) != nil {
+			http.NotFound(w, r) // the pictures
+			return
+		}
+		list := []map[string]string{}
+		for i := c.Args.Offset; i < min(c.Args.Offset+c.Args.Limit, total); i++ {
+			e := map[string]string{"name": fmt.Sprintf("Track %04d", i), "uri": fmt.Sprintf("library://track/%d", i)}
+			if i == 3 {
+				e = map[string]string{} // nothing to show
+			}
+			list = append(list, e)
+		}
+		_ = json.NewEncoder(w).Encode(list)
+	}))
+	defer srv.Close()
+	libClient = func() (musicassistant.Client, bool) { return musicassistant.Client{URL: srv.URL, Token: "tok"}, true }
+
+	for _, what := range []int{libPlaylist, libAlbum, libPodcast, libFolder} {
+		d := &Display{r: newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh))), poke: make(chan struct{}, 1)}
+		d.openLibrary("media_player.ma_kitchen", "", false)
+		page := newLibPage(what, musicassistant.Entry{Name: "Long", URI: "library://playlist/1", ItemID: "1", Provider: "library"})
+		d.editLibrary(func(n *librarySheet) { n.stack = append(n.stack, page) })
+		d.libLoad(page.id)
+		for i, want := range []int{499, 998, 1099} {
+			waitUntil(t, fmt.Sprintf("part %d of page %d", i+1, what), func() bool {
+				p := d.libraryViewNow().sheet.current()
+				return p.loaded && !p.loading && len(p.sections) == 1 && len(p.sections[0].entries) == want
+			})
+			zones, _ := libDraw(d.r, d.libraryViewNow().sheet)
+			content := libFind(t, zones, libPartContent, -1).r
+			for range 400 {
+				if d.libNearEnd() {
+					break
+				}
+				libDragBy(d, image.Pt(content.Min.X+40, content.Max.Y-20), 0, -5000)
+				libDraw(d.r, d.libraryViewNow().sheet)
+			}
+		}
+		p := d.libraryViewNow().sheet.current()
+		if p.more || p.sections[0].entries[1098].Name != "Track 1099" || p.sections[0].entries[499].Name != "Track 0500" {
+			t.Errorf("page %d: more %t, entries %q and %q", what, p.more, p.sections[0].entries[499].Name, p.sections[0].entries[1098].Name)
+		}
 	}
 }
 

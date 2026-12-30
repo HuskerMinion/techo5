@@ -40,7 +40,7 @@ func (c Client) do(ctx context.Context, command string, args map[string]any, out
 		return fmt.Errorf("music assistant did not answer: %w", err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return err
 	}
