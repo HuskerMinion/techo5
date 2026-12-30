@@ -77,3 +77,6 @@ func (c *Camera) Wedged() error { return nil }
 
 // RecycleYCbCr is nothing here: this camera makes no YCbCr pictures.
 func RecycleYCbCr(*image.YCbCr) {}
+
+// StaleSlots is none here: only the Show's own capture loop leaves stale slots out.
+func StaleSlots() int64 { return 0 }

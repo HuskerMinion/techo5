@@ -868,6 +868,7 @@ type rateStats struct {
 	c                  codec
 	since              time.Time
 	seen0              int64 // cameraSeen at the start
+	staleAt            int64 // camera.StaleSlots at the last log
 	taken, sent, skips int
 	devN, encN         int
 	devTime, encTime   time.Duration
@@ -894,6 +895,7 @@ func (s *rateStats) start(c codec) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reset(c)
+	s.staleAt = camera.StaleSlots()
 }
 
 // reset starts the counts again; s.mu is held.
@@ -955,6 +957,9 @@ func (s *rateStats) log() {
 		return
 	}
 	capWorst, outWorst, capLong, outLong := gaps.take()
+	stale := camera.StaleSlots()
+	staleNew := stale - s.staleAt
+	s.staleAt = stale
 	_, pacedWorst, _, pacedLong := paced.take()
 	avg := func(t time.Duration, n int) time.Duration {
 		if n == 0 {
@@ -968,6 +973,7 @@ func (s *rateStats) log() {
 		"develop", avg(s.devTime, s.devN), "develop_worst", s.devWorst.Round(time.Millisecond),
 		"encode", avg(s.encTime, s.encN), "encode_worst", s.encWorst.Round(time.Millisecond),
 		"kbit_s", int(float64(s.bytes)*8/1000/secs),
+		"stale_frames_left_out", staleNew,
 		"capture_gap_worst", capWorst.Round(time.Millisecond), "capture_gaps_over_100ms", capLong,
 		"encoded_gap_worst", outWorst.Round(time.Millisecond), "encoded_gaps_over_100ms", outLong,
 		"sent_gap_worst", pacedWorst.Round(time.Millisecond), "sent_gaps_over_100ms", pacedLong)
