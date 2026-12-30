@@ -114,6 +114,7 @@ type Watch struct {
 	notTill time.Time  // no reassociation before this
 	wait    time.Duration
 
+	missAt time.Time // the last look of those
 	misses int       // looks in a row, while the sign is gone, that the gateway could not be reached
 	outAt  time.Time // the last look of an outage; zero without one since the sign went away
 
@@ -185,6 +186,8 @@ func New() *Watch {
 	if bringBack {
 		w.of = newOffline()
 		w.of.record = w.record
+		w.of.haConnected = func() bool { return w.haConnected() }
+		w.of.streaming = func() bool { return w.streaming() }
 	}
 	return w
 }
@@ -245,7 +248,7 @@ func (w *Watch) Run(ctx context.Context) error {
 			w.moved(ctx)
 			w.lease(ctx)
 			if w.of != nil {
-				w.of.look(ctx) // it asks for itself whether the link is held
+				w.of.look(ctx) // it asks for itself whether the link is held, or in use
 			}
 			if w.held != nil && w.held() {
 				// A setup or the sign-in hotspot holds the link: no watcher reassociates under it, which
@@ -346,10 +349,14 @@ func (w *Watch) look(ctx context.Context) {
 	// that is down: neither is what a reassociation cures. Asked at every look while the sign is gone,
 	// not only when a reassociation is due, so that a network just back is known for one.
 	up := w.joined(ctx) && w.gatewayUp(ctx)
-	if up {
-		w.misses = 0
-	} else if w.misses++; w.misses >= outLooks {
-		w.outAt = now
+	if up || now.Sub(w.missAt) > gwMissGap {
+		w.misses = 0 // looks left out in between, for a setup or a stream: not in a row
+	}
+	if !up {
+		w.missAt = now
+		if w.misses++; w.misses >= outLooks {
+			w.outAt = now
+		}
 	}
 	if w.lostAt.IsZero() {
 		w.lostAt = now

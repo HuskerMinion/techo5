@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
 
 // offWorld is what the watcher for a link that stays off sees, set by the test.
@@ -19,6 +21,13 @@ type offWorld struct {
 	saved     bool
 	gateway   bool
 	askErr    error
+	restarted error
+	carrier   bool
+	addressed bool
+	ha        bool
+	stream    bool
+	traffic   bool // packets keep coming in
+	packets   uint64
 	did       []string // what was done and when, from the start: "ask 3m0s", "restart 5m0s"
 	start     time.Time
 	said      []string
@@ -26,7 +35,7 @@ type offWorld struct {
 
 func newOffWorld() *offWorld {
 	at := time.Date(2026, 12, 30, 14, 0, 0, 0, time.UTC)
-	return &offWorld{now: at, start: at, state: "disconnected", saved: true}
+	return &offWorld{now: at, start: at, state: "disconnected", saved: true, restarted: errors.New("exit status 1")}
 }
 
 func (ow *offWorld) watch() *offline {
@@ -39,10 +48,20 @@ func (ow *offWorld) watch() *offline {
 		saved:       func() bool { return ow.saved },
 		gatewayUp:   func(context.Context) bool { return ow.gateway },
 		reassociate: func(context.Context) error { act("ask"); return ow.askErr },
-		restart:     func(context.Context) error { act("restart"); return nil },
-		record:      func(context.Context, string) {},
-		say:         func(msg string, _ ...any) { ow.said = append(ow.said, msg) },
-		wait:        offFirstWait,
+		restart:     func(context.Context) error { act("restart"); return ow.restarted },
+		carrier:     func() bool { return ow.carrier },
+		addressed:   func() bool { return ow.addressed },
+		haConnected: func() bool { return ow.ha },
+		streaming:   func() bool { return ow.stream },
+		received: func() uint64 {
+			if ow.traffic {
+				ow.packets++
+			}
+			return ow.packets
+		},
+		record: func(context.Context, string) {},
+		say:    func(msg string, _ ...any) { ow.said = append(ow.said, msg) },
+		wait:   offFirstWait,
 	}
 }
 
@@ -112,7 +131,7 @@ func TestItLeavesALinkAloneThatIsNotItsBusiness(t *testing.T) {
 		{"quiet hours, a setup or the hotspot", func(ow *offWorld) { ow.onPurpose = true }},
 		{"no network saved", func(ow *offWorld) { ow.saved = false }},
 		{"the interface turned off", func(ow *offWorld) { ow.state = "interface_disabled" }},
-		{"a supplicant that does not answer on a link that works", func(ow *offWorld) { ow.state, ow.gateway = "no supplicant", true }},
+		{"a gateway that answers with a supplicant that does not, on a link that works", func(ow *offWorld) { ow.state, ow.gateway = "no supplicant", true }},
 		{"a link that is up", func(ow *offWorld) { ow.joined = true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,7 +144,8 @@ func TestItLeavesALinkAloneThatIsNotItsBusiness(t *testing.T) {
 }
 
 // Off on purpose does not count toward the time off: the supplicant gets its three minutes once quiet
-// hours or a setup are over. One that starts while the gateway is being asked stops the step.
+// hours or a setup are over. One that begins during a step (wifi.ErrHeld) ends it, with no restart after
+// a failed ask, and starts the count over.
 func TestTimeOffOnPurposeIsNotCounted(t *testing.T) {
 	ow := newOffWorld()
 	o := ow.watch()
@@ -134,9 +154,92 @@ func TestTimeOffOnPurposeIsNotCounted(t *testing.T) {
 	ow.onPurpose = false
 	ow.run(o, 3*time.Minute)
 	ow.want(t)
-	o.gatewayUp = func(context.Context) bool { ow.onPurpose = true; return false }
-	ow.run(o, time.Hour)
-	ow.want(t)
+	ow.askErr = wifi.ErrHeld
+	ow.run(o, every)
+	if len(ow.did) != 1 || !strings.HasPrefix(ow.did[0], "ask") || !o.offAt.IsZero() {
+		t.Fatalf("did %q, off since %v; want one ask and the count over", ow.did, o.offAt)
+	}
+	ow.did, ow.askErr, ow.restarted = nil, nil, wifi.ErrHeld
+	ow.run(o, 5*time.Minute+every)
+	if len(ow.did) != 2 || !o.offAt.IsZero() || o.wait != offFirstWait || !o.notTill.Before(ow.now) {
+		t.Fatalf("did %q, off since %v, wait %v; want an ask and a restart that counts for nothing", ow.did, o.offAt, o.wait)
+	}
+}
+
+// wpa_cli that fails says nothing of the link: one the kernel has associated, that takes in packets and
+// has an address (an IPv6 network, a router that answers no ping) or something using it, is left alone.
+func TestALinkThatWorksIsLeftAloneWhateverWpaCliSays(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*offWorld)
+	}{
+		{"an address", func(ow *offWorld) { ow.addressed = true }},
+		{"Home Assistant connected", func(ow *offWorld) { ow.ha = true }},
+		{"a stream, with the supplicant saying otherwise", func(ow *offWorld) { ow.stream, ow.state = true, "scanning" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ow := newOffWorld()
+			ow.state, ow.askErr = wifi.Unreadable, errors.New("wpa_cli: timed out")
+			ow.carrier, ow.traffic = true, true
+			tc.set(ow)
+			ow.run(ow.watch(), 3*time.Hour)
+			ow.want(t)
+		})
+	}
+}
+
+// What a dead link leaves behind does not keep it from being brought back.
+func TestLeftoversOfALinkDoNotStopIt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*offWorld)
+		ask  string
+	}{
+		{"an address and a connection with no carrier", func(ow *offWorld) { ow.addressed, ow.ha, ow.traffic = true, true, true }, "ask 3m0s"},
+		{"an old address while the supplicant tries to join", func(ow *offWorld) { ow.carrier, ow.addressed, ow.traffic = true, true, true }, "ask 3m0s"},
+		{"a connection with nothing coming in", func(ow *offWorld) { ow.carrier, ow.ha, ow.state = true, true, wifi.Unreadable }, "ask 10m0s"},
+		{"an old connection while the supplicant tries to join", func(ow *offWorld) { ow.carrier, ow.ha, ow.traffic = true, true, true }, "ask 10m0s"},
+		{"an address with nothing coming in", func(ow *offWorld) { ow.carrier, ow.addressed, ow.state = true, true, wifi.Unreadable }, "ask 10m0s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ow := newOffWorld()
+			tc.set(ow)
+			ow.run(ow.watch(), 11*time.Minute)
+			if len(ow.did) == 0 || ow.did[0] != tc.ask {
+				t.Fatalf("did %q, want %q first", ow.did, tc.ask)
+			}
+		})
+	}
+}
+
+// A restart that brought the link up does not make the next wait longer.
+func TestARestartThatWorkedDoesNotGrowTheWait(t *testing.T) {
+	ow := newOffWorld()
+	ow.restarted = nil
+	o := ow.watch()
+	ow.run(o, 6*time.Minute)
+	ow.want(t, "ask 3m0s", "restart 5m0s")
+	if o.wait != offFirstWait {
+		t.Errorf("the wait grew to %v", o.wait)
+	}
+}
+
+// The watcher goes by the same connection and streams as the others.
+func TestItIsToldOfHomeAssistantAndStreams(t *testing.T) {
+	w := New()
+	if w.of == nil {
+		t.Skip("not a Dot build")
+	}
+	ha, stream := false, false
+	w.haConnected, w.streaming = func() bool { return ha }, func() bool { return stream }
+	ha = true
+	if !w.of.haConnected() || w.of.streaming() {
+		t.Error("Home Assistant connected is not told as that")
+	}
+	ha, stream = false, true
+	if w.of.haConnected() || !w.of.streaming() {
+		t.Error("a stream is not told as that")
+	}
 }
 
 // Only the Dots' builds have it: everywhere else the boot scripts' keeper does this.

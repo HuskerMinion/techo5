@@ -34,6 +34,7 @@ func Saved() []string {
 // Forget takes a network out of the configuration. The one in use can be forgotten, which drops the
 // connection: that is what forgetting it means.
 func Forget(ctx context.Context, ssid string) error {
+	defer useNetwork()()
 	b, err := os.ReadFile(Conf)
 	if err != nil {
 		return err

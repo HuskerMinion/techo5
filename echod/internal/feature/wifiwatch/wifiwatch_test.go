@@ -458,3 +458,19 @@ func TestOneLostPingDoesNotPutTheCureOff(t *testing.T) {
 		t.Errorf("reassociated %d times after one lost ping, want 1", wd.reassocs)
 	}
 }
+
+// Two lost pings with a setup or a stream between them, when nothing is looked at, are not in a row.
+func TestLostPingsAroundAPauseAreNotAnOutage(t *testing.T) {
+	wd := start()
+	w := wd.watch()
+	wd.run(w, time.Minute)
+	wd.ha, wd.gateway = false, false
+	wd.run(w, every)
+	wd.now = wd.now.Add(10 * time.Minute)
+	wd.run(w, every)
+	wd.gateway = true
+	wd.run(w, every)
+	if wd.reassocs != 1 {
+		t.Errorf("reassociated %d times, want 1: no outage was seen", wd.reassocs)
+	}
+}

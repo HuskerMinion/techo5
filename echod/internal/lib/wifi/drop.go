@@ -15,6 +15,7 @@ import (
 // from it (renewLease); with nothing to associate with, it has nothing to renew over. For a reset for
 // someone else (feature/firstrun), after the networks are forgotten.
 func Drop(ctx context.Context) {
+	defer useNetwork()()
 	if _, err := cli(ctx, "reconfigure"); err != nil {
 		slog.Warn("wifi: rereading the configuration failed", "err", err)
 	}

@@ -25,6 +25,8 @@ func Paused() bool {
 func Pause(ctx context.Context) error {
 	// Marked first: the keeper must not take the disconnect for a fault in between.
 	_ = os.WriteFile(quietFlag, []byte("1"), 0o644)
+	// And told to the supplicant that stays: one a restart is about to stop would take it with it.
+	waitForBringBack()
 	if _, err := cli(ctx, "disconnect"); err != nil {
 		_ = os.Remove(quietFlag)
 		return err

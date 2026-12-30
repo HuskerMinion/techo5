@@ -96,7 +96,7 @@ func Current(ctx context.Context) Status {
 	var st Status
 	out, err := cli(ctx, "status")
 	if err != nil {
-		st.State = "no supplicant"
+		st.State = Unreadable
 		return st
 	}
 	for _, line := range strings.Split(out, "\n") {
@@ -228,6 +228,7 @@ var (
 
 // join puts stanza (for ssid) first in the configuration and joins it, as Join says.
 func join(ctx context.Context, ssid, stanza string) error {
+	defer useNetwork()()
 	old, oldErr := os.ReadFile(Conf)
 	hadOld := oldErr == nil
 	// The new one goes first, since it is the one just asked for, and any older entry for the same
@@ -472,7 +473,9 @@ var setupFlag = SetupFlag
 // Wi-Fi page closing in the middle of a sign-in does not let the keeper restart the supplicant under it.
 var setupHolds = struct {
 	sync.Mutex
-	by map[string]bool
+	by    map[string]bool
+	using int        // how many others change the network now (useNetwork)
+	back  *bringBack // the bring-back under way, nil without one (giveway.go)
 }{by: map[string]bool{}}
 
 // Held is whether anyone holds SetupFlag now: a setup, or the sign-in hotspot.
@@ -482,10 +485,19 @@ func Held() bool {
 	return len(setupHolds.by) > 0
 }
 
-// Hold marks, or clears, one holder's part in SetupFlag: the file is there while anyone holds it.
+// Hold marks, or clears, one holder's part in SetupFlag: the file is there while anyone holds it. A
+// holder that comes while a link is being brought back waits for that to end (giveway.go).
 func Hold(who string, on bool) {
 	setupHolds.Lock()
-	defer setupHolds.Unlock()
+	setHoldLocked(who, on)
+	setupHolds.Unlock()
+	if on {
+		waitForBringBack()
+	}
+}
+
+// setHoldLocked is Hold's change, with setupHolds locked.
+func setHoldLocked(who string, on bool) {
 	if on {
 		setupHolds.by[who] = true
 	} else {
