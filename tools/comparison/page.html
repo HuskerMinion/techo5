@@ -36,7 +36,6 @@ h2 { font-size: 20px; margin: 36px 0 10px; }
 p { max-width: none; } /* the text runs as wide as the tables */
 a { color: var(--accent); }
 .intro p { margin: 0 0 10px; }
-.banner { display: block; width: 100%; height: auto; aspect-ratio: 2600 / 470; border-radius: 14px; margin: 0 0 22px; background: #5b2a86; }
 .muted { color: var(--muted); }
 .label { font: 600 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 16px 0 12px; font-size: 14px; }
@@ -89,8 +88,14 @@ button.star:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .devgrid th[scope="row"] { text-align: left; font-weight: 400; white-space: nowrap; }
 /* One screen: tabs on top, picks at the side, and only the table scrolls (wide windows) */
 .wrap { padding: 14px 16px 16px; }
-.top h1 { font-size: 22px; margin: 0 0 2px; }
-.top p { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+/* The banner: a slim strip with the title on its plain left side; on a phone the picture sits above the text */
+.hero { position: relative; overflow: hidden; border-radius: 12px; background: #4a2079; margin-bottom: 6px; }
+.hero img { position: absolute; right: 0; top: 0; height: 100%; width: auto; -webkit-mask-image: linear-gradient(to right, transparent, #000 30%); mask-image: linear-gradient(to right, transparent, #000 30%); }
+.herotext { position: relative; padding: 16px 18px; max-width: calc(100% - 520px); min-height: 124px; display: flex; flex-direction: column; justify-content: center; color: #fff; }
+.herotext h1 { font-size: 25px; margin: 0 0 4px; }
+.herotext p { margin: 0; font-size: 14px; color: #efe6fa; }
+.herotext a { color: #fff; }
+@media (max-width: 1099px) { .hero img { position: static; display: block; width: 100%; height: auto; -webkit-mask-image: none; mask-image: none; } .herotext { max-width: none; min-height: 0; padding: 12px 14px; } }
 .tabs { display: flex; flex-wrap: wrap; gap: 0 4px; align-items: center; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
 .tabs button { font: 600 15px var(--body); border: 0; background: none; color: var(--muted); padding: 8px 14px; cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -1px; }
 .tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
@@ -135,8 +140,13 @@ tr.grp td { background: var(--bg); }
 <body>
 <div class="wrap">
   <header class="top">
-    <h1>Echo project comparison</h1>
-    <p>What each project that brings Echo devices and other screens to Home Assistant covers. It isn't a ranking. This page is kept by TECHO5's author, so read it with that in mind. <a href="#about">How it was made</a> · Checked {{CHECKED}}</p>
+    <div class="hero">
+      <img src="banner.jpg" alt="" width="2600" height="470">
+      <div class="herotext">
+        <h1>Echo project comparison</h1>
+        <p>What each project that brings Echo devices and other screens to Home Assistant covers. It isn't a ranking. This page is kept by TECHO5's author, so read it with that in mind. <a href="#about">How it was made</a> · Checked {{CHECKED}}</p>
+      </div>
+    </div>
     <nav class="tabs" role="tablist" aria-label="Views">
       <button role="tab" id="t-features" aria-controls="v-features" data-tab="features">Features</button>
       <button role="tab" id="t-devices" aria-controls="v-devices" data-tab="devices">Devices</button>
@@ -196,7 +206,6 @@ tr.grp td { background: var(--bg); }
   </main>
 
   <main id="v-about" class="view" role="tabpanel" aria-labelledby="t-about" hidden>
-    <img class="banner" src="banner.jpg" alt="" width="2600" height="470">
     <p>People often ask how the projects that bring Echo devices and other screens to Home Assistant compare. This page lists what each one covers. It isn't a ranking: each project is good work with its own focus, and the right one depends on your devices and what you want from them.</p>
     <h2>How this page was made</h2>
     <p>To keep it even, it was built the same way for every project, TECHO5 included: a separate reviewer for each project read only that project's public repos and listed every feature, the rows come from all seven lists, and each answer was checked by a second reviewer. Every cell shows only what each project's own GitHub repos say, plus, for devices, what users report in its issues and discussions (the note says so). Reports elsewhere (Reddit, Discord, forums) aren't counted, and nothing here was tested by me. Not found means nothing was found there, not that it can't work.</p>
