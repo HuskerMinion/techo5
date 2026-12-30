@@ -13,7 +13,8 @@
 //     switching between silence and sound is what musical noise is.
 //
 // The noise spectrum is measured over the opening frames and then only updated when the frame looks
-// like noise, so speech does not raise the estimate of what to subtract.
+// like noise, so speech does not raise the estimate of what to subtract. Noise that starts later, an air
+// conditioner coming on, never looks like the noise held: it is learned by being steady (relearn.go).
 package denoise
 
 import (
@@ -73,6 +74,9 @@ type Filter struct {
 	// opening counts the frames the noise estimate is being measured over, before any filtering.
 	opening int
 	started bool
+
+	// steady looks for noise that started after the opening.
+	steady steady
 }
 
 // opening is how many frames the noise estimate is measured over before filtering starts. The
@@ -105,6 +109,7 @@ func New(rate int) *Filter {
 		clean:    make([]float64, size),
 		spectrum: make([]complex64, size),
 		tail:     make([]float64, frame/2),
+		steady:   newSteady(size/2 + 1),
 	}
 
 	var sum float64
@@ -126,6 +131,7 @@ func (f *Filter) Forget() {
 	clear(f.clean)
 	clear(f.tail)
 	f.opening, f.started = 0, false
+	f.steady.reset()
 }
 
 // Push filters one window of frame samples and returns hop samples of output, which lag the input by
@@ -175,6 +181,7 @@ func (f *Filter) apply() {
 		for k := range f.size {
 			f.spectrum[k] = 0
 		}
+		f.steady.reset()
 		return
 	}
 	speech := held > 0 && 10*math.Log10(signal/held) >= vad
@@ -182,6 +189,7 @@ func (f *Filter) apply() {
 	// The input is real, so bin size-k mirrors bin k: the same magnitude, and so the same noise, the
 	// same estimate and the same gain. Each pair is worked out once, on the lower half.
 	half := f.size / 2
+	learned := f.steady.add(f.spectrum[:half+1], signal, held)
 	for k := 0; k <= half; k++ {
 		g, scale := f.bin(k, speech)
 		if scale {
@@ -194,6 +202,13 @@ func (f *Filter) apply() {
 		f.noise[j], f.clean[j] = f.noise[k], f.clean[k]
 		if scale {
 			f.spectrum[j] *= complex(float32(g), 0)
+		}
+	}
+	// After the frame, which like any other is judged against the noise as it stood.
+	if learned != nil {
+		copy(f.noise, learned)
+		for k := 1; k < half; k++ {
+			f.noise[f.size-k] = learned[k]
 		}
 	}
 }
