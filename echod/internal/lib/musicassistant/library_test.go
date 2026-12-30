@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -75,10 +77,10 @@ func TestLibraryCalls(t *testing.T) {
 		{"music/albums/library_items", map[string]any{"limit": 24.0, "offset": 48.0, "order_by": "sort_name"}},
 		{"music/artists/library_items", map[string]any{"limit": 12.0, "offset": 0.0, "order_by": "sort_name", "search": "eag", "album_artists_only": true}},
 		{"music/radios/library_items", map[string]any{"limit": 12.0, "offset": 0.0, "order_by": "sort_name"}},
-		{"music/artists/artist_albums", map[string]any{"item_id": "1", "provider_instance_id_or_domain": "library"}},
-		{"music/artists/top_tracks", map[string]any{"item_id": "1", "provider_instance_id_or_domain": "library"}},
-		{"music/albums/album_tracks", map[string]any{"item_id": "5", "provider_instance_id_or_domain": "library"}},
-		{"music/playlists/playlist_tracks", map[string]any{"item_id": "9", "provider_instance_id_or_domain": "spotify--x"}},
+		{"music/artists/artist_albums", map[string]any{"limit": 0.0, "item_id": "1", "provider_instance_id_or_domain": "library"}},
+		{"music/artists/top_tracks", map[string]any{"limit": 0.0, "item_id": "1", "provider_instance_id_or_domain": "library"}},
+		{"music/albums/album_tracks", map[string]any{"limit": 0.0, "item_id": "5", "provider_instance_id_or_domain": "library"}},
+		{"music/playlists/playlist_tracks", map[string]any{"limit": 0.0, "item_id": "9", "provider_instance_id_or_domain": "spotify--x"}},
 		{"music/search", map[string]any{"search_query": "eagles", "limit": 12.0}},
 	}
 	if len(seen) != len(want) {
@@ -117,5 +119,53 @@ func TestImageURL(t *testing.T) {
 		if got := c.ImageURL(c2.e, c2.size); got != c2.want {
 			t.Errorf("%s: %q, want %q", c2.name, got, c2.want)
 		}
+	}
+}
+
+// pagingServer answers as Music Assistant 2.11: 500 entries when no limit is named, all of them for 0.
+func pagingServer(t *testing.T, total int) Client {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Args struct{ Limit *int } }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		n := min(total, 500)
+		if req.Args.Limit != nil && *req.Args.Limit == 0 {
+			n = total
+		}
+		page := []map[string]string{}
+		for i := range n {
+			page = append(page, map[string]string{"item_id": strconv.Itoa(i), "name": "Track"})
+		}
+		_ = json.NewEncoder(w).Encode(page)
+	}))
+	t.Cleanup(server.Close)
+	return Client{URL: server.URL}
+}
+
+func TestListsAreComplete(t *testing.T) {
+	c, ctx, e := pagingServer(t, 501), context.Background(), Entry{ItemID: "1", Provider: "library"}
+	for name, read := range map[string]func() ([]Entry, error){
+		"folder":   func() ([]Entry, error) { return c.Browse(ctx, "library://tracks") },
+		"episodes": func() ([]Entry, error) { return c.PodcastEpisodes(ctx, e) },
+		"albums":   func() ([]Entry, error) { return c.ArtistAlbums(ctx, e) },
+		"top":      func() ([]Entry, error) { return c.TopTracks(ctx, e) },
+		"album":    func() ([]Entry, error) { return c.AlbumTracks(ctx, e) },
+		"playlist": func() ([]Entry, error) { return c.PlaylistTracks(ctx, e) },
+	} {
+		if got, err := read(); err != nil || len(got) != 501 {
+			t.Errorf("%s: %d entries, error %v, want 501", name, len(got), err)
+		}
+	}
+}
+
+func TestLongListIsRead(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]string{{"name": "First", "extra": strings.Repeat("x", 5<<20)}})
+	}))
+	defer server.Close()
+	got, err := Client{URL: server.URL}.PlaylistTracks(context.Background(), Entry{ItemID: "1", Provider: "library"})
+	if err != nil || len(got) != 1 {
+		t.Errorf("got %d entries, error %v", len(got), err)
 	}
 }

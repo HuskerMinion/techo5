@@ -62,7 +62,7 @@ func TestAudiobookAndPodcastCalls(t *testing.T) {
 
 	wantCalls := []call{
 		{"music/audiobooks/get", map[string]any{"item_id": "41", "provider_instance_id_or_domain": "library"}},
-		{"music/podcasts/podcast_episodes", map[string]any{"item_id": "pod1", "provider_instance_id_or_domain": "library"}},
+		{"music/podcasts/podcast_episodes", map[string]any{"limit": 0.0, "item_id": "pod1", "provider_instance_id_or_domain": "library"}},
 	}
 	if !reflect.DeepEqual(got, wantCalls) {
 		t.Errorf("calls = %+v, want %+v", got, wantCalls)

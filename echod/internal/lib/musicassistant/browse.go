@@ -121,7 +121,7 @@ func IsForbidden(err error) bool { return errors.Is(err, errForbidden) }
 // to open it by, and its playable items. The empty path is the top, one folder for each provider. The
 // tree's own way back up ("..") is left out: the page has a Back of its own.
 func (c Client) Browse(ctx context.Context, path string) ([]Entry, error) {
-	args := map[string]any{}
+	args := map[string]any{"limit": 0} // all of it, as in listArgs
 	if path != "" {
 		args["path"] = path
 	}

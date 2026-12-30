@@ -294,7 +294,7 @@ func ChapterEntry(book Entry, ch Chapter) Entry {
 // PodcastEpisodes are a podcast's episodes, newest first as the server lists them.
 func (c Client) PodcastEpisodes(ctx context.Context, podcast Entry) ([]Entry, error) {
 	var out []Entry
-	err := c.do(ctx, "music/podcasts/podcast_episodes", itemArgs(podcast), &out)
+	err := c.do(ctx, "music/podcasts/podcast_episodes", listArgs(podcast), &out)
 	return out, err
 }
 
@@ -317,28 +317,28 @@ func (c Client) Library(ctx context.Context, kind string, offset, limit int, sea
 // ArtistAlbums are an artist's albums, from where the artist is held (its provider, or "library").
 func (c Client) ArtistAlbums(ctx context.Context, artist Entry) ([]Entry, error) {
 	var out []Entry
-	err := c.do(ctx, "music/artists/artist_albums", itemArgs(artist), &out)
+	err := c.do(ctx, "music/artists/artist_albums", listArgs(artist), &out)
 	return out, err
 }
 
 // TopTracks are an artist's best-known tracks.
 func (c Client) TopTracks(ctx context.Context, artist Entry) ([]Entry, error) {
 	var out []Entry
-	err := c.do(ctx, "music/artists/top_tracks", itemArgs(artist), &out)
+	err := c.do(ctx, "music/artists/top_tracks", listArgs(artist), &out)
 	return out, err
 }
 
 // AlbumTracks are an album's tracks, in order.
 func (c Client) AlbumTracks(ctx context.Context, album Entry) ([]Entry, error) {
 	var out []Entry
-	err := c.do(ctx, "music/albums/album_tracks", itemArgs(album), &out)
+	err := c.do(ctx, "music/albums/album_tracks", listArgs(album), &out)
 	return out, err
 }
 
-// PlaylistTracks are a playlist's tracks, all of them: the server does not page them.
+// PlaylistTracks are a playlist's tracks, all of them.
 func (c Client) PlaylistTracks(ctx context.Context, playlist Entry) ([]Entry, error) {
 	var out []Entry
-	err := c.do(ctx, "music/playlists/playlist_tracks", itemArgs(playlist), &out)
+	err := c.do(ctx, "music/playlists/playlist_tracks", listArgs(playlist), &out)
 	return out, err
 }
 
@@ -369,6 +369,15 @@ func (c Client) SetShuffle(ctx context.Context, queueID string, on bool) error {
 func itemArgs(e Entry) map[string]any {
 
 	return map[string]any{"item_id": e.ItemID, "provider_instance_id_or_domain": e.Provider}
+}
+
+// listArgs is itemArgs for a command that answers with a list, asking for all of it: Music Assistant
+// 2.11 and later give the first 500 when no limit is named. Older servers page none of these lists and
+// ignore the argument.
+func listArgs(e Entry) map[string]any {
+	args := itemArgs(e)
+	args["limit"] = 0
+	return args
 }
 
 // ImageURL is the address of an entry's picture at about size pixels across, through the server's
