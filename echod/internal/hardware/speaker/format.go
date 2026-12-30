@@ -25,3 +25,22 @@ func (f cardFormat) chans() int {
 func (f cardFormat) same(g cardFormat) bool {
 	return f.rate == g.rate && f.bits == g.bits && f.chans() == g.chans()
 }
+
+// jackStream describes a separate PCM playback stream that feeds the 3.5 mm jack in OutputBoth
+// while the main stream drives the internal speaker (for example, MT8512 DL3 at 48 kHz alongside
+// DL2 at 96 kHz). The writer expects Rate (48 kHz) S16_LE stereo periods matching fill().
+type jackStream struct {
+	device int
+	rate   int
+	bits   int
+	open   []kctl
+	close  []kctl
+}
+
+// same reports whether j and k describe the same secondary jack stream.
+func (j *jackStream) same(k *jackStream) bool {
+	if j == nil || k == nil {
+		return j == k
+	}
+	return j.device == k.device && j.rate == k.rate && j.bits == k.bits
+}
