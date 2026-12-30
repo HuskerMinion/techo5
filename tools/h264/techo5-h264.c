@@ -80,7 +80,7 @@ static void put32(uint8_t *b, uint32_t v) {
 }
 
 /* rgba_to_i420 converts with BT.601's limited-range matrix, which is what a decoder assumes of a stream
- * that says nothing about its colour (no VUI). Chroma is the average of each 2x2 block. */
+ * that says nothing about its color (no VUI). Chroma is the average of each 2x2 block. */
 static void rgba_to_i420(const uint8_t *rgba, int w, int h, uint8_t *y, uint8_t *u, uint8_t *v) {
 	for (int j = 0; j < h; j++) {
 		const uint8_t *s = rgba + (size_t)j * w * 4;

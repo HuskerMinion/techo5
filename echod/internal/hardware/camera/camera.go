@@ -1106,7 +1106,7 @@ func renderRows(img *image.RGBA, raw []byte, lut *[3][2048]uint8, from, to int) 
 // YCbCr is the frame as Image has it, as a 4:2:0 YCbCr picture, developed straight from the sensor's
 // frame with no RGBA picture on the way: the H.264 stream's picture (feature/camstream), which its
 // encoder takes as it is. BT.601 with limited range, which is what a decoder takes an H.264 stream that
-// says nothing of its colour to be. Rows are done in bands across two cores: the sensor's own loop has
+// says nothing of its color to be. Rows are done in bands across two cores: the sensor's own loop has
 // to keep its turn while the stream runs, and the Show often has only two cores on. Not kept on the
 // frame: the stream is its one user, and hands the picture back with RecycleYCbCr once it is encoded.
 // Nil for a frame with nothing in it.
