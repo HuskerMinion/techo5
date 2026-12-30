@@ -29,7 +29,7 @@ buy second-hand, go by that label. The listing, the box and the serial number ca
 | Echo Dot, 4th gen with clock (2020) | B7W644 | `ganache` | [Echo Dot 4th gen with clock](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md) | Harder: you wire up USB |
 | Echo, 4th gen (2020) | L4S3RE | `laser` | [Echo 4th gen](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-laser.md) | Harder: you wire up USB |
 | Echo Dot, 5th gen (2022) | C2N6L4 | `cannoli` | [Echo Dot 5th gen](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cannoli.md) | Harder: you wire up USB |
-| Echo Dot, 5th gen with clock (2022) | AEOCZ | `cheesecake` | [Echo Dot 5th gen](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cannoli.md) | Harder: you wire up USB |
+| Echo Dot, 5th gen with clock (2022) | C4E8S3 | `cheesecake` | [Echo Dot 5th gen](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cannoli.md) | Harder: you wire up USB |
 | Echo Pop, 1st gen (2023) | C2H4R9 | `churro` | [Echo Pop](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-churro.md) | Harder, and only some units |
 | Lenovo ThinkSmart View | CD-18781Y | | [ThinkSmart View](install-thinksmart.md) | Easier: no unlock |
 | Lenovo Smart Display 8 | SD-8501F | `amber` | [Smart Display 8](https://github.com/HuskerMinion/techo5-lenovo/blob/main/docs/install-amber.md) | Harder: you build the image |
