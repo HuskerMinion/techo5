@@ -6,16 +6,15 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
-
-	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
 
 // wlan is the interface the port is let in on (doorRule).
 const wlan = "wlan0"
 
-// neighborsNow is what the kernel knows of the machines on the Wi-Fi's own network, and the default routers.
+// neighborsNow is what the kernel knows of the machines on the Wi-Fi's own network, and its routers.
 func neighborsNow() (neighbors, error) {
 	ifc, err := net.InterfaceByName(wlan)
 	if err != nil {
@@ -38,9 +37,11 @@ func neighborsNow() (neighbors, error) {
 			n.hw[ip] = hw
 		}
 	}
-	if ip, ok := netip.AddrFromSlice(wifi.Gateway()); ok {
-		n.routers = append(n.routers, ip.Unmap())
+	b, err := os.ReadFile("/proc/net/route")
+	if err != nil {
+		return neighbors{}, err
 	}
+	n.routers = routers4(string(b), wlan)
 	if b, err := os.ReadFile("/proc/net/ipv6_route"); err == nil {
 		n.routers = append(n.routers, routers6(string(b), wlan)...)
 	} else if !os.IsNotExist(err) { // not there: a kernel with IPv6 off
@@ -64,6 +65,7 @@ func neighborIn(b []byte, ifindex int) (ip netip.Addr, hw string, ok bool) {
 		binary.NativeEndian.Uint16(b[8:])&known == 0 {
 		return netip.Addr{}, "", false
 	}
+	family := b[0]
 	for b = b[header:]; len(b) >= 4; {
 		size := int(binary.NativeEndian.Uint16(b))
 		if size < 4 || size > len(b) {
@@ -71,9 +73,12 @@ func neighborIn(b []byte, ifindex int) (ip netip.Addr, hw string, ok bool) {
 		}
 		switch v := b[4:size]; binary.NativeEndian.Uint16(b[2:]) {
 		case attrDst:
-			ip, _ = netip.AddrFromSlice(v)
+			if b := map[int]byte{4: syscall.AF_INET, 16: syscall.AF_INET6}[len(v)]; b == family {
+				ip, _ = netip.AddrFromSlice(v)
+			}
 		case attrHW:
-			if len(v) == 6 && string(v) != "\x00\x00\x00\x00\x00\x00" {
+			// One machine's: not of a group (the lowest bit of the first byte), and not empty.
+			if len(v) == 6 && v[0]&1 == 0 && string(v) != "\x00\x00\x00\x00\x00\x00" {
 				hw = string(v)
 			}
 		}
@@ -82,8 +87,29 @@ func neighborIn(b []byte, ifindex int) (ip netip.Addr, hw string, ok bool) {
 	return ip.Unmap(), hw, ip.IsValid() && hw != ""
 }
 
+// routers4 is the next hop of every IPv4 route out of ifc that has one, in /proc/net/route (lib/wifi,
+// gatewayIn, has its columns).
+func routers4(table, ifc string) (out []netip.Addr) {
+	for _, line := range strings.Split(table, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 || f[0] != ifc {
+			continue
+		}
+		b, err := hex.DecodeString(f[2])
+		if err != nil || len(b) != 4 {
+			continue
+		}
+		slices.Reverse(b)
+		if ip := netip.AddrFrom4([4]byte(b)); !ip.IsUnspecified() && !slices.Contains(out, ip) {
+			out = append(out, ip)
+		}
+	}
+	return out
+}
+
 // routers6 is the next hop of every IPv6 default route out of ifc in /proc/net/ipv6_route (lib/wifi,
-// defaultRoute6, has its columns).
+// defaultRoute6, has its columns). The other routes are left out: a border router beside Home Assistant
+// gives one to its Thread network, by way of the very machine this is about.
 func routers6(table, ifc string) (out []netip.Addr) {
 	for _, line := range strings.Split(table, "\n") {
 		f := strings.Fields(line)

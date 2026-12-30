@@ -148,6 +148,8 @@ network. So the Echo is picky about who may connect:
   update doesn't cut you off.
 - The IPv4 address of the same machine, if Home Assistant is connected over IPv6. The Echo finds it by the
   machine's network card. If the Echo can't be sure it's one machine, it doesn't let the address in.
+  Some Wi-Fi extenders make everything behind them look like one machine. If Home Assistant is behind one,
+  another device there could be let in instead.
 - One more address, if you add it on the setup page. You only need it when Ziggurat, Zigbee2MQTT or
   the border router runs on a different machine than Home Assistant.
 

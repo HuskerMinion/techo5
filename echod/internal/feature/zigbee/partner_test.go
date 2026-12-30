@@ -15,7 +15,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hapeers"
 )
 
-const hwHA, hwRouter, hwOther = "HA-HA-", "ROUTER", "OTHER-"
+const hwHA, hwRouter, hwOther = "\x02HA-HA", "\x02ROUTR", "\x02OTHER"
 
 var (
 	router4 = netip.MustParseAddr("198.51.100.1")
@@ -49,8 +49,8 @@ func TestPartner(t *testing.T) {
 	} {
 		n := home()
 		c.change(&n)
-		if ip, how := n.partner(addrV); ip != c.ip || how != c.how {
-			t.Errorf("%s: %v %v, want %v %v", name, ip, how, c.ip, c.how)
+		if m, how := n.partner(addrV); m.ip != c.ip || how != c.how {
+			t.Errorf("%s: %v %v, want %v %v", name, m.ip, how, c.ip, c.how)
 		}
 	}
 }
@@ -164,6 +164,9 @@ func TestADoorForAPartnerThatTurnsUp(t *testing.T) {
 // neighborMsg is an entry as the kernel sends it.
 func neighborMsg(ifindex int32, state uint16, ip netip.Addr, hw string) []byte {
 	b := make([]byte, 12)
+	if b[0] = 2; ip.Is6() { // AF_INET, AF_INET6
+		b[0] = 10
+	}
 	binary.NativeEndian.PutUint32(b[4:], uint32(ifindex))
 	binary.NativeEndian.PutUint16(b[8:], state)
 	attr := func(kind uint16, v []byte) {
@@ -200,6 +203,14 @@ func TestNeighborIn(t *testing.T) {
 	if _, _, ok := neighborIn(neighborMsg(3, 2, addr7, "\x00\x00\x00\x00\x00\x00"), 3); ok {
 		t.Error("taken with a hardware address of zeros")
 	}
+	if _, _, ok := neighborIn(neighborMsg(3, 2, addr7, "\x01\x00\x5e\x00\x00\x01"), 3); ok {
+		t.Error("taken with a group's hardware address")
+	}
+	other := neighborMsg(3, 2, addr7, hwHA)
+	other[0] = 10
+	if _, _, ok := neighborIn(other, 3); ok {
+		t.Error("an IPv4 address taken in an IPv6 entry")
+	}
 	whole := neighborMsg(3, 2, addr7, hwHA)
 	for i := range whole { // cut off anywhere: no panic
 		neighborIn(whole[:i], 3)
@@ -215,4 +226,116 @@ func TestRouters6(t *testing.T) {
 	if got := routers6(table, "wlan0"); !slices.Equal(got, []netip.Addr{router6}) {
 		t.Errorf("%v, want %v", got, router6)
 	}
+}
+
+func TestRouters4(t *testing.T) {
+	table := "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n" +
+		"wlan0\t00000000\t016433C6\t0003\t0\t0\t0\t00000000\n" +
+		"wlan0\t00000000\t026433C6\t0003\t0\t0\t9\t00000000\n" +
+		"wlan0\t0000000A\t036433C6\t0003\t0\t0\t0\t000000FF\n" +
+		"eth0\t00000000\t046433C6\t0003\t0\t0\t0\t00000000\n" +
+		"wlan0\t006433C6\t00000000\t0001\t0\t0\t0\t00FFFFFF\n"
+	want := []netip.Addr{router4, netip.MustParseAddr("198.51.100.2"), netip.MustParseAddr("198.51.100.3")}
+	if got := routers4(table, "wlan0"); !slices.Equal(got, want) {
+		t.Errorf("%v, want %v", got, want)
+	}
+}
+
+// What the table says against a machine found before takes it back, connected or within grace; a table the
+// machine is not in does not.
+func TestAPartnerIsTakenBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		change  func(*neighbors)
+		allowed bool
+	}{
+		"nothing changed":                     {func(*neighbors) {}, true},
+		"both gone":                           {func(n *neighbors) { delete(n.hw, addrV); delete(n.hw, addr7) }, true},
+		"IPv4 gone":                           {func(n *neighbors) { delete(n.hw, addr7) }, true},
+		"IPv4 at another machine":             {func(n *neighbors) { n.hw[addr7] = hwOther }, false},
+		"IPv4 at another machine, IPv6 gone":  {func(n *neighbors) { n.hw[addr7] = hwOther; delete(n.hw, addrV) }, false},
+		"IPv6 at another machine":             {func(n *neighbors) { n.hw[addrV] = "\x02THIRD"; delete(n.hw, addr7) }, false},
+		"another IPv4 instead, IPv6 gone":     {func(n *neighbors) { delete(n.hw, addrV); delete(n.hw, addr7); n.hw[addr8] = hwHA }, false},
+		"the router has the hardware address": {func(n *neighbors) { n.hw[router4] = hwHA; delete(n.hw, addrV); delete(n.hw, addr7) }, false},
+		"a second IPv4 beside it, IPv6 gone":  {func(n *neighbors) { delete(n.hw, addrV); n.hw[addr8] = hwHA }, false},
+	} {
+		for _, connected := range []bool{true, false} {
+			set := useNeighbors(t)
+			set(home(), nil)
+			left := joined(addrV)
+			if !allowed(addr7) {
+				t.Fatal("not allowed to begin with")
+			}
+			if !connected {
+				left()
+			}
+			shares.revoked()
+			n := home()
+			c.change(&n)
+			set(n, nil)
+			if got := allowed(addr7); got != c.allowed {
+				t.Errorf("%s, connected %v: allowed %v", name, connected, got)
+			}
+			if got := shares.revoked(); got == c.allowed {
+				t.Errorf("%s, connected %v: taken back %v", name, connected, got)
+			}
+			left()
+			hapeers.Default.Forget()
+			shares.forget()
+		}
+	}
+}
+
+// Not one machine for certain: nothing to wait for, so the table is not asked every few seconds.
+func TestUnsureIsNotMissing(t *testing.T) {
+	set := useNeighbors(t)
+	defer joined(addrV)()
+	n := home()
+	n.hw[addr8] = hwHA
+	set(n, nil)
+	if _, missing := addresses(); missing {
+		t.Error("said to be missing")
+	}
+	delete(n.hw, addr7)
+	delete(n.hw, addr8)
+	set(n, nil)
+	if _, missing := addresses(); !missing {
+		t.Error("not said to be missing")
+	}
+}
+
+// A client that came in by an address that is taken back is let go: its rule gone, the firewall still lets
+// an open connection through. One whose address only ran out of grace keeps the radio.
+func TestAClientOfAPartnerTakenBackIsLetGo(t *testing.T) {
+	quickTimes(t)
+	useTables(t)
+	was := doorsAgain
+	doorsAgain = 20 * time.Millisecond
+	t.Cleanup(func() { doorsAgain = was })
+	path, _ := program(t, "", echoes)
+	z, addr := feature(t, path)
+	z.srv.allowed = allowed // the test's feature lets everyone in
+	set := useNeighbors(t)
+	local := netip.MustParseAddr("127.0.0.1")
+	n := home()
+	n.hw[local] = hwHA
+	delete(n.hw, addr7)
+	set(n, nil)
+	defer joined(addrV)()
+	z.on.OnCommand(true)
+	z.shows(t, stateWaiting)
+	c, err := net.Dial("tcp", addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	z.shows(t, stateInUse)
+	time.Sleep(100 * time.Millisecond)
+	has(t, c, "still here")
+	n = home()
+	n.hw[local] = hwOther
+	set(n, nil)
+	z.shows(t, stateWaiting)
+	closed(t, c)
+	z.on.OnCommand(false)
+	z.shows(t, stateOff)
 }

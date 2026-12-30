@@ -290,6 +290,7 @@ func (f *Feature) Run(ctx context.Context) error {
 	// A key thrown away takes the Home Assistant that had it off the radio too. So does leaving it, which has
 	// turned the setting off by now (feature/api, leave.go).
 	defer hapeers.Default.Forgotten.Listen(func(struct{}) {
+		shares.forget()
 		f.srv.drop()
 		f.on.Set(config.Get().Zigbee.On)
 		f.poke()
@@ -373,6 +374,9 @@ func (f *Feature) keepDoors(ctx context.Context) (wait func()) {
 		for {
 			want, missing := addresses()
 			shut := !f.doors.set(want)
+			if shares.revoked() {
+				f.srv.drop() // the firewall lets an open connection go on
+			}
 			f.mu.Lock()
 			news := shut != f.shut
 			f.shut = shut
@@ -410,7 +414,7 @@ func (f *Feature) doorsWait(ctx context.Context, tick <-chan time.Time, have []n
 		}
 		var want []netip.Addr
 		if want, missing = addresses(); !slices.Equal(want, have) {
-			return true
+			return true // set asks again, and lets go whoever has to
 		}
 	}
 }
