@@ -1,6 +1,7 @@
 package mute
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -15,12 +16,19 @@ type gatingTwo struct {
 	under  bool // and a software mute with it
 	cover  bool
 	reset  bool
+	unread bool // the latch can't be read
 }
 
 func (g *gatingTwo) Saved() bool                { return g.soft }
 func (g *gatingTwo) HardwareActs(was bool) bool { return was && g.tapped }
 func (g *gatingTwo) MicsReset() bool            { return g.reset }
 func (g *gatingTwo) PutBack() error             { g.soft, g.cover = true, !g.under; return nil }
+func (g *gatingTwo) Latched() (bool, error) {
+	if g.unread {
+		return false, errors.New("no reading")
+	}
+	return g.latched, nil
+}
 func (g *gatingTwo) SetLatch() (bool, error) {
 	can, err := g.latchLine.SetLatch()
 	if g.latched && g.cover {
@@ -35,6 +43,10 @@ func (g *gatingTwo) Toggle() (bool, error) {
 	if g.soft {
 		g.soft = false
 		return false, nil
+	}
+	if g.unread || g.setErr != nil {
+		g.soft = true
+		return true, nil
 	}
 	g.latched = true
 	return true, nil
@@ -91,6 +103,34 @@ func TestALongTapOverASoftwareMuteIsFollowed(t *testing.T) {
 	settle(t, func() bool { return w.count() == 2 })
 	if !w.sw.Get() || *saved || !*byButton {
 		t.Errorf("switch %v, saved %v, by button %v; want muted, by the button alone", w.sw.Get(), *saved, *byButton)
+	}
+}
+
+// A press whose latch would not set, or could not be read, cuts the microphones in software. It is still saved
+// as the button's, so that the next start tries the latch again.
+func TestAPressThatFellBackToSoftwareIsStillTheButtons(t *testing.T) {
+	for _, unread := range []bool{false, true} {
+		line := &gatingTwo{latchLine: latchLine{canSet: true, setErr: errors.New("stuck")}, unread: unread}
+		w, saved, byButton := watchGating(line, false)
+		w.announce = func(muted, _ bool) { w.save(muted) }
+		w.Toggle()
+		if !w.sw.Get() || !line.soft || !*saved || !*byButton {
+			t.Fatalf("latch unreadable %v: switch %v, software %v, saved %v, by button %v; want all true",
+				unread, w.sw.Get(), line.soft, *saved, *byButton)
+		}
+
+		next := &gatingTwo{latchLine: latchLine{canSet: true}}
+		n, _, _ := watchGating(next, false)
+		n.restoreLine(false, config.Microphone{Muted: *saved, MutedByButton: *byButton})
+		if !next.latched {
+			t.Errorf("latch unreadable %v: the next start did not set the latch", unread)
+		}
+
+		line.unread = false
+		w.Set(false)
+		if w.sw.Get() || *saved || *byButton {
+			t.Errorf("unmuted: switch %v, saved %v, by button %v; want all false", w.sw.Get(), *saved, *byButton)
+		}
 	}
 }
 

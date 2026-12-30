@@ -80,8 +80,8 @@ type Mute struct {
 	early   time.Time
 
 	// latched is the button's latch as last saved, where the line tells it apart (buttonLatch). standIn is
-	// whether the software mute stands in for a latch that would not set again (restoreButtonMute): the mute
-	// is still saved as the button's.
+	// whether the software mute stands in for a latch that would not set (Toggle, restoreButtonMute): the mute
+	// is still saved as the button's, so that the next start tries the latch again.
 	latched bool
 	standIn bool
 
@@ -405,6 +405,8 @@ func (m *Mute) Toggle() {
 		}
 		if was {
 			m.followPress()
+		} else if _, ok := m.line.(buttonLatch); ok && m.UnlitMute() {
+			m.standIn = true // the latch did not set, and the line cut the microphones in software
 		}
 	} else if p, ok := m.line.(interface{ Pressed(was bool) }); ok && m.line.HardwareActs(was) {
 		// The hardware moved its own part of the line; a line with a software part beside it lets
@@ -785,7 +787,7 @@ func (m *Mute) save(muted bool) {
 		m.latched = byButton
 	}
 	m.standIn = m.standIn && muted && !byButton
-	m.persist(saved, byButton || m.standIn, latch)
+	m.persist(saved, byButton || m.standIn, latch || m.standIn)
 }
 
 // persist writes the mute, and who made it where the line has a button latch to tell by, in one write.
