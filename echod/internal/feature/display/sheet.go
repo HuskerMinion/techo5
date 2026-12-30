@@ -255,7 +255,7 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 				{id: "mic", label: tr("microphone"), sub: tr("the_mute_button_does_this_too"), kind: ctlToggle, on: !st.muted, value: mic},
 				{id: "wakeword", label: tr("wake_word"), sub: repeatedWordNote(), kind: ctlChoice, value: st.wakeWord},
 				{id: "wakesens", label: tr("wake_word_threshold"), sub: tr("higher_wakes_by_mistake_less_often"), kind: ctlStepper,
-					value: fmt.Sprintf("%.2f", config.Get().Wake.Slot(0).Threshold)},
+					value: fmt.Sprintf("%.2f", config.Get().Wake.Slot(0).ThresholdAt())},
 				{id: "wakesensplaying", label: tr("wake_word_threshold_playing"), sub: tr("higher_wakes_by_mistake_less_often"), kind: ctlStepper,
 					value: fmt.Sprintf("%.2f", config.Get().Wake.Slot(0).PlayingThresholdAt())},
 				{id: "waketone", label: tr("wake_sound"), kind: ctlChoice, value: config.Get().Wake.Slot(0).Tone.Label()},
@@ -1378,7 +1378,7 @@ func (d *Display) rowTap(id string, p part, opt int) {
 			slog.Error("changing speaker gain failed", "err", err)
 		}
 	case "wakesens":
-		v := config.Get().Wake.Slot(0).Threshold
+		v := config.Get().Wake.Slot(0).ThresholdAt()
 		switch p {
 		case partMinus:
 			v -= 0.01

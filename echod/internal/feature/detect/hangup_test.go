@@ -210,8 +210,44 @@ func TestHangupThreshold(t *testing.T) {
 	if got := (config.Hangup{}).ThresholdAt(); got != config.DefaultThreshold {
 		t.Errorf("unset: %v, want %v", got, config.DefaultThreshold)
 	}
+	if got := (config.Hangup{ID: "home_assistant"}).ThresholdAt(); got != config.HomeAssistantDefaultThreshold {
+		t.Errorf("home_assistant unset: %v, want %v", got, config.HomeAssistantDefaultThreshold)
+	}
+	if got := (config.Hangup{ID: "computer"}).ThresholdAt(); got != config.DefaultThreshold {
+		t.Errorf("computer unset: %v, want %v", got, config.DefaultThreshold)
+	}
+	if got := (config.Hangup{ID: "home_assistant", Threshold: 0.85}).ThresholdAt(); got != 0.85 {
+		t.Errorf("home_assistant explicit 0.85: %v, want 0.85", got)
+	}
 	if got := (config.Hangup{Threshold: 0.93}).ThresholdAt(); got != 0.93 {
 		t.Errorf("set: %v", got)
+	}
+
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	h := &hangup{threshold: &esphome.Number{}}
+	if err := config.Set().Hangup().ID("home_assistant"); err != nil {
+		t.Fatal(err)
+	}
+	h.syncThreshold()
+	if got := h.threshold.Get(); got != float32(config.HomeAssistantDefaultThreshold) {
+		t.Errorf("entity on home_assistant = %v, want %v", got, config.HomeAssistantDefaultThreshold)
+	}
+	if err := config.Set().Hangup().ID("computer"); err != nil {
+		t.Fatal(err)
+	}
+	h.syncThreshold()
+	if got := h.threshold.Get(); got != float32(config.DefaultThreshold) {
+		t.Errorf("entity on computer = %v, want %v", got, config.DefaultThreshold)
+	}
+	if err := config.Set().Hangup().Threshold(0.91); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Hangup().ID("home_assistant"); err != nil {
+		t.Fatal(err)
+	}
+	h.syncThreshold()
+	if got := h.threshold.Get(); got != float32(0.91) {
+		t.Errorf("entity with explicit 0.91 = %v, want 0.91", got)
 	}
 }
 
