@@ -1566,8 +1566,13 @@ class Install:
         if behind_microloader(b):
             fail('the boot partition starts with a microloader, which an older or different unlock puts in front '
                  'of the boot image. TECHO5 on Linux 6.18 does not start behind it. Nothing was written to the '
-                 'Show, and it runs as before. See "Unlocked before v2.0.0?" in docs/install.md for the unlock '
-                 'TECHO5 is tested with')
+                 'Show, and it runs as before. To change that:\n'
+                 '   1. Flash amonet-cronos-v2.0.1.zip in TWRP.\n'
+                 '   2. Put the Show in fastboot and run: fastboot flash boot techo5-boot-<version>.img\n'
+                 '      Take that file from the TECHO5 release this Show runs. Then run: fastboot continue\n'
+                 '   3. When TECHO5 is back, run this installer again.\n'
+                 '   Do not run install-show.py again: it is for a Show without TECHO5. More is in docs/install.md, '
+                 'under "Unlocked before v2.0.0?"')
         try:
             im = parse_image(b)
         except Fail as e:

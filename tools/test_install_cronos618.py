@@ -955,7 +955,7 @@ class Refusals(Base):
         front = bytearray(IMG49[:0x400])
         struct.pack_into('<I', front, 36, 64)       # the page size an unlock's header claims (#1404)
         self.unit.part = bytearray((bytes(front) + PART49)[:PART])
-        self.refused('starts with a microloader')
+        self.refused('fastboot flash boot techo5-boot-<version>.img')
         self.assertEqual(self.unit.events, [])
 
     def test_partition_with_another_front(self):
