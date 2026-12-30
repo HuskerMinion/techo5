@@ -49,7 +49,7 @@ func TestPartner(t *testing.T) {
 	} {
 		n := home()
 		c.change(&n)
-		if m, how := n.partner(addrV); m.ip != c.ip || how != c.how {
+		if m, how := n.partner(addrV); how != c.how || how == found && m.ip != c.ip {
 			t.Errorf("%s: %v %v, want %v %v", name, m.ip, how, c.ip, c.how)
 		}
 	}
@@ -256,6 +256,10 @@ func TestAPartnerIsTakenBack(t *testing.T) {
 		"IPv6 at another machine":             {func(n *neighbors) { n.hw[addrV] = "\x02THIRD"; delete(n.hw, addr7) }, false},
 		"another IPv4 instead, IPv6 gone":     {func(n *neighbors) { delete(n.hw, addrV); delete(n.hw, addr7); n.hw[addr8] = hwHA }, false},
 		"the router has the hardware address": {func(n *neighbors) { n.hw[router4] = hwHA; delete(n.hw, addrV); delete(n.hw, addr7) }, false},
+		"another IPv4, a router not known":    {func(n *neighbors) { delete(n.hw, router6); delete(n.hw, addr7); n.hw[addr8] = hwHA }, false},
+		"a second IPv4, a router not known":   {func(n *neighbors) { delete(n.hw, router6); n.hw[addr8] = hwHA }, false},
+		"a later router, one not known":       {func(n *neighbors) { delete(n.hw, router4); n.hw[router6] = hwHA }, false},
+		"a router not known":                  {func(n *neighbors) { delete(n.hw, router6) }, true},
 		"a second IPv4 beside it, IPv6 gone":  {func(n *neighbors) { delete(n.hw, addrV); n.hw[addr8] = hwHA }, false},
 	} {
 		for _, connected := range []bool{true, false} {

@@ -42,7 +42,7 @@ type machine struct {
 	hw string
 }
 
-// partner is the machine that has the IPv6 address ip.
+// partner is the machine that has the IPv6 address ip. Its addresses count only when it is found.
 func (n neighbors) partner(ip netip.Addr) (machine, finding) {
 	hw := n.hw[ip]
 	if hw == "" {
@@ -53,12 +53,13 @@ func (n neighbors) partner(ip netip.Addr) (machine, finding) {
 
 // at is the machine with a hardware address.
 func (n neighbors) at(hw string) (machine, finding) {
+	blind := false // a router's hardware address is not known: it could be this one
 	for _, r := range n.routers {
 		switch n.hw[r] {
 		case hw:
 			return machine{}, unsure
 		case "":
-			return machine{}, unknown // it could be this one
+			blind = true
 		}
 	}
 	var out netip.Addr
@@ -71,8 +72,8 @@ func (n neighbors) at(hw string) (machine, finding) {
 		}
 		out = a
 	}
-	if !out.IsValid() {
-		return machine{}, unknown
+	if blind || !out.IsValid() {
+		return machine{out, hw}, unknown
 	}
 	return machine{out, hw}, found
 }
@@ -86,7 +87,7 @@ func (n neighbors) denies(ip netip.Addr, was machine) bool {
 		}
 	}
 	now, how := n.at(was.hw)
-	return how == unsure || how == found && now.ip != was.ip
+	return how == unsure || now.ip.IsValid() && now.ip != was.ip
 }
 
 // lookNeighbors is neighborsNow; a variable, for tests.
