@@ -4308,7 +4308,7 @@
    ],
    "wake-word": [
     "Yes",
-    "KS-Wake, its own engine, is the default (2026.12.45), with vsWakeWord, microWakeWord and openWakeWord to choose from; Amazon's wake-word engine can be reselected from user-supplied pryon files (2026.11.14)",
+    "KS-Wake, its own engine, is the default for new setups (2026.12.45), with vsWakeWord, microWakeWord and openWakeWord to choose from; Amazon's wake-word engine can be reselected from user-supplied pryon files (2026.11.14)",
     "https://github.com/jxlarrea/kiosk-satellite/blob/2026.12.45/docs/voice-satellite.md#settings"
    ],
    "custom-wake": [
@@ -4338,7 +4338,7 @@
    ],
    "stop-word": [
     "Yes",
-    "",
+    "KS-Wake has its own, \"Okay Stop\" (2026.12.45)",
     "https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.42/docs/voice-satellite.md#settings"
    ],
    "arbitration": [
@@ -4773,7 +4773,7 @@
    ],
    "ble-proxy": [
     "Yes",
-    "",
+    "devices that need pairing can be read and paired since 2026.12.45",
     "https://github.com/jxlarrea/kiosk-satellite/blob/2026.10.42/docs/esphome.md#bluetooth-proxy"
    ],
    "led-ring": [
@@ -5610,7 +5610,7 @@
    ],
    "ble-proxy": [
     "Yes",
-    "off by default; active connections on the Show, the Spot, the Echo Dot 5th gen, the Echo gen 2 (dot-v1.0.118), the Echo Dot 2nd gen (dot-v1.0.120, used by one person with a toothbrush) and the Panel app (own switch, off by default, needs an API encryption key), scanning only on the Dot 3rd gen and the Echo Input; pairing a device from HA through the proxy on the Show and Spot (offered on the Dot 5th gen, not tried there; not on the Panel app or the other Dots)",
+    "off by default; active connections on the Show, the Spot, the Echo Dot 5th gen, the Echo gen 2 (dot-v1.0.118), the Echo Dot 2nd gen (dot-v1.0.120, one user report so far) and the Panel app (own switch, off by default, needs an API encryption key), scanning only on the Dot 3rd gen and the Echo Input; pairing a device from HA through the proxy on the Show and Spot (offered on the Dot 5th gen, not tried there; not on the Panel app or the other Dots)",
     "https://github.com/HuskerMinion/techo5/blob/v1.6.92/docs/setup.md"
    ],
    "led-ring": [
@@ -10563,7 +10563,7 @@
       "echo-dot-2"
      ],
      "a": "Yes",
-     "n": "Active connections since dot-v1.0.120, off by default; no pairing through it; used by one person with a toothbrush.",
+     "n": "Active connections since dot-v1.0.120, off by default; no pairing through it; one user report so far.",
      "u": "https://github.com/HuskerMinion/techo5/blob/v1.6.92/docs/setup.md#5-music"
     }
    ],
