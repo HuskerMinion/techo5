@@ -50,8 +50,9 @@ func (r Reader) LuxPath() string {
 		}
 	}
 
-	// The Echo Spot's OPT3001 on 6.18: lux, from the opt3001 driver, in in_illuminance_input (read
-	// 14.120000 on the desk Spot, trial 13). By name only, as above.
+	// The Echo Spot's OPT3001 on 6.18: lux at the chip, from the opt3001 driver, in in_illuminance_input
+	// (read 14.120000 on the desk Spot, trial 13), before Lux corrects it for the unit. By name only,
+	// as above.
 	for _, dir := range iio {
 		name, _ := text(filepath.Join(dir, "name"))
 		if strings.TrimSpace(name) != "opt3001" {
@@ -118,6 +119,12 @@ func (r Reader) Lux(path string) Reading {
 	}
 	if lux < 0 || math.IsNaN(lux) || math.IsInf(lux, 0) {
 		return Reading{}
+	}
+	// The Echo Spot's OPT3001 reads in Amazon's calibrated lux (lux_opt3001.go).
+	if filepath.Base(path) == "in_illuminance_input" {
+		if cal, ok := opt3001Calibration(); ok {
+			lux = cal.lux(lux)
+		}
 	}
 	return known(lux)
 }

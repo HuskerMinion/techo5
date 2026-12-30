@@ -14,7 +14,7 @@
 // EM3071X, which has no driver at all and is read over I2C (em3071x.go). The Echo Show 5 on TECHO5's
 // mainline kernel has no misc node either: its JSA1214 is an IIO device polled through metrics
 // (metricsLux), which turns the raw counts into lux with the unit's idme calibration as Amazon's driver
-// did (metrics/lux_jsa1214.go). The Lenovo Smart Clock's LTR-578ALS has no driver on Lenovo's
+// did (metrics/lux_jsa1214.go). So is the Echo Spot's OPT3001 there (metrics/lux_opt3001.go). The Lenovo Smart Clock's LTR-578ALS has no driver on Lenovo's
 // kernel and is read over I2C, as the Skylight's is (ltr578.go).
 package ambient
 
