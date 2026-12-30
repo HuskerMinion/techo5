@@ -538,6 +538,7 @@ func (f *Feature) subscribe(c codec) (<-chan media, func(), error) {
 		f.stopPic = func() { once.Do(func() { close(stop); release() }) }
 		f.codec = c
 		f.mu.Unlock()
+		wantYUV.Store(c == codecH264)
 		go f.pump(frames, stop, c)
 	}
 	queue := 1
@@ -588,12 +589,21 @@ func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}, c codec) {
 	if layout.OnAndroid() {
 		interval = time.Second / 15 // Android already encoded the frame; the daemon only packetizes it.
 	}
-	var enc encoder
-	defer func() {
-		if enc != nil {
-			enc.Close()
-		}
-	}()
+	st := &rateStats{}
+	st.start(c)
+	defer st.flush()
+	// The H.264 encode runs beside the development (encodeLoop): the next frame is developed while the
+	// helper encodes the last, so a picture takes the longer of the two, not their sum.
+	var work chan image.Image
+	var encDone chan struct{}
+	if c == codecH264 {
+		work, encDone = make(chan image.Image), make(chan struct{})
+		go f.encodeLoop(work, encDone, st)
+		defer func() {
+			close(work)
+			<-encDone
+		}()
+	}
 	var last time.Time
 	var held frame
 	var due <-chan time.Time
@@ -602,6 +612,8 @@ func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}, c codec) {
 		select {
 		case <-stop:
 			return
+		case <-encDone: // nil, and never ready, for JPEG
+			return // the encoder failed and let the viewers go
 		case <-due:
 			select {
 			case <-stop: // both ready: stopping wins
@@ -614,6 +626,7 @@ func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}, c codec) {
 				f.letAllGo()
 				return
 			}
+			st.took()
 			if wait := interval - time.Since(last); wait > 0 {
 				held = next // the newest waiting one
 				if due == nil {
@@ -625,85 +638,215 @@ func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}, c codec) {
 		}
 		last = time.Now()
 		img := develop()
+		st.developed(time.Since(last))
 		if img == nil {
 			continue
 		}
-		var pic media
-		key := true
 		if c == codecH264 {
-			if enc == nil {
-				b := img.Bounds()
-				var err error
-				if enc, err = f.newEncoder(h264Settings(b.Dx(), b.Dy())); err != nil {
-					f.h264Failed(err)
-					f.letAllGo()
-					return
-				}
-			}
-			au, isKey, err := enc.Encode(img, f.wantKey.Swap(false))
-			if err != nil {
-				enc = nil // it ended itself
-				f.h264Failed(err)
-				f.letAllGo()
+			select {
+			case work <- img:
+			case <-stop:
+				return
+			case <-encDone:
 				return
 			}
-			if len(au) == 0 {
-				continue // skipped by the rate control
-			}
-			fr, err := rtph264.Parse(au)
-			if err != nil {
-				continue
-			}
-			if sps, pps := fr.ParamSets(); sps != nil && pps != nil {
-				b := img.Bounds()
-				f.mu.Lock()
-				f.params = h264Params{w: b.Dx() &^ 1, h: b.Dy() &^ 1, sps: sps, pps: pps}
-				f.mu.Unlock()
-			}
-			pic, key = fr, isKey || fr.Key
+			continue
+		}
+		var b []byte
+		var err error
+		if raw, ok := img.(interface{ RawJPEG() []byte }); ok {
+			b = raw.RawJPEG()
 		} else {
-			var b []byte
-			var err error
-			if raw, ok := img.(interface{ RawJPEG() []byte }); ok {
-				b = raw.RawJPEG()
-			} else {
-				b, err = encode(eighths(img))
-			}
-			if err != nil {
-				continue
-			}
-			jp, err := rtpjpeg.Parse(b)
-			if err != nil {
-				slog.Warn("camera streaming: a picture that cannot be sent", "err", err)
-				continue
-			}
-			pic = jp
+			b, err = encode(eighths(img))
 		}
-		f.mu.Lock()
-		for ch, waiting := range f.subs {
-			if waiting {
-				if !key {
-					continue
-				}
-				f.subs[ch] = false
-			}
-			if c == codecH264 {
-				select {
-				case ch <- pic:
-				default: // too far behind: it starts again at a keyframe
-					f.subs[ch] = true
-					f.wantKey.Store(true)
-				}
-				continue
-			}
-			select {
-			case <-ch: // behind: the older picture goes
-			default:
-			}
-			ch <- pic
+		if err != nil {
+			continue
 		}
-		f.mu.Unlock()
+		jp, err := rtpjpeg.Parse(b)
+		if err != nil {
+			slog.Warn("camera streaming: a picture that cannot be sent", "err", err)
+			continue
+		}
+		f.deliver(jp, true, codecJPEG)
+		st.sentOne()
 	}
+}
+
+// encodeLoop encodes the pictures that come on work and hands them out, until work closes. Should the
+// encoder fail, it puts the stream back to JPEG and lets every viewer go. done closes as it returns.
+func (f *Feature) encodeLoop(work <-chan image.Image, done chan<- struct{}, st *rateStats) {
+	var enc encoder
+	defer func() {
+		if enc != nil {
+			enc.Close()
+		}
+		close(done)
+	}()
+	fail := func(err error) {
+		f.h264Failed(err)
+		// Not on this goroutine: letting the last viewer go stops the pump, which waits for this loop.
+		go f.letAllGo()
+	}
+	for img := range work {
+		if enc == nil {
+			b := img.Bounds()
+			var err error
+			if enc, err = f.newEncoder(h264Settings(b.Dx(), b.Dy())); err != nil {
+				fail(err)
+				return
+			}
+		}
+		t0 := time.Now()
+		au, isKey, err := enc.Encode(img, f.wantKey.Swap(false))
+		st.encoded(time.Since(t0), len(au))
+		if err != nil {
+			enc = nil // it ended itself
+			fail(err)
+			return
+		}
+		if len(au) == 0 {
+			continue // skipped by the rate control
+		}
+		fr, err := rtph264.Parse(au)
+		if err != nil {
+			continue
+		}
+		if sps, pps := fr.ParamSets(); sps != nil && pps != nil {
+			b := img.Bounds()
+			f.mu.Lock()
+			f.params = h264Params{w: b.Dx() &^ 1, h: b.Dy() &^ 1, sps: sps, pps: pps}
+			f.mu.Unlock()
+		}
+		f.deliver(fr, isKey || fr.Key, codecH264)
+		st.sentOne()
+	}
+}
+
+// deliver hands a picture to every viewer. A JPEG viewer that is behind gets the newest only. An H.264
+// viewer waiting for a keyframe gets nothing until one; one that falls h264Queue behind waits for the
+// next, which it asks for.
+func (f *Feature) deliver(pic media, key bool, c codec) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for ch, waiting := range f.subs {
+		if waiting {
+			if !key {
+				continue
+			}
+			f.subs[ch] = false
+		}
+		if c == codecH264 {
+			select {
+			case ch <- pic:
+			default: // too far behind: it starts again at a keyframe
+				f.subs[ch] = true
+				f.wantKey.Store(true)
+			}
+			continue
+		}
+		select {
+		case <-ch: // behind: the older picture goes
+		default:
+		}
+		ch <- pic
+	}
+}
+
+// rateStats are what the stream did over the last statsEvery, logged then, so a stream that falls short
+// of its rate says why: the camera offering too few frames, developing them, or encoding them. The pump
+// and the encoder each count their part.
+type rateStats struct {
+	mu                 sync.Mutex
+	c                  codec
+	since              time.Time
+	seen0              int64 // cameraSeen at the start
+	taken, sent        int
+	devN, encN         int
+	devTime, encTime   time.Duration
+	devWorst, encWorst time.Duration
+	bytes              int
+}
+
+// statsEvery is how often a running stream logs its rate.
+const statsEvery = time.Minute
+
+// wantYUV is whether the stream's pictures go to the H.264 encoder, which takes YCbCr (cameraFrames).
+var wantYUV atomic.Bool
+
+// cameraSeen counts the frames the camera has handed the stream, skipped ones too.
+var cameraSeen atomic.Int64
+
+func (s *rateStats) start(c codec) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reset(c)
+}
+
+// reset starts the counts again; s.mu is held.
+func (s *rateStats) reset(c codec) {
+	s.c, s.since, s.seen0 = c, time.Now(), cameraSeen.Load()
+	s.taken, s.sent, s.devN, s.encN, s.bytes = 0, 0, 0, 0, 0
+	s.devTime, s.encTime, s.devWorst, s.encWorst = 0, 0, 0, 0
+}
+
+func (s *rateStats) took() {
+	s.mu.Lock()
+	s.taken++
+	s.mu.Unlock()
+}
+
+func (s *rateStats) developed(d time.Duration) {
+	s.mu.Lock()
+	s.devN++
+	s.devTime += d
+	s.devWorst = max(s.devWorst, d)
+	s.mu.Unlock()
+}
+
+func (s *rateStats) encoded(d time.Duration, n int) {
+	s.mu.Lock()
+	s.encN++
+	s.encTime += d
+	s.encWorst = max(s.encWorst, d)
+	s.bytes += n
+	s.mu.Unlock()
+}
+
+// sentOne counts a picture handed out, and logs once statsEvery has passed.
+func (s *rateStats) sentOne() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sent++
+	if time.Since(s.since) >= statsEvery {
+		s.log()
+	}
+}
+
+func (s *rateStats) flush() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.log()
+}
+
+// log says the counts and starts them again; s.mu is held.
+func (s *rateStats) log() {
+	secs := time.Since(s.since).Seconds()
+	if secs < 1 || s.taken == 0 {
+		return
+	}
+	avg := func(t time.Duration, n int) time.Duration {
+		if n == 0 {
+			return 0
+		}
+		return (t / time.Duration(n)).Round(100 * time.Microsecond)
+	}
+	slog.Info("camera streaming: rate", "codec", s.c,
+		"camera_fps", fmt.Sprintf("%.1f", float64(cameraSeen.Load()-s.seen0)/secs),
+		"taken_fps", fmt.Sprintf("%.1f", float64(s.taken)/secs), "sent_fps", fmt.Sprintf("%.1f", float64(s.sent)/secs),
+		"develop", avg(s.devTime, s.devN), "develop_worst", s.devWorst.Round(time.Millisecond),
+		"encode", avg(s.encTime, s.encN), "encode_worst", s.encWorst.Round(time.Millisecond),
+		"kbit_s", int(float64(s.bytes)*8/1000/secs))
+	s.reset(s.c)
 }
 
 // letAllGo lets every viewer go.
@@ -828,9 +971,20 @@ func cameraFrames() (<-chan frame, func(), error) {
 	}
 	out := make(chan frame, 1)
 	stop := camera.Get().Frames.Listen(func(fr *camera.Frame) {
+		cameraSeen.Add(1)
 		next := func() image.Image {
 			if raw, ok := any(fr).(interface{ RawJPEG() []byte }); ok && len(raw.RawJPEG()) > 0 {
 				return panelJPEGImage{frame: fr, jpeg: raw.RawJPEG()}
+			}
+			// The H.264 encoder takes 4:2:0 YCbCr as it is: where the camera develops straight to it,
+			// no RGBA picture is made, nor converted again in the helper.
+			if wantYUV.Load() {
+				if y, ok := any(fr).(interface{ YCbCr() *image.YCbCr }); ok {
+					if img := y.YCbCr(); img != nil {
+						return img
+					}
+					return nil
+				}
 			}
 			if img := fr.Image(); img != nil {
 				return img

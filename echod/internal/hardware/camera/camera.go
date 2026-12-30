@@ -1014,6 +1014,76 @@ func renderRows(img *image.RGBA, raw []byte, lut *[3][2048]uint8, from, to int) 
 	}
 }
 
+// YCbCr is the frame as Image has it, as a 4:2:0 YCbCr picture, developed straight from the sensor's
+// frame with no RGBA picture on the way: the H.264 stream's picture (feature/camstream), which its
+// encoder takes as it is. BT.601 with limited range, which is what a decoder takes an H.264 stream that
+// says nothing of its colour to be. Rows are done in bands across up to four cores. Not kept on the
+// frame: the stream is its one user. Nil for a frame with nothing in it.
+func (f *Frame) YCbCr() *image.YCbCr {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.raw == nil {
+		return nil
+	}
+	lut := f.level().tables()
+	w, h := Width&^1, Height&^1
+	img := image.NewYCbCr(image.Rect(0, 0, w, h), image.YCbCrSubsampleRatio420)
+	pairs := h / 2
+	workers := min(4, runtime.GOMAXPROCS(0), pairs)
+	var wg sync.WaitGroup
+	for i := range workers {
+		from, to := i*pairs/workers, (i+1)*pairs/workers
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			renderYCbCrRows(img, f.raw, lut, w, from, to)
+		}()
+	}
+	wg.Wait()
+	return img
+}
+
+// renderYCbCrRows paints output row pairs from to to (rows 2*from up to 2*to) of a 4:2:0 picture w wide:
+// each output pixel is one Bayer cell, as in renderRows, and each chroma sample the four pixels it covers.
+func renderYCbCrRows(img *image.YCbCr, raw []byte, lut *[3][2048]uint8, w, from, to int) {
+	var rows [4][]uint16
+	for i := range rows {
+		rows[i] = make([]uint16, sensorW)
+	}
+	lr, lg, lb := &lut[0], &lut[1], &lut[2]
+	swap := sensor.blueFirst
+	cell := func(r0, r1 []uint16, x int) (int32, int32, int32) {
+		r, g, b := r0[2*x], r0[2*x+1]+r1[2*x], r1[2*x+1]
+		if swap {
+			r, b = b, r
+		}
+		return int32(lr[r<<1]), int32(lg[g]), int32(lb[b<<1])
+	}
+	luma := func(r, g, b int32) uint8 { return uint8((66*r+129*g+25*b+128)>>8 + 16) }
+	for p := from; p < to; p++ {
+		y := 2 * p
+		for i := range rows {
+			line := 2*y + i
+			unpackLine(raw[line*bytesPerLine:(line+1)*bytesPerLine], rows[i])
+		}
+		y0 := img.Y[y*img.YStride:]
+		y1 := img.Y[(y+1)*img.YStride:]
+		cb := img.Cb[p*img.CStride:]
+		cr := img.Cr[p*img.CStride:]
+		for x := 0; x < w; x += 2 {
+			ra, ga, ba := cell(rows[0], rows[1], x)
+			rb, gb, bb := cell(rows[0], rows[1], x+1)
+			rc, gc, bc := cell(rows[2], rows[3], x)
+			rd, gd, bd := cell(rows[2], rows[3], x+1)
+			y0[x], y0[x+1] = luma(ra, ga, ba), luma(rb, gb, bb)
+			y1[x], y1[x+1] = luma(rc, gc, bc), luma(rd, gd, bd)
+			r, g, b := ra+rb+rc+rd, ga+gb+gc+gd, ba+bb+bc+bd
+			cb[x/2] = uint8((-38*r-74*g+112*b+512)>>10 + 128)
+			cr[x/2] = uint8((112*r-94*g-18*b+512)>>10 + 128)
+		}
+	}
+}
+
 // tables are per-channel lookups from an 11-bit level to an 8-bit output: gain, scale to white,
 // gamma.
 func (t tone) tables() *[3][2048]uint8 {
