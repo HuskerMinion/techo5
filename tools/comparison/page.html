@@ -14,7 +14,7 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <style>
-/* Layout: intro and filters on top; a scrolling table with a fixed header and feature column beside a details panel */
+/* Layout: tabs; the Features tab has the picks beside a scrolling table, and a click opens the details card */
 :root {
   --bg: #f4f6f7; --panel: #ffffff; --fg: #1d2529; --muted: #5b6970; --line: #d5dde1; --accent: #0f6f74;
   --yes: #1f7a3a; --yes-bg: #e3f3e7; --part: #8a5a00; --part-bg: #fbf0d5; --no: #a3262a; --no-bg: #f8e1e1;
@@ -47,8 +47,6 @@ a { color: var(--accent); }
 .chip:focus-visible, td.cell:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .why { margin: 4px 0 10px; padding: 8px 12px; border-radius: 8px; background: var(--part-bg); color: var(--fg); font-size: 14px; max-width: none; }
 .why button { margin-left: 8px; }
-.grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
-@media (max-width: 960px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 .scroller { max-height: 75vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 table { border-collapse: separate; border-spacing: 0; font-size: 14px; width: 100%; }
 th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); }
@@ -69,7 +67,7 @@ tr.lacks th.feat, tr.lacks td { opacity: .45; } /* a row the picked devices have
 .pill.bydev { outline: 1px dashed currentColor; outline-offset: 1px; } /* an answer for the picked devices, not the whole project */
 .chip .sdot { font-size: 10px; margin-right: 4px; } .chip.s-off { opacity: .45; } /* one project shown: its support per device */
 .secnote { font: 400 12px var(--body); color: var(--muted); text-transform: none; letter-spacing: 0; margin-left: 8px; }
-.detail { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; position: sticky; top: 12px; min-width: 0; }
+.detail { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; min-width: 0; }
 .detail h3 { margin: 4px 0 6px; font-size: 17px; }
 .detail p { margin: 6px 0; overflow-wrap: anywhere; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 12px; }
@@ -80,9 +78,6 @@ tr.lacks th.feat, tr.lacks td { opacity: .45; } /* a row the picked devices have
 .card dd { margin: 0; overflow-wrap: anywhere; }
 .card ul { margin: 0; padding-left: 20px; font-size: 14px; }
 footer { margin-top: 40px; font-size: 14px; color: var(--muted); }
-.picker { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 6px 0 14px; }
-.picker h2 { margin: 0 0 8px; font-size: 17px; }
-.picker p { margin: 8px 0 0; font-size: 14px; }
 .dev { display: block; margin-top: 3px; font: 600 11px var(--body); text-transform: none; letter-spacing: 0; }
 .d-yes { color: var(--yes); background: var(--yes-bg); } .d-lineage { color: var(--part); background: var(--part-bg); }
 .d-progress { color: var(--prog); background: var(--prog-bg); } .d-no { color: var(--no); background: var(--no-bg); }
@@ -92,19 +87,46 @@ button.star[aria-pressed="true"] { color: var(--part); }
 button.star:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .devgrid td { text-align: center; white-space: nowrap; }
 .devgrid th[scope="row"] { text-align: left; font-weight: 400; white-space: nowrap; }
-/* Devices by maker: every one in view, with no fold */
-.devgroups { display: grid; gap: 12px; }
-.devgroup h3 { font-size: 14px; margin: 0 0 6px; }
-.devline { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 10px; align-items: baseline; margin-bottom: 6px; }
-.devline .label { letter-spacing: .04em; }
-.devgroup + .devgroup { border-top: 1px solid var(--line); padding-top: 12px; }
-.devgroup.flat { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 10px; align-items: baseline; }
-.devgroup.flat h3 { margin: 0; }
-.jump { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 14px; }
-.filters { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 4px; margin: 0 0 14px; }
-.frow { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 10px; align-items: baseline; margin-bottom: 10px; }
-.frow .toolbar { margin: 0; }
-@media (max-width: 700px) { .devline, .frow { grid-template-columns: minmax(0, 1fr); } .devgroup.flat { grid-template-columns: minmax(0, 1fr); } }
+/* One screen: tabs on top, picks at the side, and only the table scrolls (wide windows) */
+.wrap { padding: 14px 16px 16px; }
+.top h1 { font-size: 22px; margin: 0 0 2px; }
+.top p { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+.tabs { display: flex; flex-wrap: wrap; gap: 0 4px; align-items: center; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+.tabs button { font: 600 15px var(--body); border: 0; background: none; color: var(--muted); padding: 8px 14px; cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tabs .find { margin-left: auto; font-size: 14px; padding: 6px 0; }
+.view { min-width: 0; }
+.split { display: grid; grid-template-columns: 325px minmax(0, 1fr); gap: 14px; align-items: start; }
+.side { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 11px; display: grid; gap: 8px; }
+.side h2 { font-size: 15px; margin: 0 0 6px; }
+.side h3 { font-size: 13px; margin: 0 0 4px; color: var(--accent); }
+.rowpick { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; font-size: 14px; }
+.side .chip { font-size: 12.5px; padding: 2px 9px; }
+.side .chips { gap: 4px; }
+.sidehead { display: flex; justify-content: space-between; align-items: baseline; }
+.devgroups { display: grid; gap: 6px; }
+.devgroup + .devgroup { border-top: 1px solid var(--line); padding-top: 6px; }
+.devline + .devline { margin-top: 5px; }
+.devline .label { display: block; margin-bottom: 2px; font-size: 10.5px; letter-spacing: .04em; }
+#devMode { margin-top: 8px; }
+.main { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+.main .legend { margin: 0; font-size: 13px; gap: 4px 12px; }
+.main .why { margin: 0; }
+.notes p { margin: 0; font-size: 13px; } .notes { max-height: 5.2em; overflow: auto; }
+.detail { position: fixed; right: 16px; bottom: 16px; z-index: 9; width: min(380px, calc(100vw - 32px)); max-height: 60vh; overflow: auto; box-shadow: 0 8px 30px rgb(0 0 0 / .35); }
+.detail .x { float: right; border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; }
+#one { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; align-items: start; }
+#one .card dl { grid-template-columns: minmax(0, 8em) minmax(0, 1fr); }
+@media (min-width: 1100px) and (min-height: 620px) {
+  .wrap { height: 100vh; display: flex; flex-direction: column; }
+  .view { flex: 1; min-height: 0; overflow: auto; }
+  .split { overflow: hidden; align-items: stretch; }
+  .side { overflow: auto; align-content: start; }
+  #v-devices { display: flex; flex-direction: column; }
+  .scroller { max-height: none; flex: 1; min-height: 0; }
+}
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } .tabs .find { margin-left: 0; } }
 tr.grp th { background: var(--bg); color: var(--accent); font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .06em; text-align: left; }
 tr.grp td { background: var(--bg); }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
@@ -112,44 +134,42 @@ tr.grp td { background: var(--bg); }
 </head>
 <body>
 <div class="wrap">
-  <img class="banner" src="banner.jpg" alt="" width="2600" height="470">
-  <header class="intro">
+  <header class="top">
     <h1>Echo project comparison</h1>
-    <p>People often ask how the projects that bring Echo devices and other screens to Home Assistant compare. This page lists what each one covers. It isn't a ranking: each project is good work with its own focus, and the right one depends on your devices and what you want from them.</p>
-    <p>This page is kept by TECHO5's author, so read it with that in mind. Every project was checked the same way, TECHO5 included. <a href="#how">How the page was made</a></p>
-    <p><b><a href="choose/">Not sure where to start? Answer a few questions</a></b> about your devices and what you want, and see which projects fit.</p>
-    <p class="muted">Checked {{CHECKED}}. These projects move fast, so some cells will be out of date soon. Spot something wrong or missing? <a href="{{ISSUES}}">Open an issue</a> and it will be fixed. Projects are in alphabetical order.</p>
+    <p>What each project that brings Echo devices and other screens to Home Assistant covers. It isn't a ranking. This page is kept by TECHO5's author, so read it with that in mind. <a href="#about">How it was made</a> · Checked {{CHECKED}}</p>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button role="tab" id="t-features" aria-controls="v-features" data-tab="features">Features</button>
+      <button role="tab" id="t-devices" aria-controls="v-devices" data-tab="devices">Devices</button>
+      <button role="tab" id="t-projects" aria-controls="v-projects" data-tab="projects">Projects</button>
+      <button role="tab" id="t-about" aria-controls="v-about" data-tab="about">About this page</button>
+      <a class="find" href="choose/">Not sure? Answer a few questions</a>
+    </nav>
   </header>
-  <nav class="jump" aria-label="On this page"><a href="#features">Features</a><a href="#devices">Devices</a><a href="#projects">The projects</a><a href="#how">How this page was made</a></nav>
 
-  <section class="picker" aria-labelledby="pickTitle">
-    <h2 id="pickTitle">1. Which devices do you have?</h2>
-    <div class="chips" id="anyDev" style="margin-bottom:10px"></div>
-    <div class="devgroups" id="devChips"></div>
-    <div class="toolbar" id="devMode" hidden>
-      <span class="label">Show projects that list</span>
-      <div class="chips">
-        <button class="chip" data-mode="all" aria-pressed="true">All of them</button>
-        <button class="chip" data-mode="any" aria-pressed="false">Any of them</button>
+  <main id="v-features" class="view split" role="tabpanel" aria-labelledby="t-features">
+    <aside class="side" aria-label="Pick what to compare">
+      <section aria-labelledby="pickTitle">
+        <div class="sidehead"><h2 id="pickTitle">Your devices</h2><span id="anyDev"></span></div>
+        <div class="devgroups" id="devChips"></div>
+        <div id="devMode" hidden><span class="label">Show projects that list</span>
+          <div class="chips">
+            <button class="chip" data-mode="all" aria-pressed="true">All of them</button>
+            <button class="chip" data-mode="any" aria-pressed="false">Any of them</button>
+          </div></div>
+      </section>
+      <section>
+        <h2>Projects</h2>
+        <div class="chips" id="projChips"></div>
+      </section>
+    </aside>
+    <div class="main">
+      <div class="chips" id="secChips" role="group" aria-label="Feature group"></div>
+      <div class="rowpick">
+        <label><input type="checkbox" id="diffOnly"> Only rows where they differ</label>
+        <label><input type="checkbox" id="starOnly"> Only picked features</label>
+        <span class="muted" id="starNote">Click ☆ next to a feature to pick it.</span>
+        <button class="chip" id="starClear" hidden>Clear picks</button>
       </div>
-    </div>
-    <p id="devNote" class="muted">Pick one or more to see only the projects that list them.</p>
-    <p id="soloNote" class="muted" hidden></p>
-  </section>
-
-  <section class="filters" aria-labelledby="filtTitle">
-    <h2 id="filtTitle" style="margin:0 0 10px;font-size:17px">2. What do you want to compare?</h2>
-    <div class="frow"><span class="label">Features</span><div class="chips" id="secChips"></div></div>
-    <div class="frow"><span class="label">Projects</span><div class="chips" id="projChips"></div></div>
-    <div class="frow"><span class="label">Rows</span><div class="toolbar">
-      <label><input type="checkbox" id="diffOnly"> Only rows where they differ</label>
-      <label><input type="checkbox" id="starOnly"> Only picked features</label>
-      <span class="muted" id="starNote">Click ☆ next to a feature to pick it.</span>
-      <button class="chip" id="starClear" hidden>Clear picks</button>
-    </div></div>
-  </section>
-
-  <h2 id="features">Features</h2>
   <div class="legend" aria-label="What the answers mean">
     <span><span class="pill p-Yes">Yes</span> in a release</span>
     <span><span class="pill p-Partly">Partly</span> per the row's definition</span>
@@ -159,36 +179,32 @@ tr.grp td { background: var(--bg); }
     <span><span class="pill p-na">n/a</span> doesn't apply</span>
     <span><span class="dag">†</span> has a note</span>
   </div>
+      <p class="why" id="why" hidden></p>
+      <div class="scroller"><table id="tbl"></table></div>
+      <div class="notes"><p id="devNote" class="muted"></p><p id="soloNote" class="muted" hidden></p></div>
+    </div>
+  </main>
 
-  <p class="why" id="why" hidden></p>
-  <div class="grid">
-    <div class="scroller"><table id="tbl"></table></div>
-    <aside class="detail" id="detail" aria-live="polite">
-      <span class="label">Details</span>
-      <p class="muted">Click a cell to see its note, its source and what the row counts as Yes or Partly.</p>
-    </aside>
-  </div>
+  <main id="v-devices" class="view" role="tabpanel" aria-labelledby="t-devices" hidden>
+    <p class="muted">Which devices each project lists. Click a cell for its note and source.</p>
+    <div class="scroller"><table class="devgrid" id="devgrid"></table></div>
+  </main>
 
-  <h2 id="devices">Devices</h2>
-  <p class="muted">Which devices each project lists. Click a cell for its note and source.</p>
-  <div class="scroller" style="max-height:none"><table class="devgrid" id="devgrid"></table></div>
+  <main id="v-projects" class="view" role="tabpanel" aria-labelledby="t-projects" hidden>
+    <div class="chips" id="onePick" role="group" aria-label="Project"></div>
+    <div id="one"></div>
+  </main>
 
-  <h2 id="projects">The projects</h2>
-  <div class="cards" id="facts"></div>
-
-  <h2>Also does</h2>
-  <p class="muted">Released features that no row covers, as each project's reviewer picked them.</p>
-  <div class="cards" id="also"></div>
-
-  <h2>What each project focuses on</h2>
-  <p class="muted">In each project's own terms.</p>
-  <div class="cards" id="focus"></div>
-
-  <h2 id="how">How this page was made</h2>
-  <p>To keep it even, it was built the same way for every project, TECHO5 included: a separate reviewer for each project read only that project's public repos and listed every feature, the rows come from all seven lists, and each answer was checked by a second reviewer. Every cell shows only what each project's own GitHub repos say, plus, for devices, what users report in its issues and discussions (the note says so). Reports elsewhere (Reddit, Discord, forums) aren't counted, and nothing here was tested by me. Not found means nothing was found there, not that it can't work.</p>
-
-  <footer id="sources"></footer>
+  <main id="v-about" class="view" role="tabpanel" aria-labelledby="t-about" hidden>
+    <img class="banner" src="banner.jpg" alt="" width="2600" height="470">
+    <p>People often ask how the projects that bring Echo devices and other screens to Home Assistant compare. This page lists what each one covers. It isn't a ranking: each project is good work with its own focus, and the right one depends on your devices and what you want from them.</p>
+    <h2>How this page was made</h2>
+    <p>To keep it even, it was built the same way for every project, TECHO5 included: a separate reviewer for each project read only that project's public repos and listed every feature, the rows come from all seven lists, and each answer was checked by a second reviewer. Every cell shows only what each project's own GitHub repos say, plus, for devices, what users report in its issues and discussions (the note says so). Reports elsewhere (Reddit, Discord, forums) aren't counted, and nothing here was tested by me. Not found means nothing was found there, not that it can't work.</p>
+    <p>Checked {{CHECKED}}. These projects move fast, so some cells will be out of date soon. Spot something wrong or missing? <a href="{{ISSUES}}">Open an issue</a> and it will be fixed. Projects are in alphabetical order.</p>
+    <footer id="sources"></footer>
+  </main>
 </div>
+<aside class="detail" id="detail" aria-live="polite" hidden></aside>
 <script>
 const D = /*DATA*/null;
 const P = D.projects, R = D.rows, C = D.cells, SECS = D.sections;
@@ -206,6 +222,8 @@ const lists = (k, id) => ["yes", "lineage", "progress"].includes(dev(k, id)[0]);
 const fits = k => !st.dev.size || [...st.dev][st.mode === "all" ? "every" : "some"](id => lists(k, id));
 const shown = () => P.filter(p => !st.hide.has(p.key) && fits(p.key));
 const short = id => DV.find(x => x.id === id).name.replace(/^Echo /, "");
+// A device's name without the maker or line its heading already gives: "2nd gen" under Echo Dot.
+const brief = (d, g) => d.name.startsWith(d.line + " ") ? d.name.slice(d.line.length + 1) : d.group !== "other" && d.name.startsWith(g.name + " ") && !/^\w+ \d/.test(d.name) ? d.name.slice(g.name.length + 1) : d.name;
 const lower = w => w.replace(/^./, c => c.toLowerCase());
 // A row that needs a screen or a camera, when every picked device has none: its answers are about
 // the projects' other devices, so the row is grayed and says so rather than showing Yes for a Dot.
@@ -249,7 +267,7 @@ function devChips() {
     const s = best(id), t = on.map(p => `${p.name}: ${DEVWORD[dev(p.key, id)[0]]}`).join(" · ");
     return [SC[s] ? `<span class="sdot" style="color:var(${SC[s]})" aria-hidden="true">●</span>` : "", SC[s] ? "" : " s-off", ` title="${esc(t)}"`]; };
   const chip = ([id, n]) => { const [dot, cls, t] = mark(id);
-    return `<button class="chip${cls}" aria-pressed="${id ? st.dev.has(id) : !st.dev.size}" data-dev="${esc(id)}"${t}>${dot}${esc(n)}</button>`; };
+    return `<button class="chip${cls}" aria-pressed="${id ? st.dev.has(id) : !st.dev.size}" data-dev="${esc(id)}"${id ? ` aria-label="${esc(DV.find(d => d.id === id).name)}"` : ""}${t}>${dot}${esc(n)}</button>`; };
   const sn = document.getElementById("soloNote");
   sn.hidden = !some;
   if (some) {
@@ -260,12 +278,12 @@ function devChips() {
       (by("progress").length ? ` In progress: ${by("progress").join(", ")}.` : "") + (on.length > 1 ? " Hover a device for each project's answer." : "") + " Turn the other projects back on to compare them all.";
   }
   // Every device is in view, by maker; a maker with several product lines gets a row for each.
-  document.getElementById("anyDev").innerHTML = chip(["", "Any device"]);
+  document.getElementById("anyDev").innerHTML = chip(["", "Any"]);
   document.getElementById("devChips").innerHTML = D.devices.groups.map(g => {
     const ds = DV.filter(d => d.group === g.id && !d.nopick), lines = [...new Set(ds.map(d => d.line || ""))];
-    const row = xs => `<div class="chips">${xs.map(d => chip([d.id, d.name])).join("")}</div>`;
-    return `<div class="devgroup${lines.length < 2 ? " flat" : ""}" role="group" aria-label="${esc(g.name)}"><h3>${esc(g.name)}</h3>` + (lines.length < 2 ? row(ds)
-      : lines.map(l => `<div class="devline"><span class="label">${esc(l)}</span>${row(ds.filter(d => (d.line || "") === l))}</div>`).join("")) + "</div>";
+    const row = xs => `<div class="chips">${xs.map(d => chip([d.id, brief(d, g)])).join("")}</div>`;
+    return `<div class="devgroup" role="group" aria-label="${esc(g.name)}"><h3>${esc(g.name)}</h3>` +
+      lines.map(l => `<div class="devline">${l ? `<span class="label">${esc(l)}</span>` : ""}${row(ds.filter(d => (d.line || "") === l))}</div>`).join("") + "</div>";
   }).join("");
   document.getElementById("devMode").hidden = st.dev.size < 2;
   document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === st.mode));
@@ -340,13 +358,40 @@ function table() {
   if (!any) h += `<tr><td colspan="${ps.length + 1}" class="muted">${st.starOnly && !st.star.size ? "Click ☆ next to a feature to pick it, or turn off Only picked features." : "No rows match. Turn a filter off to see more."}</td></tr>`;
   document.getElementById("tbl").innerHTML = h + "</tbody>";
 }
+// The details card floats over the page's corner; Escape or its × closes it.
+function showDetail() {
+  const el = document.getElementById("detail");
+  el.insertAdjacentHTML("afterbegin", `<button class="x" id="closeDetail" aria-label="Close">×</button>`);
+  el.hidden = false; el.scrollTop = 0;
+}
+const hideDetail = () => { document.getElementById("detail").hidden = true; if (st.sel) { st.sel = null; table(); } };
+const TABS = ["features", "devices", "projects", "about"];
+function tab(t) {
+  if (t === "how") t = "about";
+  if (!TABS.includes(t)) t = "features";
+  hideDetail();
+  for (const x of TABS) {
+    document.getElementById("v-" + x).hidden = x !== t;
+    document.getElementById("t-" + x).setAttribute("aria-selected", x === t);
+  }
+}
+let one = P[0].key;
+function oneProject() {
+  const p = P.find(x => x.key === one);
+  document.getElementById("onePick").innerHTML = P.map(x => `<button class="chip" aria-pressed="${x.key === one}" data-one="${esc(x.key)}">${esc(x.name)}</button>`).join("");
+  document.getElementById("one").innerHTML = `<div class="card"><h3>${esc(p.name)}</h3><p>${esc(p.focus)}</p><dl>` +
+    facts.map(r => { const [a, n, u] = ans(p.key, r.id);
+      return `<dt>${esc(r.name)}</dt><dd>${esc(a)}${n ? " (" + esc(n) + ")" : ""}${u ? ` <a href="${link(u)}" target="_blank" rel="noopener">source</a>` : ""}</dd>`; }).join("") +
+    `</dl></div><div class="card"><h3>Also does</h3><p class="muted">Released features that no row covers, as the project's reviewer picked them.</p><ul>` +
+    p.also.map(x => `<li>${esc(x)}</li>`).join("") + "</ul></div>";
+}
 function devDetail(k, id) {
   const d = DV.find(x => x.id === id), p = P.find(x => x.key === k), [s, n, u] = dev(k, id);
   const el = document.getElementById("detail");
   el.innerHTML = `<span class="label">${esc(p.name)} · Devices</span><h3>${esc(d.name)}</h3>
     <p><span class="pill d-${esc(s)}">${esc(DEVWORD[s])}</span></p>${n ? `<p>${esc(n)}</p>` : ""}
     ${u ? `<p><a href="${link(u)}" target="_blank" rel="noopener">Source</a></p>` : ""}`;
-  el.scrollIntoView({ block: "nearest" });
+  showDetail();
 }
 function devGrid() {
   let h = "<thead><tr><th>Device</th>" + P.map(p => `<th>${esc(p.name)}</th>`).join("") + "</tr></thead><tbody>";
@@ -368,11 +413,14 @@ function detail(k, id) {
     <p class="muted"><b>What counts:</b> ${esc(r.def)}</p>` +
     (by ? `<p class="muted">This is the answer for the picked device${st.dev.size > 1 ? "s" : ""}. Across all its devices the project's answer is ${esc(whole[0])}${whole[1] ? ": " + esc(whole[1]) : "."}</p>` : "") +
     (grayed(r) ? `<p class="muted">The picked device${st.dev.size > 1 ? "s have" : " has"} no ${esc(lackOf(r))}: this answer is for the project's devices that have one.</p>` : "");
-  if (window.matchMedia("(max-width: 960px)").matches) el.scrollIntoView({ block: "nearest" });
+  showDetail();
 }
 document.addEventListener("click", e => {
-  const t = e.target.closest("button.chip, button.star, td.cell");
+  const t = e.target.closest("button.chip, button.star, button[data-tab], #closeDetail, td.cell");
   if (!t) return;
+  if (t.id === "closeDetail") return hideDetail();
+  if (t.dataset.tab) { history.replaceState(null, "", "#" + t.dataset.tab); return tab(t.dataset.tab); }
+  if (t.dataset.one) { one = t.dataset.one; return oneProject(); }
   if (t.id === "showAll") {
     st.dev.clear(); st.hide.clear(); st.sec = "All"; st.diff = false; st.starOnly = false;
     document.getElementById("diffOnly").checked = false; document.getElementById("starOnly").checked = false;
@@ -393,22 +441,18 @@ document.addEventListener("click", e => {
   } else if (t.dataset.k) { st.sel = [t.dataset.k, t.dataset.r]; table(); detail(t.dataset.k, t.dataset.r); }
 });
 document.addEventListener("keydown", e => {
+  if (e.key === "Escape") hideDetail();
   if ((e.key === "Enter" || e.key === " ") && e.target.matches("td.cell")) { e.preventDefault(); e.target.click(); }
 });
 document.getElementById("diffOnly").addEventListener("change", e => { st.diff = e.target.checked; table(); });
 document.getElementById("starOnly").addEventListener("change", e => { st.starOnly = e.target.checked; table(); });
 
-document.getElementById("facts").innerHTML = P.map(p => `<div class="card"><h3>${esc(p.name)}</h3><dl>` +
-  facts.map(r => { const [a, n, u] = ans(p.key, r.id);
-    return `<dt>${esc(r.name)}</dt><dd>${esc(a)}${n ? " (" + esc(n) + ")" : ""}${u ? ` <a href="${link(u)}" target="_blank" rel="noopener">source</a>` : ""}</dd>`; }).join("") +
-  "</dl></div>").join("");
-document.getElementById("also").innerHTML = P.map(p => `<div class="card"><h3>${esc(p.name)}</h3><ul>` +
-  p.also.map(x => `<li>${esc(x)}</li>`).join("") + "</ul></div>").join("");
-document.getElementById("focus").innerHTML = P.map(p => `<div class="card"><h3>${esc(p.name)}</h3><p>${esc(p.focus)}</p></div>`).join("");
 document.getElementById("sources").innerHTML = "<b>Sources.</b> " + P.map(p => `${esc(p.name)}: ` +
   p.repos.map(([n, u]) => `<a href="${link(u)}">${esc(n)}</a>`).join(", ")).join(" · ") +
   ` · Also as a <a href="https://github.com/HuskerMinion/techo5/blob/main/docs/comparison.md">markdown page</a>.`;
-devChips(); chips(); stars(); table(); devGrid();
+devChips(); chips(); stars(); table(); devGrid(); oneProject();
+tab(location.hash.slice(1));
+addEventListener("hashchange", () => tab(location.hash.slice(1)));
 </script>
 </body>
 </html>
