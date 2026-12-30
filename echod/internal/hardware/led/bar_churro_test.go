@@ -148,3 +148,89 @@ func TestBarMotionsAreInTheCatalog(t *testing.T) {
 		}
 	}
 }
+
+// While Beacon's middle is on the bar one LED is the near-white of its palette, steadily, and it never
+// takes the bar over: at most two are, and there is red beside them (techo5-dot#219).
+func TestTheBarsBeaconIsWhiteWithRedBesideIt(t *testing.T) {
+	hot := alarm[len(alarm)-1]
+	white := func(c Color) bool { return c.B >= hot.B/2 }
+	seen := 0
+	for i, leds := range barFrames(t, EffectBeacon, false)[:22] { // the first sweep
+		at := -2.5 + float64(i)*FrameInterval.Seconds()/0.9*(barLast+5)
+		if at < 0 || at > barLast {
+			continue
+		}
+		seen++
+		whites, reds, top := 0, 0, Color{}
+		for _, c := range leds {
+			if white(c) {
+				whites++
+			} else if c.R >= 60 && c.G < c.R/4 && c.B < c.R/4 {
+				reds++
+			}
+			if bright(c) > bright(top) || bright(c) == bright(top) && c.B > top.B {
+				top = c
+			}
+		}
+		if top != hot {
+			t.Errorf("frame %d: the brightest LED is %v, not %v: %v", i, top, hot, leds)
+		}
+		if whites > 2 || reds == 0 {
+			t.Errorf("frame %d: %d white and %d red: %v", i, whites, reds, leds)
+		}
+	}
+	if seen < 8 {
+		t.Fatalf("looked at only %d frames", seen)
+	}
+}
+
+// Sunset Spiral has its violet on the bar at any moment, bright enough to see.
+func TestTheBarsSunsetSpiralShowsItsViolet(t *testing.T) {
+	for i, leds := range barFrames(t, EffectSunsetSpiral, false) {
+		if !slices.ContainsFunc(leds, func(c Color) bool { return c.B >= 80 && c.R <= 0x70 && c.G < 0x20 }) {
+			t.Fatalf("frame %d has no violet: %v", i, leds)
+		}
+	}
+}
+
+// Every LED of Rainbow comes to a blue with next to nothing else in it.
+func TestTheBarsRainbowReachesBlue(t *testing.T) {
+	all := barFrames(t, EffectRainbow, false)
+	for k := range barModules {
+		if !slices.ContainsFunc(all, func(leds []Color) bool {
+			c := leds[k]
+			return c.B >= 0x90 && c.R <= c.B/6 && c.G <= c.B/6
+		}) {
+			t.Errorf("LED %d is never blue", k)
+		}
+	}
+}
+
+// The pellets are all back, and have been for a moment, before Pac-Man comes in again, and none comes back
+// at once.
+func TestPacMansPelletsComeBackBeforeHim(t *testing.T) {
+	pellet := pellets[1]
+	all := barFrames(t, EffectPacMan, false)
+	him := func(leds []Color) bool {
+		return slices.ContainsFunc(leds, func(c Color) bool { return bright(c) > 0 && c.B < c.R/2 })
+	}
+	entrances := 0
+	for i := 6; i < len(all); i++ {
+		if him(all[i]) && !him(all[i-1]) {
+			entrances++
+			for _, before := range all[i-5 : i] {
+				if before[2] != pellet || before[4] != pellet {
+					t.Errorf("he comes in at frame %d with the bar at %v just before", i, before)
+				}
+			}
+		}
+		for _, k := range []int{2, 4} {
+			if bright(all[i-1][k]) == 0 && bright(all[i][k]) > bright(pellet)/2 && !him(all[i]) {
+				t.Errorf("frame %d: a pellet is back at once: %v", i, all[i])
+			}
+		}
+	}
+	if entrances < 2 {
+		t.Fatalf("he came in %d times in ten seconds", entrances)
+	}
+}
