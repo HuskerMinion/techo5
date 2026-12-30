@@ -222,12 +222,6 @@ func addonFaceShowTime(id string) bool {
 	return false
 }
 
-// addonFaceOwnTimers reports whether face add-on id draws the running timers itself.
-func addonFaceOwnTimers(id string) bool {
-	t := addonFacesNow.Load()
-	return t != nil && t.ownTimers[id]
-}
-
 // addonFaceName returns the display name of face add-on id.
 func addonFaceName(id string) string {
 	if t := addonFacesNow.Load(); t != nil {

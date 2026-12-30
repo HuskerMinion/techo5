@@ -494,3 +494,9 @@ func (d *Display) panelBoardBusy(ringing, update bool) bool {
 // addonBackEdge is how near the left edge a swipe right starts to be the back gesture: where a swipe in
 // opens the dashboard from the clock.
 func (d *Display) addonBackEdge() int { return d.r.drawerEdge() }
+
+// addonFaceOwnTimers reports whether face add-on id draws the running timers itself.
+func addonFaceOwnTimers(id string) bool {
+	t := addonFacesNow.Load()
+	return t != nil && t.ownTimers[id]
+}
