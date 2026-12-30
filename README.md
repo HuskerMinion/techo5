@@ -80,7 +80,8 @@ On nearly all of them:
   they share a house word.
 - [Add-ons](docs/setup.md#add-ons) from a signed catalog, or your own.
 
-The Echo 4th gen can also be Home Assistant's [Zigbee or Thread radio](docs/zigbee-thread.md).
+The Echo 4th gen can also be Home Assistant's [Zigbee or Thread radio](docs/zigbee-thread.md). So can the
+Echo Plus 2nd gen ([its guide](docs/echo-plus-2-radio.md)).
 
 The exceptions: the Skylight has no microphone, and TECHO5 Panel has no AirPlay, Spotify Connect,
 Bluetooth audio or add-ons.
@@ -111,6 +112,7 @@ Assistant. [Setting it up](docs/setup.md) covers all of it.
 | <img src="docs/images/badges/donut.png" alt="" width="36" align="absmiddle"> **Echo Dot, 3rd gen** (2018, `donut`) | D9N29T | [install-donut.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-donut.md) | Working on several units |
 | <img src="docs/images/badges/crumpet.png" alt="" width="36" align="absmiddle"> **Echo Dot, 3rd gen, 2019 model** (`crumpet`) | C78MP8 | [install-crumpet.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-crumpet.md) | Working on ten units (ported by [@Jer0](https://github.com/Jer0)) |
 | <img src="docs/images/badges/cupcake.png" alt="" width="36" align="absmiddle"> **Echo Input** (2018, `cupcake`) | C1125P | [install-cupcake.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cupcake.md) | Working on several units |
+| <img src="docs/images/badges/lidar.png" alt="" width="36" align="absmiddle"> **Echo Plus, 2nd gen** (2018, `lidar`) | L9D29R | [install-lidar.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-lidar.md) | New, run on one unit; has a [Zigbee and Thread radio](docs/echo-plus-2-radio.md) for Home Assistant |
 | <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen** (2020, `brownie`) | B7W64E | [install-brownie.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-brownie.md) | Working on several units; optional Linux 6.18 ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-brownie.md#dot-4-on-linux-618)) |
 | <img src="docs/images/badges/ganache.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen with clock** (2020, `ganache`) | B7W644 | [install-ganache.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md) | Working on several units; optional Linux 6.18 ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md#linux-618)) |
 | <img src="docs/images/badges/laser.png" alt="" width="36" align="absmiddle"> **Echo, 4th gen** (2020, `laser`) | L4S3RE | [install-laser.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-laser.md) | Working on three units; new [Zigbee and Thread radio](docs/zigbee-thread.md) for Home Assistant |

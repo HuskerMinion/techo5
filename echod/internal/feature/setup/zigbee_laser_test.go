@@ -1,4 +1,4 @@
-//go:build dot && cannoli && brownie && laser
+//go:build (dot && cannoli && brownie && laser) || (dot && lidar)
 
 package setup
 
@@ -12,7 +12,19 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
-type fakeZigbee struct{ state string }
+type fakeZigbee struct {
+	state     string
+	protocols []string
+}
+
+func (f *fakeZigbee) Protocols() []string { return f.protocols }
+func (f *fakeZigbee) Protocol() string {
+	if config.Get().Zigbee.Thread {
+		return "Thread"
+	}
+	return "Zigbee"
+}
+func (f *fakeZigbee) SetProtocol(v string) error { return config.Set().Zigbee().Thread(v == "Thread") }
 
 func (f *fakeZigbee) State() string             { return f.state }
 func (f *fakeZigbee) SetOn(on bool) error       { return config.Set().Zigbee().On(on) }
@@ -22,13 +34,7 @@ func TestZigbeeSection(t *testing.T) {
 	f, c := in(t)
 	z := &fakeZigbee{state: "Off"}
 	was := zigbeeRadio
-	zigbeeRadio = func() interface {
-		State() string
-		SetOn(bool) error
-		SetAddress(string) error
-	} {
-		return z
-	}
+	zigbeeRadio = func() radio { return z }
 	defer func() { zigbeeRadio = was }()
 
 	draw := func() string {
@@ -44,6 +50,17 @@ func TestZigbeeSection(t *testing.T) {
 	}
 	if got := config.Get().Zigbee; !got.On || got.Address != "198.51.100.7" {
 		t.Fatalf("saved %+v", got)
+	}
+	if strings.Contains(draw(), "protocol") {
+		t.Error("a choice of protocol for a radio that has none")
+	}
+	z.protocols = []string{"Zigbee", "Thread"}
+	if got := draw(); !strings.Contains(got, "<option selected>Zigbee</option><option>Thread</option>") {
+		t.Errorf("the protocols are not offered:\n%s", got)
+	}
+	post(t, f, c, url.Values{"what": {"zigbee"}, "on": {"yes"}, "address": {"198.51.100.7"}, "protocol": {"Thread"}, "was_protocol": {"Zigbee"}})
+	if got := config.Get().Zigbee; !got.On || !got.Thread {
+		t.Errorf("Thread: saved %+v", got)
 	}
 	z.state = `In use <b>`
 	if got := draw(); !strings.Contains(got, " checked") || !strings.Contains(got, `value="198.51.100.7"`) ||

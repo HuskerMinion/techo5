@@ -1,4 +1,4 @@
-//go:build dot && !donut && !cannoli
+//go:build dot && !donut && !cannoli && !lidar
 
 package update
 

@@ -884,13 +884,21 @@ func (p *Player) setOutput(out Output) {
 	slog.Info("output changed", "output", out)
 }
 
+// hasJackDetect is whether the board has a hardware plug-detect switch for its 3.5 mm jack.
+// Boards with a jack but no hardware detect (paths_lidar.go) clear this so manual selection of
+// Headphones / AUX and Line In is not blocked by DetectOutput reporting the speaker.
+var hasJackDetect = true
+
+// HasJackDetect reports whether the board can tell that something is in its jack.
+func HasJackDetect() bool { return hasJackDetect }
+
 // desiredOutput resolves the selected mode to the output the codec should use.
 func (p *Player) desiredOutput(detected Output) Output {
 	switch p.outputMode {
 	case OutputModeSpeaker, OutputModeLineIn:
 		return OutputSpeaker
 	case OutputModeHeadphone:
-		if detected == OutputHeadphone {
+		if !hasJackDetect || detected == OutputHeadphone {
 			return OutputHeadphone
 		}
 		return OutputSpeaker
@@ -953,8 +961,12 @@ func (p *Player) Reopen() {
 	slog.Info("speaker path written again")
 }
 
-// watchJack tracks the physical headphone jack and updates playback routing.
+// watchJack tracks the physical headphone jack and updates playback routing. Without a switch in the jack
+// there is nothing to track, and SetOutputMode does all the routing.
 func (p *Player) watchJack(ctx context.Context) {
+	if !hasJackDetect {
+		return
+	}
 	t := time.NewTicker(jackPoll)
 	defer t.Stop()
 

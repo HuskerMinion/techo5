@@ -1,4 +1,4 @@
-//go:build (!dot && !spot && !panel) || (dot && !donut && !cannoli)
+//go:build (!dot && !spot && !panel) || (dot && !donut && !cannoli && !lidar)
 
 package mic
 

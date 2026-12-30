@@ -55,6 +55,10 @@ func main() {
 		// The Echo Pop 1st gen (churro) has a 64-bit userspace ("arm64-churro", internal/update/arch_churro.go).
 		arm64Churro  = flag.String("arm64-churro", "", "the Echo Pop 1st gen build (-tags dot,cannoli,churro), hashed and measured")
 		rootfsChurro = flag.String("rootfs-arm64-churro", "", "the Echo Pop 1st gen rootfs tarball, hashed and measured")
+		// The Echo Plus 2nd gen (lidar) is 64-bit too ("arm64-lidar", internal/update/arch_lidar.go). Its rootfs is a
+		// whole slot: kernel, device tree and root filesystem.
+		arm64Lidar  = flag.String("arm64-lidar", "", "the Echo Plus 2nd gen build (-tags dot,lidar), hashed and measured")
+		rootfsLidar = flag.String("rootfs-arm64-lidar", "", "the Echo Plus 2nd gen update tarball, hashed and measured")
 		// The Echo Spot likewise ("arm-spot", internal/update/arch_spot.go).
 		// The Echo Dot 4th gen's 6.18 SquashFS image (internal/update/image618.go): published under the key
 		// arm64-brownie618, with the lowest kernel ABI it boots on and what its tree takes on flash.
@@ -114,6 +118,7 @@ func main() {
 		"arm64-brownie": *arm64Brownie,
 		"arm-laser":     *armLaser,
 		"arm64-churro":  *arm64Churro,
+		"arm64-lidar":   *arm64Lidar,
 		"arm-spot":      *armSpot,
 	}
 	rootfses := map[string]string{
@@ -126,6 +131,7 @@ func main() {
 		"arm64-brownie618": *imageBrownie618,
 		"arm-laser":        *rootfsLaser,
 		"arm64-churro":     *rootfsChurro,
+		"arm64-lidar":      *rootfsLidar,
 		"arm-spot":         *rootfsSpot,
 		"arm-athena":       *rootfsAthena,
 		"arm-skylight":     *rootfsSkylight,
@@ -377,7 +383,7 @@ func runDelta(m update.Manifest, from string, builds map[string]string, rootfses
 		}
 	}
 	if m.Version == "" || from == "" || !hasBuild {
-		return fmt.Errorf("mkmanifest: -version, -from and at least one of -arm64/-arm/-arm-dot/-arm-donut/-arm-cannoli/-arm-brownie/-arm64-brownie/-arm-laser/-arm64-churro/-arm-spot are required")
+		return fmt.Errorf("mkmanifest: -version, -from and at least one of -arm64/-arm/-arm-dot/-arm-donut/-arm-cannoli/-arm-brownie/-arm64-brownie/-arm-laser/-arm64-churro/-arm64-lidar/-arm-spot are required")
 	}
 	if err := checkVersion(m.Version); err != nil {
 		return err

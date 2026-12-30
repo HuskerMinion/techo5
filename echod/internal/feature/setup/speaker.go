@@ -111,7 +111,9 @@ func speakerSection(w http.ResponseWriter, token string) {
 	if !eq && p.ToneNeedsEQ() {
 		fmt.Fprintf(w, `<p>%s</p>`, html.EscapeString(tr("ui_needs_speaker_eq_which_is_off")))
 	}
-	fmt.Fprintf(w, `<p><label><input type="checkbox" name="eq" value="yes" style="width:auto"%s> %s</label><input type="hidden" name="was_eq" value="%t"></p>`, checkedIf(eq), tr("web_speaker_eq"), eq)
+	if p.EQAvailable() {
+		fmt.Fprintf(w, `<p><label><input type="checkbox" name="eq" value="yes" style="width:auto"%s> %s</label><input type="hidden" name="was_eq" value="%t"></p>`, checkedIf(eq), tr("web_speaker_eq"), eq)
+	}
 	if speaker.HasJack {
 		choiceField(w, "output", tr("web_speaker_audio_output"), media.OutputChoices(), p.Output())
 	}

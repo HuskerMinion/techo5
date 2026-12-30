@@ -13,8 +13,8 @@ import (
 // btbridge over /dev/stpbt) and forced fixed-off on TECHO5's 64-bit mainline 6.18 kernel (arm64,
 // MT7663 on btmtksdio). Other Dot builds stay unaffected by arm64.
 func TestSecureConnectionsBrownie49VsMainline618(t *testing.T) {
-	if layout.Churro() {
-		t.Skip("the Echo Pop has Secure Connections off for good on every kernel")
+	if layout.Churro() || layout.Lidar() {
+		t.Skip("the Echo Pop and the Echo Plus 2nd gen have Secure Connections off for good")
 	}
 	oldArch := brownieArch
 	t.Cleanup(func() { brownieArch = oldArch })

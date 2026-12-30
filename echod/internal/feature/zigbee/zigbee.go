@@ -10,20 +10,25 @@
 // of the protection:
 //
 //   - the addresses Home Assistant holds an ESPHome API connection from, with the device's own key
-//     (lib/hapeers), and for grace after the last one ended;
+//     (lib/hapeers), and for grace after the last one ended; where that is an IPv6 one, the same machine's
+//     IPv4 address too (partner.go);
 //   - one more address, if somebody gave one on the setup page.
 //
 // Everything else is closed at once, and the device's firewall lets nobody else as far as that (door.go). It
 // is off on a new device, and off, nothing listens and nothing runs. The radio's driver, loaded when it is
 // first turned on, stays loaded until the device restarts.
 //
-// The package builds everywhere, so that its tests run with every build's; it is in the Echo 4th gen's
-// daemon alone (component/all, all_laser.go).
+// On the Echo Plus 2nd gen (lidar) the radio is a Silicon Labs EFR32 on a serial port and there is no program:
+// the bytes go straight to it, and it runs the firmware of one protocol at a time (backend_lidar.go).
+//
+// The package builds everywhere, so that its tests run with every build's; it is in the daemons of those
+// two alone (component/all, all_laser.go).
 package zigbee
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -71,10 +76,12 @@ const (
 type Feature struct {
 	on    *esphome.Switch
 	state *esphome.TextSensor
+	mode  *esphome.Select // nil where the radio does not take a choice of protocol
 
-	path   string
-	listen func() (net.Listener, error)
-	srv    *server
+	path       string
+	listen     func() (net.Listener, error)
+	checkRadio func(context.Context) (problem, detail string)
+	srv        *server
 
 	wake chan struct{}
 
@@ -96,13 +103,20 @@ var (
 // Get is the one.
 func Get() *Feature {
 	once.Do(func() {
-		shared = build(programPath, func() (net.Listener, error) { return net.Listen("tcp", ":"+Port) })
+		shared = defaultFeature()
 	})
 	return shared
 }
 
 func build(path string, listen func() (net.Listener, error)) *Feature {
-	f := &Feature{path: path, listen: listen, srv: newServer(path), wake: make(chan struct{}, 1), doorWake: make(chan struct{}, 1)}
+	f := &Feature{
+		path:       path,
+		listen:     listen,
+		checkRadio: func(ctx context.Context) (string, string) { return check(ctx, path) },
+		srv:        newServer(path),
+		wake:       make(chan struct{}, 1),
+		doorWake:   make(chan struct{}, 1),
+	}
 	f.on = &esphome.Switch{
 		Base: esphome.Base{ObjectID: "zigbee_thread_radio", Name: "Zigbee and Thread radio", Icon: "mdi:zigbee",
 			Category: esphome.CategoryConfig},
@@ -126,24 +140,88 @@ func allowed(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return false
 	}
-	return ip == config.Get().Zigbee.Allowed() || hapeers.Default.Known(ip, grace)
+	return ip == config.Get().Zigbee.Allowed() || hapeers.Default.Known(ip, grace) || shares.has(ip)
 }
 
 // addresses is every address allowed says yes to, for the firewall, but for those of a tailnet: the server
-// turns them away however they come (web.AwayConn).
-func addresses() []netip.Addr {
-	out := hapeers.Default.List(grace)
+// turns them away however they come (web.AwayConn). missing is whether another may turn up soon (partners).
+func addresses() (out []netip.Addr, missing bool) {
+	out = hapeers.Default.List(grace)
+	more, missing := shares.list()
+	for _, a := range more {
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
 	if a := config.Get().Zigbee.Allowed(); a.IsValid() && !slices.Contains(out, a) {
 		out = append(out, a)
 	}
-	return slices.DeleteFunc(out, func(a netip.Addr) bool { return web.Away(a.String()) })
+	return slices.DeleteFunc(out, func(a netip.Addr) bool { return web.Away(a.String()) }), missing
 }
 
 func (f *Feature) Name() string { return "zigbee and thread radio" }
 
-func (f *Feature) Entities() []esphome.Entity { return []esphome.Entity{f.on, f.state} }
+func (f *Feature) Entities() []esphome.Entity {
+	if f.mode != nil {
+		return []esphome.Entity{f.on, f.mode, f.state}
+	}
+	return []esphome.Entity{f.on, f.state}
+}
 
-func (f *Feature) Restore(c config.Config) { f.on.Set(c.Zigbee.On) }
+func (f *Feature) Restore(c config.Config) {
+	f.on.Set(c.Zigbee.On)
+	if f.mode != nil {
+		f.mode.Set(protocol(c.Zigbee.Thread))
+	}
+}
+
+// The protocols a radio that runs one at a time is offered.
+const (
+	protocolZigbee = "Zigbee"
+	protocolThread = "Thread"
+)
+
+func protocol(thread bool) string {
+	if thread {
+		return protocolThread
+	}
+	return protocolZigbee
+}
+
+// SetProtocol chooses the radio's protocol: whoever has the radio is let go, and it starts afresh. The same
+// one again tries a radio that could not be started once more, as SetOn does. A choice that could not be saved
+// holds until the daemon ends (config.Store.Update), so it is served and shown all the same.
+func (f *Feature) SetProtocol(v string) error {
+	if f.mode != nil {
+		defer func() { f.mode.Set(f.Protocol()) }()
+	}
+	if v != protocolZigbee && v != protocolThread {
+		return fmt.Errorf("%q is not a protocol of the radio", v)
+	}
+	thread, was := v == protocolThread, config.Get().Zigbee.Thread
+	var err error
+	if thread != was {
+		err = config.Set().Zigbee().Thread(thread)
+	}
+	_, trouble := f.srv.status()
+	f.mu.Lock()
+	if thread != was || f.problem != "" || trouble != "" {
+		f.turn++
+	}
+	f.mu.Unlock()
+	f.poke()
+	return err
+}
+
+// Protocol is the radio's protocol, and Protocols what it may be: none where it does not take a choice.
+func (f *Feature) Protocol() string { return protocol(config.Get().Zigbee.Thread) }
+
+func (f *Feature) Protocols() []string {
+	if f.mode == nil {
+		return nil
+	}
+	return f.mode.Options
+}
 
 // SetOn turns the radio on or off: the switch in Home Assistant and on the setup page. On again while it is
 // on tries a radio that could not be started once more.
@@ -212,6 +290,7 @@ func (f *Feature) Run(ctx context.Context) error {
 	// A key thrown away takes the Home Assistant that had it off the radio too. So does leaving it, which has
 	// turned the setting off by now (feature/api, leave.go).
 	defer hapeers.Default.Forgotten.Listen(func(struct{}) {
+		shares.forget()
 		f.srv.drop()
 		f.on.Set(config.Get().Zigbee.On)
 		f.poke()
@@ -293,7 +372,11 @@ func (f *Feature) keepDoors(ctx context.Context) (wait func()) {
 		tick := time.NewTicker(doorsAgain)
 		defer tick.Stop()
 		for {
-			shut := !f.doors.set(addresses())
+			want, missing := addresses()
+			shut := !f.doors.set(want)
+			if shares.revoked() {
+				f.srv.drop() // the firewall lets an open connection go on
+			}
 			f.mu.Lock()
 			news := shut != f.shut
 			f.shut = shut
@@ -304,22 +387,43 @@ func (f *Feature) keepDoors(ctx context.Context) (wait func()) {
 				}
 				f.poke()
 			}
-			select {
-			case <-ctx.Done():
+			if !f.doorsWait(ctx, tick.C, want, missing) {
 				return
-			case <-f.doorWake:
-			case <-tick.C:
 			}
 		}
 	}()
 	return func() { <-done }
 }
 
+// doorsWait waits until the rules are to be looked at again, false once ctx ends. While an address of Home
+// Assistant's is missing it asks for it more often, which runs no iptables.
+func (f *Feature) doorsWait(ctx context.Context, tick <-chan time.Time, have []netip.Addr, missing bool) bool {
+	for {
+		var soon <-chan time.Time
+		if missing {
+			soon = time.After(partnerAgain)
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-f.doorWake:
+			return true
+		case <-tick:
+			return true
+		case <-soon:
+		}
+		var want []netip.Addr
+		if want, missing = addresses(); !slices.Equal(want, have) {
+			return true // set asks again, and lets go whoever has to
+		}
+	}
+}
+
 // serve checks the radio, opens the port and takes clients until ctx ends. A radio that fails the check is
 // not tried again by itself: what it lacks does not come by waiting. Turning the switch off and on does.
 func (f *Feature) serve(ctx context.Context) {
 	f.srv.forgive()
-	problem, detail := check(ctx, f.path)
+	problem, detail := f.checkRadio(ctx)
 	if ctx.Err() != nil {
 		return
 	}

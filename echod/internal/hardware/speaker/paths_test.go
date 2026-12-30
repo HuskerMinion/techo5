@@ -21,6 +21,10 @@ func TestGainForStepUnknownOutput(t *testing.T) {
 }
 
 func TestDesiredOutput(t *testing.T) {
+	// As on a board that sees a plug; the one that does not has a test of its own (paths_lidar_test.go).
+	was := hasJackDetect
+	hasJackDetect = true
+	t.Cleanup(func() { hasJackDetect = was })
 	cases := []struct {
 		name     string
 		mode     OutputMode

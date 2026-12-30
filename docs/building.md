@@ -138,6 +138,15 @@ go test -tags dot,cannoli,churro ./...
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags dot,cannoli,churro -o ../bin/echod-arm64-churro ./cmd/echod
 ```
 
+The Echo Plus 2nd gen (`lidar`, MT8516, arm64, Linux 7.3) is `-tags dot,lidar`, the Dot 2nd gen's build with
+its own board files on a 64-bit userspace (`echod-arm64-lidar`):
+
+```
+cd echod
+go test -tags dot,lidar ./...
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags dot,lidar -o ../bin/echod-arm64-lidar ./cmd/echod
+```
+
 What is read off the hardware and what is still open (which of the converter's channels is which
 microphone on the top, which of eTDM2's two slots the mono amplifier plays) is said at the top of
 `internal/hardware/mic/device_cannoli.go`, `internal/hardware/speaker/paths_cannoli.go` and
@@ -468,7 +477,7 @@ publishing its own releases needs its own key, a daemon built with its public ke
 `TECHO5_SIGN_KEY` never leaves the maintainer's machine — it is not a GitHub Actions secret, and the
 build itself does not need to happen locally to keep that true. Pushing a release tag runs
 [.github/workflows/build.yml](../.github/workflows/build.yml), which tests every device's build and
-builds `echod-arm`, `echod-arm-dot`, `echod-arm-donut`, `echod-arm-cannoli`, `echod-arm-brownie`, `echod-arm-laser`, `echod-arm64-brownie`, `echod-arm64-churro` and `echod-arm-spot`, the TECHO5 Deck agents and, on a Show tag, the Show 8 2nd gen's U-Boot (the boot
+builds `echod-arm`, `echod-arm-dot`, `echod-arm-donut`, `echod-arm-cannoli`, `echod-arm-brownie`, `echod-arm-laser`, `echod-arm64-brownie`, `echod-arm64-churro`, `echod-arm64-lidar` and `echod-arm-spot`, the TECHO5 Deck agents and, on a Show tag, the Show 8 2nd gen's U-Boot (the boot
 layer), on GitHub's own runners, attesting (via
 Sigstore, keyless) that they came from that exact commit and tag — so anyone, not just the maintainer,
 can check a release actually matches this repo's source instead of trusting that it does.

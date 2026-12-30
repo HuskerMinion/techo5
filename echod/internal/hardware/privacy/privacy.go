@@ -53,8 +53,8 @@ func present(path string) bool {
 
 // softwareCut is set by a device whose mute exists only in software (the Echo Spot), and for the
 // software mute over a hardware latch: the 2nd gen Show 8 on TECHO5's mainline kernel and the 2nd gen
-// Show 5 (platform_athena.go), and the Echo Dot 3rd to 5th gen, the Echo Input, the Echo 4th gen and the
-// Echo Pop (platform_donut.go). Nothing else ever sets it.
+// Show 5 (platform_athena.go), and the Echo Dot 3rd to 5th gen, the Echo Input, the Echo 4th gen, the
+// Echo Pop and the Echo Plus 2nd gen (platform_donut.go). Nothing else ever sets it.
 var softwareCut atomic.Bool
 
 // SoftwareCut reports whether the capture source must hand on silence: a software mute is on, or

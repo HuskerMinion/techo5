@@ -11,8 +11,8 @@ import (
 // connections.
 const pairable = 0
 
-// openCentral is bluetoothd's GATT client on the Echo 2nd gen, and nil on the Dot 2nd and 3rd gen,
-// whose proxy makes no connections: lending them there is untested.
+// openCentral is bluetoothd's GATT client on the Echo 2nd gen, and nil on the Dot 2nd and 3rd gen and the
+// Echo Plus 2nd gen, whose proxy makes no connections: lending them there is untested.
 var openCentral = centralFor(layout.Radar())
 
 // centralFor is openCentral for a board. The Echo 2nd gen (radar) shares its build with the Dot 2nd gen,

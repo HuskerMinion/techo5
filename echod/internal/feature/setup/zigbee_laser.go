@@ -1,4 +1,4 @@
-//go:build dot && cannoli && brownie && laser
+//go:build (dot && cannoli && brownie && laser) || (dot && lidar)
 
 package setup
 
@@ -18,17 +18,21 @@ func init() {
 	findKeywords["zigbee"] = []string{"zigbee", "thread", "matter", "z2m", "zigbee2mqtt", "border", "router"}
 }
 
-// zigbeeRadio is the part of the radio the section uses; a variable for the tests.
-var zigbeeRadio = func() interface {
+// radio is the part of the radio the section uses.
+type radio interface {
 	State() string
 	SetOn(bool) error
 	SetAddress(string) error
-} {
-	return zigbee.Get()
+	Protocols() []string // none where the radio does not take a choice
+	Protocol() string
+	SetProtocol(string) error
 }
 
-// zigbeeSection is the Echo 4th gen's Zigbee and Thread radio (feature/zigbee): off by default, and who may
-// use it besides Home Assistant.
+// zigbeeRadio is the radio; a variable for the tests.
+var zigbeeRadio = func() radio { return zigbee.Get() }
+
+// zigbeeSection is the Zigbee and Thread radio (feature/zigbee) of the Echo 4th gen and the Echo Plus 2nd gen:
+// off by default, the protocol where the radio runs one at a time, and who may use it besides Home Assistant.
 func zigbeeSection(w http.ResponseWriter, token string) {
 	c := config.Get().Zigbee
 	state := zigbeeRadio().State()
@@ -45,6 +49,9 @@ func zigbeeSection(w http.ResponseWriter, token string) {
 	if c.On {
 		fmt.Fprintf(w, `<p class="note">%s</p>`, trf("web_zigbee_now_s", html.EscapeString(state)))
 	}
+	if choices := zigbeeRadio().Protocols(); len(choices) > 0 {
+		choiceField(w, "protocol", tr("web_zigbee_protocol"), choices, zigbeeRadio().Protocol())
+	}
 	fmt.Fprintf(w, `
 	 <label for="zbaddr">%s</label>
 	 <input id="zbaddr" name="address" value="%s" placeholder="%s" autocomplete="off">
@@ -60,6 +67,11 @@ func saveZigbee(r *http.Request) string {
 	// The address first: turned on, the radio is never open to one just taken away.
 	if err := zigbeeRadio().SetAddress(address); err != nil {
 		return err.Error()
+	}
+	if v, ok := changed(r, "protocol"); ok && len(zigbeeRadio().Protocols()) > 0 {
+		if err := zigbeeRadio().SetProtocol(v); err != nil {
+			return err.Error()
+		}
 	}
 	on := r.PostFormValue("on") == "yes"
 	if err := zigbeeRadio().SetOn(on); err != nil {

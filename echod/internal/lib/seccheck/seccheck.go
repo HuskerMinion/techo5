@@ -886,6 +886,12 @@ func imageSlotFails(root mountEntry, top map[string]mountEntry) []string {
 	return fails
 }
 
+// ramRoot is whether / is the RAM filesystem the kernel unpacks its initramfs into, where that is the whole
+// system: the Echo Plus 2nd gen (lidar). Nothing written there reaches the flash.
+func ramRoot(board string, root mountEntry) bool {
+	return board == "lidar" && slices.Contains([]string{"rootfs", "tmpfs", "ramfs"}, root.fstype)
+}
+
 func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) {
 	all, top, err := parseMounts(env.path("proc/mounts"))
 	if err != nil {
@@ -906,7 +912,7 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 	// 2019 refresh crumpet) boot a slot that is a directory of the store on UBIFS: root and /store are read-write UBIFS with noatime by design,
 	// written only by root (boot.sh, slotctl). The tmpfs, debugfs and world-writable checks after this
 	// still apply as on every board.
-	ubiSlots, imageRoot := isRawNANDUBIBoard(env.board()), false
+	ubiSlots, imageRoot, inRAM := isRawNANDUBIBoard(env.board()), false, false
 	if !ok {
 		fails = append(fails, "/ missing from /proc/mounts")
 	} else if ubiSlots {
@@ -923,6 +929,11 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 			}
 		}
 		otaActive = true // the store is read-write too: the same slot layout
+	} else if inRAM = ramRoot(env.board(), rootMnt); inRAM {
+		otaActive = true // the store is a folder of /data (boot.sh), read-write as /data is
+		if m, ok := top["/store"]; ok && !m.hasOpt("noatime") {
+			fails = append(fails, "/store missing noatime")
+		}
 	} else if !rootMnt.hasOpt("ro") {
 		otaActive = slotctlRunning(env)
 		if !otaActive {
@@ -974,6 +985,10 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 	}
 	if imageRoot {
 		add("mounts_root_and_tmpfs", "emmc", Pass, "/ a read-only image with its changes in RAM; /run, /tmp, /var/log, /var/tmp, /dev/shm on tmpfs; no debugfs")
+		return
+	}
+	if inRAM {
+		add("mounts_root_and_tmpfs", "emmc", Pass, "/ in RAM; /run, /tmp, /var/log, /var/tmp, /dev/shm on tmpfs; no debugfs")
 		return
 	}
 	if ubiSlots {

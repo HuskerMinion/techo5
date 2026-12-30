@@ -53,3 +53,7 @@ func Brownie() bool { return false }
 // Churro is whether this is the Echo Pop 1st gen, which has a build of its own (board_churro.go): never
 // on this one.
 func Churro() bool { return false }
+
+// Lidar is whether this is the Echo Plus 2nd gen, which has a build of its own (board_lidar.go): never
+// on this one.
+func Lidar() bool { return false }

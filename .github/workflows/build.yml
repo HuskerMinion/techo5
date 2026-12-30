@@ -1,6 +1,6 @@
 name: Build release binaries
 
-# Builds echod-arm, echod-arm-dot, echod-arm-donut, echod-arm-cannoli, echod-arm-brownie, echod-arm-laser, echod-arm64-brownie, echod-arm64-churro and echod-arm-spot, the TECHO5 Deck agent for Windows, macOS
+# Builds echod-arm, echod-arm-dot, echod-arm-donut, echod-arm-cannoli, echod-arm-brownie, echod-arm-laser, echod-arm64-brownie, echod-arm64-churro, echod-arm64-lidar and echod-arm-spot, the TECHO5 Deck agent for Windows, macOS
 # and Linux, and the Echo Show 8 2nd gen's U-Boot (the boot layer, job uboot), on GitHub's runners from a tagged
 # commit, and attests that the published binaries were
 # built from that exact source — so anyone can verify a
@@ -99,6 +99,9 @@ jobs:
           # userspace.
           go test -tags dot,cannoli,churro ./...
           GOOS=linux GOARCH=arm64 go vet -tags dot,cannoli,churro ./...
+          # The Echo Plus 2nd gen (lidar): mainline Linux kernel, 64-bit userspace.
+          go test -tags dot,lidar ./...
+          GOOS=linux GOARCH=arm64 go vet -tags dot,lidar ./...
           go test -tags spot ./...
           # The panel is built on the Show's code, so a change on main that breaks it shows here, not
           # only when a panel tag is pushed.
@@ -139,6 +142,7 @@ jobs:
           # The Echo Pop 1st gen (churro): the Dot 5th gen's build with its own board files, on the
           # Pop's 64-bit userspace (Linux 6.18).
           GOARCH=arm64 go build -tags dot,cannoli,churro -trimpath -ldflags "$ldflags" -o ../bin/echod-arm64-churro ./cmd/echod
+          GOARCH=arm64 go build -tags dot,lidar -trimpath -ldflags "$ldflags" -o ../bin/echod-arm64-lidar ./cmd/echod
 
       # The TECHO5 Deck agent, for the computers a Show's deck presses keys on. Named without the
       # version, so a link to the latest release's file never changes.
@@ -157,7 +161,7 @@ jobs:
 
       - name: Checksums
         working-directory: bin
-        run: sha256sum echod-arm echod-arm-dot echod-arm-donut echod-arm-cannoli echod-arm-brownie echod-arm-laser echod-arm64-brownie echod-arm64-churro echod-arm-spot techo5-deck-* > SHA256SUMS
+        run: sha256sum echod-arm echod-arm-dot echod-arm-donut echod-arm-cannoli echod-arm-brownie echod-arm-laser echod-arm64-brownie echod-arm64-churro echod-arm64-lidar echod-arm-spot techo5-deck-* > SHA256SUMS
 
       # Cryptographically ties these files to this exact workflow run, source commit and tag (Sigstore,
       # keyless). Check by hand with:
@@ -174,6 +178,7 @@ jobs:
             bin/echod-arm-laser
             bin/echod-arm64-brownie
             bin/echod-arm64-churro
+            bin/echod-arm64-lidar
             bin/echod-arm-spot
             bin/techo5-deck-*
 
@@ -189,6 +194,7 @@ jobs:
             bin/echod-arm-laser
             bin/echod-arm64-brownie
             bin/echod-arm64-churro
+            bin/echod-arm64-lidar
             bin/echod-arm-spot
             bin/techo5-deck-*
             bin/SHA256SUMS

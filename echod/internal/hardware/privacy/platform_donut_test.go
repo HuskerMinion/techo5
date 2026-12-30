@@ -1,4 +1,4 @@
-//go:build dot && (donut || cannoli)
+//go:build dot && (donut || cannoli || lidar)
 
 package privacy
 
@@ -181,10 +181,10 @@ func TestPlatformMuteSelectsGpioPrivacyOrMainlineLatch(t *testing.T) {
 		gpioPrivacyDir = filepath.Join(t.TempDir(), "absent-gpio-privacy")
 		softwareCut.Store(false)
 
-		wantMainline := layout.Cannoli()
+		wantMainline := layout.Cannoli() || layout.Lidar()
 		if got := useMainlineLatch(); got != wantMainline {
-			t.Fatalf("useMainlineLatch() = %v, want %v (Brownie=%v, Cannoli=%v)",
-				got, wantMainline, layout.Brownie(), layout.Cannoli())
+			t.Fatalf("useMainlineLatch() = %v, want %v (Brownie=%v, Cannoli=%v, Lidar=%v)",
+				got, wantMainline, layout.Brownie(), layout.Cannoli(), layout.Lidar())
 		}
 		m, err := platformMute()
 		if err != nil {
