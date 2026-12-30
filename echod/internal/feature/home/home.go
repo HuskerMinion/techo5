@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -320,6 +321,9 @@ type Feature struct {
 	// slideshowGen so a hide does not throw away a walk of the library under way (keepGathered filters
 	// Hidden itself).
 	hideGen uint64
+
+	// swiping is a swipe's step waiting or at work: the swipes meanwhile are let go of (StepSlideshow).
+	swiping atomic.Bool
 	// slideshowWake has slideshowLoop work out again when to look: a photo was put up outside it (a
 	// swipe, a hide), and may be due before the look it was waiting for. Nil while it is not running.
 	slideshowWake chan struct{}
