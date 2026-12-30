@@ -1276,10 +1276,11 @@ func (m *Manager) room(id string, v catalog.Version, arch string) error {
 		already := min(max(duMB(filepath.Join(m.dir(id), "state")), 0), int64(v.DiskMB))
 		need -= already
 	}
-	need += storageReserveMB
+	reserve := storageReserve(m.root)
+	need += reserve
 	if free < need {
 		err := fmt.Errorf("addons: it needs about %d MB of room on the device's storage (%d MB of which TECHO5 keeps free for updates), and %d MB is free",
-			need, storageReserveMB, free)
+			need, reserve, free)
 		if keepsFireOS() {
 			err = fmt.Errorf("%w. This Echo also keeps Fire OS, which leaves little room for add-ons", err)
 		}

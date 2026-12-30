@@ -2,6 +2,8 @@
 
 package addons
 
+import "github.com/HuskerMinion/techo5/echod/internal/update"
+
 // storageReserveMB is the room left free on /data when an add-on is installed or updated on a Dot.
 // The Echo Dot 5th gen's /data partition is only 179 MB (~170 MB usable empty, ~118-124 MB free on
 // a TECHO5-only unit), so the Show build's 160 MB reserve left no room to install any catalog
@@ -24,3 +26,16 @@ package addons
 // settings and logs, and gives 40 MB of margin over the ~40 MB tarball on A/B Dots, while leaving
 // ~38-44 MB usable for add-ons on a TECHO5-only Dot 5.
 const storageReserveMB = 80
+
+// deviceStorageReserve is the updater's estimate for this device, where it has one; a variable for tests.
+var deviceStorageReserve = update.AddonUpdateReserveMB
+
+// storageReserve is storageReserveMB, except on the 2019 Echo Dot 3rd gen (crumpet): its /data holds about
+// 119 MB and it updates by delta, so an add-on there leaves what that delta is estimated to need, with a
+// margin. The other Dots keep 80 MB for a full update (#1293).
+func storageReserve(path string) int64 {
+	if mb, ok := deviceStorageReserve(path); ok && mb > 0 {
+		return mb
+	}
+	return storageReserveMB
+}

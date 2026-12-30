@@ -3955,6 +3955,11 @@ Docker container.
 Satellite devices in one house agree on which of them answers a wake word: it relays Nearest device's
 claims between the two. It runs as a Docker container beside Home Assistant.
 
+An install or an update of an add-on leaves room for TECHO5's own updates: 80 MB on a Dot and 160 MB on
+the other devices. On the 2019 Echo Dot 3rd gen (crumpet), TECHO5 instead keeps the estimated room of its
+next delta update plus 2 MB, counting what emptying the previous release's slot would give back when that
+slot's size was recorded. If it cannot make that estimate, it keeps 80 MB there too.
+
 Every install shows this warning first, and you have to tick the box under it to go on:
 
 > **Add-ons run on this device with access to its microphones, speaker, network and your Home Assistant
