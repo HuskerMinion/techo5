@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +36,9 @@ import (
 // every call under the same lockout as the assistant's own (feature/assistant's TurnGate): once a turn
 // has read outside words, nothing that changes anything runs in it. A Home Assistant tool changes
 // something unless it is known to only look things up, and brings outside words in unless it is one of
-// Home Assistant's own intents that do not (bringsOutsideWords).
+// Home Assistant's own intents that do not (bringsOutsideWords), or one the owner has listed as only acting
+// in the house (config.Realtime.HouseTools): a house whose Assist tools are scripts could otherwise do one
+// thing a wake word, since the first script would hold back the next.
 //
 // Every session is held to a turn's length (realtimeTurn) and the day's minutes (config.Realtime), which
 // the provider bills by.
@@ -205,7 +208,8 @@ type rtTurn struct {
 	at     time.Time // when the session opened, for the day's count
 	gate   ToolGate  // this turn's lockout, never swapped
 	tools  map[string]mcp.Tool
-	token  string // Home Assistant's, for its tools' calls
+	token  string          // Home Assistant's, for its tools' calls
+	house  map[string]bool // the owner's house tools as the turn opened; a list changed since is the next turn's
 	cap    *time.Timer
 	ends   time.Time // when cap ends it
 	saying strings.Builder
@@ -353,6 +357,12 @@ func (r *rtBackend) open(gen int) {
 		gate = newGate()
 	}
 	t := &rtTurn{gen: gen, gate: gate, tools: map[string]mcp.Tool{}, token: rc.MCPToken}
+	if len(rc.HouseTools) > 0 {
+		t.house = make(map[string]bool, len(rc.HouseTools))
+		for _, name := range rc.HouseTools {
+			t.house[name] = true
+		}
+	}
 
 	var fns []realtime.Function
 	seen := map[string]bool{}
@@ -474,8 +484,8 @@ func (r *rtBackend) instead(t *rtTurn, err error) bool {
 	r.closeLocked() // where it had opened: with no turn open, what is said is kept again
 	r.mu.Unlock()
 
-	own := &rtTurn{gen: t.gen, gate: t.gate, tools: t.tools, token: t.token, cfg: t.cfg, told: t.told,
-		refused: t.cfg.Model, again: t.heard}
+	own := &rtTurn{gen: t.gen, gate: t.gate, tools: t.tools, token: t.token, house: t.house, cfg: t.cfg,
+		told: t.told, refused: t.cfg.Model, again: t.heard}
 	own.cfg.Model = ""
 	slog.Warn("realtime: the provider refused the chosen model, trying its own",
 		"provider", own.cfg.Provider, "refused", own.refused, "trying", own.model(), "err", err)
@@ -928,7 +938,7 @@ func (r *rtBackend) call(t *rtTurn, name, args string) string {
 	}
 	// The lockout counts what it may bring in now, whether it answers in time or is still running: that
 	// answer can come into this turn later (End).
-	t.gate.Saw(bringsOutsideWords(name))
+	t.gate.Saw(t.bringsOutside(name))
 	done := make(chan toolAnswer, 1)
 	safe.Go("realtime home assistant call", func() { done <- callHA(c, name, a, r.now) })
 	return r.await(t, haTool, name, args, done)
@@ -1026,16 +1036,30 @@ func bringsOutsideWords(name string) bool {
 	if from, tool, ok := strings.Cut(name, "__"); ok && intentPrefixes[from] && strings.HasPrefix(tool, "Hass") {
 		name = tool
 	}
-	n := strings.ToLower(name)
-	for _, w := range outsideWords {
-		if strings.Contains(n, w) {
-			return true
-		}
+	if namesOutsideWords(name) {
+		return true
 	}
 	if readOnlyTools[name] || name == broadcastTool {
 		return false
 	}
 	return !strings.HasPrefix(name, "Hass")
+}
+
+// namesOutsideWords is whether a tool's name says it reads something from outside (outsideWords).
+func namesOutsideWords(name string) bool {
+	n := strings.ToLower(name)
+	return slices.ContainsFunc(outsideWords, func(w string) bool { return strings.Contains(n, w) })
+}
+
+// bringsOutside is bringsOutsideWords for this turn's Home Assistant tools: one the owner listed as a house
+// tool does not, on the owner's word that it only acts in the house. The list does not speak for a name
+// that says it reads from outside, judged whole, the integration in front included: a line written by
+// mistake, or a script named for the calendar it reads, holds the turn back as it did before.
+func (t *rtTurn) bringsOutside(name string) bool {
+	if !bringsOutsideWords(name) {
+		return false
+	}
+	return !t.house[name] || namesOutsideWords(name)
 }
 
 // clipText is s cut to at most n bytes, at a character's start.

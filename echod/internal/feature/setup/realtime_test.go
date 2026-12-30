@@ -71,3 +71,54 @@ func TestRealtimeForm(t *testing.T) {
 		t.Error("the key went on to another provider")
 	}
 }
+
+// House tools: kept one name a line, shown again as they were written, and a list that could not be one
+// refused before anything else of the form is saved.
+func TestRealtimeFormHouseTools(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	if p := saveRT(url.Values{"provider": {"openai"}, "minutes": {"20"},
+		"house": {"script__movie_night\r\n script__volume\r\n\r\nscript__movie_night"}}); p != "" {
+		t.Fatal(p)
+	}
+	if got := config.Get().Realtime.HouseTools; len(got) != 2 || got[0] != "script__movie_night" || got[1] != "script__volume" {
+		t.Fatalf("%v", got)
+	}
+	w := httptest.NewRecorder()
+	realtimeSection(w, "token")
+	body := w.Body.String()
+	if !strings.Contains(body, ">script__movie_night\nscript__volume</textarea>") {
+		t.Error("the page does not show the house tools")
+	}
+	if !strings.Contains(body, "could then act in your house") {
+		t.Error("the page does not say what listing a tool risks")
+	}
+
+	for name, house := range map[string]string{
+		"two names on a line": "script__movie_night script__volume",
+		"markup":              "<script>",
+		"too many":            manyNames(config.MaxHouseTools + 1),
+	} {
+		if saveRT(url.Values{"provider": {"gemini"}, "minutes": {"45"}, "house": {house}}) == "" {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	if rt := config.Get().Realtime; len(rt.HouseTools) != 2 || rt.Provider != "openai" || rt.Daily() != 20 {
+		t.Errorf("a refused form changed something: %+v", rt)
+	}
+
+	// Saved with the field empty: none.
+	if p := saveRT(url.Values{"provider": {"openai"}, "minutes": {"20"}, "house": {""}}); p != "" {
+		t.Fatal(p)
+	}
+	if got := config.Get().Realtime.HouseTools; len(got) != 0 {
+		t.Fatalf("%v", got)
+	}
+}
+
+func manyNames(n int) string {
+	var b strings.Builder
+	for i := range n {
+		b.WriteString("script__scene_" + strings.Repeat("i", i+1) + "\n")
+	}
+	return b.String()
+}

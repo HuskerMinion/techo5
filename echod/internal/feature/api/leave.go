@@ -26,9 +26,11 @@ import (
 // reach Home Assistant (the address and the token) is forgotten, and the key Home Assistant connects
 // with is replaced by a random one nobody holds, so that Home Assistant cannot connect again. Then a
 // restart, to serve the new key. Realtime voice's key and its token for Home Assistant go too: both are
-// the old owner's. So do the Sendspin identity and pairing token, which Home Assistant handed to the old
-// owner's Music Assistant: the device comes back as a new player. The Zigbee and Thread radio is turned off,
-// with the address it was open to. Alarms, radio stations, the Wi-Fi and the rest stay as they are.
+// the old owner's. So do its house tools, the old owner's word for that Home Assistant's tools, which the
+// next one's tools of the same names have not earned. So do the Sendspin identity and pairing token, which
+// Home Assistant handed to the old owner's Music Assistant: the device comes back as a new player. The
+// Zigbee and Thread radio is turned off, with the address it was open to. Alarms, radio stations, the Wi-Fi
+// and the rest stay as they are.
 //
 // Never a key of zeros: that is the library's "not provisioned yet", which lets whichever Home
 // Assistant adds the device first set its own key.
@@ -118,6 +120,13 @@ func leave(keyPath, hassPath string) error {
 	}
 	if err := config.Set().Realtime().SetMCPToken(""); err != nil {
 		return err
+	}
+	// Named in the log as wherever the list changes: it is where an owner sees which tools were let through.
+	if was := config.Get().Realtime.HouseTools; len(was) > 0 {
+		if err := config.Set().Realtime().SetHouseTools(nil); err != nil {
+			return err
+		}
+		slog.Warn("leaving Home Assistant: realtime voice's house tools were cleared", "were", was)
 	}
 	if err := discardSendspin(); err != nil {
 		return err
