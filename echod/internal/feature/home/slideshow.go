@@ -2387,11 +2387,16 @@ func (f *Feature) remember(p shownPhoto) {
 
 // StepSlideshow is a swipe across the screensaver (#502): the next photo (+1) or the one before (-1).
 // The photo it turns to stays up for swipeHold before the slideshow carries on by itself.
+// One at a time: while a photo is on its way, which a slow source can take long over, more swipes are let
+// go of, or they would pile up and turn one photo after another long after the last of them (#1424).
 // False when there is nothing to step to: no photos showing, or back past the first one kept.
 func (f *Feature) StepSlideshow(dir int) bool {
 	h := config.Get().Home.Slideshow
 	if h.Mode != config.SlideshowScreensaver || !hasAnySlideshowSource(h) || h.WeatherArtMode() == config.SlideshowArtInstead {
 		return false
+	}
+	if !f.swiping.CompareAndSwap(false, true) {
+		return true // taken, by the step under way
 	}
 	f.mu.Lock()
 	ok := (f.slideshow.image != nil || f.slideshow.artShowing) && (dir > 0 || f.slideshow.pos > 0 || (f.slideshow.artShowing && f.slideshow.image != nil))
@@ -2400,10 +2405,14 @@ func (f *Feature) StepSlideshow(dir int) bool {
 	}
 	f.mu.Unlock()
 	if !ok {
+		f.swiping.Store(false)
 		return false
 	}
 	slog.Info("home: slideshow swiped", "step", dir)
-	safe.Go("slideshow step", func() { f.step(dir) })
+	safe.Go("slideshow step", func() {
+		defer f.swiping.Store(false)
+		f.step(dir)
+	})
 	return true
 }
 
