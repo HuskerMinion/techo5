@@ -34,8 +34,8 @@ The setup page's strings (the `web_` keys, new in #818) are a first pass in ever
 been read by a native speaker yet, so *Translated by* above is who translated the screen. Corrections are
 welcome, in the language's issue or in a new one: the same keys and the same way of sending them as below.
 
-Portuguese and Russian write the clock's day and date, the forecast and the weather's words;
-the rest of their screen is English, and neither has a catalog of its own yet. Dutch covers almost the
+Portuguese, Russian and Lithuanian write the clock's day and date, the forecast and the weather's words;
+the rest of their screen is English, and none has a catalog of its own yet. Dutch covers almost the
 whole catalog now, in a first pass that has not been read by a native speaker; its settings screens have
 also been looked at on a Show, the dialogs and the drawer less so. Corrections are welcome in #365.
 

@@ -1535,7 +1535,7 @@ func (r *renderer) weatherCornerAt(s scene, right bool) {
 	var line string
 	var lw, width, left int
 	for {
-		line = w.Temp
+		line = locale.WeatherTemperature(w.Temp, screenLang())
 		if c := conditionWords(w.Condition); c != "" && !short {
 			if line != "" {
 				line += "  ·  "
