@@ -2,7 +2,12 @@
 // record it like any other camera: rtsp://<device>:8554/camera, with a login. A recorder that adds cameras
 // by ONVIF finds the stream through onvif.go.
 //
-// The device has no video encoder, so the stream is JPEGs, carried as RTP/JPEG (lib/rtpjpeg), which ffmpeg
+// Where the image carries techo5-h264 (lib/h264enc), the stream is H.264 (lib/rtph264), which every recorder
+// takes, UniFi Protect too, which takes nothing else from an ONVIF camera: at most h264FPS pictures a second,
+// a keyframe every keyEvery, each viewer started on a keyframe. Should the encoder fail, the stream goes back
+// to JPEG for a while (h264Rest); a viewer then let go comes back to that.
+//
+// Without it the stream is JPEGs, carried as RTP/JPEG (lib/rtpjpeg), which ffmpeg
 // and everything built on it reads. Each picture is encoded once, at most maxFPS a second, and sent to
 // every viewer. On the 2nd gen Show 8 whose kernel has the MT8183's JPEG encoder (hardware/jpegenc), the
 // encoder makes them instead of the cores, at most hwFPS a second (hwStream). RTP goes over the RTSP connection itself (TCP, interleaved): one port to let through, and
@@ -38,7 +43,9 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/camera"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/jpegenc"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/h264enc"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/rtph264"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/rtpjpeg"
 )
 
@@ -71,7 +78,56 @@ const (
 
 	// quality is the JPEG quality of the stream: a recorder's picture, not a still.
 	quality = 70
+
+	// h264FPS is the most pictures a second the H.264 stream sends. The cores convert and encode each:
+	// on a Show 5, about 28 ms a still room's 800×600 picture and 50 ms a noisy one, so a third of a core
+	// to two thirds at this rate. A P-frame of a still room is a few hundred bytes, so it costs little on
+	// the wire.
+	h264FPS = 12
+
+	// keyEvery is how often the H.264 stream has a keyframe, in pictures: every two seconds, so a recorder
+	// that joins, or loses a picture, waits no longer than that.
+	keyEvery = 2 * h264FPS
+
+	// h264Preprocess is openh264's background detection and adaptive quantization (h264enc.Settings), not
+	// its denoising, which more than doubles the time a picture takes.
+	h264Preprocess = 2 | 4
+
+	// h264Rest is how long the stream stays JPEG after the encoder failed.
+	h264Rest = 10 * time.Minute
+
+	// h264Queue is how many access units may wait for a viewer: an H.264 picture cannot be skipped the
+	// way a JPEG can, so a viewer that falls further behind is started again at the next keyframe.
+	h264Queue = 8
 )
+
+// codec is what the stream is sent as.
+type codec int
+
+const (
+	codecJPEG codec = iota
+	codecH264
+)
+
+func (c codec) String() string {
+	if c == codecH264 {
+		return "H.264"
+	}
+	return "JPEG"
+}
+
+// media is a picture ready to go out as RTP: an rtpjpeg.Frame or an rtph264.Frame.
+type media interface {
+	Packets(seq *uint16, ts, ssrc uint32, mtu int) [][]byte
+}
+
+// encoder is a running H.264 encoder (h264enc.Encoder); replaced in tests.
+type encoder interface {
+	Encode(img image.Image, key bool) (au []byte, isKey bool, err error)
+	Close()
+}
+
+var errCodec = errors.New("the stream is being sent in another codec than the one described")
 
 // frame is a camera frame, developed when called.
 type frame func() image.Image
@@ -90,6 +146,11 @@ type Feature struct {
 	frames func() (<-chan frame, func(), error)
 	// available is whether the device has a camera to stream; replaced in tests.
 	available func() bool
+	// h264OK is whether there is an H.264 encoder, and newEncoder starts one; replaced in tests.
+	h264OK     func() bool
+	newEncoder func(h264enc.Settings) (encoder, error)
+	// wantKey asks the encoder for a keyframe, for a viewer that is waiting for one.
+	wantKey atomic.Bool
 
 	// Changed fires when somebody starts or stops watching.
 	Changed hook.Hook[struct{}]
@@ -108,11 +169,14 @@ type Feature struct {
 	pending int                 // connections that have not logged in
 	waiting map[string]int      // the same, by address
 	since   map[net.Conn]waiter // each connection not logged in yet, and when it came
-	subs    map[chan rtpjpeg.Frame]struct{}
-	stopPic func() // ends the pictures, while anybody watches
-	pages   int    // camera web pages being sent (webpages.go)
-	toHA    int    // Home Assistant's camera entity being sent pictures (HomeAssistantWatching)
-	pageGen uint64 // moves on when open page streams must end: a new login, the lens cover (PageGen)
+	subs    map[chan media]bool // each viewer, and whether it waits for a keyframe
+	stopPic func()              // ends the pictures, while anybody watches
+	codec   codec               // what the pictures are sent as, while anybody watches
+	h264Off time.Time           // H.264 is not tried again before this, after the encoder failed
+	params  h264Params          // the H.264 stream's parameter sets, for the SDP
+	pages   int                 // camera web pages being sent (webpages.go)
+	toHA    int                 // Home Assistant's camera entity being sent pictures (HomeAssistantWatching)
+	pageGen uint64              // moves on when open page streams must end: a new login, the lens cover (PageGen)
 }
 
 var (
@@ -137,7 +201,15 @@ func build() *Feature {
 		conns:     map[net.Conn]struct{}{},
 		waiting:   map[string]int{},
 		since:     map[net.Conn]waiter{},
-		subs:      map[chan rtpjpeg.Frame]struct{}{},
+		subs:      map[chan media]bool{},
+		h264OK:    h264enc.Available,
+		newEncoder: func(s h264enc.Settings) (encoder, error) {
+			e, err := h264enc.Start(s)
+			if err != nil {
+				return nil, err
+			}
+			return e, nil
+		},
 	}
 	f.discovery = &esphome.Switch{
 		Base: esphome.Base{ObjectID: "camera_discovery", Name: "Camera discovery (ONVIF)", Icon: "mdi:access-point-network",
@@ -440,15 +512,20 @@ func (f *Feature) unwait(conn net.Conn) {
 	}
 }
 
-// subscribe hands a viewer the pictures, starting the camera for the first one.
-func (f *Feature) subscribe() (<-chan rtpjpeg.Frame, func(), error) {
+// subscribe hands a viewer the pictures, as c, starting the camera for the first one. A later viewer that
+// was described another codec than the pictures are going out as is refused (errCodec).
+func (f *Feature) subscribe(c codec) (<-chan media, func(), error) {
 	f.startMu.Lock()
 	defer f.startMu.Unlock()
 	f.mu.Lock()
 	n := len(f.subs)
+	running := f.codec
 	f.mu.Unlock()
 	if n >= maxViewers {
 		return nil, nil, errFull
+	}
+	if n > 0 && running != c {
+		return nil, nil, errCodec
 	}
 	if n == 0 {
 		frames, release, err := f.frames()
@@ -459,19 +536,25 @@ func (f *Feature) subscribe() (<-chan rtpjpeg.Frame, func(), error) {
 		var once sync.Once
 		f.mu.Lock()
 		f.stopPic = func() { once.Do(func() { close(stop); release() }) }
+		f.codec = c
 		f.mu.Unlock()
-		go f.pump(frames, stop)
+		go f.pump(frames, stop, c)
 	}
-	ch := make(chan rtpjpeg.Frame, 1)
+	queue := 1
+	if c == codecH264 {
+		queue = h264Queue
+		f.wantKey.Store(true)
+	}
+	ch := make(chan media, queue)
 	f.mu.Lock()
-	f.subs[ch] = struct{}{}
+	f.subs[ch] = c == codecH264
 	f.mu.Unlock()
 	f.Changed.Emit(struct{}{})
 	return ch, func() { f.unsubscribe(ch) }, nil
 }
 
 // unsubscribe lets a viewer go, and the camera with the last one.
-func (f *Feature) unsubscribe(ch chan rtpjpeg.Frame) {
+func (f *Feature) unsubscribe(ch chan media) {
 	f.startMu.Lock()
 	defer f.startMu.Unlock()
 	f.mu.Lock()
@@ -492,15 +575,25 @@ func (f *Feature) unsubscribe(ch chan rtpjpeg.Frame) {
 	f.Changed.Emit(struct{}{})
 }
 
-// pump encodes the camera's pictures, at most maxFPS a second, and hands each to every viewer, the newest
-// only to one that is behind. When the camera stops by itself, every viewer is let go. A frame that
+// pump encodes the camera's pictures, as c, at most fpsOf(c) a second, and hands each to every viewer.
+// When the camera stops by itself, or the H.264 encoder fails, every viewer is let go. A frame that
 // comes too soon is kept and sent when its time comes, so the last one always goes out: when the
 // sensor stops for the mute, its last frame is the black one, and none follows it.
-func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}) {
-	interval := time.Second / time.Duration(streamFPS())
+//
+// A JPEG viewer that is behind gets the newest picture only. An H.264 viewer waits for a keyframe, at
+// the start and whenever it falls h264Queue pictures behind: a P-frame without the ones before it is
+// a smear until the next keyframe.
+func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}, c codec) {
+	interval := time.Second / time.Duration(fpsOf(c))
 	if layout.OnAndroid() {
 		interval = time.Second / 15 // Android already encoded the frame; the daemon only packetizes it.
 	}
+	var enc encoder
+	defer func() {
+		if enc != nil {
+			enc.Close()
+		}
+	}()
 	var last time.Time
 	var held frame
 	var due <-chan time.Time
@@ -518,15 +611,7 @@ func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}) {
 			develop, held, due = held, nil, nil
 		case next, ok := <-frames:
 			if !ok {
-				f.mu.Lock()
-				subs := make([]chan rtpjpeg.Frame, 0, len(f.subs))
-				for ch := range f.subs {
-					subs = append(subs, ch)
-				}
-				f.mu.Unlock()
-				for _, ch := range subs {
-					f.unsubscribe(ch)
-				}
+				f.letAllGo()
 				return
 			}
 			if wait := interval - time.Since(last); wait > 0 {
@@ -543,23 +628,74 @@ func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}) {
 		if img == nil {
 			continue
 		}
-		var b []byte
-		var err error
-		if raw, ok := img.(interface{ RawJPEG() []byte }); ok {
-			b = raw.RawJPEG()
+		var pic media
+		key := true
+		if c == codecH264 {
+			if enc == nil {
+				b := img.Bounds()
+				var err error
+				if enc, err = f.newEncoder(h264Settings(b.Dx(), b.Dy())); err != nil {
+					f.h264Failed(err)
+					f.letAllGo()
+					return
+				}
+			}
+			au, isKey, err := enc.Encode(img, f.wantKey.Swap(false))
+			if err != nil {
+				enc = nil // it ended itself
+				f.h264Failed(err)
+				f.letAllGo()
+				return
+			}
+			if len(au) == 0 {
+				continue // skipped by the rate control
+			}
+			fr, err := rtph264.Parse(au)
+			if err != nil {
+				continue
+			}
+			if sps, pps := fr.ParamSets(); sps != nil && pps != nil {
+				b := img.Bounds()
+				f.mu.Lock()
+				f.params = h264Params{w: b.Dx() &^ 1, h: b.Dy() &^ 1, sps: sps, pps: pps}
+				f.mu.Unlock()
+			}
+			pic, key = fr, isKey || fr.Key
 		} else {
-			b, err = encode(eighths(img))
-		}
-		if err != nil {
-			continue
-		}
-		pic, err := rtpjpeg.Parse(b)
-		if err != nil {
-			slog.Warn("camera streaming: a picture that cannot be sent", "err", err)
-			continue
+			var b []byte
+			var err error
+			if raw, ok := img.(interface{ RawJPEG() []byte }); ok {
+				b = raw.RawJPEG()
+			} else {
+				b, err = encode(eighths(img))
+			}
+			if err != nil {
+				continue
+			}
+			jp, err := rtpjpeg.Parse(b)
+			if err != nil {
+				slog.Warn("camera streaming: a picture that cannot be sent", "err", err)
+				continue
+			}
+			pic = jp
 		}
 		f.mu.Lock()
-		for ch := range f.subs {
+		for ch, waiting := range f.subs {
+			if waiting {
+				if !key {
+					continue
+				}
+				f.subs[ch] = false
+			}
+			if c == codecH264 {
+				select {
+				case ch <- pic:
+				default: // too far behind: it starts again at a keyframe
+					f.subs[ch] = true
+					f.wantKey.Store(true)
+				}
+				continue
+			}
 			select {
 			case <-ch: // behind: the older picture goes
 			default:
@@ -568,6 +704,117 @@ func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}) {
 		}
 		f.mu.Unlock()
 	}
+}
+
+// letAllGo lets every viewer go.
+func (f *Feature) letAllGo() {
+	f.mu.Lock()
+	subs := make([]chan media, 0, len(f.subs))
+	for ch := range f.subs {
+		subs = append(subs, ch)
+	}
+	f.mu.Unlock()
+	for _, ch := range subs {
+		f.unsubscribe(ch)
+	}
+}
+
+// h264Failed puts the stream back to JPEG for h264Rest.
+func (f *Feature) h264Failed(err error) {
+	slog.Warn("camera streaming: the H.264 encoder failed; streaming JPEG for a while", "err", err, "for", h264Rest)
+	f.mu.Lock()
+	f.h264Off = time.Now().Add(h264Rest)
+	f.mu.Unlock()
+}
+
+// streamCodec is what the stream is sent as: as it is going out while anybody watches, else as the
+// next viewer would get it.
+func (f *Feature) streamCodec() codec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stopPic != nil {
+		return f.codec
+	}
+	return f.pick()
+}
+
+// pick is the codec a stream starting now goes out as; f.mu is held.
+func (f *Feature) pick() codec {
+	if layout.OnAndroid() || f.h264OK == nil || !f.h264OK() || time.Now().Before(f.h264Off) {
+		return codecJPEG
+	}
+	return codecH264
+}
+
+// fpsOf is the most pictures a second a stream in c sends, and says it sends (ONVIF).
+func fpsOf(c codec) int {
+	if c == codecH264 {
+		return h264FPS
+	}
+	return streamFPS()
+}
+
+// h264Kbps is the bitrate a w×h H.264 stream aims at: 1.5 Mbit/s at 800×600, from 300 kbit/s to 4 Mbit/s.
+func h264Kbps(w, h int) int {
+	return min(max(w*h/320, 300), 4000)
+}
+
+func h264Settings(w, h int) h264enc.Settings {
+	return h264enc.Settings{FPS: h264FPS, Kbps: h264Kbps(w, h), KeyEvery: keyEvery, Preprocess: h264Preprocess}
+}
+
+// h264Params are the H.264 stream's parameter sets, at the size they were made for.
+type h264Params struct {
+	w, h     int
+	sps, pps []byte
+}
+
+// fmtp is the SDP's H.264 parameters: the parameter sets the stream last had, else those of a gray
+// picture at the stream's size, encoded once for them. A viewer that is told none takes them from the
+// stream, as every keyframe carries them.
+func (f *Feature) fmtp() string {
+	f.mu.Lock()
+	p := f.params
+	f.mu.Unlock()
+	if p.sps == nil {
+		w, h := size()
+		if w >= 16 && h >= 16 {
+			p = f.probeParams(w, h)
+			if p.sps != nil {
+				f.mu.Lock()
+				if f.params.sps == nil {
+					f.params = p
+				}
+				f.mu.Unlock()
+			}
+		}
+	}
+	return rtph264.FMTP(p.sps, p.pps)
+}
+
+// probeParams encodes one gray w×h picture for its parameter sets.
+func (f *Feature) probeParams(w, h int) h264Params {
+	enc, err := f.newEncoder(h264Settings(w, h))
+	if err != nil {
+		return h264Params{}
+	}
+	defer enc.Close()
+	img := image.NewYCbCr(image.Rect(0, 0, w&^1, h&^1), image.YCbCrSubsampleRatio420)
+	for _, p := range [][]byte{img.Y, img.Cb, img.Cr} {
+		for i := range p {
+			p[i] = 128
+		}
+	}
+	au, _, err := enc.Encode(img, true)
+	if err != nil {
+		return h264Params{}
+	}
+	fr, err := rtph264.Parse(au)
+	if err != nil {
+		return h264Params{}
+	}
+	sps, pps := fr.ParamSets()
+	return h264Params{w: w &^ 1, h: h &^ 1, sps: sps, pps: pps}
 }
 
 // offered is a camera whose Android or Linux capture path is available.

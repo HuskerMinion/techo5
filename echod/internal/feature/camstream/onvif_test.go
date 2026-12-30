@@ -56,7 +56,9 @@ func onvifSetup(t *testing.T) *Feature {
 	if err := config.Set().CamStream().Login("viewer", "secret12"); err != nil {
 		t.Fatal(err)
 	}
-	return build()
+	f := build()
+	f.h264OK = func() bool { return false } // the JPEG stream's answers; h264_test.go has H.264's
+	return f
 }
 
 func TestONVIFStreamURI(t *testing.T) {
@@ -207,7 +209,7 @@ func TestONVIFStatesTheStreamRate(t *testing.T) {
 func onvifStatesRate(t *testing.T, fps int) {
 	t.Helper()
 	want := fmt.Sprintf("<tt:FrameRateLimit>%d</tt:FrameRateLimit>", fps)
-	if p := profileXML("trt:Profile"); !strings.Contains(p, want) {
+	if p := profileXML("trt:Profile", codecJPEG); !strings.Contains(p, want) {
 		t.Errorf("profile without %s:\n%s", want, p)
 	}
 	f := &Feature{}

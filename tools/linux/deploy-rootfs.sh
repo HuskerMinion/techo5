@@ -385,6 +385,18 @@ if [ "$board" = athena ]; then
 		echo "== no JPEG decoder (bin/techo5-jpeg-arm): pictures are decoded in the daemon"
 	fi
 fi
+# The camera stream's H.264 encoder (tools/h264/build.sh, armv7, static, openh264 in it), on every board: the
+# stream is H.264 with it, which UniFi Protect needs of an ONVIF camera, and RTP/JPEG without it
+# (feature/camstream). A board without a camera never starts it.
+H=$ROOT/bin/techo5-h264-arm
+if [ -e "$H" ]; then
+	[ "$(od -An -tx1 -j4 -N1 "$H" | tr -d ' ')" = 01 ] && [ "$(od -An -tu2 -j18 -N2 "$H" | tr -d ' ')" = 40 ] && ! grep -q 'ld-musl-\|ld-linux-' "$H" \
+		|| { echo "bin/techo5-h264-arm is not a static armv7 binary: build it with tools/h264/build.sh" >&2; exit 1; }
+	cp "$H" "$STAGE/bin/techo5-h264"
+	echo "== h264: sha256 $(sha256sum "$H" | cut -d' ' -f1)"
+else
+	echo "== no H.264 encoder (bin/techo5-h264-arm): the camera streams RTP/JPEG"
+fi
 cp "$ROOT/tools/linux/slotctl" "$ROOT/tools/linux/bootctl" "$ROOT/tools/linux/techo5-lib.sh" "$ROOT/tools/linux/mkrootfs.sh" "$ROOT/tools/linux/packages-rootfs.txt" "$STAGE/tools/"
 # EXTRA_PACKAGES: Alpine packages a device needs on top of the list (athena: busybox-extras, for udhcpd).
 [ -n "${EXTRA_PACKAGES:-}" ] && printf '%s\n' $EXTRA_PACKAGES >> "$STAGE/tools/packages-rootfs.txt"
@@ -398,6 +410,7 @@ cp -r "$ROOT/tools/linux/licenses/." "$STAGE/overlay/usr/share/licenses/"
 [ -e "$STAGE/bin/techo5-librespot" ] || rm -rf "$STAGE/overlay/usr/share/licenses/librespot"
 [ -e "$STAGE/bin/techo5-gpu" ] || rm -rf "$STAGE/overlay/usr/share/licenses/mesa"
 [ -e "$STAGE/bin/techo5-jpeg" ] || rm -rf "$STAGE/overlay/usr/share/licenses/libjpeg-turbo"
+[ -e "$STAGE/bin/techo5-h264" ] || rm -rf "$STAGE/overlay/usr/share/licenses/openh264"
 # TECHO5's own NOTICE: the open-source code, fonts, models and programs the image carries and their licenses.
 mkdir -p "$STAGE/overlay/usr/share/licenses/techo5" && cp "$ROOT/NOTICE" "$STAGE/overlay/usr/share/licenses/techo5/NOTICE"
 # The Show 5 2nd gen on Linux 6.18 (DEVICE_OVERLAY=tools/linux/cronos618/overlay): its own kernel's module tree

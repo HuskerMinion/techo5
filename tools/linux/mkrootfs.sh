@@ -30,6 +30,7 @@
 #   bin/techo5-vdec                                        the video decoder helper (tools/vdec/build.sh), cronos618's (optional)
 #                                                          and checkers618's
 #   bin/techo5-jpeg                                        the JPEG decoder (tools/jpeg/build.sh), athena's, optional
+#   bin/techo5-h264                                        the camera stream's H.264 encoder (tools/h264/build.sh), optional
 #   bin/vendorwake/{pryon_stream,vendorwake-exec}           Amazon's wake engine's helpers (#866), optional
 #   bin/vendorwake/{vendorwake.wasm.gz,wasm_exec.js}        the setup page's reader for them, optional
 #   tools/slotctl tools/bootctl tools/techo5-lib.sh tools/packages-rootfs.txt
@@ -173,7 +174,7 @@ fi
 
 # Our binaries and scripts.
 install -d "$R/usr/local/bin" "$R/usr/local/sbin" "$R/lib" "$R/var/lib/bluetooth" "$R/var/lib/bluealsa" "$R/usr/var/lib/bluealsa"
-for b in techo5 fbprobe audioprobe rebootto btbridge panelprobe techo5-aec techo5-librespot techo5-ffmpeg techo5-ffmpeg64 techo5-gpu techo5-vdec techo5-jpeg tailscaled techo5-shairport-sync techo5-nqptp; do
+for b in techo5 fbprobe audioprobe rebootto btbridge panelprobe techo5-aec techo5-librespot techo5-ffmpeg techo5-ffmpeg64 techo5-gpu techo5-vdec techo5-jpeg techo5-h264 tailscaled techo5-shairport-sync techo5-nqptp; do
 	[ -e "$IN/bin/$b" ] && install -m 755 "$IN/bin/$b" "$R/usr/local/bin/$b"
 done
 

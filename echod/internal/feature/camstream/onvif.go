@@ -148,9 +148,11 @@ func (f *Feature) answer(op, profile, host string, media bool) (string, bool) {
 	deviceURL := "http://" + net.JoinHostPort(host, strconv.Itoa(web.Port)) + devicePath
 	mediaURL := "http://" + net.JoinHostPort(host, strconv.Itoa(web.Port)) + mediaPath
 	streamURL := "rtsp://" + net.JoinHostPort(host, Port) + Path
-	if profile != "" && profile != "main" && (op == "GetStreamUri" || op == "GetSnapshotUri" || op == "GetProfile") {
+	if profile != "" && profile != "main" && (op == "GetStreamUri" || op == "GetSnapshotUri" || op == "GetProfile" ||
+		op == "GetCompatibleVideoEncoderConfigurations" || op == "GetVideoEncoderConfigurationOptions") {
 		return "", false
 	}
+	c := f.streamCodec()
 	switch op {
 	case "GetSystemDateAndTime":
 		now := time.Now().UTC()
@@ -213,14 +215,32 @@ func (f *Feature) answer(op, profile, host string, media bool) (string, bool) {
 			strconv.FormatBool(!fixed) + `</tt:DHCP></tt:Config></tt:IPv4>
 </tds:NetworkInterfaces></tds:GetNetworkInterfacesResponse>`, true
 	case "GetProfiles":
-		return `<trt:GetProfilesResponse>` + profileXML("trt:Profiles") + `</trt:GetProfilesResponse>`, true
+		return `<trt:GetProfilesResponse>` + profileXML("trt:Profiles", c) + `</trt:GetProfilesResponse>`, true
 	case "GetProfile":
-		return `<trt:GetProfileResponse>` + profileXML("trt:Profile") + `</trt:GetProfileResponse>`, true
+		return `<trt:GetProfileResponse>` + profileXML("trt:Profile", c) + `</trt:GetProfileResponse>`, true
+	case "GetVideoSourceConfigurations":
+		return `<trt:GetVideoSourceConfigurationsResponse>` + sourceConfigXML("trt:Configurations") +
+			`</trt:GetVideoSourceConfigurationsResponse>`, true
+	case "GetVideoSourceConfiguration":
+		return `<trt:GetVideoSourceConfigurationResponse>` + sourceConfigXML("trt:Configuration") +
+			`</trt:GetVideoSourceConfigurationResponse>`, true
+	case "GetVideoEncoderConfigurations":
+		return `<trt:GetVideoEncoderConfigurationsResponse>` + encoderConfigXML("trt:Configurations", c) +
+			`</trt:GetVideoEncoderConfigurationsResponse>`, true
+	case "GetVideoEncoderConfiguration":
+		return `<trt:GetVideoEncoderConfigurationResponse>` + encoderConfigXML("trt:Configuration", c) +
+			`</trt:GetVideoEncoderConfigurationResponse>`, true
+	case "GetCompatibleVideoEncoderConfigurations":
+		return `<trt:GetCompatibleVideoEncoderConfigurationsResponse>` + encoderConfigXML("trt:Configurations", c) +
+			`</trt:GetCompatibleVideoEncoderConfigurationsResponse>`, true
+	case "GetVideoEncoderConfigurationOptions":
+		return `<trt:GetVideoEncoderConfigurationOptionsResponse>` + encoderOptionsXML(c) +
+			`</trt:GetVideoEncoderConfigurationOptionsResponse>`, true
 	case "GetVideoSources":
 		w, h := size()
 		return fmt.Sprintf(`<trt:GetVideoSourcesResponse><trt:VideoSources token="camera"><tt:Framerate>%d</tt:Framerate>
 <tt:Resolution><tt:Width>%d</tt:Width><tt:Height>%d</tt:Height></tt:Resolution></trt:VideoSources>
-</trt:GetVideoSourcesResponse>`, streamFPS(), w, h), true
+</trt:GetVideoSourcesResponse>`, fpsOf(c), w, h), true
 	case "GetStreamUri":
 		return `<trt:GetStreamUriResponse><trt:MediaUri><tt:Uri>` + html.EscapeString(streamURL) + `</tt:Uri>
 <tt:InvalidAfterConnect>false</tt:InvalidAfterConnect><tt:InvalidAfterReboot>false</tt:InvalidAfterReboot>
@@ -266,17 +286,54 @@ func scope(s string) string {
 	return `<tds:Scopes><tt:ScopeDef>Fixed</tt:ScopeDef><tt:ScopeItem>` + html.EscapeString(s) + `</tt:ScopeItem></tds:Scopes>`
 }
 
-// profileXML is the one profile: the camera, as JPEG.
-func profileXML(tag string) string {
+// profileXML is the one profile: the camera, as the stream sends it.
+func profileXML(tag string, c codec) string {
+	return `<` + tag + ` token="main" fixed="true"><tt:Name>main</tt:Name>
+` + sourceConfigXML("tt:VideoSourceConfiguration") + `
+` + encoderConfigXML("tt:VideoEncoderConfiguration", c) + `
+</` + tag + `>`
+}
+
+// sourceConfigXML is the camera's one video source configuration, under the element tag.
+func sourceConfigXML(tag string) string {
 	w, h := size()
-	return fmt.Sprintf(`<%s token="main" fixed="true"><tt:Name>main</tt:Name>
-<tt:VideoSourceConfiguration token="camera"><tt:Name>camera</tt:Name><tt:UseCount>1</tt:UseCount>
-<tt:SourceToken>camera</tt:SourceToken><tt:Bounds x="0" y="0" width="%d" height="%d"/></tt:VideoSourceConfiguration>
-<tt:VideoEncoderConfiguration token="jpeg"><tt:Name>jpeg</tt:Name><tt:UseCount>1</tt:UseCount>
+	return fmt.Sprintf(`<%s token="camera"><tt:Name>camera</tt:Name><tt:UseCount>1</tt:UseCount>
+<tt:SourceToken>camera</tt:SourceToken><tt:Bounds x="0" y="0" width="%d" height="%d"/></%s>`, tag, w, h, tag)
+}
+
+// encoderConfigXML is the stream's one encoder configuration, under the element tag: JPEG, or H.264 with
+// its keyframe interval and bitrate.
+func encoderConfigXML(tag string, c codec) string {
+	w, h := size()
+	if c == codecH264 {
+		return fmt.Sprintf(`<%s token="h264"><tt:Name>h264</tt:Name><tt:UseCount>1</tt:UseCount>
+<tt:Encoding>H264</tt:Encoding><tt:Resolution><tt:Width>%d</tt:Width><tt:Height>%d</tt:Height></tt:Resolution>
+<tt:Quality>5</tt:Quality><tt:RateControl><tt:FrameRateLimit>%d</tt:FrameRateLimit><tt:EncodingInterval>1</tt:EncodingInterval>
+<tt:BitrateLimit>%d</tt:BitrateLimit></tt:RateControl><tt:H264><tt:GovLength>%d</tt:GovLength><tt:H264Profile>Baseline</tt:H264Profile></tt:H264>
+<tt:Multicast><tt:Address><tt:Type>IPv4</tt:Type><tt:IPv4Address>0.0.0.0</tt:IPv4Address></tt:Address><tt:Port>0</tt:Port>
+<tt:TTL>0</tt:TTL><tt:AutoStart>false</tt:AutoStart></tt:Multicast><tt:SessionTimeout>PT60S</tt:SessionTimeout></%s>`,
+			tag, w, h, h264FPS, h264Kbps(w, h), keyEvery, tag)
+	}
+	return fmt.Sprintf(`<%s token="jpeg"><tt:Name>jpeg</tt:Name><tt:UseCount>1</tt:UseCount>
 <tt:Encoding>JPEG</tt:Encoding><tt:Resolution><tt:Width>%d</tt:Width><tt:Height>%d</tt:Height></tt:Resolution>
 <tt:Quality>%d</tt:Quality><tt:RateControl><tt:FrameRateLimit>%d</tt:FrameRateLimit><tt:EncodingInterval>1</tt:EncodingInterval>
-<tt:BitrateLimit>0</tt:BitrateLimit></tt:RateControl><tt:SessionTimeout>PT60S</tt:SessionTimeout></tt:VideoEncoderConfiguration>
-</%s>`, tag, w, h, w, h, quality, streamFPS(), tag)
+<tt:BitrateLimit>0</tt:BitrateLimit></tt:RateControl><tt:SessionTimeout>PT60S</tt:SessionTimeout></%s>`, tag, w, h, quality, streamFPS(), tag)
+}
+
+// encoderOptionsXML is what the one encoder configuration can be: only what it is, as nothing is set
+// from a recorder.
+func encoderOptionsXML(c codec) string {
+	w, h := size()
+	res := fmt.Sprintf(`<tt:ResolutionsAvailable><tt:Width>%d</tt:Width><tt:Height>%d</tt:Height></tt:ResolutionsAvailable>`, w, h)
+	if c == codecH264 {
+		return fmt.Sprintf(`<trt:Options><tt:QualityRange><tt:Min>5</tt:Min><tt:Max>5</tt:Max></tt:QualityRange><tt:H264>%s
+<tt:GovLengthRange><tt:Min>%d</tt:Min><tt:Max>%d</tt:Max></tt:GovLengthRange><tt:FrameRateRange><tt:Min>%d</tt:Min><tt:Max>%d</tt:Max></tt:FrameRateRange>
+<tt:EncodingIntervalRange><tt:Min>1</tt:Min><tt:Max>1</tt:Max></tt:EncodingIntervalRange><tt:H264ProfilesSupported>Baseline</tt:H264ProfilesSupported>
+</tt:H264></trt:Options>`, res, keyEvery, keyEvery, h264FPS, h264FPS)
+	}
+	return fmt.Sprintf(`<trt:Options><tt:QualityRange><tt:Min>%d</tt:Min><tt:Max>%d</tt:Max></tt:QualityRange><tt:JPEG>%s
+<tt:FrameRateRange><tt:Min>%d</tt:Min><tt:Max>%d</tt:Max></tt:FrameRateRange><tt:EncodingIntervalRange><tt:Min>1</tt:Min><tt:Max>1</tt:Max></tt:EncodingIntervalRange>
+</tt:JPEG></trt:Options>`, quality, quality, res, streamFPS(), streamFPS())
 }
 
 // tokenOK is whether a request's UsernameToken is the stream's login, as a digest made within skew of now,
