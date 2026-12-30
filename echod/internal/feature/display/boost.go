@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/android/setup"
-	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
 // The Show's processor puts its cores to sleep when they are not wanted (MediaTek's hotplug), down to
@@ -39,14 +38,10 @@ func (b *boost) update(want bool) {
 	}
 }
 
-// set asks for every core, or gives them back to min_cores.
+// set asks for every core, or gives them back to min_cores (unless the camera stream holds them).
 func (b *boost) set(on bool) {
-	n := max(1, config.Get().Diag.MinCores)
-	if on {
-		n = max(n, setup.Present())
-	}
-	if err := setup.MinCores(n); err != nil {
-		slog.Warn("display: holding the cores", "cores", n, "err", err)
+	if err := setup.HoldAll("display", on); err != nil {
+		slog.Warn("display: holding the cores", "on", on, "err", err)
 	}
 	b.on = on
 }

@@ -52,6 +52,10 @@ const (
 
 	// mtu is the most an RTP packet carries, comfortably inside one TCP segment's worth.
 	mtu = 1400
+
+	// playoutDelay is how long after it was taken an H.264 picture is sent: more than a picture takes to
+	// develop and encode (about 85 ms on a Show 5, 250 at the worst), so nearly every one goes on time.
+	playoutDelay = 300 * time.Millisecond
 )
 
 var errTooLong = errors.New("a request too long")
@@ -310,11 +314,21 @@ func (s *session) send(pics <-chan media) {
 		at := time.Now()
 		if sp, ok := pic.(stamped); ok && !sp.at.IsZero() {
 			at = sp.at
+			// An H.264 picture goes out playoutDelay after it was taken, not as soon as it is encoded,
+			// so the pictures arrive as evenly spaced as they were taken: a viewer that shows each
+			// as it comes (UniFi Protect's live view) sees the bursts of the encode as a stutter. One
+			// later than that goes at once.
+			if _, h264 := sp.media.(rtph264.Frame); h264 {
+				if wait := time.Until(at.Add(playoutDelay)); wait > 0 {
+					time.Sleep(wait)
+				}
+			}
 		}
 		if start.IsZero() {
 			start = at
 		}
 		ts := rtpClock(max(at.Sub(start), 0))
+		paced.out(time.Now())
 		for _, p := range pic.Packets(&seq, ts, ssrc, mtu) {
 			if !s.write(p) {
 				_ = s.conn.Close()

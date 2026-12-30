@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/HuskerMinion/techo5/echod/internal/android/setup"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -600,6 +601,14 @@ func (f *Feature) unsubscribe(ch chan media) {
 // the start and whenever it falls h264Queue pictures behind: a P-frame without the ones before it is
 // a smear until the next keyframe.
 func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}, c codec) {
+	if c == codecH264 {
+		// Every core stays on while the stream develops and encodes: the hotplug governor parks the
+		// ones it thinks idle and wakes them late, and a picture waiting on one is late.
+		if err := setup.HoldAll("camera stream", true); err != nil {
+			slog.Debug("camera streaming: holding the cores", "err", err)
+		}
+		defer func() { _ = setup.HoldAll("camera stream", false) }()
+	}
 	interval := time.Second / time.Duration(fpsOf(c))
 	if c == codecH264 {
 		// Paced above the rate it says, so a sensor a shade faster than its nominal rate (the Show 5's runs
@@ -610,6 +619,7 @@ func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}, c codec) {
 		interval = time.Second / 15 // Android already encoded the frame; the daemon only packetizes it.
 	}
 	gaps.forget()
+	paced.forget()
 	st := &rateStats{}
 	st.start(c)
 	defer st.flush()
@@ -761,6 +771,9 @@ type shot struct {
 // gaps are the longest waits between frames over the rate log's minute: as the camera took them, and as
 // they were handed to viewers. A stream that stutters has one of them well over its frame interval.
 var gaps gapTracker
+
+// paced are the same gaps as the pictures were written to viewers, after playoutDelay evened them out.
+var paced gapTracker
 
 type gapTracker struct {
 	mu               sync.Mutex
@@ -942,6 +955,7 @@ func (s *rateStats) log() {
 		return
 	}
 	capWorst, outWorst, capLong, outLong := gaps.take()
+	_, pacedWorst, _, pacedLong := paced.take()
 	avg := func(t time.Duration, n int) time.Duration {
 		if n == 0 {
 			return 0
@@ -955,7 +969,8 @@ func (s *rateStats) log() {
 		"encode", avg(s.encTime, s.encN), "encode_worst", s.encWorst.Round(time.Millisecond),
 		"kbit_s", int(float64(s.bytes)*8/1000/secs),
 		"capture_gap_worst", capWorst.Round(time.Millisecond), "capture_gaps_over_100ms", capLong,
-		"send_gap_worst", outWorst.Round(time.Millisecond), "send_gaps_over_100ms", outLong)
+		"encoded_gap_worst", outWorst.Round(time.Millisecond), "encoded_gaps_over_100ms", outLong,
+		"sent_gap_worst", pacedWorst.Round(time.Millisecond), "sent_gaps_over_100ms", pacedLong)
 	s.reset(s.c)
 }
 
