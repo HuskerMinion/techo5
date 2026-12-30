@@ -32,7 +32,11 @@ func randTaps(r *rand.Rand, n int) []float32 {
 // input, as the plain path does.
 func TestPartitionedIsTheConvolution(t *testing.T) {
 	r := rand.New(rand.NewSource(7))
-	for _, c := range []struct{ taps, block int }{{2048, 1024}, {1000, 256}, {37, 64}, {2048, 512}} {
+	for _, c := range []struct{ taps, block int }{
+		{2048, 1024}, {1000, 256}, {37, 64}, {2048, 512},
+		// not a power of two: uncut, exactly the most that fits uncut, one more, and in three
+		{1024, 768}, {1281, 768}, {1282, 768}, {2048, 768}, {512, 960}, {5, 3},
+	} {
 		h0, h1 := randTaps(r, c.taps), randTaps(r, c.taps)
 		f := newFIR([][]float32{h0, h1}, c.block)
 		if f.part == nil {
@@ -69,8 +73,13 @@ func TestPartitionedIsTheConvolution(t *testing.T) {
 
 // The partitioned and the plain path agree, fades included, to float32 rounding.
 func TestPartitionedMatchesPlain(t *testing.T) {
+	for _, c := range []struct{ taps, block int }{{2048, 1024}, {1024, 768}, {2048, 768}} {
+		partitionedMatchesPlain(t, c.taps, c.block)
+	}
+}
+
+func partitionedMatchesPlain(t *testing.T, taps, block int) {
 	r := rand.New(rand.NewSource(9))
-	const block, taps = 1024, 2048
 	hs := [][]float32{randTaps(r, taps), randTaps(r, taps), randTaps(r, taps)}
 	fast := newFIR(hs, block)
 	plain := newPlainFIR(hs, block)
@@ -135,3 +144,24 @@ func BenchmarkFIRPlain(b *testing.B)             { benchFIR(b, true, false) }
 func BenchmarkFIRPartitioned(b *testing.B)       { benchFIR(b, false, false) }
 func BenchmarkFIRPlainFading(b *testing.B)       { benchFIR(b, true, true) }
 func BenchmarkFIRPartitionedFading(b *testing.B) { benchFIR(b, false, true) }
+
+// The Echo Show 5's: 768 samples through 1024 taps.
+func benchFIR768(b *testing.B, f *fir) {
+	r := rand.New(rand.NewSource(3))
+	x := make([]float32, 768)
+	for i := range x {
+		x[i] = float32(r.NormFloat64() * 0.3)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		f.process(x)
+	}
+}
+
+func BenchmarkFIR768Plain(b *testing.B) {
+	benchFIR768(b, newPlainFIR([][]float32{randTaps(rand.New(rand.NewSource(3)), 1024)}, 768))
+}
+
+func BenchmarkFIR768Partitioned(b *testing.B) {
+	benchFIR768(b, newFIR([][]float32{randTaps(rand.New(rand.NewSource(3)), 1024)}, 768))
+}

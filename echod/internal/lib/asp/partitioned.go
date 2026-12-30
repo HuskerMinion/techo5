@@ -24,7 +24,7 @@ type partitioned struct {
 	h    [][]complex64
 	from [][]complex64
 
-	// in is the last two blocks of input, oldest first: what each block is transformed with. spectra
+	// in is the last input, oldest first, as much as the transform is long: at least two blocks. spectra
 	// holds the input's spectra, newest at head, one per partition.
 	in      []float32
 	spectra [][]complex64
@@ -35,7 +35,16 @@ type partitioned struct {
 }
 
 func newPartitioned(filters [][]float32, block int) *partitioned {
-	n := 2 * block
+	// Two blocks, rounded up to a power of two. Where that leaves room for the whole filter behind one
+	// block, it is not cut at all.
+	n := 4
+	for n < 2*block {
+		n <<= 1
+	}
+	size := block
+	if len(filters[0]) <= n-block+1 {
+		size = len(filters[0])
+	}
 	p := &partitioned{
 		rf:    fft.NewReal(n),
 		block: block,
@@ -44,13 +53,13 @@ func newPartitioned(filters [][]float32, block int) *partitioned {
 		out2:  make([]float32, n),
 	}
 	bins := p.rf.Bins()
-	parts := (len(filters[0]) + block - 1) / block
+	parts := (len(filters[0]) + size - 1) / size
 	pad := make([]float32, n)
 	for _, taps := range filters {
 		var h [][]complex64
 		for q := 0; q < parts; q++ {
 			clear(pad)
-			copy(pad, taps[q*block:min(len(taps), (q+1)*block)])
+			copy(pad, taps[q*size:min(len(taps), (q+1)*size)])
 			s := make([]complex64, bins)
 			p.rf.Forward(pad, s)
 			h = append(h, s)
@@ -106,7 +115,7 @@ func (p *partitioned) reset() {
 func (p *partitioned) process(x []float32, fading bool) (y, from []float32) {
 	b := p.block
 	copy(p.in, p.in[b:])
-	copy(p.in[b:], x)
+	copy(p.in[len(p.in)-b:], x)
 
 	p.head--
 	if p.head < 0 {
@@ -137,5 +146,5 @@ func (p *partitioned) apply(h [][]complex64, acc []complex64, out []float32) []f
 		}
 	}
 	p.rf.Inverse(acc, out)
-	return out[p.block:]
+	return out[len(out)-p.block:]
 }
