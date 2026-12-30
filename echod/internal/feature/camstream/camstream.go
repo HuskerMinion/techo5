@@ -86,6 +86,10 @@ const (
 	// room is a few hundred bytes, so the rate costs little on the wire.
 	h264FPS = 16
 
+	// h264Pace is the most pictures a second the H.264 stream is let through, above h264FPS: the bound is
+	// there for a camera much faster than the encode, not to thin the Show 5's.
+	h264Pace = 20
+
 	// keyEvery is how often the H.264 stream has a keyframe, in pictures: every two seconds, so a recorder
 	// that joins, or loses a picture, waits no longer than that.
 	keyEvery = 2 * h264FPS
@@ -539,6 +543,7 @@ func (f *Feature) subscribe(c codec) (<-chan media, func(), error) {
 		return nil, nil, errCodec
 	}
 	if n == 0 {
+		wantYUV.Store(c == codecH264) // before the camera starts: it sizes the frame queue
 		frames, release, err := f.frames()
 		if err != nil {
 			return nil, nil, err
@@ -549,7 +554,6 @@ func (f *Feature) subscribe(c codec) (<-chan media, func(), error) {
 		f.stopPic = func() { once.Do(func() { close(stop); release() }) }
 		f.codec = c
 		f.mu.Unlock()
-		wantYUV.Store(c == codecH264)
 		go f.pump(frames, stop, c)
 	}
 	queue := 1
@@ -597,9 +601,15 @@ func (f *Feature) unsubscribe(ch chan media) {
 // a smear until the next keyframe.
 func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}, c codec) {
 	interval := time.Second / time.Duration(fpsOf(c))
+	if c == codecH264 {
+		// Paced above the rate it says, so a sensor a shade faster than its nominal rate (the Show 5's runs
+		// at 16.2) has none of its frames left out: each one left out is a stall.
+		interval = time.Second / h264Pace
+	}
 	if layout.OnAndroid() {
 		interval = time.Second / 15 // Android already encoded the frame; the daemon only packetizes it.
 	}
+	gaps.forget()
 	st := &rateStats{}
 	st.start(c)
 	defer st.flush()
@@ -608,7 +618,9 @@ func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}, c codec) {
 	var work chan shot
 	var encDone chan struct{}
 	if c == codecH264 {
-		work, encDone = make(chan shot), make(chan struct{})
+		// Room for a couple of developed pictures, so an encode that runs long holds the next ones up
+		// rather than having them left out: they go out late, stamped when they were taken.
+		work, encDone = make(chan shot, 2), make(chan struct{})
 		go f.encodeLoop(work, encDone, st)
 		defer func() {
 			close(work)
@@ -713,6 +725,9 @@ func (f *Feature) encodeLoop(work <-chan shot, done chan<- struct{}, st *rateSta
 		t0 := time.Now()
 		au, isKey, err := enc.Encode(img, f.wantKey.Swap(false))
 		st.encoded(time.Since(t0), len(au))
+		if y, ok := img.(*image.YCbCr); ok {
+			recycle(y) // the helper has its copy
+		}
 		if err != nil {
 			enc = nil // it ended itself
 			fail(err)
@@ -743,10 +758,69 @@ type shot struct {
 	at  time.Time
 }
 
+// gaps are the longest waits between frames over the rate log's minute: as the camera took them, and as
+// they were handed to viewers. A stream that stutters has one of them well over its frame interval.
+var gaps gapTracker
+
+type gapTracker struct {
+	mu               sync.Mutex
+	lastCap, lastOut time.Time
+	capWorst         time.Duration
+	outWorst         time.Duration
+	capLong, outLong int // gaps over 100 ms
+}
+
+// longGap is a wait between frames that a viewer sees as a stall at 16 a second.
+const longGap = 100 * time.Millisecond
+
+func (g *gapTracker) capture(at time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.lastCap.IsZero() {
+		d := at.Sub(g.lastCap)
+		g.capWorst = max(g.capWorst, d)
+		if d > longGap {
+			g.capLong++
+		}
+	}
+	g.lastCap = at
+}
+
+func (g *gapTracker) out(now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.lastOut.IsZero() {
+		d := now.Sub(g.lastOut)
+		g.outWorst = max(g.outWorst, d)
+		if d > longGap {
+			g.outLong++
+		}
+	}
+	g.lastOut = now
+}
+
+// take is the gaps since the last take, and starts them again.
+func (g *gapTracker) take() (capWorst, outWorst time.Duration, capLong, outLong int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	capWorst, outWorst, capLong, outLong = g.capWorst, g.outWorst, g.capLong, g.outLong
+	g.capWorst, g.outWorst, g.capLong, g.outLong = 0, 0, 0, 0
+	return
+}
+
+// forget starts the next stream afresh: the gap between two streams is not a stall.
+func (g *gapTracker) forget() {
+	g.mu.Lock()
+	g.lastCap, g.lastOut = time.Time{}, time.Time{}
+	g.mu.Unlock()
+	g.take()
+}
+
 // deliver hands a picture to every viewer. A JPEG viewer that is behind gets the newest only. An H.264
 // viewer waiting for a keyframe gets nothing until one; one that falls h264Queue behind waits for the
 // next, which it asks for.
 func (f *Feature) deliver(pic media, key bool, c codec) {
+	gaps.out(time.Now())
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for ch, waiting := range f.subs {
@@ -790,6 +864,12 @@ type rateStats struct {
 
 // statsEvery is how often a running stream logs its rate.
 const statsEvery = time.Minute
+
+// frameQueue is how many camera frames may wait for the H.264 stream: a quarter of a second of them.
+const frameQueue = 4
+
+// recycle hands a YCbCr picture back to the camera, once encoded; replaced in tests.
+var recycle = camera.RecycleYCbCr
 
 // wantYUV is whether the stream's pictures go to the H.264 encoder, which takes YCbCr (cameraFrames).
 var wantYUV atomic.Bool
@@ -861,6 +941,7 @@ func (s *rateStats) log() {
 	if secs < 1 || s.taken == 0 {
 		return
 	}
+	capWorst, outWorst, capLong, outLong := gaps.take()
 	avg := func(t time.Duration, n int) time.Duration {
 		if n == 0 {
 			return 0
@@ -872,7 +953,9 @@ func (s *rateStats) log() {
 		"taken_fps", fmt.Sprintf("%.1f", float64(s.taken)/secs), "sent_fps", fmt.Sprintf("%.1f", float64(s.sent)/secs), "skipped", s.skips,
 		"develop", avg(s.devTime, s.devN), "develop_worst", s.devWorst.Round(time.Millisecond),
 		"encode", avg(s.encTime, s.encN), "encode_worst", s.encWorst.Round(time.Millisecond),
-		"kbit_s", int(float64(s.bytes)*8/1000/secs))
+		"kbit_s", int(float64(s.bytes)*8/1000/secs),
+		"capture_gap_worst", capWorst.Round(time.Millisecond), "capture_gaps_over_100ms", capLong,
+		"send_gap_worst", outWorst.Round(time.Millisecond), "send_gaps_over_100ms", outLong)
 	s.reset(s.c)
 }
 
@@ -996,13 +1079,20 @@ func cameraFrames() (<-chan frame, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	out := make(chan frame, 1)
+	// The H.264 stream takes every frame, so a few may wait while a development or an encode runs long:
+	// one left out is a stall. The JPEG stream takes the newest only.
+	queue := 1
+	if wantYUV.Load() {
+		queue = frameQueue
+	}
+	out := make(chan frame, queue)
 	stop := camera.Get().Frames.Listen(func(fr *camera.Frame) {
 		cameraSeen.Add(1)
 		at := fr.At
 		if at.IsZero() {
 			at = time.Now()
 		}
+		gaps.capture(at)
 		develop := func() image.Image {
 			if raw, ok := any(fr).(interface{ RawJPEG() []byte }); ok && len(raw.RawJPEG()) > 0 {
 				return panelJPEGImage{frame: fr, jpeg: raw.RawJPEG()}

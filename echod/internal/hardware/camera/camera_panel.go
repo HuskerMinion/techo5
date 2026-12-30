@@ -360,3 +360,6 @@ func (c *Camera) Snapshot(ctx context.Context) (*Frame, error) {
 	c.still, c.stillAt = frame, time.Now()
 	return frame, nil
 }
+
+// RecycleYCbCr is nothing here: this camera makes no YCbCr pictures.
+func RecycleYCbCr(*image.YCbCr) {}

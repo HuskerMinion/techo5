@@ -74,3 +74,6 @@ func (f *Frame) Dims() (w, h int) { return 0, 0 }
 
 // Wedged is never anything here: no camera.
 func (c *Camera) Wedged() error { return nil }
+
+// RecycleYCbCr is nothing here: this camera makes no YCbCr pictures.
+func RecycleYCbCr(*image.YCbCr) {}

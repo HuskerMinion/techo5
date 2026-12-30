@@ -858,3 +858,6 @@ func v4l2Board() (bool, bool) {
 	}
 	return false, false
 }
+
+// RecycleYCbCr is nothing here: this camera makes no YCbCr pictures.
+func RecycleYCbCr(*image.YCbCr) {}

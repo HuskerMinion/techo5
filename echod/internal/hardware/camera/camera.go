@@ -1017,8 +1017,10 @@ func renderRows(img *image.RGBA, raw []byte, lut *[3][2048]uint8, from, to int) 
 // YCbCr is the frame as Image has it, as a 4:2:0 YCbCr picture, developed straight from the sensor's
 // frame with no RGBA picture on the way: the H.264 stream's picture (feature/camstream), which its
 // encoder takes as it is. BT.601 with limited range, which is what a decoder takes an H.264 stream that
-// says nothing of its colour to be. Rows are done in bands across up to four cores. Not kept on the
-// frame: the stream is its one user. Nil for a frame with nothing in it.
+// says nothing of its colour to be. Rows are done in bands across two cores: the sensor's own loop has
+// to keep its turn while the stream runs, and the Show often has only two cores on. Not kept on the
+// frame: the stream is its one user, and hands the picture back with RecycleYCbCr once it is encoded.
+// Nil for a frame with nothing in it.
 func (f *Frame) YCbCr() *image.YCbCr {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1027,9 +1029,12 @@ func (f *Frame) YCbCr() *image.YCbCr {
 	}
 	lut := f.level().tables()
 	w, h := Width&^1, Height&^1
-	img := image.NewYCbCr(image.Rect(0, 0, w, h), image.YCbCrSubsampleRatio420)
+	img, _ := ycbcrPool.Get().(*image.YCbCr)
+	if img == nil || img.Rect.Dx() != w || img.Rect.Dy() != h {
+		img = image.NewYCbCr(image.Rect(0, 0, w, h), image.YCbCrSubsampleRatio420)
+	}
 	pairs := h / 2
-	workers := min(4, runtime.GOMAXPROCS(0), pairs)
+	workers := min(2, runtime.GOMAXPROCS(0), pairs)
 	var wg sync.WaitGroup
 	for i := range workers {
 		from, to := i*pairs/workers, (i+1)*pairs/workers
@@ -1041,6 +1046,17 @@ func (f *Frame) YCbCr() *image.YCbCr {
 	}
 	wg.Wait()
 	return img
+}
+
+// ycbcrPool keeps the stream's pictures for the next frame: sixteen fresh 720 KB pictures a second keep
+// the collector busy enough to hold up the sensor's loop.
+var ycbcrPool sync.Pool
+
+// RecycleYCbCr hands back a picture YCbCr made, once nothing reads it any more.
+func RecycleYCbCr(img *image.YCbCr) {
+	if img != nil && img.SubsampleRatio == image.YCbCrSubsampleRatio420 {
+		ycbcrPool.Put(img)
+	}
 }
 
 // renderYCbCrRows paints output row pairs from to to (rows 2*from up to 2*to) of a 4:2:0 picture w wide:
