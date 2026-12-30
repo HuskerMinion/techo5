@@ -283,7 +283,7 @@ func (l *leveler) observe(frame []int16) (rms, peak float32) {
 // the one the gain's speech gate and the published level are measured against. Not because a room cannot
 // be quieter, but because down there a frame's loudness says more about the converter and the rounding
 // than about the room: with the microphones cut this band reads 4 to 8 at the default gain on the board
-// it was first measured on, and a floor of one quantisation step puts that 12 to 15 dB over nothing — so
+// it was first measured on, and a floor of one quantization step puts that 12 to 15 dB over nothing — so
 // the wobble of noise alone crosses whatever gate sits above it and back, for as long as the floor takes
 // to climb.
 //
