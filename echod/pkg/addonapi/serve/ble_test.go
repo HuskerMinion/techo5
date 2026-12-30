@@ -3,6 +3,7 @@ package serve
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -252,5 +253,45 @@ func TestValidBLENames(t *testing.T) {
 		if err := addonapi.ValidBLENames(bad); err == nil {
 			t.Errorf("%q passed", bad)
 		}
+	}
+}
+
+// A device that keeps changing its address is told of BLENewBurst at once, then one every BLENewEvery,
+// and the add-on keeps at most MaxBLESeen of them, the one seen longest ago dropped first.
+func TestBLESeenKeepsFewAndNewSlowly(t *testing.T) {
+	r := newRig(t, scale)
+	r.s.SetBLE(&fakeBLE{s: r.s})
+	r.freeze()
+	c := r.dial()
+	addr := func(i int) string { return fmt.Sprintf("D0:01:02:03:%02X:%02X", i>>8, i&0xff) }
+
+	for i := range addonapi.BLENewBurst + 4 {
+		r.s.BLESeen(addonapi.BLESeen{Address: addr(i), Name: "ES-SNG01", RSSI: -60})
+	}
+	for range addonapi.BLENewBurst {
+		nextEvent(t, c, addonapi.EventBLESeen)
+	}
+	noEvent(t, c, addonapi.EventBLESeen, 100*time.Millisecond)
+
+	// One new address a second from here on, past MaxBLESeen in all.
+	for i := addonapi.BLENewBurst; i < addonapi.MaxBLESeen+10; i++ {
+		r.advance(addonapi.BLENewEvery)
+		r.s.BLESeen(addonapi.BLESeen{Address: addr(i), Name: "ES-SNG01", RSSI: -60})
+		nextEvent(t, c, addonapi.EventBLESeen)
+	}
+	r.s.mu.Lock()
+	var kept int
+	for _, a := range r.s.addons {
+		kept = len(a.ble.seen)
+	}
+	r.s.mu.Unlock()
+	if kept != addonapi.MaxBLESeen {
+		t.Errorf("%d devices kept, want %d", kept, addonapi.MaxBLESeen)
+	}
+	if err := c.BLEConnect(ctx(t), addr(0)); code(err) != addonapi.CodeNotFound {
+		t.Errorf("connecting to the device seen longest ago, dropped: %v", err)
+	}
+	if err := c.BLEConnect(ctx(t), addr(addonapi.MaxBLESeen+9)); err != nil {
+		t.Errorf("connecting to the device seen last: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -206,5 +207,17 @@ func TestAddonBLE(t *testing.T) {
 	}
 	if radio.watching() {
 		t.Error("the radio is still watched for nobody")
+	}
+}
+
+// All add-ons together hold at most maxAddonLinks connections; one that has ended does not count.
+func TestAddonBLELinksAreFewInAll(t *testing.T) {
+	links := map[string]*addonLink{"gone": {gone: true}}
+	for i := range maxAddonLinks {
+		links[fmt.Sprint("addon", i)] = &addonLink{}
+	}
+	b := &hostBLE{links: links}
+	if err := b.BLEConnect("another", "D0:01:02:03:04:05", true); addonapi.CodeOf(err) != addonapi.CodeBusy {
+		t.Fatalf("a connection past %d in all: %v, want busy", maxAddonLinks, err)
 	}
 }

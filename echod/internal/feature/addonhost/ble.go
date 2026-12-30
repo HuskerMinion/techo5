@@ -65,9 +65,11 @@ type addonLink struct {
 	gone    bool                                  // ended: nothing more is told of it
 }
 
-// startBLE offers Bluetooth LE devices to the add-ons, where the device has the radio.
+// startBLE offers Bluetooth LE devices to the add-ons, where the device has the radio and makes
+// connections. Elsewhere (the Echo Dot 3rd gen, the Echo Input, the Echo Plus 2nd gen) the server has no
+// BLE, so every ble.* op answers unavailable, and nothing scans for an add-on.
 func (h *Host) startBLE() {
-	if !bluetooth.Here {
+	if !bluetooth.Here || !bluetooth.CanConnect() {
 		return
 	}
 	p := bluetooth.Get()
@@ -162,6 +164,21 @@ func (b *hostBLE) heard(a ble.Advertisement) {
 	b.h.srv.BLESeen(addonapi.BLESeen{Address: a.Printed(), Random: a.AddressType == 1, Name: name, RSSI: int(a.RSSI)})
 }
 
+// maxAddonLinks is how many connections all add-ons together hold at most, beside Home Assistant's: the
+// controller's connections are few, and the proxy's scan pauses while each is made.
+const maxAddonLinks = 2
+
+// linksLocked is how many connections add-ons hold or are making, under b.mu.
+func (b *hostBLE) linksLocked() int {
+	n := 0
+	for _, l := range b.links {
+		if !l.gone {
+			n++
+		}
+	}
+	return n
+}
+
 // BLEConnect starts the add-on's connection; how it went is told with the server's BLEChanged.
 func (b *hostBLE) BLEConnect(id, address string, random bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), bleConnectFor)
@@ -171,6 +188,11 @@ func (b *hostBLE) BLEConnect(id, address string, random bool) error {
 		b.mu.Unlock()
 		cancel()
 		return addonapi.Errorf(addonapi.CodeBusy, "the add-on holds a connection already")
+	}
+	if b.linksLocked() >= maxAddonLinks {
+		b.mu.Unlock()
+		cancel()
+		return addonapi.Errorf(addonapi.CodeBusy, "add-ons hold %d Bluetooth connections already, the most this device makes for them", maxAddonLinks)
 	}
 	b.links[id] = l
 	b.mu.Unlock()
@@ -192,7 +214,9 @@ func (b *hostBLE) BLEConnect(id, address string, random bool) error {
 			l.gone = true
 			b.mu.Unlock()
 			why := addonapi.BLEWhyFailed
-			if strings.Contains(err.Error(), "connected for Home Assistant") || strings.Contains(err.Error(), "already connected") {
+			if errors.Is(err, bluetooth.ErrHeld) {
+				why = addonapi.BLEWhyStopped
+			} else if strings.Contains(err.Error(), "connected for Home Assistant") || strings.Contains(err.Error(), "already connected") {
 				why = addonapi.BLEWhyTaken
 			}
 			slog.Info("addonhost: an add-on's Bluetooth device did not connect", "addon", id, "err", err)

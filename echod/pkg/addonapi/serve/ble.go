@@ -39,6 +39,7 @@ type bleState struct {
 	values   int                // ble.value events sent in it
 	connects bucket             // ble.connect
 	writes   bucket             // ble.write
+	fresh    bucket             // addresses not in seen yet, told of with ble.seen
 }
 
 type bleSeen struct {
@@ -51,6 +52,7 @@ func newBLEState() bleState {
 	return bleState{
 		connects: bucket{rate: 1 / addonapi.BLEConnectEvery.Seconds(), burst: addonapi.BLEConnectBurst},
 		writes:   bucket{rate: 1 / addonapi.BLEWriteEvery.Seconds(), burst: addonapi.BLEWriteBurst},
+		fresh:    bucket{rate: 1 / addonapi.BLENewEvery.Seconds(), burst: addonapi.BLENewBurst},
 	}
 }
 
@@ -68,7 +70,9 @@ func (s *Server) bleSink() BLE {
 }
 
 // BLESeen is the radio hearing a Bluetooth LE device advertise: each running add-on granted ble.connect
-// whose "ble" lists its name is told, at most once every addonapi.BLESeenEvery for one device.
+// whose "ble" lists its name is told, at most once every addonapi.BLESeenEvery for one device. An add-on
+// keeps at most addonapi.MaxBLESeen devices, and hears of new addresses no faster than
+// addonapi.BLENewBurst at once, then one every addonapi.BLENewEvery.
 func (s *Server) BLESeen(seen addonapi.BLESeen) {
 	if seen.Address == "" || seen.Name == "" {
 		return
@@ -83,18 +87,34 @@ func (s *Server) BLESeen(seen addonapi.BLESeen) {
 		if a.ble.seen == nil {
 			a.ble.seen = map[string]bleSeen{}
 		}
-		was := a.ble.seen[seen.Address]
+		was, known := a.ble.seen[seen.Address]
+		if !known && !a.ble.fresh.take(now) {
+			continue // too many new addresses: this one is told of when it is heard again
+		}
 		was.at, was.random = now, seen.Random
 		if was.told.IsZero() || now.Sub(was.told) >= addonapi.BLESeenEvery {
 			was.told = now
 			tell = append(tell, id)
 		}
 		a.ble.seen[seen.Address] = was
-		// Forget what has not been seen for long, so the map stays as small as what is near.
+		// Forget what has not been seen for long, so the map stays as small as what is near, and past
+		// MaxBLESeen what was seen longest ago. The one connected to is never dropped.
 		for addr, d := range a.ble.seen {
-			if now.Sub(d.at) > addonapi.BLESeenFor {
+			if now.Sub(d.at) > addonapi.BLESeenFor && addr != a.ble.linked {
 				delete(a.ble.seen, addr)
 			}
+		}
+		for len(a.ble.seen) > addonapi.MaxBLESeen {
+			oldest := ""
+			for addr, d := range a.ble.seen {
+				if addr != a.ble.linked && (oldest == "" || d.at.Before(a.ble.seen[oldest].at)) {
+					oldest = addr
+				}
+			}
+			if oldest == "" {
+				break
+			}
+			delete(a.ble.seen, oldest)
 		}
 	}
 	s.mu.Unlock()

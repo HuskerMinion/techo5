@@ -2,6 +2,7 @@ package bluetooth
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/ble"
@@ -102,5 +103,14 @@ func TestWatchersHearTheRadioAndKeepItScanning(t *testing.T) {
 	}
 	if watched() {
 		t.Error("still watched after stop")
+	}
+}
+
+// While the radio is held (pairing, or something that needs the adapter itself), nothing connects for
+// the device.
+func TestNoLocalLinkWhileHeld(t *testing.T) {
+	b := &Proxy{held: 1}
+	if _, err := b.Connect(t.Context(), "12:34:56:78:9A:BC", false, nil, nil); !errors.Is(err, ErrHeld) {
+		t.Fatalf("Connect while held: %v, want ErrHeld", err)
 	}
 }

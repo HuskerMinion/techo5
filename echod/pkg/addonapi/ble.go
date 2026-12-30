@@ -52,6 +52,13 @@ const (
 	// and BLESeenFor how long after it was last seen a ble.connect may name it.
 	BLESeenEvery = 2 * time.Second
 	BLESeenFor   = 2 * time.Minute
+	// MaxBLESeen is how many devices the daemon keeps for an add-on to connect to, the one seen longest
+	// ago dropped for a new one. BLENewBurst addresses not kept yet are told of at once, then one every
+	// BLENewEvery; one past that is not told of or kept, until it is heard again. A device that keeps
+	// changing its address takes no more than that.
+	MaxBLESeen  = 64
+	BLENewBurst = 8
+	BLENewEvery = time.Second
 	// BLEWriteBurst writes at once, then one every BLEWriteEvery; BLEConnectBurst connects at once, then
 	// one every BLEConnectEvery.
 	BLEWriteBurst   = 20

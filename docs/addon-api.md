@@ -1982,9 +1982,15 @@ While an add-on with `ble.connect` is connected to the API, TECHO5 listens for t
 name sent only in the scan response is heard too. Listening is not connecting: Home Assistant's Bluetooth
 proxy keeps working, and a device the proxy holds for Home Assistant is not given to an add-on (`taken`).
 
+The Echo Dot 3rd gen, the Echo Input and the Echo Plus 2nd gen make no Bluetooth LE connections, so
+there every `ble.*` op answers `unavailable` and nothing listens for an add-on's names.
+
 ### ble.seen
 
-Sent when a device with one of the add-on's names is heard, at most once every 2 seconds for each:
+Sent when a device with one of the add-on's names is heard, at most once every 2 seconds for each. New
+addresses are told of 8 at once, then one a second; one past that is told of when it is heard again. An
+add-on is kept at most 64 devices to connect to, the one heard longest ago dropped first, so a device
+that keeps changing its address floods neither:
 
 ```json
 {"address": "D0:01:02:03:04:05", "random": true, "name": "ES-SNG01", "rssi": -61}
@@ -1997,13 +2003,13 @@ The add-on hears of no other device, and is never told what else is near.
 `{"address": "D0:01:02:03:04:05"}` connects to a device the add-on was told of in a `ble.seen` within the
 last 2 minutes, with the address type it was heard with. It answers ok as the connection starts; a
 `ble.state` says when it is up, with the services the device has, or that it failed. An add-on holds one
-connection at a time.
+connection at a time, and all add-ons together at most 2.
 
 | Answer | When |
 | --- | --- |
 | `not_found` | no `ble.seen` for that address in the last 2 minutes |
-| `busy` | the add-on holds a connection, or is making one |
-| `unavailable` | the device has no Bluetooth, or it is off |
+| `busy` | the add-on holds a connection, or is making one, or add-ons hold 2 already |
+| `unavailable` | the device has no Bluetooth, or makes no connections (above), or it is off |
 | `rate_limited` | past 3 at once, then one every 5 seconds |
 
 ### ble.disconnect
@@ -2038,7 +2044,7 @@ Sent when the connection comes up or ends, and answers `ble.connect` and `ble.di
 | `lost` | the device went away or ended it |
 | `addon` | the add-on ended it |
 | `taken` | Home Assistant's Bluetooth proxy holds the device |
-| `stopped` | the owner took the add-on's Bluetooth devices away |
+| `stopped` | the owner took the add-on's Bluetooth devices away, or the radio was held (pairing) as it connected |
 
 ### ble.value
 

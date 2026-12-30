@@ -70,8 +70,16 @@ func tell(a ble.Advertisement) {
 	}
 }
 
+// CanConnect is whether this build makes Bluetooth LE connections: false on the Echo Dot 3rd gen, the
+// Echo Input and the Echo Plus 2nd gen, which have no GATT client (central_donut.go).
+func CanConnect() bool { return openCentral != nil }
+
 // ErrNoCentral is a device with no GATT client to connect with.
 var ErrNoCentral = errors.New("bluetooth: no GATT client on this device")
+
+// ErrHeld is the radio held (Hold), by pairing or by something that needs the adapter itself: no
+// connection is made for the device until it is given back.
+var ErrHeld = errors.New("bluetooth: the radio is held")
 
 // Link is a connection the device made for itself. Its address is not lent to Home Assistant while
 // it is up, and Home Assistant's connections do not count it against their slots.
@@ -89,7 +97,12 @@ type Link struct {
 // random one, and reads its services. value is told each notification it sends once Notify has turned
 // them on, and lost once if it drops the connection itself; both run on the GATT client's goroutine
 // and must not block.
+//
+// It answers ErrHeld while the radio is held.
 func (b *Proxy) Connect(ctx context.Context, address string, random bool, value func(handle uint16, data []byte), lost func()) (*Link, error) {
+	if b.holding() {
+		return nil, ErrHeld
+	}
 	return b.links.local(ctx, address, random, value, lost)
 }
 
