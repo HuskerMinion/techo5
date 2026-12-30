@@ -75,7 +75,7 @@ func newMuteCmd() *cobra.Command {
 
 // daemonHeldMute reports what a process other than the daemon can see of a mute the daemon holds: the
 // button's latch, and the converter's channels, where the software mute is there. Where it is not
-// (the Spot, a panel, the 2nd gen Show 5's software mute), the daemon's state is not visible from
+// (the Spot, a panel, the Show 5's and Show 8's software mute), the daemon's state is not visible from
 // here, and it says so rather than guess.
 // codecCut reads the converter's channels; tests replace it, so they never open a real mixer.
 var codecCut = privacy.CodecCut
@@ -84,7 +84,7 @@ func daemonHeldMute(out io.Writer, m privacy.Mute) error {
 	latch, ok := m.(interface{ Latched() (bool, error) })
 	cut, known, err := codecCut()
 	if ok && !known && err == nil {
-		// The 2nd gen Show 5: the latch can be read from here, the software mute (frames alone) cannot.
+		// The Show 5 and Show 8: the latch can be read from here, the software mute (frames alone) cannot.
 		latched, err := latch.Latched()
 		if err != nil {
 			return err

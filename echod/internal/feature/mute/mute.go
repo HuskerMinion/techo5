@@ -80,8 +80,8 @@ type Mute struct {
 	early   time.Time
 
 	// latched is the button's latch as last saved, where the line tells it apart (buttonLatch). standIn is
-	// whether the software mute stands in for a latch that would not set again (restoreButtonMute): the mute
-	// is still saved as the button's.
+	// whether the software mute stands in for a latch that would not set (Toggle, restoreButtonMute): the mute
+	// is still saved as the button's, so that the next start tries the latch again.
 	latched bool
 	standIn bool
 
@@ -261,8 +261,9 @@ func (m *Mute) Entities() []esphome.Entity {
 }
 
 // UnlitMute is whether a mute is on that no mute light shows: the software mute beside the button's
-// latch on the 2nd gen Show 5 and on the 2nd gen Show 8 on TECHO5's mainline kernel, whose red light is
-// wired to the latch alone. The screen always says such a mute, whatever Show Microphone off is set to.
+// latch on the Show 5, the 1st gen Show 8 and the 2nd gen Show 8 on TECHO5's mainline kernel, whose red
+// light is wired to the latch alone. The screen always says such a mute, whatever Show Microphone off is
+// set to.
 func (m *Mute) UnlitMute() bool {
 	if line, ok := m.line.(interface{ SoftwareMuted() bool }); ok {
 		return line.SoftwareMuted()
@@ -320,7 +321,11 @@ func (m *Mute) restoreLine(was bool, saved config.Microphone) (want bool) {
 	// A mute to restore is put on even where the line already reads muted: with a software mute beside a
 	// button's latch that can be the latch alone, and the software mute that was saved has to be under it
 	// for when the button lets the latch go. Everywhere else muting a muted line changes nothing.
-	if want != was || want {
+	//
+	// A line that saves its software mute apart from the latch isn't given one for a mute that was the
+	// button's alone: restoreButtonMute puts that back.
+	_, apart := m.line.(interface{ Saved() bool })
+	if (want != was || want) && (!apart || want == saved.Muted) {
 		if err := m.line.Set(want); err != nil {
 			slog.Error("setting mute failed", "muted", want, "err", err)
 		}
@@ -363,7 +368,7 @@ func (m *Mute) set(muted bool) {
 // Flip is the microphone switch on the screen. It asks for the other state, as Home Assistant does,
 // rather than standing in for the button: a press is news where the hardware has already moved, and
 // from the screen nothing has, so on a Show the switch did nothing to the line and only played the
-// sound again. Unmuting a Show from it fails the way it does from Home Assistant.
+// sound again. Unmuting over a button's latch fails the way it does from Home Assistant.
 func (m *Mute) Flip() {
 	if m.line == nil {
 		return
@@ -398,12 +403,25 @@ func (m *Mute) Toggle() {
 			slog.Error("toggling mute failed", "err", err)
 			return
 		}
+		if was {
+			m.followPress()
+		} else if _, ok := m.line.(buttonLatch); ok && m.UnlitMute() {
+			m.standIn = true // the latch did not set, and the line cut the microphones in software
+		}
 	} else if p, ok := m.line.(interface{ Pressed(was bool) }); ok && m.line.HardwareActs(was) {
 		// The hardware moved its own part of the line; a line with a software part beside it lets
 		// that go too, or a mute left on it holds the microphones whatever the button does.
 		p.Pressed(was)
 	}
 	m.settled(true)
+}
+
+// followPress watches the line after a press that the hardware had not acted on when it was heard, where the
+// latch can be read: Amazon's gating driver sets the latch a moment after a press of half a second or more.
+func (m *Mute) followPress() {
+	if _, ok := m.line.(buttonLatch); ok {
+		safe.Go("mute after a press", m.followHold)
+	}
 }
 
 // mustMove reports whether a press has to move the line itself, given the switch from before it. Not
@@ -617,6 +635,7 @@ var keepHoldFor = 25 * time.Second
 func (m *Mute) keepAs(was bool, what string) {
 	m.dealtWith()
 	if !m.line.HardwareActs(was) {
+		m.followPress()
 		return
 	}
 	m.await(was)
@@ -626,7 +645,11 @@ func (m *Mute) keepAs(was bool, what string) {
 		return
 	}
 	if is != was {
-		if err := m.line.Set(was); err != nil {
+		put := func() error { return m.line.Set(was) }
+		if line, ok := m.line.(interface{ PutBack() error }); ok && was {
+			put = line.PutBack
+		}
+		if err := put(); err != nil {
 			slog.Error("putting the mute back failed", "after", what, "muted", was, "err", err)
 		}
 		// What the press let go of was the button's latch, so that is put back too where software can set it.
@@ -639,7 +662,7 @@ func (m *Mute) keepAs(was bool, what string) {
 		}
 		// A latch released under the microphones may take the chip down with it; see settled.
 		if !was {
-			mic.Rewire()
+			m.rewire()
 		}
 		// Saved as well: where the mute was put back as another kind than it was (the 2nd gen Show 5 and
 		// Show 8, whose button released its latch and whose mute is now the software one), what is kept
@@ -701,7 +724,7 @@ func (m *Mute) announced(muted, asked bool) {
 	// brings it back muted and its stream dead (hardware/mic.Rewire). Only on a real change: at
 	// start-up the capture device has just been opened.
 	if asked && !muted {
-		mic.Rewire()
+		m.rewire()
 	}
 
 	if !asked {
@@ -718,10 +741,22 @@ func (m *Mute) announced(muted, asked bool) {
 	}
 }
 
+// rewire has the capture opened again after a mute that may have taken the microphone chip down. A line that
+// can tell (MicsReset) skips it after a software mute, which left the chip alone.
+func (m *Mute) rewire() {
+	if line, ok := m.line.(interface{ MicsReset() bool }); ok && !line.MicsReset() {
+		return
+	}
+	reopenMics()
+}
+
+// reopenMics is mic.Rewire, unless a test stands in for it.
+var reopenMics = mic.Rewire
+
 // liftedNote tells the screen (LiftedByButton) that the mute button took a mute set from Home
-// Assistant or the screen with it, where it can (the 2nd gen Show 5, the 2nd gen Show 8 on TECHO5's
-// mainline kernel): pressing the button to let the latch go lifts both, so the microphones are live,
-// and whoever muted it from afar would otherwise find it listening with no word of why.
+// Assistant or the screen with it, where it can (the Show 5, the 1st gen Show 8, the 2nd gen Show 8 on
+// TECHO5's mainline kernel): pressing the button to let the latch go lifts both, so the microphones are
+// live, and whoever muted it from afar would otherwise find it listening with no word of why.
 func (m *Mute) liftedNote() {
 	line, ok := m.line.(interface{ LiftedByButton() bool })
 	if !ok || !line.LiftedByButton() {
@@ -733,8 +768,7 @@ func (m *Mute) liftedNote() {
 
 // save keeps the mute for the next start: what the line reads, or, where only part of it is the
 // device's to bring back, that part. A panel keeps its software cut and not the slider found silent;
-// the 2nd gen Show 5 and the 2nd gen Show 8 on TECHO5's mainline kernel keep their software mute and
-// not the button's latch.
+// the Shows with both mutes keep their software mute and not the button's latch.
 func (m *Mute) save(muted bool) {
 	saved := muted
 	if line, ok := m.line.(interface{ Persisted() bool }); ok {
@@ -753,7 +787,7 @@ func (m *Mute) save(muted bool) {
 		m.latched = byButton
 	}
 	m.standIn = m.standIn && muted && !byButton
-	m.persist(saved, byButton || m.standIn, latch)
+	m.persist(saved, byButton || m.standIn, latch || m.standIn)
 }
 
 // persist writes the mute, and who made it where the line has a button latch to tell by, in one write.
@@ -777,7 +811,7 @@ func (m *Mute) persist(saved, byButton, latch bool) {
 }
 
 // buttonLatch is a line whose button latch reads apart from the rest of it and that software can set
-// again where the board has the line for it (gpio-privacy, the Echo Dot 4th gen's MUTE_SET); SetLatch's
+// again where the board has the line for it (gpio-privacy, amazon-gating, the Echo Dot 4th gen's MUTE_SET); SetLatch's
 // first answer says whether it has.
 type buttonLatch interface {
 	Latched() (bool, error)

@@ -1384,8 +1384,8 @@ other Shows don't have the switches.
   microphones are muted, a red **Microphone off** pill sits at the top of a Show's screen and
   **MICROPHONE OFF** sits over the Spot's clock. Turn the switch off to leave that to the red light on a
   Show's mute button or to the Spot's red mute ring, which says it already; a lost Wi-Fi or Home
-  Assistant is still shown. The night clock never shows the pill either way. On the 2nd gen Show 5 and
-  on the 2nd gen Show 8 on TECHO5's kernel, a mute from Home Assistant or the screen doesn't light the
+  Assistant is still shown. The night clock never shows the pill either way. On the Show 5, the
+  1st gen Show 8 and the 2nd gen Show 8 on TECHO5's kernel, a mute from Home Assistant or the screen doesn't light the
   red light, so the pill always shows for it ([The microphone mute](install.md#the-microphone-mute)).
   The Panel app has no mute light, so it always shows it and doesn't have the switch.
 - **Camera dot** (Spot, in Home Assistant): **Whenever the camera runs** (the default) lights the green

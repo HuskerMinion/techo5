@@ -304,7 +304,7 @@ func settingsSummary(c config.Config) string {
 	add("wake words: %d configured", len(c.Wake.Words))
 	add("volume: %d", c.Speaker.Volume)
 	add("speaker gain: %d dB", c.Speaker.GainDB)
-	add("microphone muted: %t", c.Microphone.Muted)
+	add("microphone muted: %t", c.Microphone.Muted || c.Microphone.MutedByButton)
 	out = append(out, screenSettings(c)...)
 	add("alarms: %d set, %d followed, sunrise=%d min", len(c.Alarms.List), len(c.Alarms.Follow), c.Alarms.SunriseMinutes)
 	add("radio: source=%q own=%d favorites wired=%t", c.Home.RadioSource, len(c.Home.Radio.Own), c.Home.Radio.Configured())
