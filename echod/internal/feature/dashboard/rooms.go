@@ -388,7 +388,7 @@ func title(s string) string {
 
 // climateValue is a thermostat's tile in words: the temperature where it is, then what it does, as
 // "21° · Heat to 22°". A preset it is on takes the mode's place, as it is what sets the target then:
-// a Wiser room boosted reads "21° · Boost 42m to 23°", an eco one "21° · Eco to 18°". ha gives Home
+// a Wiser room boosted reads "21° · Boost 42m to 22.5°", an eco one "21° · Eco to 18°". ha gives Home
 // Assistant's own words for the preset where it has them; nil for the preset as it is named.
 func climateValue(e hass.LiveEntity, ha *haLook) string {
 	unit := "°"
@@ -409,7 +409,7 @@ func climateValue(e hass.LiveEntity, ha *haLook) string {
 	case e.State == "off":
 		parts = append(parts, climateWord(e, "off", ha))
 	case hasTarget:
-		parts = append(parts, fmt.Sprintf(say("tile_mode_to"), what, fmt.Sprintf("%.0f%s", target, unit)))
+		parts = append(parts, fmt.Sprintf(say("tile_mode_to"), what, trimNumber(target)+unit))
 	default:
 		parts = append(parts, what)
 	}

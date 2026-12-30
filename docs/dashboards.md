@@ -197,7 +197,7 @@ Each device has its own settings, so the kitchen and a bedroom can show differen
     at a time, the last chip **More**), and **Done**. A preset is named in Home Assistant's words,
     and the one it is on is lit, or said after its mode on the line under its name when it is none
     of them, as a Wiser room's "Boost 42m" is. The tile says it too, in the mode's place: "21° ·
-    Boost 42m to 23°".
+    Boost 42m to 22.5°".
   - on the Spot, which has no room for a sheet, a tap on the left third of its tile sets it a step
     cooler, and on the right third a step warmer; the middle does nothing. A thermostat that is off
     or keeps a range has no one temperature to step.

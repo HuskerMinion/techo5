@@ -184,16 +184,16 @@ func TestAThermostatsTileSaysItsPreset(t *testing.T) {
 	eco := hass.LiveEntity{ID: "climate.hall", State: "heat", Attrs: map[string]any{
 		"current_temperature": 20.0, "temperature": 18.0, "preset_mode": "eco"}}
 	plain := hass.LiveEntity{ID: "climate.den", State: "heat", Attrs: map[string]any{
-		"current_temperature": 20.0, "temperature": 17.0, "preset_mode": "none"}}
+		"current_temperature": 20.0, "temperature": 20.5, "preset_mode": "none"}}
 	off := hass.LiveEntity{ID: "climate.attic", State: "off", Attrs: map[string]any{
 		"current_temperature": 12.0, "preset_mode": "away"}}
 	for _, c := range []struct {
 		e    hass.LiveEntity
 		want string
 	}{
-		{wiserRoom(), "21° · Boost 42m to 22°"},
+		{wiserRoom(), "21° · Boost 42m to 22.5°"},
 		{eco, "20° · Eco to 18°"},
-		{plain, "20° · Heat to 17°"},
+		{plain, "20° · Heat to 20.5°"},
 		{off, "12° · Off"},
 	} {
 		if got := describeIn(c.e, "x", nil, ha).Value; got != c.want {
