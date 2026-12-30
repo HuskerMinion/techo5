@@ -395,3 +395,66 @@ func TestHomeAssistantStaysTheSignOnceItHasConnected(t *testing.T) {
 		t.Errorf("the log does not name Home Assistant: %q", wd.said)
 	}
 }
+
+// A network that has only just come back is not a deaf radio: Home Assistant gets its time to connect
+// again first. An Echo 2nd gen was reassociated 16 seconds after an outage of about 20 minutes ended,
+// and never got back on.
+func TestAfterAnOutageHomeAssistantGetsTimeToComeBack(t *testing.T) {
+	outage := func() (*world, *Watch) {
+		wd := start()
+		w := wd.watch()
+		wd.run(w, time.Minute)
+		wd.ha, wd.gateway = false, false
+		wd.run(w, 20*time.Minute)
+		wd.gateway = true
+		return wd, w
+	}
+
+	wd, w := outage()
+	wd.run(w, 2*time.Minute)
+	wd.ha = true // it connects by itself
+	wd.run(w, time.Hour)
+	if wd.reassocs != 0 {
+		t.Errorf("reassociated %d times with Home Assistant about to come back", wd.reassocs)
+	}
+
+	// Still away after that: the radio may be deaf, as before.
+	wd, w = outage()
+	wd.run(w, 4*time.Minute)
+	if wd.reassocs != 1 {
+		t.Errorf("reassociated %d times with Home Assistant still away, want 1", wd.reassocs)
+	}
+}
+
+// The same after a wait between two tries: the network that comes back near the end of it is known for
+// one just back.
+func TestAnOutageDuringTheWaitIsSeen(t *testing.T) {
+	wd := start()
+	w := wd.watch()
+	wd.run(w, time.Minute)
+	wd.ha = false
+	wd.run(w, 4*time.Minute) // reassociates at 17:04; the next is due at 17:14
+	wd.gateway = false
+	wd.run(w, 8*time.Minute+30*time.Second) // to 17:13:30
+	wd.gateway = true
+	wd.run(w, 2*time.Minute)
+	if wd.reassocs != 1 {
+		t.Errorf("reassociated %d times, want 1: the network was only just back", wd.reassocs)
+	}
+}
+
+// One lost ping is not an outage: a deaf radio on a poor link is still cured on time.
+func TestOneLostPingDoesNotPutTheCureOff(t *testing.T) {
+	wd := start()
+	w := wd.watch()
+	wd.run(w, time.Minute)
+	wd.ha = false
+	wd.run(w, 2*time.Minute)
+	wd.gateway = false
+	wd.run(w, every)
+	wd.gateway = true
+	wd.run(w, time.Minute)
+	if wd.reassocs != 1 {
+		t.Errorf("reassociated %d times after one lost ping, want 1", wd.reassocs)
+	}
+}

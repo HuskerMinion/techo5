@@ -7,3 +7,6 @@ const watchBroadcasts = false
 
 // refreshAfterReassociate is off away from the Dots (rejoin.go).
 const refreshAfterReassociate = false
+
+// bringBack is off away from the Dots, whose boot scripts have a network keeper (offline.go).
+const bringBack = false

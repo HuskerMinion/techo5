@@ -29,3 +29,19 @@ func TestSetupFlagHeldByEach(t *testing.T) {
 		t.Fatal("the flag came back")
 	}
 }
+
+// Paused goes by the flag Pause leaves for the boot scripts.
+func TestPausedGoesByTheQuietFlag(t *testing.T) {
+	saved := quietFlag
+	quietFlag = filepath.Join(t.TempDir(), "wifi-quiet")
+	t.Cleanup(func() { quietFlag = saved })
+	if Paused() {
+		t.Error("paused with no flag")
+	}
+	if err := os.WriteFile(quietFlag, []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !Paused() {
+		t.Error("not paused with the flag there")
+	}
+}

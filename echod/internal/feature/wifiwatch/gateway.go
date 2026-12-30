@@ -24,7 +24,8 @@ import (
 // Wi-Fi restart the network keeper uses, then backs off starting at ten minutes so a network whose
 // gateway is genuinely down does not get a loop. Recovery resets the state and the backoff.
 //
-// It never acts while the link is not associated: the keeper's three-minute rule owns that.
+// It never acts while the link is not associated: the keeper's three-minute rule owns that, or on the
+// Dots, which have no keeper, offline.go.
 
 const (
 	// gwMisses is how many failed gateway probes in a row, over at least gwLoss, count as a
@@ -141,7 +142,7 @@ func (g *gateway) look(ctx context.Context) {
 		g.misses, g.firstMissAt, g.lastMissAt = 0, time.Time{}, time.Time{}
 		// Keep gwReassociated or gwRestarted briefly while our own recovery is rejoining so a
 		// short disconnect during reassociation does not erase escalation to a full restart.
-		// If the link stays down past settle, the keeper's three-minute rule owns it.
+		// If the link stays down past settle, the keeper's three-minute rule (or offline.go) owns it.
 		if g.phase == gwReassociated && now.Sub(g.triedAt) < settle {
 			return
 		}

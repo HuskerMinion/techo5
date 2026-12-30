@@ -10,14 +10,23 @@ import (
 // offline. It lives in /run, so a reboot clears it.
 const QuietFlag = "/run/techo5/wifi-quiet"
 
+// quietFlag is QuietFlag, a variable so that a test can put it somewhere harmless.
+var quietFlag = QuietFlag
+
+// Paused is whether the device is off the network on purpose now (Pause).
+func Paused() bool {
+	_, err := os.Stat(quietFlag)
+	return err == nil
+}
+
 // Pause leaves the network and keeps off it: the supplicant drops the connection and, unlike when the
 // network merely goes away, does not look for it or any other it knows, so the radio sends nothing
 // until Resume. The saved networks stay as they are.
 func Pause(ctx context.Context) error {
 	// Marked first: the keeper must not take the disconnect for a fault in between.
-	_ = os.WriteFile(QuietFlag, []byte("1"), 0o644)
+	_ = os.WriteFile(quietFlag, []byte("1"), 0o644)
 	if _, err := cli(ctx, "disconnect"); err != nil {
-		_ = os.Remove(QuietFlag)
+		_ = os.Remove(quietFlag)
 		return err
 	}
 	return nil
@@ -28,7 +37,7 @@ func Pause(ctx context.Context) error {
 func Resume(ctx context.Context) error {
 	_, err := cli(ctx, "reconnect")
 	if err == nil {
-		_ = os.Remove(QuietFlag)
+		_ = os.Remove(quietFlag)
 	}
 	return err
 }

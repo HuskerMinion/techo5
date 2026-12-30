@@ -57,7 +57,7 @@ t5_wifi_up "$WIFI_MODULE" "$3"
 // While it runs, SetupFlag is held ("restart") so the shell network keeper and t5_wifi_watch do
 // not race with it.
 func Restart(ctx context.Context) error {
-	if iface() != "wlan0" || !rootonly.File(keeperLib) {
+	if !HasKeeper() {
 		// Without the keeper's library nothing restarts Wi-Fi here: the reassociation already
 		// tried is as far as this goes, so no other board's Wi-Fi driver sees anything new.
 		return ErrNoRestart
@@ -69,6 +69,46 @@ func Restart(ctx context.Context) error {
 	defer cancel()
 
 	return restartKeeper(rctx)
+}
+
+// HasKeeper is whether this board's boot scripts have the network keeper, which sees to a link that stays
+// off by itself. The Echo Dots' images do not (RestartNet).
+func HasKeeper() bool { return iface() == "wlan0" && rootonly.File(keeperLib) }
+
+// netRestartScript starts Wi-Fi again on a Dot with its image's own techo5-net, the script its boot
+// joins with and wifi-set restarts with. That script gives an old supplicant one second to go, and one
+// still going then would keep the new one from starting, so it is stopped here first and waited for, as
+// the keeper does. T5_V6_EARLY is the boot's too: no long wait for an IPv4 address on an IPv6 network.
+const netRestartScript = `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+killall udhcpc wpa_supplicant 2>/dev/null
+n=0; while [ $n -lt 10 ] && pidof wpa_supplicant >/dev/null; do sleep 1; n=$((n+1)); done
+pidof wpa_supplicant >/dev/null && killall -9 wpa_supplicant 2>/dev/null
+T5_V6_EARLY=1 exec "$1" restart
+`
+
+// RestartNet starts the supplicant and the DHCP client again on a board without the network keeper, the
+// way a Dot's image starts them. It touches neither the driver nor the saved networks. It returns an
+// error when the link was not up with an address by the end, which is also what a router that is off
+// gives: the new supplicant goes on looking. Where there is a keeper, or no techo5-net of the Dots'
+// kind, it does nothing and returns ErrNoRestart.
+func RestartNet(ctx context.Context) error {
+	if addressBuild || iface() != "wlan0" || HasKeeper() || !rootonly.File(netTool) {
+		return ErrNoRestart
+	}
+	Hold("restart", true)
+	defer Hold("restart", false)
+
+	rctx, cancel := context.WithTimeout(ctx, restartTimeout)
+	defer cancel()
+	out, err := runCmd(rctx, "/bin/sh", "-c", netRestartScript, "wifi-restart", netTool)
+	// techo5-net starts the DHCP client only once joined. One is left running either way, for the
+	// network that comes back later.
+	startDHCP()
+	if err != nil {
+		return fmt.Errorf("wifi: restart: %w: %s", err, out)
+	}
+	return nil
 }
 
 // ErrNoRestart is Restart on a board without the network keeper's library.
