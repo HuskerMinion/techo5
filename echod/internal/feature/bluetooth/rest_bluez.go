@@ -1,4 +1,4 @@
-//go:build spot
+//go:build !dot && !panel
 
 package bluetooth
 
@@ -8,11 +8,13 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 )
 
-// The Spot's Wi-Fi and Bluetooth share one chip, and BlueZ's discovery scans without a break and
-// reports every advertisement it hears: with the proxy on, what the Spot played broke up
-// (techo5-spot#10), where the Dots, scanning their own way, play on. So while the speaker plays, the
-// proxy scans a quarter of the time, a second in every four. A connection being made pauses the
-// scanner too; the pauses nest, so neither undoes the other.
+// Where the proxy scans through BlueZ (hardware/ble/bluez.go: the Shows and the Spot), discovery scans
+// without a break and reports every advertisement it hears, on a chip whose Wi-Fi and Bluetooth share
+// the radio. With the proxy on, what the Spot played broke up (techo5-spot#10), and a Show, scanning the
+// same way on the same kind of chip, has nothing to keep it from doing so too; the Dots, scanning
+// their own way a tenth of the time, play on. So while the speaker plays (a reply, a sound, music, a
+// phone playing to the device over Bluetooth), the proxy scans a quarter of the time, a second in every
+// four. A connection being made pauses the scanner too; the pauses nest, so neither undoes the other.
 const (
 	playScan = time.Second
 	playRest = 3 * time.Second
