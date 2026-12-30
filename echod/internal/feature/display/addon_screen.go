@@ -327,7 +327,7 @@ func (d *Display) addonFaceScene(s *scene, boring bool, now time.Time) {
 	}
 	fullCover := !boring || s.nowPlaying || s.redClock || s.sunrise > 0 || s.slideshowScreensaver != nil ||
 		s.pin.open || s.setupAsking || s.showVideoAsk || s.portal != nil || s.qrscan != nil || s.camtest != nil ||
-		(timerStyle() == timerBig && len(runningTimers(*s)) > 0)
+		(timerStyle() == timerBig && len(runningTimers(*s)) > 0 && !addonFaceOwnTimers(chosen))
 	if fullCover {
 		d.addonFaceClearDue()
 		d.addonFaceReason(addonapi.FaceReasonPreempted)
