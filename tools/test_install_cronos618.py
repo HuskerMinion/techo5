@@ -951,6 +951,19 @@ class Refusals(Base):
         self.refused('not an Android boot image')
         self.assertEqual(self.unit.events, [])
 
+    def test_partition_behind_a_microloader(self):
+        front = bytearray(IMG49[:0x400])
+        struct.pack_into('<I', front, 36, 64)       # the page size an unlock's header claims (#1404)
+        self.unit.part = bytearray((bytes(front) + PART49)[:PART])
+        self.refused('fastboot flash boot techo5-boot-<version>.img')
+        self.assertEqual(self.unit.events, [])
+
+    def test_partition_with_another_front(self):
+        self.unit.part = bytearray(PART49)
+        struct.pack_into('<I', self.unit.part, 36, 64)
+        self.refused('page size 64 (want 0 and 2048). The boot partition does not start the way')
+        self.assertEqual(self.unit.events, [])
+
     def test_check_boot_rejects(self):
         unittest.mock.patch.object(inst.Install, 'check_boot', lambda s, p: (1, 'FAIL: bad ramdisk')).start()
         self.addCleanup(unittest.mock.patch.stopall)

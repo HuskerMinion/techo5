@@ -579,6 +579,19 @@ def parse_image(b):
             'kernel': k}
 
 
+def behind_microloader(b):
+    """Whether a boot partition starts with an unlock's own 1 KB microloader, the boot image after it."""
+    try:
+        parse_image(b)
+        return False
+    except Fail:
+        pass
+    try:
+        return bool(parse_image(b[0x400:]))
+    except Fail:
+        return False
+
+
 def image_version(b):
     """The kernel release in the banner of a boot image ("Linux version X"), or ''."""
     k = parse_image(b)['kernel']
@@ -1550,7 +1563,23 @@ class Install:
         b = open(dest, 'rb').read()
         if len(b) != PART_BYTES:
             fail('read %d bytes of the boot partition, expected %d' % (len(b), PART_BYTES))
-        im = parse_image(b)
+        if behind_microloader(b):
+            fail('the boot partition starts with a microloader, which an older or different unlock puts in front '
+                 'of the boot image. TECHO5 on Linux 6.18 does not start behind it. Nothing was written to the '
+                 'Show, and it runs as before. To change that:\n'
+                 '   1. Flash amonet-cronos-v2.0.1.zip in TWRP.\n'
+                 '   2. Put the Show in fastboot and run: fastboot flash boot techo5-boot-<version>.img\n'
+                 '      Take that file from the TECHO5 release this Show runs. Then run: fastboot continue\n'
+                 '   3. When TECHO5 is back, run this installer again.\n'
+                 '   Do not run install-show.py again: it is for a Show without TECHO5. More is in docs/install.md, '
+                 'under "Unlocked before v2.0.0?"')
+        try:
+            im = parse_image(b)
+        except Fail as e:
+            fail('%s. The boot partition does not start the way a TECHO5 boot image does, so this installer '
+                 'could not put it back later. An unlock that changes the start of the partition can cause '
+                 'this. Nothing was written to the Show, and it runs as before. Report this on the issue '
+                 'tracker, with how the Show was unlocked' % e)
         if im['extent'] > len(b):
             fail('the boot image in the partition claims %d bytes' % im['extent'])
         ext = b[:im['extent']]
