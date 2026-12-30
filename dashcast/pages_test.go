@@ -238,7 +238,7 @@ func TestAPageOpensApart(t *testing.T) {
 	if err := chromedp.Run(tab, chromedp.Evaluate(`localStorage.setItem("mark", "page"), document.cookie = "mark=page"`, nil)); err != nil {
 		t.Fatal(err)
 	}
-	dash, closeDash, err := b.open(ctx, "/lovelace/0", 480, 480, map[string]bool{"lovelace": true}, false)
+	dash, closeDash, err := b.open(ctx, "/lovelace/0", 480, 480, "", map[string]bool{"lovelace": true}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

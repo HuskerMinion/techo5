@@ -46,7 +46,7 @@ func TestOpenATabInTheRunningBrowser(t *testing.T) {
 	defer b.close()
 
 	for i, kiosk := range []bool{false, true} { // a second tab too: every device gets one
-		tab, closeTab, err := b.open(ctx, "/lovelace/0", 480, 480, map[string]bool{"lovelace": true}, kiosk)
+		tab, closeTab, err := b.open(ctx, "/lovelace/0", 480, 480, "", map[string]bool{"lovelace": true}, kiosk)
 		if err != nil {
 			t.Fatalf("tab %d: %v", i+1, err)
 		}

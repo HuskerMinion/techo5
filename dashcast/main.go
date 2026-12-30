@@ -23,6 +23,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"syscall"
 )
@@ -36,6 +37,7 @@ func main() {
 		key:    strings.TrimSpace(os.Getenv("DASHCAST_KEY")),
 		listen: os.Getenv("LISTEN"),
 		chrome: os.Getenv("CHROME"),
+		zoom:   validateZoom(strings.TrimSpace(os.Getenv("DASHCAST_ZOOM"))),
 	}
 	if cfg.listen == "" {
 		cfg.listen = ":9555"
@@ -100,11 +102,24 @@ func main() {
 	}
 }
 
+var validZoom = regexp.MustCompile(`^\d+(\.\d+)?$|^\d+%$|^[a-z-]+$`)
+
+func validateZoom(input string) string {
+	if len(input) < 1 {
+		return ""
+	}
+	if !validZoom.MatchString(input) {
+		slog.Warn("DASHCAST_ZOOM does not look valid; ignoring it")
+		return ""
+	}
+	return input
+}
+
 // minKey is the shortest DASHCAST_KEY accepted.
 const minKey = 16
 
 type config struct {
-	ha, token, key, listen, chrome string
+	ha, token, key, listen, chrome, zoom string
 
 	// pages is the web pages a device may be shown besides the dashboards (pages.go).
 	pages []webPage

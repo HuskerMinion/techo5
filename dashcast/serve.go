@@ -246,7 +246,7 @@ func serve(ctx context.Context, b *browser, g *guard, cfg config, raw net.Conn) 
 		if web.name != "" {
 			tab, closeTab, err = b.openPage(ctx, web, h.W, h.H)
 		} else {
-			tab, closeTab, err = b.open(ctx, h.Path, h.W, h.H, allowed, h.Kiosk)
+			tab, closeTab, err = b.open(ctx, h.Path, h.W, h.H, cfg.zoom, allowed, h.Kiosk)
 		}
 		if err != nil {
 			slog.Warn("opening the dashboard failed", "name", h.Name, "err", err)
