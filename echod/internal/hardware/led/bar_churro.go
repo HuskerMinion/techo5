@@ -39,6 +39,7 @@ var barMotions = map[string]func(Palette) Frame{
 	EffectBounce:          barBounce,
 	EffectPacMan:          barPacman,
 	EffectBeacon:          barBeacon,
+	EffectRainbow:         barSpin,
 }
 
 // barLast is the rightmost LED.
@@ -186,15 +187,33 @@ func barScanner(p Palette) Frame {
 	})
 }
 
-// barSpiral falls off much faster than the ring's gradient and all the way to dark, whatever the palette:
-// neighbors on the bar light each other up.
+// barSpin is the palette once along the bar, one color an LED. Through segments, an LED takes each channel at
+// the brightest of the two or three neighboring colors it covers, and blue, between cyan and violet, always
+// came out pale.
+func barSpin(p Palette) Frame {
+	const revolution = 1500 * time.Millisecond
+	return onBar(func(out []Color, elapsed time.Duration) {
+		phase := through01(elapsed, revolution)
+		for i := range out {
+			out[i] = p.At(float64(i)/barModules + phase)
+		}
+	})
+}
+
+// barSpiral falls off much faster than the ring's gradient: neighbors on the bar light each other up. In one
+// color it goes all the way to dark. A palette's dark end is a color to be seen, which the bright end beside it
+// drowns: there the dark colors get more of the bar and all their light, and the bright end gives some of its up.
 func barSpiral(p Palette) Frame {
 	const revolution = 1800 * time.Millisecond
 	return onBar(func(out []Color, elapsed time.Duration) {
 		phase := through01(elapsed, revolution)
 		for i := range out {
 			f := 1 - math.Mod(float64(i)/barModules-phase+1, 1)
-			out[i] = scale(p.Along(f), f*f*f)
+			if len(p) > 1 {
+				out[i] = scale(p.Along(f*f), 1-0.4*f*f)
+			} else {
+				out[i] = scale(p.Along(f), f*f*f)
+			}
 		}
 	})
 }
@@ -244,13 +263,24 @@ func barBounce(p Palette) Frame {
 }
 
 // barPacman eats two pellets on his way, with a dark LED before each, and never closes so far that he is gone.
+// Once he has left, the pellets come back one after the other, and he comes in when they are all there.
 func barPacman(p Palette) Frame {
 	const (
-		lap   = 2800 * time.Millisecond
-		chomp = 280 * time.Millisecond
+		walk   = 2800 * time.Millisecond
+		pellet = 300 * time.Millisecond
+		again  = 3 * pellet // two pellets, and a moment with both
+		chomp  = 280 * time.Millisecond
 	)
 	return onBar(func(out []Color, elapsed time.Duration) {
-		at := -1 + through01(elapsed, lap)*(barModules+1)
+		elapsed %= walk + again
+		if elapsed >= walk {
+			back := float64(elapsed-walk) / float64(pellet)
+			for i := 2; i < len(out); i += 2 {
+				out[i] = scale(p.Nth(1), math.Max(0, math.Min(1, back-float64(i/2-1))))
+			}
+			return
+		}
+		at := -1 + through01(elapsed, walk)*(barModules+1)
 		for i := 2; i < len(out); i += 2 {
 			if float64(i) > at+0.5 {
 				out[i] = p.Nth(1)
@@ -266,19 +296,23 @@ func barPacman(p Palette) Frame {
 	})
 }
 
-// barBeacon crosses the bar and leaves it, and stops short of the near-white end of its palette, which on
-// five LEDs is most of what there is to see.
+// barBeacon crosses the bar and leaves it. The LED nearest its middle is at the hot end of the palette all the
+// while: if that followed how near it is, the white would come and go from LED to LED, which looks like a
+// jitter. The color falls off much faster than the light, and no further than the palette's second color, so
+// what is beside the white is a clear red.
 func barBeacon(p Palette) Frame {
 	const (
-		period  = 900 * time.Millisecond
-		width   = 1.8
-		hottest = 0.67
+		period = 900 * time.Millisecond
+		width  = 2.5
+		core   = 0.5 // half an LED: one LED is always within it
+		edge   = 1.0 / 3
 	)
 	return onBar(func(out []Color, elapsed time.Duration) {
 		at := -width + through01(elapsed, period)*(barLast+2*width)
 		for i := range out {
-			if d := math.Abs(float64(i)-at) / width; d < 1 {
-				out[i] = scale(p.Along((1-d)*hottest), 1-d)
+			if d := math.Abs(float64(i) - at); d < width {
+				f := math.Min(1, (width-d)/(width-core))
+				out[i] = scale(p.Along(edge+(1-edge)*math.Pow(f, 6)), f)
 			}
 		}
 	})
