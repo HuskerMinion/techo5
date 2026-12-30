@@ -84,6 +84,9 @@ type Grant struct {
 	HACall []string
 	// Libraries are the folders the add-on's addon.json asks for with library.read.
 	Libraries []addonapi.LibraryUse
+	// BLE is the names of the Bluetooth LE devices it may hear of and connect to (ble1), as its
+	// addon.json lists them and the owner agreed.
+	BLE []string
 	// Levels are the API levels its listing requires (device1 and the rest). Some events go only to an
 	// add-on listed as using them: the turn and near_miss events need device1 beside voice.events.
 	Levels []string
@@ -210,6 +213,7 @@ type Server struct {
 	radio             Radio   // the device's built-in radio; nil without one (SetRadio)
 	radioWatch        radioWatch
 	camera            Camera // the device's camera viewer; nil without one (SetCamera)
+	ble               BLE    // the device's Bluetooth LE for add-ons; nil without (SetBLE)
 	mic               Mic    // room audio; nil without microphones (SetMic)
 	micMuted          bool   // true while the device's microphones are muted
 	wake              Wake   // add-on wake words; nil without wake1 support (SetWake)
@@ -268,6 +272,7 @@ type addon struct {
 	plays                     bucket                   // media.play
 	radioPlays                bucket                   // radio.play
 	cameraOpens, cameraStills bucket                   // camera.open and camera.still
+	ble                       bleState                 // its Bluetooth LE devices (ble.go)
 	toneSets                  bucket                   // tone.set
 	volumeSets                bucket                   // volume.set
 	claimSets                 bucket                   // buttons.claim
@@ -499,6 +504,7 @@ func (s *Server) newAddon(g Grant) *addon {
 		radioPlays:   bucket{rate: 1 / addonapi.RadioPlayEvery.Seconds(), burst: addonapi.RadioPlayBurst},
 		cameraOpens:  bucket{rate: 1 / addonapi.CameraOpenEvery.Seconds(), burst: addonapi.CameraOpenBurst},
 		cameraStills: bucket{rate: 1 / addonapi.CameraStillEvery.Seconds(), burst: 1},
+		ble:          newBLEState(),
 		toneSets:     bucket{rate: addonapi.ToneSetsPerSecond, burst: addonapi.ToneSetBurst},
 		volumeSets:   bucket{rate: addonapi.VolumeSetsPerSecond, burst: addonapi.VolumeSetBurst},
 		claimSets:    bucket{rate: addonapi.ClaimsPerSecond, burst: addonapi.ClaimBurst},
@@ -569,6 +575,7 @@ func (s *Server) closeAddon(a *addon) {
 	s.panelDrop(a, true)
 	s.screenDrop(a)
 	s.cameraDrop(a)
+	s.bleDrop(a)
 	s.turnDrop(a)
 	s.skinDrop(a)
 	s.toneDrop(a)
@@ -783,6 +790,7 @@ func (c *conn) close() {
 			c.s.panelDrop(c.a, false)
 			c.s.screenDrop(c.a)
 			c.s.cameraDrop(c.a)
+			c.s.bleDrop(c.a)
 			c.s.turnDrop(c.a)
 			c.s.skinDrop(c.a)
 			c.s.toneDrop(c.a)

@@ -465,7 +465,9 @@ func (b *Proxy) tune(beacon beaconState) bool {
 	// Home Assistant keeps its requested scan mode while the proxy reconnects. Reporting NONE until
 	// it subscribes makes that requested/current mismatch look like a broken scanner, so subscription
 	// controls delivery below rather than whether the radio scans.
-	scan := enabled
+	// A watcher on the device itself (local.go) keeps the radio scanning with the proxy off; the
+	// proxy's beacon and its reports to Home Assistant still follow the switch.
+	scan := enabled || watched()
 	if !enabled {
 		beacon = beaconState{minor: -1}
 	}
@@ -476,7 +478,9 @@ func (b *Proxy) tune(beacon beaconState) bool {
 		scan, beacon = false, beaconState{minor: -1}
 	}
 	want := scan || len(beacon.advertisement) != 0
-	active := b.proxy.Active()
+	// Something on the device watching (Watch) scans actively too: a device that names itself only in
+	// its scan response is known by name to it, Home Assistant asking for active scans or not.
+	active := b.proxy.Active() || watched()
 
 	lost := b.lost.Swap(false)
 
@@ -493,7 +497,9 @@ func (b *Proxy) tune(beacon beaconState) bool {
 		b.radio.Stop()
 	}
 	if !want {
-		_ = b.proxy.Report(esphome.ScannerStopped)
+		if enabled {
+			_ = b.proxy.Report(esphome.ScannerStopped)
+		}
 		return true
 	}
 
@@ -508,7 +514,7 @@ func (b *Proxy) tune(beacon beaconState) bool {
 		}
 		b.failed = err.Error()
 		slog.Log(context.Background(), level, "ble radio failed to start", "err", err)
-		if scan {
+		if scan && enabled {
 			_ = b.proxy.Report(esphome.ScannerFailed)
 		}
 		return false
@@ -518,8 +524,10 @@ func (b *Proxy) tune(beacon beaconState) bool {
 		slog.Info("ble iBeacon advertising", "minor", beacon.minor)
 	}
 	if scan {
-		slog.Info("ble scanning", "active", active)
-		_ = b.proxy.Report(esphome.ScannerRunning)
+		slog.Info("ble scanning", "active", active, "proxy", enabled)
+		if enabled {
+			_ = b.proxy.Report(esphome.ScannerRunning)
+		}
 	}
 	return true
 }
@@ -527,6 +535,7 @@ func (b *Proxy) tune(beacon beaconState) bool {
 // found runs on the radio's reader. It must not block: anything slow here stalls the reader, and the
 // controller's queue overflows into the kernel log.
 func (b *Proxy) found(a ble.Advertisement) {
+	tell(a)
 	// The radio stays up to preserve its Home Assistant scan state, but reports have nowhere to go
 	// before a client subscribes and would only fill the queue.
 	if !b.proxy.Subscribed() {

@@ -215,3 +215,9 @@ func (h *Host) follow(grants []addons.APIGrant) {
 	}
 	hastate.Get().Follow(haOwner, keys...)
 }
+
+// bleNames is the Bluetooth LE devices g may connect to (ble1): those its addon.json lists that the
+// owner agreed to.
+func bleNames(g addons.APIGrant) []string {
+	return haGranted(g, addonapi.CapBLEConnect, g.Man.BLE, g.Agreed.BLE)
+}

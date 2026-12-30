@@ -128,6 +128,8 @@ func Get() *Host {
 		shared.startWake()
 		// Add-ons that answer a wake word (talk1), alike.
 		shared.startTalk()
+		// Bluetooth LE devices (ble1), on every device with the Bluetooth proxy's radio.
+		shared.startBLE()
 		// Libraries (library1), on the Shows and the Spot: the owner's folders, by add-on and use.
 		if hasScreen() {
 			lib := libraries.Get()
@@ -245,7 +247,7 @@ func serveGrant(g addons.APIGrant) serve.Grant {
 		Assistant: assistantCommands(g),
 		Entities:  g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
 		UploadsDir: g.UploadsDir,
-		HARead:     haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries, Levels: g.Requires,
+		HARead:     haReads(g), HACall: haCalls(g), BLE: bleNames(g), Libraries: g.Man.Libraries, Levels: g.Requires,
 		FaceTime: g.Man.Face != nil && g.Man.Face.Time, Looks: g.Man.Looks, StandsIn: g.Man.StandsIn}
 }
 

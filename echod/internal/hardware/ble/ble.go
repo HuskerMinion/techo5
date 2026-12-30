@@ -68,6 +68,38 @@ func (a Advertisement) Addr() uint64 {
 	return v
 }
 
+// Printed is the address as people write it, first byte first: 12:34:56:78:9A:BC.
+func (a Advertisement) Printed() string {
+	b := make([]byte, 0, 17)
+	for i := len(a.Address) - 1; i >= 0; i-- {
+		if len(b) > 0 {
+			b = append(b, ':')
+		}
+		b = append(b, "0123456789ABCDEF"[a.Address[i]>>4], "0123456789ABCDEF"[a.Address[i]&0xF])
+	}
+	return string(b)
+}
+
+// Name is the device's name as its advertisement or scan response gives it (the complete local name,
+// or else the shortened one), or "" when it gives none.
+func (a Advertisement) Name() string {
+	var short string
+	for d := a.Data; len(d) >= 2; {
+		n := int(d[0])
+		if n == 0 || n+1 > len(d) {
+			break
+		}
+		switch d[1] {
+		case 0x09: // complete local name
+			return string(d[2 : n+1])
+		case 0x08: // shortened local name
+			short = string(d[2 : n+1])
+		}
+		d = d[n+1:]
+	}
+	return short
+}
+
 // Radio is the controller. One node, one owner.
 type Radio struct {
 	// life is held for the whole of a Start, an Offer or a Stop. Stop lets go of mu while it waits for
