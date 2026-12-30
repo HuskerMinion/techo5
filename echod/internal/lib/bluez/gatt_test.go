@@ -61,6 +61,21 @@ func TestTree(t *testing.T) {
 	}
 }
 
+func TestHasCCCD(t *testing.T) {
+	attrs := map[uint16]attribute{
+		0x0e: {ifc: gattCharIfc, uuid: "with"},
+		0x0f: {ifc: gattDescIfc, uuid: cccd, char: 0x0e},
+		0x11: {ifc: gattCharIfc, uuid: "without"},
+		0x12: {ifc: gattDescIfc, uuid: "00002901-0000-1000-8000-00805f9b34fb", char: 0x11},
+	}
+	if !hasCCCD(attrs, 0x0e) {
+		t.Error("the CCCD was not found")
+	}
+	if hasCCCD(attrs, 0x11) {
+		t.Error("a CCCD on a characteristic that has none")
+	}
+}
+
 func TestLinksGoWithTheirDevice(t *testing.T) {
 	for _, s := range []*dbus.Signal{
 		{Name: objMgrIfc + ".InterfacesRemoved", Body: []any{dbus.ObjectPath("/org/bluez/hci0/dev_C0_FF_EE_12_34_56"), []string{deviceIfc}}},

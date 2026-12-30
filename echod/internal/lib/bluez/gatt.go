@@ -751,6 +751,10 @@ func (c *Central) Write(ctx context.Context, address string, handle uint16, data
 // StartNotify reports them as changes to Value, which a read changes too. It is offered only for a
 // characteristic that notifies rather than indicates, and only while no one else has notifications
 // on it; StartNotify covers the rest.
+//
+// A characteristic without a CCCD goes straight to StartNotify: there is nothing to write to turn it
+// on, so bluetoothd (5.86) finishes AcquireNotify before it has kept the message to answer. No reply
+// comes, and the characteristic stays acquired, so StartNotify is refused too.
 func (c *Central) Notify(ctx context.Context, address string, handle uint16, on bool) error {
 	address = strings.ToUpper(address)
 	a, err := c.attribute(address, handle)
@@ -767,6 +771,7 @@ func (c *Central) Notify(ctx context.Context, address string, handle uint16, on 
 		return fmt.Errorf("bluez: %s not connected", address)
 	}
 	stop, running := l.notifying[handle]
+	acquire := hasCCCD(l.attrs, handle)
 	if !on && running {
 		delete(l.notifying, handle)
 	}
@@ -784,7 +789,9 @@ func (c *Central) Notify(ctx context.Context, address string, handle uint16, on 
 	o := c.conn.Object(service, a.path)
 	var fd dbus.UnixFD
 	var mtu uint16
-	if err := o.CallWithContext(ctx, gattCharIfc+".AcquireNotify", 0, map[string]dbus.Variant{}).Store(&fd, &mtu); err == nil {
+	if !acquire {
+		slog.Debug("bluez: no CCCD, using StartNotify", "handle", handle)
+	} else if err := o.CallWithContext(ctx, gattCharIfc+".AcquireNotify", 0, map[string]dbus.Variant{}).Store(&fd, &mtu); err == nil {
 		// Non-blocking, so the runtime polls it and Close wakes the reader.
 		if err := unix.SetNonblock(int(fd), true); err != nil {
 			_ = unix.Close(int(fd))
@@ -812,6 +819,16 @@ func (c *Central) Notify(ctx context.Context, address string, handle uint16, on 
 		return err
 	}
 	return nil
+}
+
+// hasCCCD reports whether the characteristic has a Client Characteristic Configuration descriptor.
+func hasCCCD(attrs map[uint16]attribute, char uint16) bool {
+	for _, a := range attrs {
+		if a.char == char && a.uuid == cccd {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Central) notifying(address string, l *link, handle uint16, stop func()) {
