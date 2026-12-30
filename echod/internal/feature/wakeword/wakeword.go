@@ -412,6 +412,16 @@ func (w *WakeWord) SetPlayingThreshold(n int, v float64) {
 	}
 }
 
+// SyncThresholds republishes every slot's quiet and playing threshold entities from config so Home
+// Assistant shows the value in use after a wake word change switches between word defaults.
+func (w *WakeWord) SyncThresholds() {
+	for i, s := range w.slots {
+		saved := config.Get().Wake.Slot(i)
+		s.threshold.Set(float32(saved.ThresholdAt()))
+		s.playingThreshold.Set(float32(saved.PlayingThresholdAt()))
+	}
+}
+
 // SetTone sets slot n's wake word tone by its label as Home Assistant would, for the screen.
 func (w *WakeWord) SetTone(n int, label string) {
 	if n >= 0 && n < len(w.slots) {
@@ -451,7 +461,7 @@ func (w *WakeWord) Entities() []esphome.Entity {
 func (w *WakeWord) Restore(c config.Config) {
 	for i, s := range w.slots {
 		saved := c.Wake.Slot(i)
-		s.threshold.Set(float32(saved.Threshold))
+		s.threshold.Set(float32(saved.ThresholdAt()))
 		s.playingThreshold.Set(float32(saved.PlayingThresholdAt()))
 		s.tone.Set(saved.Tone.Label())
 

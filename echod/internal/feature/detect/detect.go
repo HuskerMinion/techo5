@@ -552,10 +552,11 @@ func newDetect() *Detect {
 }
 
 // selected is a wake word selection saved. A selection both downloads models and lets go of the ones it
-// replaced, so it is the one thing that moves either number the disk reports. Saved, it is also what
-// the command words are kept apart from, looked at here rather than from load, which runs before the
-// save.
+// replaced, so it is the one thing that moves either number the disk reports. Threshold entities are
+// refreshed here too so Home Assistant follows per-word defaults. Saved, it is also what the command
+// words are kept apart from, looked at here rather than from load, which runs before the save.
 func (d *Detect) selected() {
+	wakeword.Get().SyncThresholds()
 	diag.Get().Measure()
 	for _, c := range d.commands {
 		c.follow()

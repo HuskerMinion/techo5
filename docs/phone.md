@@ -288,8 +288,8 @@ word do it (whichever word **Stop word** is set to, [setup.md](setup.md#two-wake
   come up is less likely to. It is heard at **Stop word threshold**, and does nothing with the stop word
   turned off (that threshold at its top).
 - Another word is listened for only while a call rings or is up, or while a call by voice waits to
-  be dialed, at **Hang-up word threshold**, a wake word's 0.85 until set. Higher hears it less often,
-  by mistake or not.
+  be dialed, at **Hang-up word threshold**, a wake word's 0.85 until set (0.75 for
+  "Home Assistant"). Higher hears it less often, by mistake or not.
 - During a call the stop word and the hang-up word are held to their full threshold, without the
   allowance words get while the speaker plays; the stop word gets it back over a ring.
 - A word of your own chosen here can't be removed on the setup page or by **Purge cache** while it is
