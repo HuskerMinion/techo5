@@ -36,10 +36,12 @@ func Pause(ctx context.Context) error {
 
 // Resume lets the supplicant look for its networks again and join the first it finds, as it does
 // after a start. It changes nothing on a device that was not paused.
+//
+// The mark goes even when the supplicant could not be told, as when it died during the pause: what starts a
+// new one (the network keeper, RestartNet) keeps off while the mark is there, and the device stayed off the
+// network until it was unplugged. The error says to ask again, for a supplicant that was only slow.
 func Resume(ctx context.Context) error {
 	_, err := cli(ctx, "reconnect")
-	if err == nil {
-		_ = os.Remove(quietFlag)
-	}
+	_ = os.Remove(quietFlag)
 	return err
 }
