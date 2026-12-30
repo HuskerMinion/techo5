@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/user"
@@ -168,13 +169,26 @@ var shellPath = "/bin/sh"
 // its arguments, the address among them, reach it as its own arguments ("$0" "$@"), never as text it
 // reads as a command.
 func wrap(path string, args []string) (string, []string) {
-	// The kernel's choice when memory runs out, before anything of the daemon's.
-	script := "echo 1000 > /proc/self/oom_score_adj && "
+	// The kernel's choice when memory runs out, before anything of the daemon's. A kernel that does not let
+	// the decoder's user write it (the Lenovo Smart Clock's 4.4) must not stop the decoder: preferKill, which
+	// runs as root, sets it there a moment later.
+	script := "{ echo 1000 > " + oomSelf + "; } 2>/dev/null; "
 	for _, l := range limits {
 		script += "ulimit " + l + " && "
 	}
 	script += `exec nice -n ` + niceness + ` "$0" "$@"`
 	return shellPath, append([]string{"-c", script, path}, args...)
+}
+
+// oomSelf is where the decoder's shell raises its own out-of-memory score. A variable for the tests.
+var oomSelf = "/proc/self/oom_score_adj"
+
+// preferKill raises a started decoder's out-of-memory score from outside. Call it before anything waits
+// for the decoder, so the pid is still its own.
+func preferKill(pid int) {
+	if err := os.WriteFile("/proc/"+strconv.Itoa(pid)+"/oom_score_adj", []byte("1000"), 0); err != nil {
+		slog.Warn("video: the decoder's oom_score_adj is not set", "err", err)
+	}
 }
 
 // decoder is one run of ffmpeg.
@@ -236,6 +250,7 @@ func start(ctx context.Context, args []string, decode, sound bool) (*decoder, er
 	for _, f := range closeAfter {
 		f.Close() // the child's now
 	}
+	preferKill(cmd.Process.Pid)
 	d.cmd = cmd
 	go func() {
 		d.err = cmd.Wait()
@@ -287,6 +302,7 @@ func startPipe(ctx context.Context, args []string, stdin *os.File) (*decoder, er
 		return nil, err
 	}
 	vw.Close() // the child's now
+	preferKill(cmd.Process.Pid)
 	d.cmd = cmd
 	go func() {
 		d.err = cmd.Wait()
