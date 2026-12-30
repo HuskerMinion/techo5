@@ -49,9 +49,10 @@ func (h *Host) SetFaceState(chosenID string, shown bool, reason string) {
 // add-on's id, the name its listing gives it, and whether addon.json asks for the device's small
 // time overlay ("face": {"time": true}).
 type FaceAddon struct {
-	ID       string
-	Name     string
-	ShowTime bool
+	ID        string
+	Name      string
+	ShowTime  bool
+	OwnTimers bool
 }
 
 // FaceAddons is the installed add-ons granted screen.face, sorted by lower-cased name with the id
@@ -69,7 +70,8 @@ func (h *Host) FaceAddons() []FaceAddon {
 			name = g.ID
 		}
 		showTime := g.Man.Face != nil && g.Man.Face.Time
-		out = append(out, FaceAddon{ID: g.ID, Name: name, ShowTime: showTime})
+		out = append(out, FaceAddon{ID: g.ID, Name: name, ShowTime: showTime,
+			OwnTimers: g.Man.Face != nil && g.Man.Face.Timers && slices.Contains(g.Capabilities(), addonapi.CapAlarmsRead)})
 	}
 	slices.SortFunc(out, func(a, b FaceAddon) int {
 		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {

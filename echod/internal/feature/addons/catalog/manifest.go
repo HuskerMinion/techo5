@@ -51,8 +51,9 @@ type Manifest struct {
 	// capability, and its catalog entry says the same (Version.Drawer).
 	Drawer *bool `json:"drawer,omitempty"`
 
-	// Face ("face1") sets options for an add-on's page when chosen as the home screen: currently only
-	// whether the device draws a small time over the face. Only with the screen.face capability.
+	// Face ("face1") sets options for an add-on's page when chosen as the home screen: whether the
+	// device draws a small time over the face, and whether the face draws the running timers itself
+	// ("face2", with alarms.read). Only with the screen.face capability.
 	Face *addonapi.FaceOptions `json:"face,omitempty"`
 
 	// StandsIn ("standin1") names the device's pages the add-on's page can stand in for, when the
@@ -162,6 +163,8 @@ func (m Manifest) Valid() error {
 		return errors.New(`addon.json: "drawer": false is for an add-on with a page (the screen capability)`)
 	case m.Face != nil && !slices.Contains(m.Capabilities, addonapi.CapScreenFace):
 		return errors.New(`addon.json: "face" is for an add-on with the screen.face capability`)
+	case m.Face != nil && m.Face.Timers && !slices.Contains(m.Capabilities, addonapi.CapAlarmsRead):
+		return errors.New(`addon.json: "timers" in "face" is for an add-on with the alarms.read capability`)
 	case m.Looks && !slices.Contains(m.Capabilities, addonapi.CapScreenFace) && !slices.Contains(m.Capabilities, addonapi.CapScreenFull):
 		return fmt.Errorf(`addon.json: "looks" is for an add-on with %s or %s`, addonapi.CapScreenFace, addonapi.CapScreenFull)
 	case m.Place != "" && !slices.Contains(addonapi.Pages, m.Place):

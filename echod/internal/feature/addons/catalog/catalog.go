@@ -54,7 +54,7 @@ const (
 // voice.transcripts capabilities) and Home Assistant reads and calls (ha.read and ha.call), and
 // "hold1", holding the screen (screen.hold), "turn1", a look for the turn screen (turn.style),
 // "turn2", turn2 pack fields beside turn.style (heading, words, font, pack fps), "skin1", a skin for
-// the whole screen (screen.skin), "face1", an add-on's page as the home screen (screen.face), "standin1", an add-on's page in place of one
+// the whole screen (screen.skin), "face1", an add-on's page as the home screen (screen.face), "face2", one that draws the running timers itself, "standin1", an add-on's page in place of one
 // of the device's own (screen.standin, stands_in),
 // "device1", stage 4: the buttons, the device's state and its alarms (buttons, device.state,
 // alarms.read), which a version with voice.events may also require for the turn and near_miss events,
@@ -83,7 +83,7 @@ const (
 // (talk), on every device with microphones. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, featureBoards5, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1, addonapi.LevelListen1, addonapi.LevelTalk1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelFace2, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, featureBoards5, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1, addonapi.LevelListen1, addonapi.LevelTalk1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -908,6 +908,9 @@ func (v Version) mayRequire(f string) bool {
 		return slices.Contains(v.Capabilities, addonapi.CapTurnStyle)
 	case addonapi.LevelCard1:
 		return slices.Contains(v.Capabilities, addonapi.CapScreen)
+	case addonapi.LevelFace2:
+		// "face": {"timers": true} is in addon.json, which the catalog cannot see.
+		return slices.Contains(v.Capabilities, addonapi.CapScreenFace) && slices.Contains(v.Capabilities, addonapi.CapAlarmsRead)
 	case addonapi.LevelLook2:
 		// A picture that takes a tap is in a canvas scene, which the catalog cannot see: a version with
 		// looks may say it needs one.

@@ -1640,6 +1640,13 @@ An optional `"face"` object in `addon.json` (`"face": {"time": true}`, allowed o
 **Clock format**: top left on a Show, at the top of the circle on the Spot, in the skin's text color
 on a soft backing in the theme's ground color. Absent or `false`, the add-on draws its own time or none.
 
+`"face": {"timers": true}` (`face2`) says the face draws the running timers itself, from
+[`alarms.read`](#alarmslist-and-alarms-alarmsread), which it needs. A Show then leaves its own timer
+display off that face whatever **Timers on the clock** says, *Big* included; the Spot keeps its timer
+rim. A timer that finishes still rings on the device's own page, and the Classic clock drawn while the
+add-on is not running shows the timers as ever. List `"face2"` in `"requires"` beside `"face1"` and
+`"device1"`: firmware from before it refuses the key.
+
 Only the owner chooses a home face; there is no op by which an add-on chooses itself. Every installed
 add-on granted `screen.face` is listed at the end of **Clock style** (on-screen settings, the setup
 page and Home Assistant's select) as `"Name (Add-on)"`, stored as `clock_style` = `"addon:<id>"`. It
@@ -1652,7 +1659,7 @@ a face, and **Swipe between clock styles** steps onto and off a face like any bu
 - The device draws the add-on's page scene on the whole screen with no name bar and no ×. The device's
   own status pill (microphones off, connection lost) stays where the clock has it, and the add-on's own
   card (`screen`) is not drawn over its own face. On a Show, a running timer in the `"big"` style
-  outranks the face, while the other timer styles, the weather alert badge, and the missed-call/missed-alarm
+  outranks the face (not one that draws the timers itself, `face2`), while the other timer styles, the weather alert badge, and the missed-call/missed-alarm
   line draw over the face as they do over the clock (the Spot keeps its timer rim over the face).
 - **Fallback**: while the add-on is not running, has crashed, or has not set a page scene (including if
   none arrives within 10 seconds of the face being due), the device draws the Classic clock and keeps the

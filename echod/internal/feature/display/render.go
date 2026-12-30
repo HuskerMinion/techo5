@@ -1139,13 +1139,14 @@ func (r *renderer) draw(s scene) {
 					// What slides in over the page takes the fingers there: its bar is not one to seek on.
 					r.seekBars.begin()
 				}
-			} else if s.addonFace != nil && !(timerStyle() == timerBig && len(runningTimers(s)) > 0) {
+			} else if s.addonFace != nil && (addonFaceOwnTimers(s.addonFace.id) || !(timerStyle() == timerBig && len(runningTimers(s)) > 0)) {
 				r.addonFace(s)
 				faceDrawn = true
 				r.addonCard(s)
 				r.alertBadge(s)
-				r.timerCorner(s, timerStyle() == timerCorner)
-				if timersAtFoot(s) {
+				own := addonFaceOwnTimers(s.addonFace.id)
+				r.timerCorner(s, !own && timerStyle() == timerCorner)
+				if !own && timersAtFoot(s) {
 					bottom := r.h - r.s(50)
 					if s.strip {
 						bottom = r.stripRect().Min.Y - r.s(14)
