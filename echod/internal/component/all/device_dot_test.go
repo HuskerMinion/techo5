@@ -149,16 +149,6 @@ func audioOutput() []string {
 	return nil
 }
 
-// bluetooth_proxy_connections is put up where the proxy lends connections through bluetoothd
-// (feature/bluetooth/central_cannoli.go, central_dot.go): the Echo Dot 5th gen and the Echo 2nd gen. The
-// older Dots' proxy makes none.
-func noProxyConnections() []string {
-	if layout.Cannoli() || layout.Radar() {
-		return nil
-	}
-	return []string{"bluetooth_proxy_connections"}
-}
-
 // presence, presence_detection and presence_sensitivity are put up where the speaker and the microphones
 // can see motion by ultrasound (feature/ultrasound): the Echo Dot 5th gen's family. wake_direction and its
 // switch, send_wake_direction, are put up where the array's geometry was measured (mic.HasDirection,
