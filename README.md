@@ -160,16 +160,17 @@ To ask for music by voice, see [Playing music by voice with Music Assistant](doc
 
 ## What's new
 
-**v1.6.91** (with spot-v1.4.91 and dot-v1.0.119):
+**v1.6.92** (with spot-v1.4.92 and dot-v1.0.120):
 
-- The Echo Dot 5th gen with clock is supported, with its display.
-  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cannoli.md))
-- A picture card on a drawn dashboard can fade to its new picture. ([guide](docs/dashboards.md))
-- An add-on can hold a live voice conversation, on a wake word you give it.
-- The 1st gen Echo Show 8's camera works on units where the picture stayed black.
-- The Echo Show 5 on Linux 6.18 restarts on its own when Wi-Fi gets stuck.
-- The Echo Pop's light bar fills from left to right.
-- Lenovo's displays have their own repository, [techo5-lenovo](https://github.com/HuskerMinion/techo5-lenovo).
+- The Echo Plus 2nd gen is supported.
+  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-lidar.md))
+- The Lenovo Smart Display 8 is supported. You build its image on your computer.
+  ([guide](https://github.com/HuskerMinion/techo5-lenovo/blob/main/docs/install-amber.md))
+- Set your own quiet hours, with a start and an end.
+- A title too long for the screen slides on Now Playing.
+- Drawn dashboards show graphs from an apexcharts-card. ([guide](docs/dashboards.md))
+- An intercom call rings for a minute.
+- "Home Assistant" as the wake word can wake the device now.
 
 Older changes are in [docs/whats-new.md](docs/whats-new.md). Every
 [release](https://github.com/HuskerMinion/techo5/releases) has the full list.
