@@ -77,6 +77,7 @@ func TestMain(m *testing.M) {
 	}
 	doorRecord = filepath.Join(dir, "doors")
 	iptables = new(tables).run
+	lookNeighbors = func() (neighbors, error) { return neighbors{}, nil }
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
@@ -278,7 +279,7 @@ func TestNoDoorForATailnet(t *testing.T) {
 	if err := config.Set().Zigbee().Address("100.64.0.11"); err != nil {
 		t.Fatal(err)
 	}
-	if got := addresses(); !slices.Equal(got, []netip.Addr{addr7}) {
+	if got, _ := addresses(); !slices.Equal(got, []netip.Addr{addr7}) {
 		t.Errorf("rules for %v, want %v alone", got, addr7)
 	}
 }

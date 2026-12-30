@@ -10,7 +10,8 @@
 // of the protection:
 //
 //   - the addresses Home Assistant holds an ESPHome API connection from, with the device's own key
-//     (lib/hapeers), and for grace after the last one ended;
+//     (lib/hapeers), and for grace after the last one ended; where that is an IPv6 one, the same machine's
+//     IPv4 address too (partner.go);
 //   - one more address, if somebody gave one on the setup page.
 //
 // Everything else is closed at once, and the device's firewall lets nobody else as far as that (door.go). It
@@ -139,17 +140,23 @@ func allowed(ip netip.Addr) bool {
 	if !ip.IsValid() {
 		return false
 	}
-	return ip == config.Get().Zigbee.Allowed() || hapeers.Default.Known(ip, grace)
+	return ip == config.Get().Zigbee.Allowed() || hapeers.Default.Known(ip, grace) || shares.has(ip)
 }
 
 // addresses is every address allowed says yes to, for the firewall, but for those of a tailnet: the server
-// turns them away however they come (web.AwayConn).
-func addresses() []netip.Addr {
-	out := hapeers.Default.List(grace)
+// turns them away however they come (web.AwayConn). missing is whether another may turn up soon (partners).
+func addresses() (out []netip.Addr, missing bool) {
+	out = hapeers.Default.List(grace)
+	more, missing := shares.list()
+	for _, a := range more {
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
 	if a := config.Get().Zigbee.Allowed(); a.IsValid() && !slices.Contains(out, a) {
 		out = append(out, a)
 	}
-	return slices.DeleteFunc(out, func(a netip.Addr) bool { return web.Away(a.String()) })
+	return slices.DeleteFunc(out, func(a netip.Addr) bool { return web.Away(a.String()) }), missing
 }
 
 func (f *Feature) Name() string { return "zigbee and thread radio" }
@@ -364,7 +371,8 @@ func (f *Feature) keepDoors(ctx context.Context) (wait func()) {
 		tick := time.NewTicker(doorsAgain)
 		defer tick.Stop()
 		for {
-			shut := !f.doors.set(addresses())
+			want, missing := addresses()
+			shut := !f.doors.set(want)
 			f.mu.Lock()
 			news := shut != f.shut
 			f.shut = shut
@@ -375,15 +383,36 @@ func (f *Feature) keepDoors(ctx context.Context) (wait func()) {
 				}
 				f.poke()
 			}
-			select {
-			case <-ctx.Done():
+			if !f.doorsWait(ctx, tick.C, want, missing) {
 				return
-			case <-f.doorWake:
-			case <-tick.C:
 			}
 		}
 	}()
 	return func() { <-done }
+}
+
+// doorsWait waits until the rules are to be looked at again, false once ctx ends. While an address of Home
+// Assistant's is missing it asks for it more often, which runs no iptables.
+func (f *Feature) doorsWait(ctx context.Context, tick <-chan time.Time, have []netip.Addr, missing bool) bool {
+	for {
+		var soon <-chan time.Time
+		if missing {
+			soon = time.After(partnerAgain)
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-f.doorWake:
+			return true
+		case <-tick:
+			return true
+		case <-soon:
+		}
+		var want []netip.Addr
+		if want, missing = addresses(); !slices.Equal(want, have) {
+			return true
+		}
+	}
 }
 
 // serve checks the radio, opens the port and takes clients until ctx ends. A radio that fails the check is

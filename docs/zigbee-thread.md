@@ -146,6 +146,8 @@ network. So the Echo is picky about who may connect:
 - The address your Home Assistant is connected from. The Echo knows it, because Home Assistant has the
   Echo's key. If Home Assistant goes away, its address still works for 10 minutes, so a restart or an
   update doesn't cut you off.
+- The IPv4 address of the same machine, if Home Assistant is connected over IPv6. The Echo finds it by the
+  machine's network card. If the Echo can't be sure it's one machine, it doesn't let the address in.
 - One more address, if you add it on the setup page. You only need it when Ziggurat, Zigbee2MQTT or
   the border router runs on a different machine than Home Assistant.
 
@@ -165,7 +167,7 @@ about five seconds.
 
 | What you see | What to do |
 | --- | --- |
-| Waiting for Home Assistant | The Echo is ready, but nothing has connected. Check the address and the port. If Home Assistant can't get in, use the Echo's IPv4 address, not a name. If Ziggurat or Zigbee2MQTT runs on another machine, add that machine's IP address on the setup page. |
+| Waiting for Home Assistant | The Echo is ready, but nothing has connected. Check the address and the port. If Home Assistant can't get in, use the Echo's IPv4 address, not a name. If it still can't, add Home Assistant's IPv4 address on the setup page. If Ziggurat or Zigbee2MQTT runs on another machine, add that machine's IP address on the setup page. |
 | In use, but it's not yours | Another program got there first. Stop the one you don't want, or turn the switch off and on. |
 | Something about Fire OS or the radio's files | The radio can't work without Amazon's files, and this Echo doesn't have them any more, or can't read them. |
 | Something about the driver | Restart the Echo and turn the switch off and on. If it says the same, open an issue. |
