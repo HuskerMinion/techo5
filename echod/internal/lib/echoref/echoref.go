@@ -111,6 +111,9 @@ type ring struct {
 	next   float64
 	follow bool
 	away   int
+	// same counts consecutive frames with L == R (up to taps). On mono speakers both channels are
+	// identical, so only dec[0] runs until a frame differs, at which point dec[1] copies dec[0].
+	same int
 }
 
 // settle is how far, in samples at Rate, the clocks may place a read from where the last one ended and
@@ -158,9 +161,29 @@ func Push(pcm []byte, rate int, heardEnd time.Time) {
 		// The speaker stopped and started over; nothing before now lines up with it.
 		p.restart()
 	}
+	const invS16 = float32(1.0 / (1 << 15))
 	for at := 0; at+4 <= len(pcm); at += 4 {
-		l := float32(int16(binary.LittleEndian.Uint16(pcm[at:]))) / (1 << 15)
-		r := float32(int16(binary.LittleEndian.Uint16(pcm[at+2:]))) / (1 << 15)
+		ls := int16(binary.LittleEndian.Uint16(pcm[at:]))
+		rs := int16(binary.LittleEndian.Uint16(pcm[at+2:]))
+		l := float32(ls) * invS16
+		if ls == rs {
+			yl, ok := p.dec[0].Push(l)
+			yr := yl
+			if p.same < p.taps {
+				p.same++
+				yr, _ = p.dec[1].Push(l)
+			}
+			if ok {
+				p.l[p.end%size], p.r[p.end%size] = yl, yr
+				p.end++
+			}
+			continue
+		}
+		if p.same == p.taps {
+			p.dec[1].CopyFrom(p.dec[0])
+		}
+		p.same = 0
+		r := float32(rs) * invS16
 		yl, ok := p.dec[0].Push(l)
 		yr, _ := p.dec[1].Push(r)
 		if ok {
@@ -183,6 +206,7 @@ func Push(pcm []byte, rate int, heardEnd time.Time) {
 func (p *ring) restart() {
 	p.end = 0
 	p.follow = false
+	p.same = p.taps
 	for _, d := range p.dec {
 		d.Reset()
 	}

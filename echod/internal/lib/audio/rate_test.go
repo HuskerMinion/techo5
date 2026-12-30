@@ -300,6 +300,29 @@ func TestUpsamplerDifferentialAgainstReference(t *testing.T) {
 	}
 }
 
+func TestDecimatorCopyFrom(t *testing.T) {
+	const factor, taps = 3, 96
+	src := NewDecimator(factor, taps)
+	dst := NewDecimator(factor, taps)
+	// Advance by a count not divisible by factor, including silence and signal.
+	for i := range 50 {
+		var x float32
+		if i < 35 {
+			x = float32(math.Sin(float64(i) * 0.13))
+		}
+		src.Push(x)
+	}
+	dst.CopyFrom(src)
+	for i := range 120 {
+		x := float32(math.Cos(float64(i) * 0.19))
+		ys, oks := src.Push(x)
+		yd, okd := dst.Push(x)
+		if oks != okd || math.Float32bits(ys) != math.Float32bits(yd) {
+			t.Fatalf("i=%d: got (%v, %v), want (%v, %v)", i, yd, okd, ys, oks)
+		}
+	}
+}
+
 func BenchmarkUpsampler48to96Mono768(b *testing.B) {
 	u := NewUpsampler(2, 48, 2, 1)
 	in := make([]byte, 0, 4*768)
