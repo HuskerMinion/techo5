@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
@@ -310,5 +311,179 @@ func TestAddonTurnOverSettles(t *testing.T) {
 	pin.pin.open = true
 	if _, ok := r.packOverEvery(pin); ok {
 		t.Error("the page is drawn again for pictures it does not show")
+	}
+}
+
+// packColorPixels counts red and green pixels of the test look inside in, using a lower threshold
+// than packPixels so faded frames (such as Rainbow fading out) still register. A page has a few such
+// pixels of its own, at the edges of its text: fewer than 100 count as none.
+func packColorPixels(img *image.RGBA, in image.Rectangle) (red, green int) {
+	for y := in.Min.Y; y < in.Max.Y; y++ {
+		for x := in.Min.X; x < in.Max.X; x++ {
+			c := img.RGBAAt(x, y)
+			switch {
+			case c.R > 70 && c.G < 40 && c.B < 40:
+				red++
+			case c.G > 70 && c.R < 40 && c.B < 40:
+				green++
+			}
+		}
+	}
+	if red < 100 {
+		red = 0
+	}
+	if green < 100 {
+		green = 0
+	}
+	return red, green
+}
+
+// Going through Display.turnScene and Display.turnEq as frame() does, a look laid over Cue, Captions
+// or Page advances through its frames instead of sticking on frame 0, starts each new phase from
+// frame 0, settles a Once done look over Captions, and resets when the turn ends or a new turn begins.
+func TestAddonTurnOverCueAdvancesFrames(t *testing.T) {
+	whole := image.Rect(0, 0, show8Wide, show8High)
+	// Under the cue's band along the top, which is drawn in a color of its own.
+	right := image.Rect(show8Wide/2, show8High/8, show8Wide, show8High)
+	t0 := time.Date(2026, 12, 3, 12, 0, 0, 0, time.Local)
+	for _, over := range []string{addonapi.TurnOverCue, addonapi.TurnOverCaptions, addonapi.TurnOverPage} {
+		t.Run(over, func(t *testing.T) {
+			v := overHost(t, addonapi.TurnBeside, over, nil)
+			v.pack.Phases[addonapi.TurnListening] = addonapi.TurnPhase{Frames: []string{"red", "green"}, FPS: 2, Once: true}
+			v.pack.Phases[addonapi.TurnThinking] = addonapi.TurnPhase{Frames: []string{"red", "green"}, FPS: 2, Once: true}
+			v.pack.Phases[addonapi.TurnDone] = addonapi.TurnPhase{Frames: []string{"red", "green"}, FPS: 2, Once: true}
+
+			r := newRenderer(image.NewRGBA(whole))
+			d := &Display{poke: make(chan struct{}, 1), r: r}
+			step := func(phase, heard, reply string, at time.Time) (scene, int, int) {
+				cue, outPhase, h, rep, turnOver := d.turnScene(phase, heard, reply, "")
+				eq := d.turnEq(outPhase, cue, turnOver, at)
+				s := scene{now: at, since: at, phase: outPhase, cue: cue, heard: h, reply: rep, turnOver: turnOver, eq: eq}
+				r.draw(s)
+				red, green := packColorPixels(r.dst, right)
+				return s, red, green
+			}
+
+			if _, red, green := step("listening", "", "", t0); red == 0 || green != 0 {
+				t.Fatalf("listening frame 0: red=%d green=%d, want red only", red, green)
+			}
+			if _, red, green := step("listening", "", "", t0.Add(600*time.Millisecond)); green == 0 || red != 0 {
+				t.Fatalf("listening frame 1: red=%d green=%d, want green only", red, green)
+			}
+
+			if _, red, green := step("thinking", "lights on", "", t0.Add(1200*time.Millisecond)); red == 0 || green != 0 {
+				t.Fatalf("thinking frame 0: red=%d green=%d, want red only", red, green)
+			}
+			if _, red, green := step("thinking", "lights on", "", t0.Add(1800*time.Millisecond)); green == 0 || red != 0 {
+				t.Fatalf("thinking frame 1: red=%d green=%d, want green only", red, green)
+			}
+
+			if over == addonapi.TurnOverCaptions {
+				if _, red, green := step("lingering", "lights on", "Turned on.", t0.Add(2400*time.Millisecond)); red == 0 || green != 0 {
+					t.Fatalf("done frame 0: red=%d green=%d, want red only", red, green)
+				}
+				s, red, green := step("lingering", "lights on", "Turned on.", t0.Add(3000*time.Millisecond))
+				if green == 0 || red != 0 {
+					t.Fatalf("done frame 1: red=%d green=%d, want green only", red, green)
+				}
+				if _, ok := r.packOverEvery(s); ok {
+					t.Error("Once done animation did not settle after its last frame")
+				}
+			}
+
+			// An idle frame resets the phase timer so the next turn starts from frame 0.
+			step("idle", "", "", t0.Add(4*time.Second))
+			if _, red, green := step("listening", "", "", t0.Add(10*time.Second)); red == 0 || green != 0 {
+				t.Fatalf("after idle reset, listening frame 0: red=%d green=%d, want red only", red, green)
+			}
+			if _, red, green := step("listening", "", "", t0.Add(10600*time.Millisecond)); green == 0 || red != 0 {
+				t.Fatalf("after idle reset, listening frame 1: red=%d green=%d, want green only", red, green)
+			}
+
+			// A new turn starting without an idle frame also resets via Display.changed.
+			d.view = voice.State{Phase: "lingering"}
+			d.changed(voice.State{Phase: "listening"})
+			if _, red, green := step("listening", "", "", t0.Add(20*time.Second)); red == 0 || green != 0 {
+				t.Fatalf("after changed(listening), frame 0: red=%d green=%d, want red only", red, green)
+			}
+		})
+	}
+}
+
+// Over Rainbow, a look advances through listening frames, keeps advancing its done phase while
+// Rainbow's light fades out after a turn ends without lingering captions, and resets once the light
+// has faded out.
+func TestAddonTurnOverRainbowAdvancesAndFades(t *testing.T) {
+	if !hasRainbow {
+		t.Skip("no Rainbow on this screen")
+	}
+	at := &addonapi.TurnAt{X: 0.5, Y: 0.5, Size: 0.25}
+	v := overHost(t, addonapi.TurnBeside, addonapi.TurnOverRainbow, at)
+	v.pack.Phases[addonapi.TurnListening] = addonapi.TurnPhase{Frames: []string{"red", "green"}, FPS: 2, Once: true}
+	v.pack.Phases[addonapi.TurnDone] = addonapi.TurnPhase{Frames: []string{"red", "green"}, FPS: 10, Once: true}
+
+	whole := image.Rect(0, 0, show8Wide, show8High)
+	r := newRenderer(image.NewRGBA(whole))
+	box := r.packOverAt(at)
+	d := &Display{poke: make(chan struct{}, 1), r: r}
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.Local)
+	step := func(phase string) (red, green int) {
+		now = now.Add(40 * time.Millisecond)
+		cue, outPhase, h, rep, turnOver := d.turnScene(phase, "", "", "")
+		eq := d.turnEq(outPhase, cue, turnOver, now)
+		r.draw(scene{now: now, since: now, phase: outPhase, cue: cue, heard: h, reply: rep, turnOver: turnOver, eq: eq})
+		return packColorPixels(r.dst, box)
+	}
+
+	var red, green int
+	for range 10 { // 400 ms: Rainbow's 160 ms entry ends, light is up, still on frame 0 of 2 FPS
+		red, green = step("listening")
+	}
+	if red == 0 || green != 0 {
+		t.Fatalf("listening frame 0: red=%d green=%d, want red only", red, green)
+	}
+	for range 15 { // +600 ms (1000 ms total, ~760 ms after entry): frame 1 of 2 FPS
+		red, green = step("listening")
+	}
+	if green == 0 || red != 0 {
+		t.Fatalf("listening frame 1: red=%d green=%d, want green only", red, green)
+	}
+
+	// Turn ends without lingering captions (canceled, quiet, or tapped away) while Rainbow fades.
+	red, green = step("idle")
+	if red == 0 || green != 0 {
+		t.Fatalf("fade done frame 0: red=%d green=%d, want red only (light=%.3f)", red, green, d.r.rainbow.Light())
+	}
+	for range 3 { // +120 ms at 10 FPS: frame 1 while Rainbow light is still >= 0.01
+		red, green = step("idle")
+	}
+	if green == 0 || red != 0 {
+		t.Fatalf("fade done frame 1: red=%d green=%d, want green only (light=%.3f)", red, green, d.r.rainbow.Light())
+	}
+
+	// Once Rainbow finishes fading, one more idle step resets the phase timer.
+	for range 100 {
+		step("idle")
+		if !d.r.rainbow.Busy() {
+			break
+		}
+	}
+	if d.r.rainbow.Busy() {
+		t.Fatal("Rainbow did not finish fading")
+	}
+	step("idle")
+	addonTurn.mu.Lock()
+	p := addonTurn.phase
+	addonTurn.mu.Unlock()
+	if p != "" {
+		t.Errorf("addonTurn.phase = %q after Rainbow faded out, want empty", p)
+	}
+
+	now = now.Add(10 * time.Second)
+	for range 10 {
+		red, green = step("listening")
+	}
+	if red == 0 || green != 0 {
+		t.Fatalf("next turn listening frame 0: red=%d green=%d, want red only", red, green)
 	}
 }
