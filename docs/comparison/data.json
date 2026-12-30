@@ -7581,6 +7581,20 @@
   }
  },
  "devices": {
+  "groups": [
+   {
+    "id": "echo",
+    "name": "Echo"
+   },
+   {
+    "id": "lenovo",
+    "name": "Lenovo"
+   },
+   {
+    "id": "other",
+    "name": "Other"
+   }
+  ],
   "list": [
    {
     "id": "echo-dot-2",
@@ -7588,7 +7602,9 @@
     "lacks": [
      "screen",
      "camera"
-    ]
+    ],
+    "group": "echo",
+    "line": "Echo Dot"
    },
    {
     "id": "echo-dot-3",
@@ -7596,7 +7612,9 @@
     "lacks": [
      "screen",
      "camera"
-    ]
+    ],
+    "group": "echo",
+    "line": "Echo Dot"
    },
    {
     "id": "echo-dot-3-later",
@@ -7604,7 +7622,9 @@
     "lacks": [
      "screen",
      "camera"
-    ]
+    ],
+    "group": "echo",
+    "line": "Echo Dot"
    },
    {
     "id": "echo-dot-4",
@@ -7612,15 +7632,9 @@
     "lacks": [
      "screen",
      "camera"
-    ]
-   },
-   {
-    "id": "echo-dot-5",
-    "name": "Echo Dot 5th gen",
-    "lacks": [
-     "screen",
-     "camera"
-    ]
+    ],
+    "group": "echo",
+    "line": "Echo Dot"
    },
    {
     "id": "echo-dot-4-clock",
@@ -7630,7 +7644,19 @@
      "camera"
     ],
     "led": true,
-    "display": "Its LED display shows the clock, timers and short messages; it is not a screen."
+    "display": "Its LED display shows the clock, timers and short messages; it is not a screen.",
+    "group": "echo",
+    "line": "Echo Dot"
+   },
+   {
+    "id": "echo-dot-5",
+    "name": "Echo Dot 5th gen",
+    "lacks": [
+     "screen",
+     "camera"
+    ],
+    "group": "echo",
+    "line": "Echo Dot"
    },
    {
     "id": "echo-dot-5-clock",
@@ -7640,7 +7666,9 @@
      "camera"
     ],
     "led": true,
-    "display": "Its LED display shows the clock, timers and short messages; it is not a screen."
+    "display": "Its LED display shows the clock, timers and short messages; it is not a screen.",
+    "group": "echo",
+    "line": "Echo Dot"
    },
    {
     "id": "echo-2",
@@ -7648,104 +7676,9 @@
     "lacks": [
      "screen",
      "camera"
-    ]
-   },
-   {
-    "id": "echo-show-5-1",
-    "name": "Echo Show 5 1st gen"
-   },
-   {
-    "id": "echo-show-5-2",
-    "name": "Echo Show 5 2nd gen"
-   },
-   {
-    "id": "echo-show-8-1",
-    "name": "Echo Show 8 1st gen"
-   },
-   {
-    "id": "echo-show-8-2",
-    "name": "Echo Show 8 2nd gen"
-   },
-   {
-    "id": "echo-spot-1",
-    "name": "Echo Spot 1st gen"
-   },
-   {
-    "id": "fire-tablet",
-    "name": "Fire tablets"
-   },
-   {
-    "id": "android-other",
-    "name": "Other Android devices"
-   },
-   {
-    "id": "echo-input",
-    "name": "Echo Input",
-    "lacks": [
-     "screen",
-     "camera"
     ],
-    "more": true
-   },
-   {
-    "id": "thinksmart-view",
-    "name": "Lenovo ThinkSmart View",
-    "more": true
-   },
-   {
-    "id": "smart-display-10",
-    "name": "Lenovo Smart Display 10",
-    "more": true
-   },
-   {
-    "id": "smart-display-8",
-    "name": "Lenovo Smart Display 8",
-    "more": true
-   },
-   {
-    "id": "smart-display-7",
-    "name": "Lenovo Smart Display 7",
-    "more": true
-   },
-   {
-    "id": "jbl-link-view",
-    "name": "JBL Link View",
-    "more": true
-   },
-   {
-    "id": "smart-clock",
-    "name": "Lenovo Smart Clock 1st gen",
-    "lacks": [
-     "camera"
-    ],
-    "more": true
-   },
-   {
-    "id": "smart-clock-2",
-    "name": "Lenovo Smart Clock 2",
-    "lacks": [
-     "camera"
-    ],
-    "more": true
-   },
-   {
-    "id": "skylight-calendar",
-    "name": "Skylight Calendar 15",
-    "more": true,
-    "lacks": [
-     "microphone",
-     "camera"
-    ]
-   },
-   {
-    "id": "meta-portal",
-    "name": "Meta Portal",
-    "more": true
-   },
-   {
-    "id": "raspberry-pi",
-    "name": "Raspberry Pi",
-    "more": true
+    "group": "echo",
+    "line": "Echo, Input and Pop"
    },
    {
     "id": "echo-4",
@@ -7754,7 +7687,18 @@
      "screen",
      "camera"
     ],
-    "more": true
+    "group": "echo",
+    "line": "Echo, Input and Pop"
+   },
+   {
+    "id": "echo-input",
+    "name": "Echo Input",
+    "lacks": [
+     "screen",
+     "camera"
+    ],
+    "group": "echo",
+    "line": "Echo, Input and Pop"
    },
    {
     "id": "echo-pop",
@@ -7763,23 +7707,124 @@
      "screen",
      "camera"
     ],
-    "more": true
+    "group": "echo",
+    "line": "Echo, Input and Pop"
    },
    {
-    "id": "xiaomi-clock",
-    "name": "Xiaomi Smart Clock",
-    "more": true
+    "id": "echo-show-5-1",
+    "name": "Echo Show 5 1st gen",
+    "group": "echo",
+    "line": "Echo Show and Spot"
+   },
+   {
+    "id": "echo-show-5-2",
+    "name": "Echo Show 5 2nd gen",
+    "group": "echo",
+    "line": "Echo Show and Spot"
+   },
+   {
+    "id": "echo-show-8-1",
+    "name": "Echo Show 8 1st gen",
+    "group": "echo",
+    "line": "Echo Show and Spot"
+   },
+   {
+    "id": "echo-show-8-2",
+    "name": "Echo Show 8 2nd gen",
+    "group": "echo",
+    "line": "Echo Show and Spot"
+   },
+   {
+    "id": "echo-spot-1",
+    "name": "Echo Spot 1st gen",
+    "group": "echo",
+    "line": "Echo Show and Spot"
+   },
+   {
+    "id": "smart-display-7",
+    "name": "Lenovo Smart Display 7",
+    "group": "lenovo"
+   },
+   {
+    "id": "smart-display-8",
+    "name": "Lenovo Smart Display 8",
+    "group": "lenovo"
+   },
+   {
+    "id": "smart-display-10",
+    "name": "Lenovo Smart Display 10",
+    "group": "lenovo"
+   },
+   {
+    "id": "smart-clock",
+    "name": "Lenovo Smart Clock 1st gen",
+    "lacks": [
+     "camera"
+    ],
+    "group": "lenovo"
+   },
+   {
+    "id": "smart-clock-2",
+    "name": "Lenovo Smart Clock 2",
+    "lacks": [
+     "camera"
+    ],
+    "group": "lenovo"
+   },
+   {
+    "id": "thinksmart-view",
+    "name": "Lenovo ThinkSmart View",
+    "group": "lenovo"
+   },
+   {
+    "id": "fire-tablet",
+    "name": "Fire tablets",
+    "group": "other"
+   },
+   {
+    "id": "android-other",
+    "name": "Other Android devices",
+    "group": "other"
+   },
+   {
+    "id": "raspberry-pi",
+    "name": "Raspberry Pi",
+    "group": "other"
+   },
+   {
+    "id": "meta-portal",
+    "name": "Meta Portal",
+    "group": "other"
+   },
+   {
+    "id": "jbl-link-view",
+    "name": "JBL Link View",
+    "group": "other"
    },
    {
     "id": "nspanel-pro",
     "name": "Sonoff NSPanel Pro",
-    "more": true
+    "group": "other"
+   },
+   {
+    "id": "skylight-calendar",
+    "name": "Skylight Calendar 15",
+    "lacks": [
+     "microphone",
+     "camera"
+    ],
+    "group": "other"
+   },
+   {
+    "id": "xiaomi-clock",
+    "name": "Xiaomi Smart Clock",
+    "group": "other"
    },
    {
     "id": "other",
     "name": "Other devices",
-    "more": true,
-    "nopick": true
+    "nopick": true,
+    "group": "other"
    }
   ],
   "cells": {

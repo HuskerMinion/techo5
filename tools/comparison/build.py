@@ -88,7 +88,12 @@ Projects are in alphabetical order.
     o.append("| Device | " + " | ".join(p["name"] for p in P) + " |")
     o.append("|---" + "|:---:" * len(P) + "|")
     dnotes = []
+    group = None
+    names = {g["id"]: g["name"] for g in d["devices"]["groups"]}
     for dv in DV:
+        if dv["group"] != group:
+            group = dv["group"]
+            o.append(f"| **{names[group]}** |" + "  |" * len(P))
         row = []
         for p in P:
             st_, n, u = DC[p["key"]].get(dv["id"], ["unknown", "", ""])
