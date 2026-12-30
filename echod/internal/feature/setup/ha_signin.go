@@ -191,10 +191,16 @@ func (f *Feature) haBack(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
+	was := hass.Get().Address()
 	if err := hass.Get().SignIn(ctx, si.base, si.clientID, code); err != nil {
 		slog.Warn("setup page: signing in with Home Assistant failed", "err", err)
 		haBackPage(w, http.StatusOK, tr("web_ha_signin_not_connected"), trf("web_ha_signin_could_not_reach_s", si.base))
 		return
+	}
+	// Signed in with another Home Assistant than the one the device had: realtime voice's token and house
+	// tools were for that one, as when the home_assistant action gives another address (feature/home).
+	if now := hass.Get().Address(); was != "" && now != was {
+		home.ForgetRealtimeAccess()
 	}
 	slog.Info("setup page: signed in with Home Assistant", "at", si.base)
 	home.Get().Poke() // the forecast, now that there is access to ask it with

@@ -803,14 +803,30 @@ func (f *Feature) accessAction() *esphome.Action {
 			// Realtime voice's token is for the Home Assistant it was given for: another address does
 			// not get it. The first address, at setup, does: a token typed in before it is for it, and
 			// a device that left its last Home Assistant cleared the token then (api's leave).
-			if now := hass.Get().Address(); was != "" && now != was && config.Get().Realtime.MCPToken != "" {
-				_ = config.Set().Realtime().SetMCPToken("")
-				slog.Warn("home: Home Assistant's address changed; realtime voice's token for it was cleared")
+			if now := hass.Get().Address(); was != "" && now != was {
+				ForgetRealtimeAccess()
 			}
 			slog.Info("home: home assistant access stored")
 			f.wake()
 			return nil, nil
 		},
+	}
+}
+
+// ForgetRealtimeAccess clears what realtime voice was given for the Home Assistant the device had, now
+// that it has another's address: the token, and the house tools, which name that one's tools. A tool of
+// the same name in the next one may read what the owner never looked at, and nobody there chose to let
+// more run after it. The address comes by the home_assistant action or by signing in on the setup page
+// (feature/setup), and either calls this when it is another than the one before.
+func ForgetRealtimeAccess() {
+	rt := config.Get().Realtime
+	if rt.MCPToken != "" {
+		_ = config.Set().Realtime().SetMCPToken("")
+		slog.Warn("home: Home Assistant's address changed; realtime voice's token for it was cleared")
+	}
+	if len(rt.HouseTools) > 0 {
+		_ = config.Set().Realtime().SetHouseTools(nil)
+		slog.Warn("home: Home Assistant's address changed; realtime voice's house tools were cleared", "were", rt.HouseTools)
 	}
 }
 

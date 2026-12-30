@@ -152,3 +152,105 @@ func TestARestoreFromBeforeRealtimeKeepsIt(t *testing.T) {
 		t.Fatalf("slot %v, re-enter %v", r.Config.Wake.Words[0].Realtime, r.Reenter)
 	}
 }
+
+func TestHouseTools(t *testing.T) {
+	got, err := ParseHouseTools(" script__movie_night \r\n\nscript__volume\nscript__movie_night\nmy-server__lights.on\n")
+	if err != nil || !slices.Equal(got, []string{"script__movie_night", "script__volume", "my-server__lights.on"}) {
+		t.Fatalf("%v, %v", got, err)
+	}
+	if got, err := ParseHouseTools(" \n"); err != nil || got != nil {
+		t.Fatalf("an empty field: %v, %v", got, err)
+	}
+	many := make([]string, MaxHouseTools+1)
+	for i := range many {
+		many[i] = "script__scene_" + strings.Repeat("i", i+1)
+	}
+	for name, text := range map[string]string{
+		"two names on a line":   "script__movie_night script__volume",
+		"a comma":               "script__movie_night,script__volume",
+		"markup":                "<b>script__movie_night</b>",
+		"a letter not in ASCII": "script__filmé",
+		"a name too long":       strings.Repeat("a", MaxHouseToolName+1),
+		"too many":              strings.Join(many, "\n"),
+	} {
+		if got, err := ParseHouseTools(text); err == nil {
+			t.Errorf("%s was taken: %v", name, got)
+		}
+	}
+	if _, err := ParseHouseTools(strings.Join(many[:MaxHouseTools], "\n") + "\n" + strings.Repeat("a", MaxHouseToolName)); err == nil {
+		t.Error("one more than the most was taken")
+	}
+	if got, err := ParseHouseTools(strings.Join(many[:MaxHouseTools], "\n")); err != nil || len(got) != MaxHouseTools {
+		t.Errorf("the most there can be: %d, %v", len(got), err)
+	}
+	// A name written twice is not one more, at the most there can be either.
+	if got, err := ParseHouseTools(strings.Join(append(many[:MaxHouseTools:MaxHouseTools], many[0]), "\n")); err != nil || len(got) != MaxHouseTools {
+		t.Errorf("the most there can be and one of them again: %d, %v", len(got), err)
+	}
+
+	st, err := Load(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := st.Set().Realtime()
+	if err := w.SetHouseTools([]string{"script__movie_night", "", "script__movie_night"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string][]string{
+		"a name with spaces":           {"not a name"},
+		"a name with a line's end":     {"script__volume\nscript__open_door"},
+		"more than the most there are": many,
+	} {
+		if err := w.SetHouseTools(bad); err == nil {
+			t.Errorf("%s was kept: %v", name, st.Get().Realtime.HouseTools)
+		}
+	}
+	// The form's other fields leave the list alone.
+	_ = w.Set("openai", "", "", "", 20)
+	if got := st.Get().Realtime.HouseTools; !slices.Equal(got, []string{"script__movie_night"}) {
+		t.Fatalf("%v", got)
+	}
+	if err := w.SetHouseTools(nil); err != nil || st.Get().Realtime.HouseTools != nil {
+		t.Fatalf("cleared: %v, %v", st.Get().Realtime.HouseTools, err)
+	}
+}
+
+// House tools loosen a turn's lockout for the tools of this device's Home Assistant: a file neither
+// carries them nor changes them.
+func TestHouseToolsStayOnTheDevice(t *testing.T) {
+	here := Defaults()
+	here.Realtime = Realtime{Provider: "openai", Key: "sk-mine", HouseTools: []string{"script__movie_night"}}
+	from := Defaults()
+	from.Realtime = Realtime{Provider: "openai", HouseTools: []string{"script__open_door"}}
+	file, err := Export(from, "", "v0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(file), "script__open_door") {
+		t.Fatal("the house tools left the device in the file")
+	}
+	// A file written by hand that names some: not taken either.
+	var whole map[string]json.RawMessage
+	if err := json.Unmarshal(file, &whole); err != nil {
+		t.Fatal(err)
+	}
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal(whole["settings"], &settings); err != nil {
+		t.Fatal(err)
+	}
+	settings["realtime"] = json.RawMessage(`{"provider":"openai","house_tools":["script__open_door"]}`)
+	whole["settings"], _ = json.Marshal(settings)
+	file, _ = json.Marshal(whole)
+	for name, cur := range map[string]Config{"a device with some": here, "a device with none": Defaults()} {
+		r, err := Restored(cur, file, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.Config.Realtime.HouseTools; !slices.Equal(got, cur.Realtime.HouseTools) {
+			t.Errorf("%s: a file made its house tools %v", name, got)
+		}
+		if slices.Contains(r.Changed, "realtime") && name == "a device with some" {
+			t.Errorf("%s: shown as changed: %v", name, r.Changed)
+		}
+	}
+}

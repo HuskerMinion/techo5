@@ -2076,6 +2076,30 @@ the volume). Either way the same rule as for the device's own assistant holds: o
 the web, a calendar or anything else from outside, nothing that changes anything runs in it, and none
 of the provider's own tools (its web search, code, files) are ever turned on.
 
+Of Home Assistant's tools, only its own intents (turning a light on, setting the volume), the two
+that read the house's state and the time, and the one that has a voice assistant announce something
+count as not reading from outside. Every other tool counts as if it had: a script, a sentence of your
+own, another integration's tool. After one of them nothing else that changes anything runs until the
+next wake word, follow-ups included, so a house whose Assist tools are scripts can do one thing per
+wake word. **House tools** changes that for the tools you name, one a line, as Home Assistant's MCP
+server lists them (`script__movie_night` for the script `script.movie_night` from Home Assistant
+2026.12 on; the log names each tool as it is called): a tool on the list counts as acting in the
+house only, so several can run in one turn and in its follow-ups.
+**List a tool only if nothing it answers with was written by someone outside your home.** What a tool
+answers goes to the model, and words from mail, a feed, a calendar, a media title, a shopping list
+someone else can write to or the web can carry instructions aimed at it; with the tool on the list,
+the model could then go on to act in your house. A script that starts a scene and answers nothing is
+the kind to list. The list is for tools that do something: after one of them the model's answer is
+taken as an action's, so a sentence that only says again how it began before the call is left out,
+which a listed tool that looks something up may lose a short answer to.
+A name with `calendar`, `todo`, `search`, `web`, `news`, `feed`, `mail`, `message` or `weather` in it
+counts as reading from outside whatever is listed, and a tool that is not listed is treated as before.
+The list is empty to start with, and it is this device's own: a settings file neither carries it nor
+changes it. It names that Home Assistant's tools, so it is cleared for you when the device leaves
+Home Assistant, is given another Home Assistant's address or is signed in with another one, which is
+also when the token above is cleared. Removing or replacing the token on this page leaves the list as
+it is. The log names the tools whenever the list changes.
+
 An entity whose state is free text written by someone outside your home can carry instructions aimed
 at the model: a media player's title (an internet radio station names its songs), the companion app's
 last notification sensor, a mail or feed sensor, a text helper, a calendar. Home Assistant hands those

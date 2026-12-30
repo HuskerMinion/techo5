@@ -115,7 +115,10 @@ func (p *repeat) repeats() bool {
 }
 
 // acts is whether a call is one that does something rather than looks something up, and worked. One of the
-// device's own tools looks up when the gate says so; of Home Assistant's only its own intents are known to act.
+// device's own tools looks up when the gate says so; of Home Assistant's only its own intents are known to
+// act, and the tools the owner listed as acting in the house (config.Realtime.HouseTools). A listed tool
+// that only looks something up in the house is taken to act too, the list not saying which it is: the cost
+// is an answer that begins as what was said before the call, cut as said again.
 func (t *rtTurn) acts(name, out string) bool {
 	for _, no := range []string{"error", "refused", "still running"} {
 		if strings.HasPrefix(out, no) {
@@ -126,7 +129,7 @@ func (t *rtTurn) acts(name, out string) bool {
 	if !fromHA {
 		return !t.gate.LooksUp(name)
 	}
-	return !ht.ReadOnly() && !readOnlyTools[name] && !bringsOutsideWords(name) &&
+	return !ht.ReadOnly() && !readOnlyTools[name] && !t.bringsOutside(name) &&
 		!strings.Contains(name, "HassGet") && !strings.Contains(name, "Status") && !strings.Contains(name, "GetTemperature")
 }
 

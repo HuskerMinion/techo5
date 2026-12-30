@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
 
@@ -113,6 +114,50 @@ func TestHABackSignsInOnce(t *testing.T) {
 	}
 	if body := get(f, "/setup?tab=network", c).Body.String(); !strings.Contains(body, "Connected to Home Assistant at") {
 		t.Error("the Network tab does not say the device is connected")
+	}
+}
+
+// Signing in with another Home Assistant gives the device another's address: what realtime voice had for
+// the last one, its token and the house tools, is not the next one's. Signing in again where the device
+// already was keeps both.
+func TestHABackWithAnotherHomeAssistantForgetsRealtimeAccess(t *testing.T) {
+	srv := signedInHA(t)
+	other := httptest.NewServer(srv.Config.Handler)
+	t.Cleanup(other.Close)
+	f, c := in(t)
+	given := func() {
+		t.Helper()
+		if err := config.Set().Realtime().SetMCPToken("ha-token"); err != nil {
+			t.Fatal(err)
+		}
+		if err := config.Set().Realtime().SetHouseTools([]string{"script__movie_night"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signIn := func(at string) {
+		t.Helper()
+		state, _ := stateIn(t, connect(f, c, c.Value, at, "dev.test:8181"))
+		if w := get(f, "/setup/ha/back?code=the-code&state="+state, nil); w.Code != http.StatusOK || !hass.Get().SignedIn() {
+			t.Fatalf("signing in at %s: %d, signed in %v", at, w.Code, hass.Get().SignedIn())
+		}
+	}
+	kept := func() bool {
+		rt := config.Get().Realtime
+		return rt.MCPToken == "ha-token" && len(rt.HouseTools) == 1
+	}
+
+	signIn(other.URL)
+	given()
+	if signIn(other.URL); !kept() {
+		t.Fatalf("signing in again at the same Home Assistant forgot something: %v", config.Get().Realtime.HouseTools)
+	}
+	signIn(srv.URL)
+	if rt := config.Get().Realtime; rt.MCPToken != "" || len(rt.HouseTools) != 0 {
+		t.Fatalf("kept for another Home Assistant: token %v, house tools %v", rt.MCPToken != "", rt.HouseTools)
+	}
+	given()
+	if signIn(srv.URL); !kept() {
+		t.Errorf("signing in again after the change forgot something: %v", config.Get().Realtime.HouseTools)
 	}
 }
 
