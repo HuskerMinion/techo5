@@ -3,8 +3,11 @@
 package gpu_test
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"image"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -117,6 +120,86 @@ func TestReleaseStopsTheHelper(t *testing.T) {
 	p := log.Ops("present")
 	if len(p) != 1 || !strings.Contains(p[0], "first=77,") || pid(t, p[0]) == first {
 		t.Errorf("presents: %q, want the same canvas on a new helper", p)
+	}
+}
+
+// logged gives the test the log as text, for what a stop of the helper leaves in it.
+func logged(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var out bytes.Buffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	t.Cleanup(func() { slog.SetDefault(was) })
+	return &out
+}
+
+// A helper let go on purpose (the screen closing as the daemon stops) is stopped like any other, and is
+// no warning: the log says it was stopped and why, and nothing of a helper dropped.
+func TestAHelperLetGoOnPurposeIsNoWarning(t *testing.T) {
+	noRetryWait(t)
+	log := gputest.Use(t, gputest.Config{Panel: "4x8"})
+	d, _, err := gpu.OpenDisplay(8, 4, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	out := logged(t)
+	first := pid(t, log.Ops("hello")[0])
+	d.Release(gpu.OnPurpose("screen: closed"))
+	if !gputest.Gone(first) {
+		t.Fatalf("helper %d still running after Release", first)
+	}
+	if got := out.String(); strings.Contains(got, "level=WARN") || strings.Contains(got, "dropped") ||
+		!strings.Contains(got, `msg="gpu: helper stopped" why="screen: closed"`) {
+		t.Errorf("log after a release on purpose:\n%s", got)
+	}
+	// Wrapped by a caller, it is still on purpose.
+	if err := d.Open(); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	d.Release(fmt.Errorf("closing: %w", gpu.OnPurpose("gpu: display closed")))
+	if got := out.String(); strings.Contains(got, "level=WARN") {
+		t.Errorf("log after a wrapped release on purpose:\n%s", got)
+	}
+	// A display closed for good says so the same way.
+	if err := d.Open(); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	d.Close()
+	if got := out.String(); strings.Contains(got, "level=WARN") || !strings.Contains(got, `why="gpu: display closed"`) {
+		t.Errorf("log after Close:\n%s", got)
+	}
+}
+
+// A helper that failed is still a warning, with what failed: a call that found it dead, and a release
+// for a reason that is an error.
+func TestAHelperThatFailedIsStillAWarning(t *testing.T) {
+	noRetryWait(t)
+	gputest.Use(t, gputest.Config{Panel: "4x8", DieAt: 2})
+	d, _, err := gpu.OpenDisplay(8, 4, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	out := logged(t)
+	if err := d.Present(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Present(nil); err == nil {
+		t.Fatal("present on a dead helper worked")
+	}
+	if got := out.String(); !strings.Contains(got, `level=WARN msg="gpu: helper dropped, back to the cores"`) {
+		t.Errorf("log after the helper died:\n%s", got)
+	}
+	if err := d.Open(); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	d.Release(errors.New("a present failed"))
+	if got := out.String(); !strings.Contains(got, `level=WARN msg="gpu: helper dropped, back to the cores" err="a present failed"`) {
+		t.Errorf("log after a release for a failure:\n%s", got)
 	}
 }
 
