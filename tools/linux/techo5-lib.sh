@@ -16,6 +16,14 @@ t5_tmp() {
 	echo "$_t5_r"
 }
 
+# t5_mounted <dir>: whether a filesystem is mounted at dir, by the kernel's own list. busybox's
+# mountpoint compares the directory's device with its parent's, so it says no for a filesystem
+# mounted inside itself: the store at /store under a slot's root, which is a directory of the store
+# bound as / (tools/linux/init, boot_slot). T5_MOUNTS names another list for a test.
+t5_mounted() {
+	awk -v d="$1" '$2 == d { f = 1 } END { exit !f }' "${T5_MOUNTS:-/proc/mounts}" 2>/dev/null
+}
+
 # t5_dhcp_name: the device's configured name as a DNS label for DHCP option 12: the name file's first
 # line in lower case, every run of anything but a-z and 0-9 one "-", cut to 63 characters and only then
 # no "-" at either end. Byte by byte (LC_ALL=C), so a letter outside ASCII is a "-" whatever the locale.
