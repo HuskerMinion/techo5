@@ -961,6 +961,7 @@ func TestANewBootBPerBoard(t *testing.T) {
 		{"-brownie", true, "install-ganache.py"},
 		{"-laser", false, "install-laser.py"},
 		{"-crumpet", false, "install-crumpet.py"},
+		{"-doebrite", false, "install-doebrite.py"},
 		{"-churro", false, "open an issue"},
 	} {
 		inPlaceSuffix, withClock = test.suffix, test.clock

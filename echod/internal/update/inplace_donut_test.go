@@ -53,6 +53,19 @@ func TestOnlyTheCrumpetUpdatesInPlace(t *testing.T) {
 	if g := noRoomGuide(); !strings.Contains(g, "install-crumpet.md") {
 		t.Errorf("noRoomGuide %q does not name the crumpet's guide", g)
 	}
+
+	inPlaceForDoebrite(false)
+	if markedBoard != "crumpet" {
+		t.Errorf("without a clock it looks for the mark %q, want crumpet", markedBoard)
+	}
+	// With a clock: the same updates, but only of a release made for it.
+	inPlaceForDoebrite(true)
+	if !inPlaceBoard || !deltaBoard || markedBoard != "doebrite" {
+		t.Errorf("with a clock: inPlaceBoard %v, deltaBoard %v, mark %q", inPlaceBoard, deltaBoard, markedBoard)
+	}
+	if g := noRoomGuide(); !strings.Contains(g, "install-doebrite.md") {
+		t.Errorf("noRoomGuide %q does not name the doebrite's guide", g)
+	}
 }
 
 // The crumpet's second update, with the sizes measured on one after its first, and a second large program

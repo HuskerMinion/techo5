@@ -70,6 +70,10 @@ var AnimationScripts = []string{StartAnimation, StopAnimation}
 // 256 MB of memory, a 32-bit kernel, and NAND under UBI in place of the eMMC, with room for a second root
 // filesystem slot only where it shares files with the first, which the updater asks Crumpet about.
 //
+// The Echo Dot 3rd gen with clock (2019, doebrite) is that refresh with a four-digit LED clock on an LP5036, which
+// hardware/segclock finds by itself, and an accelerometer nothing here uses. Crumpet is true on it too; Doebrite
+// tells it apart.
+//
 // The Echo Dot 5th gen (2022, cannoli) is built apart again (-tags dot,cannoli): an MT8519 on Amazon's
 // 5.4 kernel, its microphones read off UL9 on the speaker's card (card 0) with the HiFi5 DSP left out, a
 // MAX98396 amplifier and an ISSI IS31FL3246 ring, so its capture, speaker and ring are its own; the
@@ -77,37 +81,43 @@ var AnimationScripts = []string{StartAnimation, StopAnimation}
 var Board, Model, DefaultName = buildBoard()
 
 const (
-	boardBiscuit = "biscuit"
-	boardRadar   = "radar"
-	boardDonut   = "donut"
-	boardCupcake = "cupcake"
-	boardCrumpet = "crumpet"
+	boardBiscuit  = "biscuit"
+	boardRadar    = "radar"
+	boardDonut    = "donut"
+	boardCupcake  = "cupcake"
+	boardCrumpet  = "crumpet"
+	boardDoebrite = "doebrite"
 
 	// deviceTypePath is the factory's product id, which Amazon's kernel serves from idme on Fire OS and
 	// on the Linux image alike. It can end in a NUL.
 	deviceTypePath = "/proc/idme/device_type_id"
 
-	biscuitTypeID = "A3S5BH2HU6VAYF"
-	radarTypeID   = "A7WXQPH584YP"
-	donutTypeID   = "A32DOYMUN6DTXA"
-	cupcakeTypeID = "A1JJ0KFC4ZPNJ3"
-	crumpetTypeID = "A1RABVCI4QCIKC"
+	biscuitTypeID  = "A3S5BH2HU6VAYF"
+	radarTypeID    = "A7WXQPH584YP"
+	donutTypeID    = "A32DOYMUN6DTXA"
+	cupcakeTypeID  = "A1JJ0KFC4ZPNJ3"
+	crumpetTypeID  = "A1RABVCI4QCIKC"
+	doebriteTypeID = "A30YDR2MK8HMRV"
 )
 
 // Radar is whether this is the Echo 2nd gen.
 func Radar() bool { return Board == boardRadar }
 
 // Donut is whether this is the Echo Dot 3rd gen's platform (MT8516): the Echo Dot 3rd gen itself, its 2019
-// refresh (crumpet), which has the same parts, or the Echo Input, which is the same board without a
+// refresh (crumpet, or doebrite with a clock), which has the same parts, or the Echo Input, which is the same board without a
 // speaker. Cupcake tells the Echo Input apart.
-func Donut() bool { return Board == boardDonut || Board == boardCrumpet || Board == boardCupcake }
+func Donut() bool { return Board == boardDonut || Crumpet() || Board == boardCupcake }
 
 // Cupcake is whether this is the Echo Input: the Dot 3's board with a line out in place of the speaker,
 // one LED in place of the ring and no volume keys.
 func Cupcake() bool { return Board == boardCupcake }
 
-// Crumpet is whether this is the Echo Dot 3rd gen's 2019 refresh: the Dot 3's hardware on NAND.
-func Crumpet() bool { return Board == boardCrumpet }
+// Crumpet is whether this is the Echo Dot 3rd gen's 2019 refresh, with a clock or without: the Dot 3's
+// hardware on NAND. Doebrite tells the one with a clock apart.
+func Crumpet() bool { return Board == boardCrumpet || Board == boardDoebrite }
+
+// Doebrite is whether this is the Echo Dot 3rd gen with clock.
+func Doebrite() bool { return Board == boardDoebrite }
 
 func boardInfo(board string) (string, string, string) {
 	switch board {
@@ -119,6 +129,8 @@ func boardInfo(board string) (string, string, string) {
 		return boardCupcake, "Echo Input (cupcake)", "Echo Input"
 	case boardCrumpet:
 		return boardCrumpet, "Echo Dot 3 2019 (crumpet)", "Echo Dot"
+	case boardDoebrite:
+		return boardDoebrite, "Echo Dot 3 with clock (doebrite)", "Echo Dot"
 	}
 	return boardBiscuit, "Echo Dot 2 (biscuit)", "Echo Dot"
 }
@@ -158,7 +170,7 @@ func boardDoubt(typeID string, readErr error, product string, android bool) stri
 }
 
 // dotBoard names the board from idme's product id or, failing that, Fire OS's product name
-// (biscuit_puffin, radar_puffin, donut_puffin; plain cupcake and crumpet). ok is false where
+// (biscuit_puffin, radar_puffin, donut_puffin; plain cupcake, crumpet and doebrite). ok is false where
 // neither is one we know, and the board is then the Dot's.
 func dotBoard(typeID, product string) (board string, ok bool) {
 	switch cleanID(typeID) {
@@ -172,6 +184,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
 		return boardCupcake, true
 	case crumpetTypeID:
 		return boardCrumpet, true
+	case doebriteTypeID:
+		return boardDoebrite, true
 	}
 	switch name, _, _ := strings.Cut(cleanID(product), "_"); name {
 	case boardRadar:
@@ -184,6 +198,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
 		return boardCupcake, true
 	case boardCrumpet:
 		return boardCrumpet, true
+	case boardDoebrite:
+		return boardDoebrite, true
 	}
 	return boardBiscuit, false
 }
