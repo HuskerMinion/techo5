@@ -1516,7 +1516,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			slot: slot, woke: n.woke, asked: n.asked, remote: n.remote, at: n.at, waited: n.waited,
 			afterWatch: n.afterWatch, confirmed: n.confirmed, candidate: n.candidate, peak: n.peak,
 			clarity: n.clarity, chimed: chimed, overTurn: n.overTurn || n.woke, replyEnd: n.replyEnd,
-			wakeToken: n.wakeToken,
+			wakeToken: n.wakeToken, wordEnded: n.wordEnded,
 		}
 		c.turn.Cancels(activity.Interrupted)
 		c.idle("interrupted", activity.Canceled)
@@ -1912,10 +1912,20 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			replyHold = followUpHold(sinceEnd, out, sinking)
 		} else {
 			history = historyFor(slot, n.followUp, n.confirmed, n.waited, heard)
-			// A wake Home Assistant confirmed starts there with a wake sound too, where that sends a history
-			// (holdsForTone): the request is said while it is asked, before any sound (#1444).
-			if !ended.IsZero() && (n.confirmed || !wakeword.Tones(slot, n.followUp) || prerollWithSound()) {
-				history = endHistory(c.now().Sub(ended))
+			if n.overTurn && !n.confirmed {
+				history = max(history, overTurnHistory(slot, n.followUp, heard))
+			}
+			// A wake that waited before its sound could play starts there with a wake sound too, where that
+			// sends a history (holdsForTone): the request is said before any sound. That is one Home
+			// Assistant confirmed (#1444), and one said over a turn, which waits for that run to close (#1462).
+			if !ended.IsZero() && (n.confirmed || n.overTurn || !wakeword.Tones(slot, n.followUp) || prerollWithSound()) {
+				atEnd := endHistory(c.now().Sub(ended))
+				if n.confirmed {
+					// Never later than the fixed reach: on a Show 8 the engine put the end of a word with the
+					// request run straight on after the request's first sound (#1444).
+					atEnd = max(atEnd, history)
+				}
+				history = atEnd
 			}
 		}
 		if !n.chimed.IsZero() {
@@ -2967,7 +2977,7 @@ func followUpHistory(slot int, followUp bool, sinceEnd, output time.Duration, si
 // the usual 250 ms before it, as far as the microphones' history goes: mic.Held, since a confirmed wake
 // can also wait for the devices in the house to decide which one answers it (#685), and a reach of
 // only mic.Confirming lost the start of a request said straight after the word. Where the engine says
-// when the word ended, the turn starts there instead (endHistory): the 250 ms can be shorter than the
+// the word ended before that, the turn starts at the end (endHistory): the 250 ms can be shorter than the
 // engine takes to report the word, and the request's first word was lost (#1444).
 func historyFor(slot int, followUp, confirmed bool, waited, heard time.Duration) time.Duration {
 	if confirmed {
@@ -2977,6 +2987,17 @@ func historyFor(slot int, followUp, confirmed bool, waited, heard time.Duration)
 		return min(max(waited, heard), mic.History+waited)
 	}
 	return mic.History + waited
+}
+
+// overTurnHistory is how far back a wake word said over a turn reaches when its engine does not say where
+// the word ended: to when it was heard, however long the stopped run took to close (up to graceStart),
+// and without a sound, or with the pre-roll on, the usual 250 ms before it. historyFor's own limit, for a
+// turn that opens at once, lost the "stop" of a word and "stop" said in one breath over a reply (#1462).
+func overTurnHistory(slot int, followUp bool, heard time.Duration) time.Duration {
+	if !wakeword.Tones(slot, followUp) || prerollWithSound() {
+		heard += mic.History
+	}
+	return min(heard, mic.Held)
 }
 
 // wordEndMargin is how much of the audio before a word's reported end is kept: a frame, for one that was
