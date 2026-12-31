@@ -316,6 +316,19 @@ func TestAddonVideoState(t *testing.T) {
 	quiet(t, states)
 }
 
+func TestAddonVideoReferer(t *testing.T) {
+	fp, c, _ := mediaRig(t)
+	if _, err := c.StartMediaWith(mctx(t), addonapi.MediaPlay{Kind: addonapi.MediaVideo, URL: "http://192.0.2.1/live.m3u8", Referer: "https://example.com/", UserAgent: "TV/1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	fp.mu.Lock()
+	got, ua := fp.vidReq.Referer, fp.vidReq.UserAgent
+	fp.mu.Unlock()
+	if got != "https://example.com/" || ua != "TV/1.0" {
+		t.Errorf("video Referer = %q, UserAgent = %q", got, ua)
+	}
+}
+
 func TestAddonVideoStartMs(t *testing.T) {
 	fp, c, _ := mediaRig(t)
 	if _, err := c.StartMediaAt(mctx(t), addonapi.MediaVideo, "http://192.0.2.1/film.mp4", "Film", 754*time.Second); err != nil {

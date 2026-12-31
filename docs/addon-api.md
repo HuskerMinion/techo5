@@ -462,7 +462,12 @@ already costs nothing and is not sent on. States are not saved: set them again a
 video full screen (not on a Dot: `unavailable`), or with `"kind": "audio"` audio on the speaker, from
 an http or https address of at most 2048 characters, never from the device itself, loopback or link-local, whatever the name
 resolves to. Its `title` is at most 100 characters, without control characters. Optional `"start_ms"` (`0` to `86400000`, `"video"` only) begins a seekable video that
-many milliseconds in; a live stream with no length starts where it is. At most 3 at once, then one
+many milliseconds in; a live stream with no length starts where it is. Optional `"referer"` (`"video"` only,
+an http or https address) is sent as the `Referer` with the fetches, the parts of a playlist included, for
+a server that sends its streams to its own pages only, and `"user_agent"` (`"video"` only, at most 256
+plain ASCII characters) as the `User-Agent`, for one that answers only the players it knows. A version
+whose add-on sends either requires `fetch1`, which the catalog cannot infer, so older firmware skips the
+version. The Panel app does not send them. At most 3 at once, then one
 every 30 seconds. It answers `{"media": "7"}`, the id the `media.state` events of what it started
 carry. `media.pause`, `media.resume` and `media.stop` act on what the add-on started, while it is
 still what plays, and on nothing else (`bad_request`). `media.play` and `media.resume` are `busy` in

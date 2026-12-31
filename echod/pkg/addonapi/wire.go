@@ -66,6 +66,10 @@ const (
 	// line by the clock. scene.set is sent at run time, so the catalog cannot infer it: a version whose
 	// add-on sends one requires it beside screen1, and a device from before it skips that version.
 	LevelCard1 = "card1"
+	// LevelFetch1 is what a media.play may have its fetches say: referer and user_agent. media.play is
+	// sent at run time, so the catalog cannot infer it: a version whose add-on sends either requires it,
+	// and a device from before it skips that version.
+	LevelFetch1 = "fetch1"
 )
 
 // EnvSocket names the environment variable the daemon gives an add-on the socket's path in.

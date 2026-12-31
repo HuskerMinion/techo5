@@ -529,7 +529,7 @@ func TestTheDecoderArguments(t *testing.T) {
 	if !has("-http_proxy", "http://video:pw@127.0.0.1:4567") || !has("-protocol_whitelist", "http,https,tcp,tls,hls,crypto,httpproxy") {
 		t.Errorf("proxied: %q", a)
 	}
-	p := ProbeArgs("http://198.51.100.20/x.mp4", "", false, "")
+	p := ProbeArgs(Decoding{URL: "http://198.51.100.20/x.mp4"})
 	if p[len(p)-1] != "http://198.51.100.20/x.mp4" || slices.Index(p, "-protocol_whitelist") < 0 || slices.Index(p, "-ca_file") >= 0 ||
 		slices.Index(p, "-max_pixels") < 0 {
 		t.Errorf("probe: %q", p)

@@ -46,7 +46,7 @@ func TestTheDecoderTrustsACertificateAuthorityOfTheOwnersOwn(t *testing.T) {
 	}
 	url := "https://198.51.100.20/dvd.ts"
 
-	if got := caArg(ProbeArgs(url, caFileIf(), false, "")); got != caFile {
+	if got := caArg(ProbeArgs(Decoding{URL: url, CAFile: caFileIf()})); got != caFile {
 		t.Errorf("with none saved, -ca_file %q, want the image's %q", got, caFile)
 	}
 
@@ -85,7 +85,7 @@ func TestTheDecoderTrustsACertificateAuthorityOfTheOwnersOwn(t *testing.T) {
 	if _, err := os.Stat(got); err != nil {
 		t.Errorf("Remove took the bundle from under a decoder given its name: %v", err)
 	}
-	if got := caArg(ProbeArgs(url, caFileIf(), false, "")); got != caFile {
+	if got := caArg(ProbeArgs(Decoding{URL: url, CAFile: caFileIf()})); got != caFile {
 		t.Errorf("after Remove, -ca_file %q, want the image's %q", got, caFile)
 	}
 	t.Setenv("SSL_CERT_DIR", "")

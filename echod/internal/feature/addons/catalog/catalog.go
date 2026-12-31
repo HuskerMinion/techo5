@@ -60,7 +60,7 @@ const (
 // alarms.read), which a version with voice.events may also require for the turn and near_miss events,
 // "page1", the page's options: the whole screen (screen.full) and no tile in the drawer ("drawer":
 // false), "card1", the card's forms (a line card, "form": "line"), which a version with the screen
-// may require, "sound1", add-on tone filters (sound.tone, #927), on every device, "radio1", the
+// may require, "fetch1", media.play's referer and user_agent, which a version with media may require, "sound1", add-on tone filters (sound.tone, #927), on every device, "radio1", the
 // device's built-in radio (radio.control), on the Shows and the Spot, and "look1", picture layouts
 // (canvas root blocks on screen.face or screen.full pages, "looks": true), "mic1", room audio
 // (mic.listen, docs/mic1-plan.md), on every device, "wake1", add-on wake words (wake.detect,
@@ -84,7 +84,7 @@ const (
 // (ble.connect), on every device with Bluetooth. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelFace2, addonapi.LevelFace3, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, featureBoards5, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1, addonapi.LevelListen1, addonapi.LevelTalk1, addonapi.LevelBLE1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelFace2, addonapi.LevelFace3, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, featureBoards5, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1, addonapi.LevelListen1, addonapi.LevelTalk1, addonapi.LevelBLE1, addonapi.LevelFetch1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -906,8 +906,9 @@ func (v Version) uses() []string {
 // mayRequire is whether the version may require f without a field of its own that uses it: device1
 // beside voice.events (for stage 4's turn and near_miss events, which come with voice.events and no
 // capability of their own), turn2 beside turn.style (for a look whose runtime turn.pack relies on
-// turn2 fields, which the catalog cannot infer), and card1 beside the screen (for a card set at run
-// time in a form, as a line card, which the catalog cannot infer either).
+// turn2 fields, which the catalog cannot infer), card1 beside the screen (for a card set at run
+// time in a form, as a line card, which the catalog cannot infer either), and fetch1 beside media (for a
+// media.play with a referer or a user_agent, likewise sent at run time).
 func (v Version) mayRequire(f string) bool {
 	switch f {
 	case addonapi.LevelDevice1:
@@ -919,6 +920,8 @@ func (v Version) mayRequire(f string) bool {
 	case addonapi.LevelFace3:
 		// "face": {"music": true} is in addon.json too.
 		return slices.Contains(v.Capabilities, addonapi.CapScreenFace)
+	case addonapi.LevelFetch1:
+		return slices.Contains(v.Capabilities, addonapi.CapMedia)
 	case addonapi.LevelFace2:
 		// "face": {"timers": true} is in addon.json, which the catalog cannot see.
 		return slices.Contains(v.Capabilities, addonapi.CapScreenFace) && slices.Contains(v.Capabilities, addonapi.CapAlarmsRead)

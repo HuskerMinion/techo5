@@ -19,7 +19,7 @@ func TestTheDecoderOpensOnlyTheNetwork(t *testing.T) {
 			t.Errorf("the decoder may open %s:", p)
 		}
 	}
-	for _, args := range [][]string{ProbeArgs("http://x/a.mp4", "", false, ""), DecodeArgs(Decoding{URL: "http://x/a.mp4"})} {
+	for _, args := range [][]string{ProbeArgs(Decoding{URL: "http://x/a.mp4"}), DecodeArgs(Decoding{URL: "http://x/a.mp4"})} {
 		i := slices.Index(args, "-protocol_whitelist")
 		if i < 0 || args[i+1] != protocols || i > slices.Index(args, "-i") && slices.Index(args, "-i") >= 0 {
 			t.Errorf("the whitelist is not before the input: %q", args)

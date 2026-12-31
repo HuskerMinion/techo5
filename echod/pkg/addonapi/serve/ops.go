@@ -388,6 +388,14 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 			return nil, bad("start_ms is between 0 and %d", addonapi.MaxMediaStartMs)
 		case m.StartMs > 0 && m.Kind != addonapi.MediaVideo:
 			return nil, bad("start_ms is only for %q", addonapi.MediaVideo)
+		case m.Referer != "" && m.Kind != addonapi.MediaVideo:
+			return nil, bad("a referer is only for %q", addonapi.MediaVideo)
+		case m.Referer != "" && !webAddress(m.Referer):
+			return nil, bad("a referer is an http or https address of at most %d characters", addonapi.MaxURL)
+		case m.UserAgent != "" && m.Kind != addonapi.MediaVideo:
+			return nil, bad("a user_agent is only for %q", addonapi.MediaVideo)
+		case !headerWords(m.UserAgent):
+			return nil, bad("a user_agent is at most %d plain characters", addonapi.MaxUserAgent)
 		case s.Device.Quiet() && !s.consumeTapForMedia(c.a):
 			return nil, addonapi.Errorf(addonapi.CodeBusy, "it is quiet hours on this device")
 		}
@@ -1036,4 +1044,20 @@ func (s *Server) Emit(id, event string, data any) {
 	for _, c := range conns {
 		c.send(ev)
 	}
+}
+
+// webAddress is whether s is an http or https address with a host, of at most MaxURL characters and with
+// no space or control character, which would end the header it is sent in.
+func webAddress(s string) bool {
+	if len(s) > addonapi.MaxURL || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+		return false
+	}
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// headerWords is whether s may be a User-Agent: at most MaxUserAgent of ASCII's characters that are seen,
+// and spaces.
+func headerWords(s string) bool {
+	return len(s) <= addonapi.MaxUserAgent && !strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r > '~' })
 }

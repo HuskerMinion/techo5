@@ -880,6 +880,28 @@ func TestACard1Version(t *testing.T) {
 	}
 }
 
+// media.play's referer (fetch1) goes with the media capability only: it is sent at run time, so the
+// version has to say it needs it.
+func TestAFetch1Version(t *testing.T) {
+	parse := func(caps ...string) error {
+		c := valid()
+		a := meals()
+		v := &a.Versions[0]
+		v.Capabilities = append(v.Capabilities, caps...)
+		v.Requires = append(v.Requires, addonapi.LevelFetch1)
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		_, err := ParseKnown(b)
+		return err
+	}
+	if err := parse(addonapi.CapMedia); err != nil {
+		t.Errorf("with media: %v", err)
+	}
+	if parse() == nil {
+		t.Error("without media: taken")
+	}
+}
+
 // The page's options (page1): a version with screen.full, or with "drawer": false, requires page1 beside
 // screen1; neither goes without the screen capability; a device before page1 skips the version; and its
 // addon.json says the same as its catalog entry.

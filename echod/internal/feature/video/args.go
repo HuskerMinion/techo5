@@ -196,6 +196,11 @@ type Decoding struct {
 	// Start is where in the video to begin (a seek), zero for its start.
 	Start time.Duration
 
+	// Referer is what the fetches say they come from, and UserAgent what they say they are (Request),
+	// each empty for none.
+	Referer   string
+	UserAgent string
+
 	// Aspect is how the picture takes the screen (PlaceIn).
 	Aspect Aspect
 }
@@ -233,12 +238,25 @@ func netArgs(url, caFile string, insecure bool, proxy string) []string {
 	return a
 }
 
+// netArgs are the input options for d: netArgs' own, and its referer and user agent, which ffmpeg sends with the
+// playlist and every part of it.
+func (d Decoding) netArgs() []string {
+	a := netArgs(d.URL, d.CAFile, d.Insecure, d.Proxy)
+	if d.Referer != "" {
+		a = append(a, "-referer", d.Referer)
+	}
+	if d.UserAgent != "" {
+		a = append(a, "-user_agent", d.UserAgent)
+	}
+	return a
+}
+
 // ProbeArgs asks ffmpeg what is at the address and nothing more: with no output it reads the start of
 // the stream, prints what it found and stops.
-func ProbeArgs(url, caFile string, insecure bool, proxy string) []string {
+func ProbeArgs(d Decoding) []string {
 	a := []string{"-hide_banner", "-nostdin", "-max_pixels", maxPixels}
-	a = append(a, netArgs(url, caFile, insecure, proxy)...)
-	return append(a, "-i", url)
+	a = append(a, d.netArgs()...)
+	return append(a, "-i", d.URL)
 }
 
 // Filter is the picture's way from the decoder to the panel, taken the way a says (PlaceIn): an even
@@ -297,7 +315,7 @@ const (
 // stereo on its standard output.
 func DecodeArgs(d Decoding) []string {
 	a := []string{"-hide_banner", "-nostdin", "-loglevel", "error", "-max_pixels", maxPixels}
-	a = append(a, netArgs(d.URL, d.CAFile, d.Insecure, d.Proxy)...)
+	a = append(a, d.netArgs()...)
 	_, h := d.Info.Display()
 	t := threads(int(h))
 	// Past 720p every core, and best effort even so: the decoder's own shortcuts (skipping the
@@ -333,7 +351,7 @@ func DecodeArgs(d Decoding) []string {
 // (tools/linux/build-ffmpeg-arm64.sh); one without them fails at once, which plays the video on the cores.
 func DemuxArgs(d Decoding) []string {
 	a := []string{"-hide_banner", "-nostdin", "-loglevel", "error", "-max_pixels", maxPixels}
-	a = append(a, netArgs(d.URL, d.CAFile, d.Insecure, d.Proxy)...)
+	a = append(a, d.netArgs()...)
 	sound := soundFilter
 	if d.Start > 0 {
 		// Copied, the picture would start at the key frame before Start with its time shifted to zero
