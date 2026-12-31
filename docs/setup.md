@@ -2118,6 +2118,26 @@ last notification sensor, a mail or feed sensor, a text helper, a calendar. Home
 to the model with the rest of the house when it reads the house's state, which this device does not
 treat as outside words. Do not expose such entities to Assist.
 
+Every session starts with the device's instructions, what you wrote under **Anything the assistant
+should know** and every tool the model may call, all sent again at each wake word. A provider that
+bills by the token bills them as text with the session's first answer, on top of the audio, and with
+many scripts exposed to Assist they can be most of what a wake word costs. The log says how large
+they are. `session open` has them in characters (`instructions_chars`, `tools_chars`) and about how
+many tokens both come to (`about_tokens`), an estimate made on the device that is more often high
+than low. `session accepted` follows when the provider says it has taken the session as it was sent,
+as OpenAI does; Gemini is waited for before `session open` and has no such line. `session start
+measured` is what the provider counted going into the first answer: `text_tokens`, how many of them
+it had kept from before and bills for less (`cached_tokens`), and `factor`, its count over the
+device's estimate. It is read from OpenAI and Gemini, not from xAI. A session that was told the last
+exchanges (`the session has the last exchanges`) has them in `text_tokens`, since the provider
+counts them as text going into that answer, and not in `about_tokens`, so its `factor` is higher by
+as much. `Home Assistant's tools listed` comes when their list has changed: how many tools there
+are, how many characters they are as they are sent, how many descriptions were cut (`cut`) and the
+three largest by name. A description is cut at 1,024 bytes and the model never sees the rest, so put
+what matters first. To make a session smaller, shorten the largest tools' descriptions in Home
+Assistant or expose fewer scripts to Assist. The log has sizes and tools' names, never the text
+itself.
+
 ### Replies on another speaker
 
 By default the assistant's replies come out of this device. Under **Replies play on** (the setup page,
