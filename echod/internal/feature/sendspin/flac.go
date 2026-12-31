@@ -16,7 +16,10 @@ import (
 const (
 	// maxFLACBuffer bounds buffered stream bytes so an unauthenticated peer sending garbage without a
 	// valid frame cannot grow memory without limit.
-	maxFLACBuffer     = 1 << 20
+	maxFLACBuffer = 1 << 20
+	// maxFLACQueued bounds the decoded samples waiting to be handed over, over 40 seconds of 48 kHz stereo:
+	// a few bytes can stand for a whole frame of silence, so maxFLACBuffer alone does not bound them.
+	maxFLACQueued     = 1 << 22
 	maxFrameSyncTries = 256
 	streamInfoLen     = 34
 )
@@ -29,7 +32,9 @@ type flacDecoder struct {
 	tried int // offset past candidate sync positions already tried for the current frame
 	tries int // number of failed candidate sync tries for the current frame
 	queue [][]int16
-	err   error
+	// queued is how many samples queue holds.
+	queued int
+	err    error
 }
 
 func newFLACDecoder(header []byte) (decoder, error) {
@@ -111,7 +116,7 @@ func (d *flacDecoder) fail(err error) error {
 	d.buf = nil
 	d.tried = 0
 	d.tries = 0
-	d.queue = nil
+	d.queue, d.queued = nil, 0
 	d.fd = nil
 	return err
 }
@@ -171,7 +176,9 @@ func (d *flacDecoder) unpack(pcmBytes []byte) []int16 {
 func (d *flacDecoder) tryDecode(end int) (bool, error) {
 	pcmBytes, _, err := d.fd.DecodeInterleaved(d.buf[:end])
 	if err == nil {
-		d.queue = append(d.queue, d.unpack(pcmBytes))
+		frame := d.unpack(pcmBytes)
+		d.queue = append(d.queue, frame)
+		d.queued += len(frame)
 		d.consume(end)
 		return true, nil
 	}
@@ -206,6 +213,9 @@ func (d *flacDecoder) feedAndParse(chunk []byte) error {
 	}
 
 	for len(d.buf) >= 2 {
+		if d.queued > maxFLACQueued {
+			return d.fail(fmt.Errorf("sendspin: flac: more than %d decoded samples waiting", maxFLACQueued))
+		}
 		sync := nextSync(d.buf, 0)
 		if sync < 0 {
 			// Keep a trailing 0xFF in case the next chunk starts with 0xF8/0xF9.
@@ -279,6 +289,7 @@ func (d *flacDecoder) decode(chunk []byte) ([]int16, error) {
 	pcm := d.queue[0]
 	d.queue[0] = nil
 	d.queue = d.queue[1:]
+	d.queued -= len(pcm)
 	if len(d.queue) == 0 {
 		d.queue = d.queue[:0]
 	}
@@ -297,7 +308,7 @@ func (d *flacDecoder) decodeAll(chunk []byte) ([]int16, error) {
 	case 1:
 		pcm := d.queue[0]
 		d.queue[0] = nil
-		d.queue = d.queue[:0]
+		d.queue, d.queued = d.queue[:0], 0
 		return pcm, nil
 	}
 	var pcm []int16
@@ -305,7 +316,7 @@ func (d *flacDecoder) decodeAll(chunk []byte) ([]int16, error) {
 		pcm = append(pcm, f...)
 	}
 	clear(d.queue)
-	d.queue = d.queue[:0]
+	d.queue, d.queued = d.queue[:0], 0
 	return pcm, nil
 }
 
