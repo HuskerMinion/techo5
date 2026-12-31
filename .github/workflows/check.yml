@@ -58,6 +58,8 @@ jobs:
         run: python3 tools/test_shutdown_left.py
       - name: Boot script (the store mounted once)
         run: python3 tools/test_store_mounted.py
+      - name: Wi-Fi country from the joined network
+        run: python3 tools/test_wifi_country.py
 
       - name: IPv6 address settings (stable secret, #1063)
         run: python3 tools/test_ipv6_private.py
