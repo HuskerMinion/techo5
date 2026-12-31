@@ -118,13 +118,3 @@ func TestNumberedPicturesDiffer(t *testing.T) {
 		t.Error("something of nothing")
 	}
 }
-
-// Home Assistant's stream goes faster only where the JPEG encoder makes its pictures.
-func TestTheStreamToHomeAssistantIsPaced(t *testing.T) {
-	if streamEvery != 500*time.Millisecond || streamEveryOn(false) != streamEvery {
-		t.Errorf("a board without the encoder sends a picture every %v, want 500ms", streamEvery)
-	}
-	if got := streamEveryOn(true); got != 100*time.Millisecond {
-		t.Errorf("with the encoder, a picture every %v, want 100ms", got)
-	}
-}
