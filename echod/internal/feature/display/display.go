@@ -382,6 +382,10 @@ type Display struct {
 	liftSw *esphome.Switch
 	// dimmestNum is the Dimmest setting in Home Assistant: how dark auto-brightness goes.
 	dimmestNum *esphome.Number
+	// videoLightNum is the least the screen is lit under a video, and videoRaised that light having been on
+	// at the last settle tick (video_light.go).
+	videoLightNum *esphome.Number
+	videoRaised   bool
 	// nightMode is Night mode: Home Assistant turning the night on and off; nightShown what it last said.
 	nightMode  *esphome.Switch
 	nightShown bool
@@ -740,6 +744,7 @@ func build() *Display {
 	d.nightMode = nightModeSwitch(d)
 	d.glowLevel = glowNumber(d)
 	d.dimmestNum = dimmestNumber(d)
+	d.videoLightNum = videoBrightnessNumber(d)
 	d.idleDimSel = idleDimSelect(d)
 	d.dimBtn, d.dimSensor = dimButton(d), dimmedSensor()
 	d.lang = langSelect()
@@ -937,7 +942,7 @@ func (d *Display) faceTapped(g touch.Gesture) {
 func (d *Display) clockTapSel() *esphome.Select { return d.clockTap }
 
 func (d *Display) Entities() []esphome.Entity {
-	ents := append([]esphome.Entity{d.light, d.power, d.roomSw, d.auto, d.clock, d.clockStyleSel, d.clockPos, d.dateCol, d.weatherPos, d.glanceSz, d.glanceMus, d.camTime, cameraFitSel, cameraBandsSel, cameraShadeSel, d.answerTime, d.turnStyle, d.timerStyle, d.skinSl, d.callBtn, d.saverBtn, d.saverHideBtn, d.callScreenSel, d.weatherFx, d.warmthSw, d.lang, d.strip, d.themeSel, d.lightThemeSel, d.themeModeSel, d.nightHours, d.nightStart, d.nightEnd, d.weekendStart, d.weekendEnd, d.nightMode, d.atNight, d.nightStyle, d.nightBrightness, d.glowLevel, d.dimmestNum, d.idleDimSel, d.dimBtn, d.dimSensor,
+	ents := append([]esphome.Entity{d.light, d.power, d.roomSw, d.auto, d.clock, d.clockStyleSel, d.clockPos, d.dateCol, d.weatherPos, d.glanceSz, d.glanceMus, d.camTime, cameraFitSel, cameraBandsSel, cameraShadeSel, d.answerTime, d.turnStyle, d.timerStyle, d.skinSl, d.callBtn, d.saverBtn, d.saverHideBtn, d.callScreenSel, d.weatherFx, d.warmthSw, d.lang, d.strip, d.themeSel, d.lightThemeSel, d.themeModeSel, d.nightHours, d.nightStart, d.nightEnd, d.weekendStart, d.weekendEnd, d.nightMode, d.atNight, d.nightStyle, d.nightBrightness, d.glowLevel, d.dimmestNum, d.videoLightNum, d.idleDimSel, d.dimBtn, d.dimSensor,
 		d.pop.on, d.pop.lead, d.pop.chime, d.pop.allDay, d.pop.shown, d.pop.popping, d.clockTap, d.styleSwipeSw, d.volumeSwipeSw, d.nightTapSw, d.nightInfoSw, d.fontSel, d.textSizeSel}, d.lookEnts...)
 	if !screen.CanTint {
 		// Night warmth tints the frame on its way to the panel, which a tablet's screen does not take.
@@ -1012,6 +1017,7 @@ func (d *Display) Restore(c config.Config) {
 	d.lookChanged()
 	d.glowLevel.Set(float32(d.glowSetting()))
 	d.dimmestNum.Set(float32(dimmestSetting()))
+	d.videoLightNum.Set(float32(c.Screen.VideoBrightness))
 	d.restoreLightOff(c.Alarms.HeldDark, time.Now())
 	d.setAuto(c.Screen.Auto, false)
 	d.apply(c.Screen.On, c.Screen.Brightness, false)
@@ -1131,6 +1137,9 @@ func (d *Display) relightMode(jump, resetHold bool) {
 			target = math.Min(target, float64(d.glowBacklight())) // relight holds mu
 		} else if (phone.Get().Busy() || video.Get().State().Active() || d.askedUp(time.Now())) && nightNow(time.Now()) {
 			target = math.Min(target, screen.BacklightMax/2) // a call at night: enough to see who it is
+		}
+		if !time.Now().Before(d.glowUntil) {
+			target = videoLight(target, watching(), config.Get().Screen.VideoBrightness)
 		}
 	}
 	// The light before an alarm takes the backlight over while it runs: it starts under anything the

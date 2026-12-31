@@ -665,6 +665,9 @@ func (d *Display) command(s esphome.LightState) {
 // wakeLight is the light before an alarm as this face shows it: all of it, here.
 func (d *Display) wakeLight(now time.Time) float64 { return sunriseProgress(now) }
 
+// videoLightChanged is never so here: Video brightness is the Show's (video_light.go).
+func (d *Display) videoLightChanged() bool { return false }
+
 func (d *Display) apply(on bool, pct int, save bool) {
 	presence.Hush()             // the screen's own light is about to change; the camera is not to take it for somebody
 	pct = min(max(pct, 1), 100) // not 0, which reads as no brightness set (ceilingOrDefault)

@@ -201,6 +201,7 @@ var registered = []string{
 	"screen_at_night",
 	"screen_auto_brightness",
 	"screen_auto_brightness_dimmest",
+	"screen_video_brightness",
 	"screen_call_button",
 	"screen_call_screen",
 	"screen_camera_time",
