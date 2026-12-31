@@ -75,7 +75,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--uid UID] [--as-limit-mb MB] [--trace] [--verbose]")
 	fmt.Fprintln(w, "      Stream a 16 kHz mono 16-bit PCM WAV file through the sandboxed Pryon helper.")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "  vendorwake-exec adopt --system DIR --store DIR [--locales L1,L2] [--words W1,W2] [--dry-run]")
+	fmt.Fprintln(w, "  vendorwake-exec adopt --system DIR --store DIR [--davs DIR] [--locales L1,L2] [--words W1,W2] [--dry-run]")
 	fmt.Fprintln(w, "      Copy the engine from a read-only Fire OS /system into <store>/vendor-wake (as echod tools")
 	fmt.Fprintln(w, "      vendor-wake-adopt does, without starting a second echod beside the daemon).")
 	fmt.Fprintln(w, "")

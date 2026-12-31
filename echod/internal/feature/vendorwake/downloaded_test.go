@@ -1,6 +1,7 @@
 package vendorwake
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -96,5 +97,60 @@ func TestDownloadedAlexaIsRefused(t *testing.T) {
 		if len(AdoptedLocales(store)) != 0 {
 			t.Errorf("%s: something was copied", name)
 		}
+	}
+}
+
+// A link in place of one of the folders is not followed out of the downloads.
+func TestDownloadsThroughALinkAreRefused(t *testing.T) {
+	for _, linked := range []string{"requests", "resources", ""} {
+		davs := fakeDavs(t, davsSet{"wakeword_alexa_gb_unpack", "en-GB", "1", "alexa"})
+		outside := filepath.Join(t.TempDir(), "outside")
+		if err := os.Rename(filepath.Join(davs, linked), outside); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(davs, linked)); err != nil {
+			t.Fatal(err)
+		}
+		store := t.TempDir()
+		_, err := Adopt(Options{SystemDir: noUSSystem(t), DavsDir: davs, StoreDir: store, Inspector: noUSInspector})
+		if !errors.Is(err, errNoAlexa) || len(AdoptedLocales(store)) != 0 {
+			t.Errorf("%q a link: %v, copied %v", linked, err, AdoptedLocales(store))
+		}
+	}
+}
+
+// A copy at boot after the downloads went leaves the one the store has.
+func TestTheCopyStaysWhenTheDownloadsGo(t *testing.T) {
+	store := t.TempDir()
+	davs := fakeDavs(t, davsSet{"wakeword_alexa_gb_unpack", "en-GB", "1", "alexa"})
+	opts := Options{SystemDir: noUSSystem(t), DavsDir: davs, StoreDir: store, Inspector: noUSInspector}
+	if _, err := Adopt(opts); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(store, DirName, "manifest.json")
+	before, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(davs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Adopt(opts); !errors.Is(err, errNoAlexa) {
+		t.Errorf("without the downloads: %v", err)
+	}
+	after, err := os.ReadFile(manifest)
+	if err != nil || string(after) != string(before) || readAlexa(t, store, "en-GB") != "wakeword_alexa_gb_unpack" {
+		t.Errorf("the store changed (%v)", err)
+	}
+}
+
+// Words the system has are copied beside the downloaded Alexa.
+func TestTheSystemsWordsComeWithTheDownloadedAlexa(t *testing.T) {
+	sys, store := noUSSystem(t), t.TempDir()
+	writeFile(t, filepath.Join(sys, "local/models/keyword/en-GB/COMPUTER/pryon.manifest"), "computer")
+	res, err := Adopt(Options{SystemDir: sys, StoreDir: store, Words: []string{"COMPUTER"}, Inspector: noUSInspector,
+		DavsDir: fakeDavs(t, davsSet{"wakeword_alexa_gb_unpack", "en-GB", "1", "alexa"})})
+	if err != nil || !slices.Equal(res.Words, []string{"COMPUTER"}) || !slices.Equal(res.Locales, []string{"en-GB"}) {
+		t.Errorf("words %v, locales %v, %v", res.Words, res.Locales, err)
 	}
 }

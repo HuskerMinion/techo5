@@ -51,7 +51,12 @@ type davsRequest struct {
 // are any whose language no request says.
 func downloadedAlexa(davs string) (sets map[string]string, unlabeled bool) {
 	sets = map[string]string{}
-	entries, err := os.ReadDir(filepath.Join(davs, "requests"))
+	requests, resources, err := davsFolders(davs)
+	if err != nil {
+		slog.Info("vendor wake: Fire OS's downloads can't be read", "err", err)
+		return sets, false
+	}
+	entries, err := os.ReadDir(requests)
 	if err != nil {
 		slog.Info("vendor wake: Fire OS's downloads can't be read", "err", err)
 	}
@@ -61,13 +66,13 @@ func downloadedAlexa(davs string) (sets map[string]string, unlabeled bool) {
 		if !e.Type().IsRegular() {
 			continue
 		}
-		raw, err := readRegularNoFollow(filepath.Join(davs, "requests", e.Name()), maxDavsRequestBytes)
+		raw, err := readRegularNoFollow(filepath.Join(requests, e.Name()), maxDavsRequestBytes)
 		var r davsRequest
 		if err != nil || json.Unmarshal(raw, &r) != nil || r.Type != "wakeword" || !strings.EqualFold(r.Key, keywordWord) ||
 			!isSafeBaseName(r.Resource) {
 			continue
 		}
-		dir, ok := davsModelDir(davs, r.Resource)
+		dir, ok := davsModelDir(resources, r.Resource)
 		if !ok {
 			continue
 		}
@@ -81,25 +86,45 @@ func downloadedAlexa(davs string) (sets map[string]string, unlabeled bool) {
 			}
 		}
 	}
-	folders, _ := os.ReadDir(filepath.Join(davs, "resources"))
-	for _, f := range folders {
+	folders, _ := os.ReadDir(resources)
+	for _, f := range folders[:min(len(folders), maxDavsRequests)] {
 		if strings.HasPrefix(f.Name(), "wakeword_alexa_") && !named[f.Name()] {
-			if _, ok := davsModelDir(davs, f.Name()); ok {
+			if _, ok := davsModelDir(resources, f.Name()); ok {
 				unlabeled = true
+				break
 			}
 		}
 	}
 	return sets, unlabeled
 }
 
-// davsModelDir is the resolved folder of a downloaded model set: one with a pryon.manifest, itself inside
-// the download's folder.
-func davsModelDir(davs, resource string) (string, bool) {
-	root, err := filepath.EvalSymlinks(filepath.Join(davs, "resources"))
-	if err != nil {
-		return "", false
+// davsFolders is the two folders read, resolved. None of davs and the two may be a link: what is read stays
+// in what Fire OS downloaded.
+func davsFolders(davs string) (requests, resources string, err error) {
+	asked := filepath.Join(davs, "requests")
+	for _, dir := range []string{davs, asked, filepath.Join(davs, "resources")} {
+		st, err := os.Lstat(dir)
+		if dir == asked && errors.Is(err, os.ErrNotExist) {
+			continue // the models are still seen, with no language
+		}
+		if err != nil {
+			return "", "", err
+		}
+		if !st.IsDir() {
+			return "", "", fmt.Errorf("%s is not a folder", dir)
+		}
 	}
-	top := filepath.Join(root, resource)
+	root, err := filepath.EvalSymlinks(davs)
+	if err != nil {
+		return "", "", err
+	}
+	return filepath.Join(root, "requests"), filepath.Join(root, "resources"), nil
+}
+
+// davsModelDir is the folder of a downloaded model set in resources (davsFolders): one with a
+// pryon.manifest, with no link on the way to it.
+func davsModelDir(resources, resource string) (string, bool) {
+	top := filepath.Join(resources, resource)
 	if st, err := os.Lstat(top); err != nil || !st.IsDir() {
 		return "", false
 	}

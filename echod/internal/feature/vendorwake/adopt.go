@@ -322,7 +322,9 @@ func adopt(opts Options) (Result, error) {
 	}
 	modelFiles, adoptedLocales, adoptedWords, err := planModels(realSystem, systemDir, opts.Locales, words, dstDir)
 	if errors.Is(err, errNoAlexa) && opts.DavsDir != "" {
-		modelFiles, adoptedLocales, availableLocales, err = planDownloaded(opts.DavsDir, opts.Locales)
+		var alexa []plannedFile
+		alexa, adoptedLocales, availableLocales, err = planDownloaded(opts.DavsDir, opts.Locales)
+		modelFiles = append(modelFiles, alexa...)
 		sort.Strings(adoptedLocales)
 	}
 	if err != nil {
@@ -1348,7 +1350,7 @@ func planModels(realSystem, systemDir string, extraLocales, words []string, dstD
 		}
 	}
 	if len(adoptedLocales) == 0 {
-		return nil, nil, nil, errNoAlexa
+		return planned, nil, adoptedWords, errNoAlexa // the words, for a caller with Alexa from elsewhere
 	}
 	if !haveRequired {
 		slog.Info("vendor wake: this Fire OS has no US English Alexa; taking another", "locale", adoptedLocales[0])
