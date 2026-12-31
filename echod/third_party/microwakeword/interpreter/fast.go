@@ -21,21 +21,18 @@ import (
 	"github.com/zserge/microwakeword/model"
 )
 
-// plan is the operator's cached plan, built on its first run, keyed by subgraph and operator: an init
-// subgraph's operators (opCallOnce) count from zero as the main graph's do.
+// plan is the operator's cached plan, built on its first run, indexed by subgraph and operator: an
+// init subgraph's operators (opCallOnce) count from zero as the main graph's do. build must return
+// a non-nil value; untyped nil is treated as a cache miss.
 func (interp *Interpreter) plan(build func() (any, error)) (any, error) {
-	key := interp.sgIdx<<16 | interp.opIdx
-	if p, ok := interp.plans[key]; ok {
+	if p := interp.plans[interp.sgIdx][interp.opIdx]; p != nil {
 		return p, nil
 	}
 	p, err := build()
 	if err != nil {
 		return nil, err
 	}
-	if interp.plans == nil {
-		interp.plans = make(map[int]any)
-	}
-	interp.plans[key] = p
+	interp.plans[interp.sgIdx][interp.opIdx] = p
 	return p, nil
 }
 
