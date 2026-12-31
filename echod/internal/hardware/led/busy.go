@@ -78,6 +78,7 @@ type Task struct {
 	busy  *Busy
 	work  Work
 	timer *time.Timer
+	until time.Time // when it is given up on, moved on by Still; under busy.mu
 }
 
 // Start shows that work is under way. Whoever starts it owns ending it.
@@ -85,11 +86,8 @@ func (b *Busy) Start(w Work) *Task {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	t := &Task{busy: b, work: w}
-	t.timer = time.AfterFunc(busyLimit, func() {
-		slog.Warn("giving up a busy indication nothing finished", "work", w, "after", busyLimit)
-		t.Done()
-	})
+	t := &Task{busy: b, work: w, until: time.Now().Add(busyLimit)}
+	t.timer = time.AfterFunc(busyLimit, t.expire)
 
 	b.tasks = append(b.tasks, t)
 	b.show()
@@ -104,6 +102,19 @@ func (b *Busy) Flash(w Work, d time.Duration) {
 	time.AfterFunc(d, t.Done)
 }
 
+// expire gives up on work nothing finished. Still can have been called as the timer fired, with this
+// waiting for it: the work is going then, and the timer comes again.
+func (t *Task) expire() {
+	t.busy.mu.Lock()
+	defer t.busy.mu.Unlock()
+
+	if slices.Index(t.busy.tasks, t) < 0 || time.Now().Before(t.until) {
+		return
+	}
+	slog.Warn("giving up a busy indication nothing finished", "work", t.work, "after", busyLimit)
+	t.end()
+}
+
 // Done ends one piece of work. Safe to call twice, and on nothing, so a caller may both defer it and
 // end the work early.
 func (t *Task) Done() {
@@ -113,7 +124,11 @@ func (t *Task) Done() {
 
 	t.busy.mu.Lock()
 	defer t.busy.mu.Unlock()
+	t.end()
+}
 
+// end is Done with busy.mu held.
+func (t *Task) end() {
 	i := slices.Index(t.busy.tasks, t)
 	if i < 0 {
 		return
@@ -140,6 +155,7 @@ func (t *Task) Still() {
 	if slices.Index(t.busy.tasks, t) < 0 {
 		return
 	}
+	t.until = time.Now().Add(busyLimit)
 	t.timer.Reset(busyLimit)
 }
 

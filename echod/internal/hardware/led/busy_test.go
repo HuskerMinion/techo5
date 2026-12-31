@@ -142,3 +142,28 @@ func TestBusyStillOnNothing(t *testing.T) {
 	var task *Task
 	task.Still()
 }
+
+// A word that the work is going, as the limit runs out, wins over the limit that was already waiting to
+// give up on it.
+func TestBusyStillAsTheLimitRunsOutKeepsTheRing(t *testing.T) {
+	const limit = 100 * time.Millisecond
+	out := shortLimit(t, limit)
+	b := busyFixture()
+	task := b.Start(WorkUpdate)
+	b.mu.Lock()
+	time.Sleep(2 * limit) // the timer has fired, and waits for the lock
+	task.until = time.Now().Add(limit)
+	task.timer.Reset(limit) // what Still does under the lock
+	b.mu.Unlock()
+	time.Sleep(limit / 2)
+	if !b.Running() {
+		t.Fatalf("given up on with the work still reporting:\n%s", out)
+	}
+	deadline := time.Now().Add(20 * limit)
+	for b.Running() && time.Now().Before(deadline) {
+		time.Sleep(limit / 10)
+	}
+	if b.Running() {
+		t.Error("work that then went quiet still holds the ring")
+	}
+}
