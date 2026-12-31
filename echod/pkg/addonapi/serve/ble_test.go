@@ -22,6 +22,7 @@ type fakeBLE struct {
 	writes      [][]byte
 	subs        []addonapi.BLECharacteristic
 	during      func() // runs before the radio knows of the connection
+	order       []string
 }
 
 func (f *fakeBLE) BLEConnect(id, address string, random bool) error {
@@ -30,6 +31,7 @@ func (f *fakeBLE) BLEConnect(id, address string, random bool) error {
 	}
 	f.mu.Lock()
 	f.connects, f.randoms = append(f.connects, address), append(f.randoms, random)
+	f.order = append(f.order, "connect")
 	f.mu.Unlock()
 	go f.s.BLEChanged(id, addonapi.BLEState{Address: address, Connected: true, Services: []string{"1a10"}})
 	return nil
@@ -38,6 +40,7 @@ func (f *fakeBLE) BLEConnect(id, address string, random bool) error {
 func (f *fakeBLE) BLEDisconnect(string) {
 	f.mu.Lock()
 	f.disconnects++
+	f.order = append(f.order, "disconnect")
 	f.mu.Unlock()
 }
 
@@ -245,16 +248,21 @@ func TestBLELostAndDropped(t *testing.T) {
 	}
 }
 
-// The names in "ble" are checked: printable, at most 29 bytes, each once, at most MaxBLENames.
-// An add-on that goes while its connection is being asked for leaves none behind.
+// An add-on that goes while its connection is being asked for leaves none behind, and one asked for after
+// that is not the one ended.
 func TestBLEDroppedWhileConnecting(t *testing.T) {
 	r := newRig(t, scale)
 	f := &fakeBLE{s: r.s}
+	dropped := make(chan struct{})
+	var once sync.Once
 	f.during = func() {
-		r.s.mu.Lock()
-		a := r.s.addons["meals"]
-		r.s.mu.Unlock()
-		r.s.bleDrop(a)
+		once.Do(func() {
+			r.s.mu.Lock()
+			a := r.s.addons["meals"]
+			r.s.mu.Unlock()
+			go func() { defer close(dropped); r.s.bleDrop(a) }()
+			time.Sleep(50 * time.Millisecond) // the drop is asked for by now, and waits
+		})
 	}
 	r.s.SetBLE(f)
 	c := r.dial()
@@ -262,10 +270,18 @@ func TestBLEDroppedWhileConnecting(t *testing.T) {
 	if err := c.BLEConnect(ctx(t), scaleAddr); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.disconnected(); got != 2 { // the drop's own, too early to end anything, and the one after
-		t.Errorf("disconnected %d times, want 2", got)
+	<-dropped
+	if err := c.BLEConnect(ctx(t), scaleAddr); err != nil {
+		t.Fatalf("connecting again: %v", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if want := []string{"connect", "disconnect", "connect"}; !slices.Equal(f.order, want) {
+		t.Errorf("the radio was asked to %v, want %v", f.order, want)
 	}
 }
+
+// The names in "ble" are checked: printable, at most 29 bytes, each once, at most MaxBLENames.
 
 func TestValidBLENames(t *testing.T) {
 	for _, ok := range [][]string{nil, {"ES-SNG01"}, {"Flower care", "LYWSD03MMC"}} {

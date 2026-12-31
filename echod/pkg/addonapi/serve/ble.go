@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"sync"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -32,6 +33,9 @@ var errNoBLE = addonapi.Errorf(addonapi.CodeUnavailable, "this device has no Blu
 
 // bleState is an add-on's side of Bluetooth LE devices, under s.mu.
 type bleState struct {
+	// asks is held while the device is asked to make or end the add-on's connection, before Server.mu and
+	// never under it: an end asked for as a connection is being asked for comes after it, and before the next.
+	asks     sync.Mutex
 	seen     map[string]bleSeen // by address: the devices it was told of, and when
 	linked   string             // the address it is connected to or connecting to, "" for none
 	subs     int                // characteristics subscribed on this connection
@@ -161,6 +165,8 @@ func (s *Server) BLEValue(id string, v addonapi.BLEValue) {
 
 // bleDrop ends the add-on's connection as its last connection to the API goes, or as it stops.
 func (s *Server) bleDrop(a *addon) {
+	a.ble.asks.Lock()
+	defer a.ble.asks.Unlock()
 	s.mu.Lock()
 	linked := a.ble.linked
 	a.ble.linked, a.ble.subs = "", 0
@@ -198,6 +204,8 @@ func (s *Server) bleOp(a *addon, req addonapi.Request) (any, error) {
 	id := a.grant.ID
 	switch req.Op {
 	case addonapi.OpBLEConnect:
+		a.ble.asks.Lock()
+		defer a.ble.asks.Unlock()
 		s.mu.Lock()
 		now := s.Now()
 		if !a.ble.connects.take(now) {
@@ -225,15 +233,11 @@ func (s *Server) bleOp(a *addon, req addonapi.Request) (any, error) {
 			s.mu.Unlock()
 			return nil, err
 		}
-		s.mu.Lock()
-		dropped := a.ble.linked != connect.Address
-		s.mu.Unlock()
-		if dropped { // the add-on stopped, or let go, before there was a connection to end
-			sink.BLEDisconnect(id)
-		}
 		return nil, nil
 
 	case addonapi.OpBLEDisconnect:
+		a.ble.asks.Lock()
+		defer a.ble.asks.Unlock()
 		s.mu.Lock()
 		linked := a.ble.linked
 		a.ble.linked, a.ble.subs = "", 0
