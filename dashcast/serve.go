@@ -244,7 +244,7 @@ func serve(ctx context.Context, b *browser, g *guard, cfg config, raw net.Conn) 
 		var closeTab func()
 		var err error
 		if web.name != "" {
-			tab, closeTab, err = b.openPage(ctx, web, h.W, h.H)
+			tab, closeTab, err = b.openPage(ctx, web, h.W, h.H, cfg.zoom)
 		} else {
 			tab, closeTab, err = b.open(ctx, h.Path, h.W, h.H, cfg.zoom, allowed, h.Kiosk)
 		}

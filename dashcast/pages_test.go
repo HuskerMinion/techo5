@@ -207,7 +207,7 @@ func TestAPageOpensApart(t *testing.T) {
 	}
 	defer b.close()
 
-	tab, closeTab, err := b.openPage(ctx, webPage{name: "Status", addr: site.URL}, 480, 480)
+	tab, closeTab, err := b.openPage(ctx, webPage{name: "Status", addr: site.URL}, 480, 480, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestAPageIsKeptOnItsSite(t *testing.T) {
 	}
 	defer b.close()
 	p := webPage{name: "Status", addr: home.URL}
-	tab, closeTab, err := b.openPage(ctx, p, 480, 480)
+	tab, closeTab, err := b.openPage(ctx, p, 480, 480, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestAnAddressThatLandsElsewhere(t *testing.T) {
 		t.Skipf("the browser did not start: %v", err)
 	}
 	defer b.close()
-	_, _, err = b.openPage(ctx, webPage{name: "Status", addr: home.URL}, 480, 480)
+	_, _, err = b.openPage(ctx, webPage{name: "Status", addr: home.URL}, 480, 480, "")
 	if err == nil || !strings.Contains(err.Error(), pageOrigin(away.URL)) || strings.Contains(err.Error(), "secret-path") {
 		t.Errorf("opened: %v", err)
 	}
