@@ -3,6 +3,7 @@ package wifiwatch
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -104,6 +105,16 @@ func TestALinkThatStaysOffIsBroughtBackInSteps(t *testing.T) {
 	ow.want(t)
 	ow.run(o, 4*time.Hour)
 	ow.want(t, "ask 3m0s", "restart 5m0s", "restart 15m0s", "restart 35m0s", "restart 1h15m0s", "restart 2h15m0s", "restart 3h15m0s")
+}
+
+// Everything look calls is there on a device too, not only in offWorld.
+func TestNewOfflineIsWhole(t *testing.T) {
+	v := reflect.ValueOf(newOffline()).Elem()
+	for i := range v.NumField() {
+		if f := v.Field(i); f.Kind() == reflect.Func && f.IsNil() {
+			t.Errorf("newOffline leaves %s out", v.Type().Field(i).Name)
+		}
+	}
 }
 
 // The access point the driver insists on never answers: the others are tried one by one, and the link is

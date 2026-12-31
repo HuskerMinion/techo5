@@ -91,6 +91,15 @@ func newOffline() *offline {
 	var last string // the access point last joined
 	joined := func(ctx context.Context) bool { return wifi.Current(ctx).Connected }
 	warn := func(msg string, args ...any) { slog.Warn(msg, args...) }
+	// One rejoiner for every try, as it keeps two refreshes from running at once; look is one goroutine.
+	var (
+		tried map[string]bool
+		ap    wifi.AP
+	)
+	pinNext := rejoiner(func(ctx context.Context) (err error) {
+		ap, err = wifi.PinNext(ctx, last, tried)
+		return err
+	}, joined, wifi.RefreshRxFilter, warn)
 	return &offline{
 		now: time.Now,
 		link: func(ctx context.Context) (bool, string) {
@@ -113,13 +122,16 @@ func newOffline() *offline {
 			return gw != nil && wifi.Answers(ctx, gw)
 		},
 		reassociate: rejoiner(wifi.Rejoin, joined, wifi.RefreshRxFilter, warn),
-		pinNext: func(ctx context.Context, tried map[string]bool) (wifi.AP, error) {
-			return wifi.PinNext(ctx, last, tried)
+		pinNext: func(ctx context.Context, t map[string]bool) (wifi.AP, error) {
+			tried = t
+			err := pinNext(ctx)
+			return ap, err
 		},
-		unpin:   wifi.Unpin,
+		pinned:  wifi.Pinned,
+		unpin:   rejoiner(wifi.Unpin, joined, wifi.RefreshRxFilter, warn),
 		restart: wifi.RestartNet,
 		record:  func(context.Context, string) {},
-		say:     func(msg string, args ...any) { slog.Warn(msg, args...) },
+		say:     warn,
 		wait:    offFirstWait,
 	}
 }
