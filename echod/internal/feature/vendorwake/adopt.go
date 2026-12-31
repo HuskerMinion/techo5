@@ -115,6 +115,7 @@ func inspectELFSafe(inspector ELFInspector, filePath string) (info ELFInfo, err 
 // into the device store.
 type Options struct {
 	SystemDir   string           // mounted Fire OS /system directory (read-only)
+	DavsDir     string           // Fire OS's downloads (DavsDir), read for Alexa when SystemDir has none in any language; empty: not looked at
 	StoreDir    string           // writable device store directory; destination is <StoreDir>/vendor-wake
 	Locales     []string         // extra locales to adopt alongside en-US when present, in order of preference
 	Words       []string         // words to copy besides Alexa (folder names such as COMPUTER), each once (keywords.Pick); the words the store already holds are kept when the source has them
@@ -320,6 +321,12 @@ func adopt(opts Options) (Result, error) {
 		return Result{}, err
 	}
 	modelFiles, adoptedLocales, adoptedWords, err := planModels(realSystem, systemDir, opts.Locales, words, dstDir)
+	if errors.Is(err, errNoAlexa) && opts.DavsDir != "" {
+		var alexa []plannedFile
+		alexa, adoptedLocales, availableLocales, err = planDownloaded(opts.DavsDir, opts.Locales)
+		modelFiles = append(modelFiles, alexa...)
+		sort.Strings(adoptedLocales)
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -1343,7 +1350,7 @@ func planModels(realSystem, systemDir string, extraLocales, words []string, dstD
 		}
 	}
 	if len(adoptedLocales) == 0 {
-		return nil, nil, nil, fmt.Errorf("no %s model directory found in any language", keywordWord)
+		return planned, nil, adoptedWords, errNoAlexa // the words, for a caller with Alexa from elsewhere
 	}
 	if !haveRequired {
 		slog.Info("vendor wake: this Fire OS has no US English Alexa; taking another", "locale", adoptedLocales[0])
