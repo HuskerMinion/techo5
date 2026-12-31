@@ -1266,8 +1266,8 @@ func dropVariantsToFit(planned []plannedFile, locales, requested []string, total
 	return planned, locales, dropped, total
 }
 
-// planModels collects the keyword model files keywords.Pick chooses: Alexa for en-US (required) and the
-// requested locales, and each word once. It returns the files, the locales Alexa was taken from, and the
+// planModels collects the keyword model files keywords.Pick chooses: Alexa for en-US (or, on a unit without
+// it, the locale keywords.Base puts in its place) and the requested locales, and each word once. It returns the files, the locales Alexa was taken from, and the
 // words (besides Alexa) taken.
 func planModels(realSystem, systemDir string, extraLocales, words []string, dstDir string) ([]plannedFile, []string, []string, error) {
 	for _, raw := range extraLocales {
@@ -1275,16 +1275,15 @@ func planModels(realSystem, systemDir string, extraLocales, words []string, dstD
 			return nil, nil, nil, fmt.Errorf("invalid locale name %q", loc)
 		}
 	}
-	// Alexa's en-US folder must be there, as a directory.
+	// Alexa's en-US folder, where there is one, must be a directory inside the system.
+	haveRequired := true
 	alexaPath := filepath.Join(systemDir, "local", "models", "keyword", requiredLocale, keywordWord)
 	realAlexa, err := resolveWithin(realSystem, alexaPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil, nil, fmt.Errorf("required %s %s model directory not found", requiredLocale, keywordWord)
-		}
+	if errors.Is(err, os.ErrNotExist) {
+		haveRequired = false
+	} else if err != nil {
 		return nil, nil, nil, fmt.Errorf("locale %s: %w", requiredLocale, err)
-	}
-	if st, err := os.Stat(realAlexa); err != nil {
+	} else if st, err := os.Stat(realAlexa); err != nil {
 		return nil, nil, nil, fmt.Errorf("locale %s: %w", requiredLocale, err)
 	} else if !st.IsDir() {
 		return nil, nil, nil, fmt.Errorf("required %s %s model path is not a directory", requiredLocale, keywordWord)
@@ -1293,12 +1292,17 @@ func planModels(realSystem, systemDir string, extraLocales, words []string, dstD
 	chosen := keywords.Order(extraLocales, nil)
 	has := func(loc, word string) bool {
 		if loc == requiredLocale && word == keywordWord {
-			return true
+			return haveRequired
 		}
 		if !isSafeBaseName(loc) {
 			return false
 		}
 		if word == keywordWord {
+			if !haveRequired {
+				// One may have to stand in for en-US, so it needs its manifest.
+				_, ok := keywordDirIn(realSystem, systemDir, loc, word)
+				return ok
+			}
 			// Alexa in another language: a folder is enough, as before.
 			real, err := resolveWithin(realSystem, filepath.Join(systemDir, "local", "models", "keyword", loc, word))
 			if err != nil {
@@ -1337,6 +1341,12 @@ func planModels(realSystem, systemDir string, extraLocales, words []string, dstD
 		} else {
 			adoptedWords = append(adoptedWords, d.Word)
 		}
+	}
+	if len(adoptedLocales) == 0 {
+		return nil, nil, nil, fmt.Errorf("no %s model directory found in any language", keywordWord)
+	}
+	if !haveRequired {
+		slog.Info("vendor wake: this Fire OS has no US English Alexa; taking another", "locale", adoptedLocales[0])
 	}
 	sort.Strings(adoptedLocales)
 	sort.Strings(adoptedWords)

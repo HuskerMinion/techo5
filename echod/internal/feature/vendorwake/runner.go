@@ -55,7 +55,7 @@ const (
 	// written says how many were left out.
 	wakeLogBurst    = 10
 	wakeLogInterval = time.Minute
-	// Locale is the fallback keyword model set the helper loads when the device's language has no model
+	// Locale is the usual fallback keyword model set the helper loads when the device's language has no model
 	// on the unit.
 	Locale = "en-US"
 
@@ -168,7 +168,8 @@ var busyRetry, busyFor = 5 * time.Second, 3 * time.Minute
 // word, with no restart; only units that choose it pay the write).
 //
 // When the requested locale's region is absent from the unit's Fire OS, it tries other regional
-// variants of the same language present on the unit before falling back to Locale (en-US). Once an
+// variants of the same language present on the unit before falling back to Locale (en-US), or, on a unit
+// without it (a UK Echo Dot 4), to another English one, or else any it has (fallbackLocale). Once an
 // adoption attempt finds no model for a candidate locale, that absence is remembered (in memory and
 // in the store next to the manifest) so later starts skip Fire OS adoption until the wanted locale
 // changes or the store is re-adopted. It updates <store>/vendor-wake/want to match the active
@@ -212,10 +213,10 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 			return eff, nil
 		}
 		if missing[eff] {
-			if Adopted(store, Locale) {
-				slog.Info("vendor wake: requested locale not in Fire OS; falling back to default", "requested", locale, "active", Locale)
-				syncWantForActive(store, Locale)
-				return Locale, nil
+			if fb := fallbackLocale(AdoptedLocales(store)); Adopted(store, fb) {
+				slog.Info("vendor wake: requested locale not in Fire OS; falling back to default", "requested", locale, "active", fb)
+				syncWantForActive(store, fb)
+				return fb, nil
 			}
 		} else {
 			toAdopt = []string{eff}
@@ -242,9 +243,9 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 
 	// If Fire OS carries an unlisted regional variant for the requested language
 	// (discovered now in manifest.json's available_locales), adopt it once.
-	if active == Locale && localePrimary(locale) != "en" {
+	if localePrimary(active) != localePrimary(locale) {
 		if avail, ok := manifestAvailableLocales(store); ok {
-			if extra := SelectLocale(locale, "", avail); extra != Locale && !slices.Contains(toAdopt, extra) {
+			if extra := SelectLocale(locale, "", avail); localePrimary(extra) == localePrimary(locale) && !slices.Contains(toAdopt, extra) {
 				if err := runAdoptScript(ctx, []string{extra}); err != nil {
 					return "", err
 				}
@@ -267,7 +268,7 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 
 	if active != Locale && Adopted(store, active) {
 		if active != locale {
-			slog.Info("vendor wake: requested region not in Fire OS; using same-language model", "requested", locale, "active", active)
+			slog.Info("vendor wake: requested locale not in Fire OS; using another", "requested", locale, "active", active)
 		}
 		syncWantForActive(store, active)
 		return active, nil
@@ -280,7 +281,7 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 		return Locale, nil
 	}
 	//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
-	return "", fmt.Errorf("Amazon's engine was copied, but without the %s keyword models", Locale)
+	return "", errors.New("Amazon's engine was copied, but without keyword models in any language")
 }
 
 func runAdoptScript(ctx context.Context, locales []string) error {
