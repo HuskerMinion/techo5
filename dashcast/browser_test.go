@@ -12,6 +12,16 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
+var browserRequired = os.Getenv("DASHCAST_REQUIRE_BROWSER") != ""
+
+func noBrowser(t *testing.T, why string, args ...any) {
+	t.Helper()
+	if browserRequired {
+		t.Fatalf(why, args...)
+	}
+	t.Skipf(why, args...)
+}
+
 // A tab opens in the browser started for it. The first device's connection panicked in chromedp
 // ("WithBrowserOption can only be used when allocating a new browser") because open handed the tab a
 // browser option (techo5#26); nothing ran a real browser, so no test saw it. This one does.
@@ -20,16 +30,8 @@ import (
 // is set: the image build runs it inside the image with that set, so the browser dashcast ships
 // failing to start is a failure there, never a skip.
 func TestOpenATabInTheRunningBrowser(t *testing.T) {
-	required := os.Getenv("DASHCAST_REQUIRE_BROWSER") != ""
-	noBrowser := func(why string, args ...any) {
-		t.Helper()
-		if required {
-			t.Fatalf(why, args...)
-		}
-		t.Skipf(why, args...)
-	}
 	if chromePath("") == "" {
-		noBrowser("no Chrome or headless-shell to run")
+		noBrowser(t, "no Chrome or headless-shell to run")
 	}
 	ha := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -41,7 +43,7 @@ func TestOpenATabInTheRunningBrowser(t *testing.T) {
 	defer cancel()
 	b, err := newBrowser(ctx, config{ha: ha.URL})
 	if err != nil {
-		noBrowser("the browser did not start: %v", err)
+		noBrowser(t, "the browser did not start: %v", err)
 	}
 	defer b.close()
 
@@ -100,4 +102,49 @@ func TestValidateZoom(t *testing.T) {
 			t.Errorf("should accept %s and return it unchanged", valid)
 		}
 	}
+}
+
+func TestZoomNotAppliedWithinIFrames(t *testing.T) {
+	if chromePath("") == "" {
+		noBrowser(t, "no Chrome or headless-shell to run")
+	}
+	ha := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path == "/lovelace/iframe" {
+			_, _ = w.Write([]byte(`<!doctype html><title>framed</title><p>frame content`))
+		} else {
+			_, _ = w.Write([]byte(`<!doctype html><title>dashboard with frame</title><iframe src="/lovelace/iframe"></iframe>`))
+		}
+	}))
+	defer ha.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	b, err := newBrowser(ctx, config{ha: ha.URL})
+	if err != nil {
+		noBrowser(t, "the browser did not start: %v", err)
+	}
+	defer b.close()
+
+	tab, closeTab, err := b.open(ctx, "/lovelace/0", 480, 480, "1.2", map[string]bool{"lovelace": true}, false)
+	if err != nil {
+		t.Fatalf("error opening tab: %v", err)
+	}
+	if tab == nil {
+		t.Fatal("no tab")
+	}
+
+	var got struct {
+		TopZoom   string `json:"topZoom"`
+		FrameZoom string `json:"frameZoom"`
+	}
+	if err := chromedp.Run(tab, chromedp.Evaluate(
+		`({topZoom: document.documentElement.style.zoom,
+					 frameZoom: document.querySelector('iframe').contentWindow.document.documentElement.style.zoom})`, &got)); err != nil {
+		t.Fatal(err)
+	}
+	if got.TopZoom != "1.2" || got.FrameZoom != "" {
+		t.Errorf("zoom styles not as expected: %+v", got)
+	}
+	closeTab()
 }

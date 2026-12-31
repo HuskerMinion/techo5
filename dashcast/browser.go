@@ -117,6 +117,7 @@ func zoomScript(zoom string) string {
 		return ""
 	}
 	return fmt.Sprintf(`(() => {
+  if (window.top !== window) return;
   const apply = () => {
     if (!document.documentElement) return;
     document.documentElement.style.zoom = "%s";
