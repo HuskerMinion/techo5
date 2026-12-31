@@ -361,7 +361,7 @@ TECHO5 exists because of these projects and the people behind them.
 - The system: [Alpine Linux](https://alpinelinux.org/), BusyBox, Dropbear, wpa_supplicant,
   [BlueZ](https://www.bluez.org/), [bluez-alsa](https://github.com/arkq/bluez-alsa) (arkq), and
   [webrtc-audio-processing](https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing).
-- Go libraries: go-mp3 (Hajime Hoshi), godbus, gorilla/websocket, zeroconf, tphakala/go-flac, pion/opus, cobra,
+- Go libraries: go-mp3 (Hajime Hoshi), godbus, gorilla/websocket, zeroconf, mewkiz/flac, tphakala/go-flac, pion/opus, cobra,
   viper, protobuf and the Go fonts.
 - Calls: [diago](https://github.com/emiago/diago) and [sipgo](https://github.com/emiago/sipgo) (Emir
   Aganovic), [Pion](https://github.com/pion) SRTP and RTP, and zaf/g711.
