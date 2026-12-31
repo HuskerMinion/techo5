@@ -2,96 +2,32 @@ package sendspin
 
 import (
 	"bytes"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
-	"sync"
 
-	"github.com/mewkiz/flac"
+	flac "github.com/tphakala/go-flac"
+	"github.com/tphakala/go-flac/pcm"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
 
-// chunkFeed is the reader the parser pulls from. feed hands over one chunk and returns only once the
-// parser has taken all of it and come back for more, which is the parser saying it cannot finish another
-// frame out of what it has. Waiting for that is what keeps a frame's placement off the scheduler: by the
-// time feed returns, every frame the chunk completed is already queued.
-type chunkFeed struct {
-	mu     sync.Mutex
-	ready  *sync.Cond // there are bytes to read, or the feed is done
-	hungry *sync.Cond // the parser is waiting on bytes that have not arrived
+const (
+	// maxFLACBuffer bounds buffered stream bytes so an unauthenticated peer sending garbage without a
+	// valid frame cannot grow memory without limit.
+	maxFLACBuffer     = 1 << 20
+	maxFrameSyncTries = 256
+	streamInfoLen     = 34
+)
 
-	pending []byte
-	wants   bool
-	closed  bool
-}
-
-func newChunkFeed() *chunkFeed {
-	f := &chunkFeed{}
-	f.ready = sync.NewCond(&f.mu)
-	f.hungry = sync.NewCond(&f.mu)
-	return f
-}
-
-func (f *chunkFeed) Read(p []byte) (int, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	for len(f.pending) == 0 && !f.closed {
-		f.wants = true
-		f.hungry.Broadcast()
-		f.ready.Wait()
-	}
-	if len(f.pending) == 0 {
-		return 0, io.EOF
-	}
-
-	n := copy(p, f.pending)
-	f.pending = f.pending[n:]
-	return n, nil
-}
-
-func (f *chunkFeed) feed(chunk []byte) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	if f.closed {
-		return io.ErrClosedPipe
-	}
-
-	f.pending = chunk
-	f.wants = false
-	f.ready.Broadcast()
-
-	for !f.wants && !f.closed {
-		f.hungry.Wait()
-	}
-	if f.closed {
-		return io.ErrClosedPipe
-	}
-	return nil
-}
-
-// stop wakes both sides for good: the parser reads EOF, and a feed waiting on a parser that has already
-// given up stops waiting for a hunger that will never come.
-func (f *chunkFeed) stop() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	f.closed = true
-	f.pending = nil
-	f.ready.Broadcast()
-	f.hungry.Broadcast()
-}
-
-// flacDecoder bridges chunks to mewkiz/flac, which wants a stream rather than pieces of one. The header
-// from stream/start goes in front of every chunk fed after it, and a goroutine parses frames out the far
-// side onto queue.
+// flacDecoder wraps go-flac's FrameDecoder to decode FLAC frames delivered as discrete chunks
+// (one frame per chunk in Sendspin) or split across arbitrary byte boundaries.
 type flacDecoder struct {
-	feed *chunkFeed
-	done chan struct{}
-
-	mu    sync.Mutex
+	fd    *pcm.FrameDecoder
+	buf   []byte
+	tried int // offset past candidate sync positions already tried for the current frame
+	tries int // number of failed candidate sync tries for the current frame
 	queue [][]int16
 	err   error
 }
@@ -100,164 +36,282 @@ func newFLACDecoder(header []byte) (decoder, error) {
 	if len(header) == 0 {
 		return nil, fmt.Errorf("sendspin: flac needs the codec header stream/start carries")
 	}
-
-	d := &flacDecoder{
-		feed: newChunkFeed(),
-		done: make(chan struct{}),
+	if len(header) > maxFLACBuffer {
+		return nil, fmt.Errorf("sendspin: flac header exceeded %d bytes", maxFLACBuffer)
 	}
 
-	// safe.Go rather than a bare go: everything this goroutine touches came off a socket an
-	// unauthenticated sender on the LAN opened, and a panic on one of its goroutines takes the whole
-	// daemon with it. parse refuses what it can name; the recover is for what it cannot.
-	safe.Go("sendspin flac parser", func() { d.parse(header) })
+	d := &flacDecoder{buf: append([]byte(nil), header...)}
+	if err := d.parseHeader(); err != nil {
+		return nil, err
+	}
 	return d, nil
 }
 
-func (d *flacDecoder) parse(header []byte) {
-	defer close(d.done)
-	defer d.feed.stop()
-
-	// The checks below name the ways a frame is known to lie, but the parser underneath indexes plenty
-	// else the stream told it, so anything left over is recorded as a failed stream on the way past.
-	// The panic is passed on rather than swallowed, because safe.Go is what logs it with its stack.
-	defer func() {
-		if r := recover(); r != nil {
-			d.failed(fmt.Errorf("sendspin: flac: malformed stream: %v", r))
-			panic(r)
-		}
-	}()
-
-	stream, err := flac.New(io.MultiReader(bytes.NewReader(header), d.feed))
-	if err != nil {
-		d.failed(fmt.Errorf("sendspin: flac header: %w", err))
-		return
-	}
-
-	// The stream says what it is rather than the format we asked for, and narrowing to what the speaker
-	// takes is the same trade the pcm decoder makes.
-	channels := int(stream.Info.NChannels)
-	shift := int(stream.Info.BitsPerSample) - speaker.Bits
-
-	if channels <= 0 {
-		d.failed(fmt.Errorf("sendspin: flac header says %d channels", channels))
-		return
-	}
-
-	for {
-		// Any error ends this: end of stream, or the feed closed because the decoder was let go.
-		frame, err := stream.ParseNext()
-		if err != nil {
-			return
-		}
-
-		// STREAMINFO and the frame header each carry a channel count, and nothing in the parser
-		// makes them agree: a sender can say eight channels up front and then send a mono frame.
-		// Laying the frame out by the header's count would index subframes that were never parsed,
-		// which is a panic on a goroutine, from a peer that never authenticated. The same goes for
-		// a subframe holding fewer samples than the block size claims. Either one ends the stream.
-		block := int(frame.BlockSize)
-		if len(frame.Subframes) < channels {
-			d.failed(fmt.Errorf("sendspin: flac frame has %d channels, the stream said %d",
-				len(frame.Subframes), channels))
-			return
-		}
-		for c := range channels {
-			if len(frame.Subframes[c].Samples) < block {
-				d.failed(fmt.Errorf("sendspin: flac channel %d has %d samples, the frame said %d",
-					c, len(frame.Subframes[c].Samples), block))
-				return
-			}
-		}
-
-		pcm := make([]int16, block*channels)
-		for i := range block {
-			for c := range channels {
-				s := frame.Subframes[c].Samples[i]
-				if shift > 0 {
-					s >>= shift
-				}
-				pcm[i*channels+c] = int16(s)
-			}
-		}
-		d.push(pcm)
-	}
-}
-
-// push holds the frame on an unbounded queue rather than a sized channel. A parser blocked handing a
-// frame over would never come back for bytes, and feed would wait on it forever.
-func (d *flacDecoder) push(pcm []int16) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.queue = append(d.queue, pcm)
-}
-
-func (d *flacDecoder) pop() []int16 {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	if len(d.queue) == 0 {
+// parseHeader consumes the "fLaC" marker and metadata blocks from d.buf, building the FrameDecoder
+// once the last metadata block has arrived.
+func (d *flacDecoder) parseHeader() error {
+	if len(d.buf) < 4 {
 		return nil
 	}
-	pcm := d.queue[0]
-	d.queue = d.queue[1:]
-	return pcm
+	if string(d.buf[:4]) != "fLaC" {
+		return fmt.Errorf("sendspin: flac header: missing fLaC marker")
+	}
+
+	pos := 4
+	var streamInfo []byte
+	for {
+		if len(d.buf) < pos+4 {
+			return nil
+		}
+		hdr := d.buf[pos : pos+4]
+		last := hdr[0]&0x80 != 0
+		blockType := hdr[0] & 0x7F
+		blockLen := int(hdr[1])<<16 | int(hdr[2])<<8 | int(hdr[3])
+		pos += 4
+
+		if len(d.buf) < pos+blockLen {
+			return nil
+		}
+		if streamInfo == nil {
+			if blockType != 0 || blockLen != streamInfoLen {
+				return fmt.Errorf("sendspin: flac header: expected STREAMINFO block")
+			}
+			streamInfo = d.buf[pos : pos+blockLen]
+		}
+		pos += blockLen
+		if last {
+			break
+		}
+	}
+
+	fd, err := pcm.NewFrameDecoder(streamInfo)
+	if err != nil {
+		return fmt.Errorf("sendspin: flac header: %w", err)
+	}
+	if fd.StreamInfo().Channels <= 0 {
+		return fmt.Errorf("sendspin: flac header says %d channels", fd.StreamInfo().Channels)
+	}
+
+	d.fd = fd
+	d.consume(pos)
+	if len(d.buf) == 0 {
+		d.buf = nil
+	}
+	return nil
 }
 
-func (d *flacDecoder) failed(err error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+func (d *flacDecoder) consume(n int) {
+	d.buf = d.buf[:copy(d.buf, d.buf[min(n, len(d.buf)):])]
+	d.tried = 0
+	d.tries = 0
+}
+
+func (d *flacDecoder) fail(err error) error {
 	d.err = err
+	d.buf = nil
+	d.tried = 0
+	d.tries = 0
+	d.queue = nil
+	d.fd = nil
+	return err
 }
 
-func (d *flacDecoder) failure() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.err
+// nextSync returns the offset >= from of the next 14-bit FLAC frame sync code (0x3FFE), or -1.
+func nextSync(b []byte, from int) int {
+	limit := len(b) - 1
+	for from < limit {
+		off := bytes.IndexByte(b[from:limit], 0xFF)
+		if off < 0 {
+			return -1
+		}
+		idx := from + off
+		if (b[idx+1] & 0xFE) == 0xF8 {
+			return idx
+		}
+		from = idx + 1
+	}
+	return -1
+}
+
+func (d *flacDecoder) unpack(pcmBytes []byte) []int16 {
+	bits := d.fd.StreamInfo().BitDepth
+	bytesPS := (bits + 7) / 8
+	shift := bits - speaker.Bits
+	count := len(pcmBytes) / bytesPS
+	out := make([]int16, count)
+
+	if bytesPS == 2 && shift == 0 {
+		for i := range count {
+			out[i] = int16(binary.LittleEndian.Uint16(pcmBytes[i*2:]))
+		}
+		return out
+	}
+
+	signShift := 32 - bytesPS*8
+	for i := range count {
+		off := i * bytesPS
+		var s int32
+		for b := range bytesPS {
+			s |= int32(pcmBytes[off+b]) << (8 * b)
+		}
+		if signShift > 0 {
+			s = (s << signShift) >> signShift
+		}
+		if shift > 0 {
+			s >>= shift
+		}
+		out[i] = int16(s)
+	}
+	return out
+}
+
+// tryDecode attempts to decode d.buf[:end], consuming those bytes and queueing the frame on success.
+// It returns (false, nil) only when the frame is incomplete (flac.ErrTruncatedStream); any other
+// decode failure is returned as an error.
+func (d *flacDecoder) tryDecode(end int) (bool, error) {
+	pcmBytes, _, err := d.fd.DecodeInterleaved(d.buf[:end])
+	if err == nil {
+		d.queue = append(d.queue, d.unpack(pcmBytes))
+		d.consume(end)
+		return true, nil
+	}
+	if errors.Is(err, flac.ErrTruncatedStream) {
+		return false, nil
+	}
+	return false, err
+}
+
+func isFatalFLACError(err error) bool {
+	return errors.Is(err, flac.ErrStreamInfoMismatch) || errors.Is(err, flac.ErrSampleOutOfRange)
+}
+
+func (d *flacDecoder) feedAndParse(chunk []byte) error {
+	if d.err != nil {
+		return d.err
+	}
+	if len(chunk) > 0 {
+		if len(d.buf)+len(chunk) > maxFLACBuffer {
+			return d.fail(fmt.Errorf("sendspin: flac buffer exceeded %d bytes", maxFLACBuffer))
+		}
+		d.buf = append(d.buf, chunk...)
+	}
+
+	if d.fd == nil {
+		if err := d.parseHeader(); err != nil {
+			return d.fail(err)
+		}
+		if d.fd == nil {
+			return nil
+		}
+	}
+
+	for len(d.buf) >= 2 {
+		sync := nextSync(d.buf, 0)
+		if sync < 0 {
+			// Keep a trailing 0xFF in case the next chunk starts with 0xF8/0xF9.
+			if d.buf[len(d.buf)-1] == 0xFF {
+				d.buf[0] = 0xFF
+				d.buf = d.buf[:1]
+			} else {
+				d.buf = d.buf[:0]
+			}
+			d.tried = 0
+			d.tries = 0
+			return nil
+		}
+		if sync > 0 {
+			d.consume(sync)
+		}
+
+		// Try only new candidate sync boundaries since the previous chunk so repeated FF F8 bytes
+		// are never re-decoded on every arrival.
+		decoded := false
+		for pos := nextSync(d.buf, max(d.tried, 2)); pos > 0; pos = nextSync(d.buf, pos+1) {
+			if d.tries >= maxFrameSyncTries {
+				return d.fail(fmt.Errorf("sendspin: flac: too many candidate frame syncs"))
+			}
+			ok, err := d.tryDecode(pos)
+			if ok {
+				decoded = true
+				break
+			}
+			if err != nil && isFatalFLACError(err) {
+				return d.fail(fmt.Errorf("sendspin: flac: %w", err))
+			}
+			d.tried = pos + 1
+			d.tries++
+		}
+		if decoded {
+			continue
+		}
+
+		// Avoid dropping a trailing 0xFF that may start the next frame's split sync.
+		if d.buf[len(d.buf)-1] == 0xFF {
+			ok, err := d.tryDecode(len(d.buf) - 1)
+			if ok {
+				continue
+			}
+			if err != nil && isFatalFLACError(err) {
+				return d.fail(fmt.Errorf("sendspin: flac: %w", err))
+			}
+		}
+
+		ok, err := d.tryDecode(len(d.buf))
+		if err != nil {
+			return d.fail(fmt.Errorf("sendspin: flac: %w", err))
+		}
+		if !ok {
+			return nil
+		}
+	}
+	return nil
 }
 
 // decode hands back one frame, or nothing when this chunk did not finish one. Never more than one: they
 // would all be placed at this chunk's timestamp, and where a frame belongs is the whole point.
 func (d *flacDecoder) decode(chunk []byte) ([]int16, error) {
-	if err := d.failure(); err != nil {
+	if err := d.feedAndParse(chunk); err != nil {
 		return nil, err
 	}
-
-	if err := d.feed.feed(chunk); err != nil {
-		if perr := d.failure(); perr != nil {
-			return nil, perr
-		}
-		return nil, io.EOF
+	if len(d.queue) == 0 {
+		return nil, nil
 	}
-	return d.pop(), nil
+	pcm := d.queue[0]
+	d.queue[0] = nil
+	d.queue = d.queue[1:]
+	if len(d.queue) == 0 {
+		d.queue = d.queue[:0]
+	}
+	return pcm, nil
 }
 
 // decodeAll hands back every frame the chunk finished, one after the other: for a protocol whose chunk
 // is a span of the stream starting at its timestamp, frames and all (Snapcast), rather than one frame.
 func (d *flacDecoder) decodeAll(chunk []byte) ([]int16, error) {
-	if err := d.failure(); err != nil {
+	if err := d.feedAndParse(chunk); err != nil {
 		return nil, err
 	}
-
-	if err := d.feed.feed(chunk); err != nil {
-		if perr := d.failure(); perr != nil {
-			return nil, perr
-		}
-		return nil, io.EOF
+	switch len(d.queue) {
+	case 0:
+		return nil, nil
+	case 1:
+		pcm := d.queue[0]
+		d.queue[0] = nil
+		d.queue = d.queue[:0]
+		return pcm, nil
 	}
-
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	var pcm []int16
 	for _, f := range d.queue {
 		pcm = append(pcm, f...)
 	}
+	clear(d.queue)
 	d.queue = d.queue[:0]
 	return pcm, nil
 }
 
-// close stops the parser and waits for it, so a track change does not leave a goroutine behind.
 func (d *flacDecoder) close() error {
-	d.feed.stop()
-	<-d.done
+	if d.err == nil {
+		d.fail(io.EOF)
+	}
 	return nil
 }
