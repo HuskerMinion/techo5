@@ -2067,6 +2067,11 @@ Puck. If the provider refuses the model you named, because it has been retired o
 own model answers instead, which may cost more; the log says which one was refused and which one answered.
 The next turn tries yours again.
 
+What is in **Anything the assistant should know**, under **Voice assistant**, is added to the device's
+own instructions and sent at the start of every session, whichever way **Answered by** is set, so its
+length is billed with each one: see [Voice without Home Assistant](#voice-without-home-assistant),
+step 6.
+
 To do things in the house, add Home Assistant's **Model Context Protocol Server** integration, make a
 Home Assistant user of its own for it with no administrator rights, and give a long-lived token of that
 user in **Home Assistant token for its MCP server**: the model then has the tools Assist has, for the
@@ -2190,7 +2195,15 @@ To set it up, open the setup page, **Voice**, **Voice assistant**:
    News Now are built in. Add others one a line, a name and then the podcast's feed address, like
    `City Radio https://example.com/news.xml`. The first one you add is the one played when no
    source is named; with none added, the assistant asks which.
-6. **Anything the assistant should know**: a name, a tone, or what the house wants it to know.
+6. **Anything the assistant should know**: a name, a tone, or what the house wants it to know, at
+   most 6,000 characters. It is added to the device's own instructions and sent to the model with
+   every conversation, so with realtime voice a longer text is billed again at the start of every
+   session. Short, specific rules that don't contradict each other are followed better than long
+   descriptions, as OpenAI's prompting guide for its realtime models recommends. The provider also
+   limits how long the instructions and the house's tools may be together (OpenAI's gpt-realtime:
+   16,384 tokens for the two, by its
+   [developer notes on the Realtime API](https://developers.openai.com/blog/realtime-api)), so with
+   many Home Assistant tools exposed, keep it shorter.
 7. **Save**. All three servers are needed, or the page says so and keeps what you had.
 
 Every wake word is answered this way then, except one set for [realtime voice](#realtime-voice).
