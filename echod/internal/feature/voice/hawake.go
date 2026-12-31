@@ -176,6 +176,10 @@ type watching struct {
 	faint bool
 	from  time.Time
 
+	// ended is when a faint wake's word ended, zero when the engine does not say. It is taken as the
+	// question goes: the word said again before the answer has an end of its own (#1444).
+	ended time.Time
+
 	// heard is when a wake under the threshold was first heard, its early claim's time, which its claim
 	// against the other devices is dated from (#802): the question goes once the score has fallen
 	// away, up to detect's CandidateFor later, and a claim dated then looks back too short a way for
@@ -761,6 +765,7 @@ func (c *conversation) answerHeard(w *watching, continued bool) {
 		// The request went on from the word while Home Assistant was asked: the turn reaches back to
 		// when the device scored it (historyFor, #477, #832).
 		n.at, n.confirmed, n.candidate, n.peak = w.from, true, !w.faint, w.peak
+		n.wordEnded = w.ended
 	}
 	if w.weighed {
 		n.clarity = wakeClarity{dB: w.clarity, measured: true}
@@ -888,7 +893,7 @@ func (c *conversation) confirmFaint(slot int, at time.Time, heard wakeClarity) b
 	}
 	// The spacing between questions is the ordinary candidates' own: a faint ask leaves it as it was.
 	c.openWatch(watchConfirm, slot, 0)
-	c.watch.faint, c.watch.from = true, at
+	c.watch.faint, c.watch.from, c.watch.ended = true, at, c.wordEndedAt(slot, at)
 	// Measured as the wake was claimed: the turn Home Assistant opens on reports it.
 	c.watch.clarity, c.watch.weighed = heard.dB, heard.measured
 	return true

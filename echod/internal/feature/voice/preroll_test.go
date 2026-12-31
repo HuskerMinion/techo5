@@ -199,6 +199,61 @@ func TestAConfirmedWakeReachesBackToTheScore(t *testing.T) {
 	}
 }
 
+// A faint wake Home Assistant confirmed starts where the engine said the word ended, with or without a wake
+// sound, and not a fixed 250 ms before the wake was heard, which lost the first word of a request said in
+// one breath (#1444). With no end known it keeps the 250 ms.
+func TestAConfirmedFaintWakeStartsAtTheWordsEnd(t *testing.T) {
+	const window, asked = 200 * time.Millisecond, 700 * time.Millisecond
+	for _, tone := range []config.Tone{config.ToneNone, config.ToneHA} {
+		for _, l := range []struct {
+			name  string
+			ago   time.Duration // how long before the wake was heard the word ended, zero for not known
+			again bool          // the word said again before Home Assistant answers, with an end of its own
+			want  time.Duration
+		}{
+			{"reported late", 450 * time.Millisecond, false, window + asked + 450*time.Millisecond + wordEndMargin},
+			{"reported quickly", 60 * time.Millisecond, false, window + asked + 60*time.Millisecond + wordEndMargin},
+			{"end not known", 0, false, window + asked + mic.History},
+			{"said again", 450 * time.Millisecond, true, window + asked + 450*time.Millisecond + wordEndMargin},
+			{"said again, first end not known", 0, true, window + asked + mic.History},
+		} {
+			t.Run(string(tone)+" "+l.name, func(t *testing.T) {
+				w := faintWatcher(t, 8)
+				_ = config.Set().Wake(0).Tone(tone)
+				_ = config.Set().Microphone().Cancel(true)
+				heard := w.at
+				var ended time.Time
+				if l.ago > 0 {
+					ended = heard.Add(-l.ago)
+				}
+				w.wakeCrossed(0, 1, 0.97, heard, ended)
+				w.at = heard.Add(window)
+				w.handle(event{kind: evFaint, slot: 0, at: heard, then: func() { t.Error("opened without asking") }})
+				took := make(chan time.Duration, 4)
+				w.listen = func(_ string, d time.Duration) (<-chan []int16, []int16, func()) {
+					took <- d
+					ch := make(chan []int16)
+					close(ch)
+					return ch, nil, func() {}
+				}
+				w.at = w.at.Add(asked)
+				if l.again {
+					w.wakeCrossed(0, 1, 0.97, w.at.Add(-100*time.Millisecond), w.at.Add(-150*time.Millisecond))
+				}
+				w.handle(event{kind: evWakeEnd})
+				select {
+				case got := <-took:
+					if w.phase != phaseListening || got != l.want {
+						t.Errorf("phase %s, history taken %v, want %v", w.phase, got, l.want)
+					}
+				case <-time.After(5 * time.Second):
+					t.Error("the turn took no audio")
+				}
+			})
+		}
+	}
+}
+
 func TestHoldsForToneOnlyWithoutTheCanceller(t *testing.T) {
 	for _, l := range []struct {
 		tone   config.Tone
