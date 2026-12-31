@@ -76,8 +76,46 @@ func (f *Feature) Handle(ctx context.Context, c *esphome.Conn, msg proto.Message
 	return nil
 }
 
-// send ships one JPEG in chunks, the last marked done.
-func send(c *esphome.Conn, jpg []byte) error {
+// sender is where a picture goes: a connection (*esphome.Conn).
+type sender interface{ Send(proto.Message) error }
+
+// turns is the connections with a picture on its way, each with its lock and how many hold it or wait for it.
+var turns = struct {
+	mu sync.Mutex
+	of map[sender]*turn
+}{of: map[sender]*turn{}}
+
+type turn struct {
+	mu    sync.Mutex
+	users int
+}
+
+// takeTurn waits until no other picture is on its way to c, and returns what ends this one's turn.
+func takeTurn(c sender) (end func()) {
+	turns.mu.Lock()
+	t := turns.of[c]
+	if t == nil {
+		t = &turn{}
+		turns.of[c] = t
+	}
+	t.users++
+	turns.mu.Unlock()
+	t.mu.Lock()
+	return func() {
+		t.mu.Unlock()
+		turns.mu.Lock()
+		defer turns.mu.Unlock()
+		if t.users--; t.users == 0 {
+			delete(turns.of, c)
+		}
+	}
+}
+
+// send ships one JPEG in chunks, the last marked done. One picture at a time goes to a connection: Home
+// Assistant joins the chunks by the entity's key alone, so those of a still and of a streamed frame sent at
+// the same time came out as one broken picture.
+func send(c sender, jpg []byte) error {
+	defer takeTurn(c)()
 	k := key(objectID)
 	for off := 0; off < len(jpg); off += chunk {
 		end := off + chunk
