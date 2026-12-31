@@ -221,3 +221,31 @@ func TestAddonBLELinksAreFewInAll(t *testing.T) {
 		t.Fatalf("a connection past %d in all: %v, want busy", maxAddonLinks, err)
 	}
 }
+
+// A connection let go while it was being made counts until it has ended.
+func TestAddonBLELettingGoDoesNotMakeRoomAtOnce(t *testing.T) {
+	ended := make(chan struct{})
+	b := &hostBLE{links: map[string]*addonLink{}}
+	b.connect = func(context.Context, string, bool, func(uint16, []byte), func()) (bleLink, []string, error) {
+		<-ended
+		return nil, nil, context.Canceled
+	}
+	const address = "D0:01:02:03:04:05"
+	for i := range maxAddonLinks {
+		if err := b.BLEConnect("meals", address, true); err != nil {
+			t.Fatalf("connection %d: %v", i+1, err)
+		}
+		b.BLEDisconnect("meals")
+	}
+	if err := b.BLEConnect("meals", address, true); addonapi.CodeOf(err) != addonapi.CodeBusy {
+		t.Fatalf("with %d still ending: %v, want busy", maxAddonLinks, err)
+	}
+	close(ended)
+	links := func() int { b.mu.Lock(); defer b.mu.Unlock(); return b.linksLocked() }
+	for deadline := time.Now().Add(5 * time.Second); links() != 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if n := links(); n != 0 {
+		t.Errorf("%d still counted after they ended", n)
+	}
+}

@@ -54,6 +54,9 @@ type hostBLE struct {
 	names map[string]bool // every name a running add-on lists
 	stop  func()          // the watch, while names has any
 	links map[string]*addonLink
+	// leaving is how many connections were let go while they were being made and have not ended yet: they
+	// are the controller's still, so they count.
+	leaving int
 }
 
 // addonLink is an add-on's connection, or the one being made.
@@ -63,6 +66,7 @@ type addonLink struct {
 	link    bleLink                               // nil while it is being made
 	subs    map[uint16]addonapi.BLECharacteristic // by value handle: what notifications are of
 	gone    bool                                  // ended: nothing more is told of it
+	leaving bool                                  // counted in hostBLE.leaving
 }
 
 // startBLE offers Bluetooth LE devices to the add-ons, where the device has the radio and makes
@@ -81,7 +85,9 @@ func (h *Host) startBLE() {
 		}
 		services, err := l.Services()
 		if err != nil {
-			_ = l.Close(context.Background())
+			ctx, cancel := context.WithTimeout(context.Background(), bleOpFor)
+			defer cancel()
+			_ = l.Close(ctx)
 			return nil, nil, err
 		}
 		var uuids []string
@@ -171,7 +177,7 @@ const maxAddonLinks = 2
 
 // linksLocked is how many connections add-ons hold or are making, under b.mu.
 func (b *hostBLE) linksLocked() int {
-	n := 0
+	n := b.leaving
 	for _, l := range b.links {
 		if !l.gone {
 			n++
@@ -207,8 +213,15 @@ func (b *hostBLE) BLEConnect(id, address string, random bool) error {
 			// Let go while it was being made: nobody wants it.
 			b.mu.Unlock()
 			if link != nil {
-				_ = link.Close(context.Background())
+				ctx, cancel := context.WithTimeout(context.Background(), bleOpFor)
+				_ = link.Close(ctx)
+				cancel()
 			}
+			b.mu.Lock()
+			if l.leaving {
+				b.leaving--
+			}
+			b.mu.Unlock()
 			return
 		}
 		if err != nil {
@@ -265,6 +278,10 @@ func (b *hostBLE) BLEDisconnect(id string) {
 	l := b.links[id]
 	delete(b.links, id)
 	if l != nil {
+		if l.link == nil && !l.gone {
+			l.leaving = true
+			b.leaving++
+		}
 		l.gone = true
 	}
 	b.mu.Unlock()
