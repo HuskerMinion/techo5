@@ -6,10 +6,14 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # left: whether a process killall5 signals still runs: not init, not a kernel thread, not a zombie,
 # and not in this script's own session (init starts it in one of its own, and killall5 spares it).
+# A process that ends between the listing and the read is skipped without a word: the shell reports a
+# file it cannot open before it gets to a redirect of the read's own errors, so those are sent away
+# around it ("can't open /proc/513/stat: no such file" on the console at most shutdowns). T5_PROC
+# names another /proc for a test.
 left() {
-	self=$(cut -d')' -f2- /proc/self/stat | cut -d' ' -f5)
-	for f in /proc/[0-9]*/stat; do
-		read -r l < "$f" 2>/dev/null || continue
+	self=$(cut -d')' -f2- "${T5_PROC:-/proc}/self/stat" | cut -d' ' -f5)
+	for f in "${T5_PROC:-/proc}"/[0-9]*/stat; do
+		{ read -r l < "$f"; } 2>/dev/null || continue
 		p=${l%% *}; set -- ${l##*) }
 		case "$p:$1:$2:$4" in 1:* | 2:* | *:Z:* | *:*:2:* | *:*:*:"$self") continue;; esac
 		return 0
