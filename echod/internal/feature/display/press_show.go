@@ -66,6 +66,9 @@ func (r *renderer) pressClock(s scene) {
 	if b.Empty() && s.musicAway && playingWord(s) != "" && at.In(r.playingButton()) && at.Y >= topEdge {
 		b = r.playingButton()
 	}
+	if b.Empty() && s.musicAway && playingWord(s) != "" && s.style.style() == styleMusic && musicTapped(at) {
+		b = musicRect()
+	}
 	if !b.Empty() {
 		r.pressOver(b, r.sf(14), cream)
 	}
