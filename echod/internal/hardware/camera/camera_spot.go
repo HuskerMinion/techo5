@@ -858,3 +858,6 @@ func v4l2Board() (bool, bool) {
 	}
 	return false, false
 }
+
+// StaleSlots is none here: only the Show's own capture loop leaves stale slots out.
+func StaleSlots() int64 { return 0 }
