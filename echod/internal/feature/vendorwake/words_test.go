@@ -119,7 +119,7 @@ func TestOfferedPhrase(t *testing.T) {
 	}
 	check("a Dot converted to TECHO5 only", Locale, missing)
 	writeWord(t, store, "es-ES", wordKeyword)
-	check("a copy for another language", "de-DE", missing)
+	check("a copy for another language alone, which runs in that one", "de-DE", WordPhrase)
 	check("a copy for the device's language", "es-ES", WordPhrase)
 	writeWord(t, store, Locale, wordKeyword)
 	check("a copy", "de-DE", WordPhrase)

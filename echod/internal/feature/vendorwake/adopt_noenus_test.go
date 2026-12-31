@@ -92,3 +92,39 @@ func TestEnsureAdoptedWithoutUSEnglish(t *testing.T) {
 		})
 	}
 }
+
+// With no Fire OS to copy from, a store holding en-GB and de-DE alone still offers what it can run.
+func TestOfferedWithoutUSEnglish(t *testing.T) {
+	store := t.TempDir()
+	swap(t, &StoreDir, store)
+	withoutAdoptScript(t)
+	writeWord(t, store, "en-GB", wordKeyword)
+	writeWord(t, store, "de-DE", wordKeyword)
+	writeOpConfig(t, store, "en-GB", wordKeyword, wordKeyword, "HEY_DISNEY", "STOP")
+	for asked, want := range map[string]string{"en-US": "en-GB", "en-GB": "en-GB", "fr-FR": "en-GB", "de-DE": "de-DE"} {
+		if got, err := EnsureAdopted(context.Background(), store, asked); err != nil || got != want {
+			t.Errorf("EnsureAdopted(%s) = %q, %v; want %s", asked, got, err, want)
+		}
+		if got, notSetUp := OfferedPhrase(store, asked, wordKeyword); got != WordPhrase || notSetUp {
+			t.Errorf("OfferedPhrase(%s) = %q, %v", asked, got, notSetUp)
+		}
+		if got := OfferedWords(store, asked); !slices.Equal(got, []string{wordKeyword, "HEY_DISNEY"}) {
+			t.Errorf("OfferedWords(%s) = %v", asked, got)
+		}
+		if got := WordLocale(store, asked, "HEY_DISNEY"); got != "en-GB" {
+			t.Errorf("WordLocale(%s, HEY_DISNEY) = %q", asked, got)
+		}
+	}
+}
+
+// Over the limit without US English, the first requested locale is the one that stays (#866).
+func TestFitWithoutUSEnglish(t *testing.T) {
+	f := func(loc string) plannedFile {
+		return plannedFile{rel: "system/local/models/keyword/" + loc + "/ALEXA/m.onnx", size: 20}
+	}
+	_, locales, dropped, total := dropVariantsToFit([]plannedFile{f("es-ES"), f("es-US"), f("es-MX")},
+		[]string{"es-ES", "es-MX", "es-US"}, []string{"es-ES", "es-US", "es-MX"}, 60, 10)
+	if total != 20 || !slices.Equal(locales, []string{"es-ES"}) || !slices.Equal(dropped, []string{"es-MX", "es-US"}) {
+		t.Errorf("kept %v, dropped %v, %d bytes", locales, dropped, total)
+	}
+}
