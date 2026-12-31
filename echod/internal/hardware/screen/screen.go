@@ -16,7 +16,6 @@ package screen
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"image"
 	"log/slog"
@@ -654,7 +653,7 @@ func (d *Device) Close() error {
 	_ = d.settle()
 	_ = d.settleGPU() // the last frame stays on the panel: it has to be there first
 	if d.gpuPath.disp != nil {
-		d.gpuPath.disp.Release(errors.New("screen: closed"))
+		d.gpuPath.disp.Release(gpu.OnPurpose("screen: closed"))
 		d.gpu = nil
 	}
 	if d.out != nil {

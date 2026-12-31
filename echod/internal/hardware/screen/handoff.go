@@ -111,7 +111,7 @@ func (d *Device) Yield(uid uint32) (PanelInfo, error) {
 	if !d.yielded {
 		gpu.SetYielded(true)
 		if d.gpu != nil {
-			d.gpuPath.disp.Release(errors.New("screen: yielded to add-on"))
+			d.gpuPath.disp.Release(gpu.OnPurpose("screen: yielded to add-on"))
 			if err := gpu.ResetColor(); err != nil {
 				slog.Warn("screen: could not reset panel color before handoff", "err", err)
 			}
@@ -405,7 +405,7 @@ func (d *Device) ResumeFromVideo() {
 	_ = d.settleGPU()
 	gpu.SetYielded(true)
 	if d.gpu != nil {
-		d.gpuPath.disp.Release(errors.New("screen: resumed add-on panel from video"))
+		d.gpuPath.disp.Release(gpu.OnPurpose("screen: resumed add-on panel from video"))
 		if err := gpu.ResetColor(); err != nil {
 			slog.Warn("screen: could not reset panel color after video", "err", err)
 		}
