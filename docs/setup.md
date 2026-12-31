@@ -2393,7 +2393,7 @@ Use Amazon's full update file for the same model, with a newer Fire OS. 6574.1 w
 #### What ends up on the device
 
 Only the engine and the models you need: the "Alexa" models for US English and the device's language,
-plus any words you ticked. That's about 30 to 65 MB with Alexa alone. It lives in
+plus any words you ticked. Without US English on the device, you get another language it has. That's about 30 to 65 MB with Alexa alone. It lives in
 `/store/techo5/vendor-wake` on the Dots and `/data/misc/techo5/vendor-wake` on the Shows and the Spot.
 
 The file is read by a locked-down helper that can't write files or reach the network. Everything it picks
