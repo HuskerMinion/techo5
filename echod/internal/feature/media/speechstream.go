@@ -3,6 +3,7 @@ package media
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
@@ -17,6 +18,15 @@ const AnnounceBuffer = 750 * time.Millisecond
 // SpeechResume is how much to hold after a dip, rather than the whole buffer again: rebuilding it
 // every time turns a shortfall of a few milliseconds into a third of a second of silence.
 const SpeechResume = 80 * time.Millisecond
+
+// SpeechLead is the most near-silence taken off the start of a piece of speech: engines put a tenth of a
+// second or more before the first word. speechLeadIn of it is kept, so a soft first sound is not cut into,
+// and speechQuiet is the level, of 32768, under which it counts as silence.
+const (
+	SpeechLead   = 200 * time.Millisecond
+	speechLeadIn = 20 * time.Millisecond
+	speechQuiet  = 100
+)
 
 // VoiceOut is where streamed speech goes: the speaker's player, or a test's stand-in. PlayVoiceAt
 // takes mono speech at speaker.VoiceRate or speaker.Rate (speaker.Player.PlayVoiceAt).
@@ -55,6 +65,9 @@ type SpeechStream struct {
 	flowing bool
 
 	louder Louder
+
+	// sounded is that the speech has made a sound, or has begun to play: its start is dealt with.
+	sounded bool
 
 	// rate is what the speech arrives at, speaker.VoiceRate until told otherwise (TakeAt), and toCall
 	// what brings it to the call's rate for Say when that is another.
@@ -104,6 +117,7 @@ func (s *SpeechStream) TakeAt(data []byte, rate int, p VoiceOut) bool {
 	s.samples += len(samples)
 
 	s.held = append(s.held, samples...)
+	s.trimLead()
 	if p.Queued() == 0 {
 		s.flowing = false
 	}
@@ -127,12 +141,34 @@ func (s *SpeechStream) TakeAt(data []byte, rate int, p VoiceOut) bool {
 // Finish plays whatever is still held, which will never be joined by more.
 func (s *SpeechStream) Finish(p VoiceOut) { s.flush(p) }
 
+// trimLead takes the near-silence off the start of what is held, once the first sound has arrived and
+// before any of it has played. Speech that is quiet all through is left as it is.
+func (s *SpeechStream) trimLead() {
+	if s.sounded {
+		return
+	}
+	first := slices.IndexFunc(s.held, func(v int16) bool { return v > speechQuiet || v < -speechQuiet })
+	if first < 0 {
+		return
+	}
+	s.sounded = true
+	cut := min(first-samplesAt(speechLeadIn, s.rate), samplesAt(SpeechLead, s.rate))
+	if cut <= 0 {
+		return
+	}
+	s.energy -= SumSquares(s.held[:cut])
+	s.samples -= cut
+	s.seconds -= float64(cut) / float64(s.rate)
+	s.held = s.held[cut:]
+}
+
 func (s *SpeechStream) flush(p VoiceOut) {
 	out := s.held
 	s.held = nil
 	if len(out) == 0 {
 		return
 	}
+	s.sounded = true
 	if s.Gain {
 		if gain := SpeechGain(s.energy, s.samples); gain > 1 {
 			out = Scale(out, gain)
@@ -196,8 +232,9 @@ func clampSample(v float32) int16 {
 	return int16(v)
 }
 
-// Bytes is how much speech has arrived, Seconds how long that plays for, Peak the loudest sample of it
-// as it arrived, and PlayingAt when it began to play (zero until the cushion first filled).
+// Bytes is how much speech has arrived, Seconds how long it plays for (without what trimLead took), Peak
+// the loudest sample of it as it arrived, and PlayingAt when it began to play (zero until the cushion
+// first filled).
 func (s *SpeechStream) Bytes() int           { return s.bytes }
 func (s *SpeechStream) Seconds() float64     { return s.seconds }
 func (s *SpeechStream) Peak() int            { return s.peak }
