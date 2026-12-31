@@ -112,7 +112,7 @@ func (r *renderer) musicStyle(s scene, box image.Rectangle) {
 	titleBase := y + capHeight(tf)
 	r.text(tf, m.title, box.Min.X, titleBase, cream)
 	// Under the title's own descenders (a "g" would sit on the artist's words otherwise).
-	y = titleBase + tf.Metrics().Descent.Ceil() + r.s(18)
+	y = titleBase + tf.Metrics().Descent.Ceil() + r.s(8) + capHeight(r.small)
 	if m.sub != "" {
 		if y > box.Max.Y {
 			setMusicAt(image.Rect(box.Min.X, box.Min.Y, box.Max.X, titleBase))
