@@ -12,6 +12,7 @@ import (
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
+	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
@@ -233,8 +234,9 @@ func (d *Display) customShowing() bool {
 // customScene fills in the custom screen, when one is up or is the idle screen and nothing that comes
 // before it has the screen.
 func (d *Display) customScene(s *scene, now time.Time) {
-	// On a device with no custom screen nothing here applies: not even the config is read, each frame.
-	if len(customScreens) == 0 {
+	// On a device that offers no custom screen nothing here applies: not even the config is read, each
+	// frame.
+	if len(offeredScreens()) == 0 {
 		return
 	}
 	over := s.showSheet || s.showDrawer || s.showCamera || s.showWifi || s.showAlert || s.showCalendar ||
@@ -432,6 +434,38 @@ func (d *Display) setIdleScreen(i int) {
 	}
 	slog.Info("setting changed", "setting", "screen_idle_screen", "using", idleScreenOptions()[i])
 	d.wake()
+}
+
+// dropCustom puts custom screen id away as this device stops offering it: up, or as the idle screen. The
+// config keeps the choice of idle screen, for when it is offered again.
+func (d *Display) dropCustom(id string) {
+	d.mu.Lock()
+	c := &d.customs
+	if c.up == id {
+		c.up = ""
+	}
+	if c.last == id {
+		c.last = ""
+	}
+	follow := false
+	if c.shown == id {
+		c.shown, follow, c.follow = "", c.follow, false
+	}
+	d.mu.Unlock()
+	if follow {
+		touch.Get().SetFollow(false)
+	}
+}
+
+// refreshIdleScreen offers Idle screen's choices again after a screen came or went, and has Home
+// Assistant read them.
+func (d *Display) refreshIdleScreen() {
+	if d.idleScreenOpts == nil || !d.idleScreenOpts.Set(idleScreenOptions()) {
+		return
+	}
+	d.idleScreenSel.Set(idleScreenOptions()[idleScreenIndex()])
+	component.Relist.Emit(struct{}{})
+	component.Reconnect.Emit(struct{}{})
 }
 
 // idleScreenSelect is Idle screen in Home Assistant: the clock, or a custom screen in its place while

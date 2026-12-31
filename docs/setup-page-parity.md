@@ -18,6 +18,7 @@ The setup page (`echod/internal/feature/setup/`) should be the one place where e
 | At night behavior | Screen (Display -> At night); Home Assistant (`screen_at_night`) | Screen | To do |
 | Night clock style | Screen (Display -> Night clock); Home Assistant (`screen_night_clock_style`) | Screen | To do |
 | Tap lifts the night light | Screen (Show Display -> Tap lifts the night light); Home Assistant (`screen_night_tap_lifts`) | Screen | To do |
+| Sky screen | Home Assistant (`screen_sky`) | Screen | To do |
 | Night clock next up and alerts | Screen (Display); Home Assistant (`screen_night_info`) | Screen | To do |
 | Night clock next alarm | Screen (Display); Home Assistant (`screen_night_alarm`) | Screen | To do |
 | Night warmth and adaptive backlight | Home Assistant (`Night warmth` and adaptive backlight switches where hardware supports them) | Screen | To do |

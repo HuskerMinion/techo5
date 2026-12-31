@@ -158,7 +158,10 @@ type Display struct {
 	// clockStyleSel is Clock style, how the clock looks all day (clock_style.go).
 	clockStyleSel *esphome.Select
 	// idleScreenSel is Idle screen, the clock or a custom screen in its place (custom_screens.go).
-	idleScreenSel *esphome.Select
+	idleScreenSel  *esphome.Select
+	idleScreenOpts *component.Options
+	// skySw is Sky screen (sky_screen.go).
+	skySw *esphome.Switch
 	// weatherPageSel is Weather page, TECHO5's forecast page or an add-on's (addon_standin.go).
 	weatherPageSel *esphome.Select
 	// fontSel is Screen font, the font of every word the screen draws (font.go).
@@ -682,6 +685,8 @@ func build() *Display {
 	d.clockStyleSel = clockStyleSelect(d)
 	d.addonFaceStart(component.NewOptions(d.clockStyleSel))
 	d.idleScreenSel = idleScreenSelect(d)
+	d.idleScreenOpts = component.NewOptions(d.idleScreenSel)
+	d.skySw = skySwitch(d)
 	d.standinStart()
 	d.fontSel, d.fontOpts = fontSelect(d)
 	fonts.Changed.Listen(func(struct{}) { d.syncFonts(); d.wake() })
@@ -952,6 +957,7 @@ func (d *Display) Entities() []esphome.Entity {
 	if nightAlarmHere() {
 		ents = append(ents, d.nightAlarmSw)
 	}
+	ents = append(ents, d.skySw)
 	if len(offeredScreens()) > 0 {
 		ents = append(ents, d.idleScreenSel)
 	}
@@ -969,6 +975,9 @@ func (d *Display) Restore(c config.Config) {
 	d.roomSw.Set(c.Screen.IgnoreRoomLights)
 	d.describeScreen()
 	d.clockStyleSel.Set(clockStyleChosen().label)
+	skyOn.Store(c.Screen.Sky)
+	d.skySw.Set(c.Screen.Sky)
+	d.idleScreenOpts.Set(idleScreenOptions())
 	d.idleScreenSel.Set(idleScreenOptions()[idleScreenIndex()])
 	d.restoreFonts()
 	d.textSizeSel.Set(textSizeOptions()[textSizeIndex()])

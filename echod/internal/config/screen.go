@@ -162,6 +162,10 @@ type Screen struct {
 	// this device does not have is the clock.
 	IdleScreen string `json:"idle_screen,omitempty"`
 
+	// Sky offers the Sky screen, a map of the aircraft and the rain around home (display/sky_screen.go).
+	// Off unless turned on.
+	Sky bool `json:"sky,omitempty"`
+
 	// WorldClocks are the World style's places, as time zone names ("Europe/London"); none for its
 	// own three.
 	WorldClocks []string `json:"world_clocks,omitempty"`
@@ -583,6 +587,10 @@ func (w ScreenWriter) WeatherPage(v string) error {
 
 func (w ScreenWriter) IdleScreen(v string) error {
 	return w.st.Update(func(c *Config) { c.Screen.IdleScreen = v })
+}
+
+func (w ScreenWriter) Sky(on bool) error {
+	return w.st.Update(func(c *Config) { c.Screen.Sky = on })
 }
 
 func (w ScreenWriter) WorldClocks(v []string) error {

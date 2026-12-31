@@ -1396,6 +1396,41 @@ other Shows don't have the switches.
   Turn it off for a dashboard or a clock without it. Mute, listening, replies, timers and Bluetooth
   pairing still show on the rim.
 
+### The Sky screen
+
+On the Show, the Sky screen is a map around home with the aircraft over it and the rain on it. It is
+off unless you turn on **Sky screen** (`switch.<device>_screen_sky`) in Home Assistant. Off, there is no
+screen and nothing is fetched. On:
+
+- Swipe in from the left edge for it, or choose *Sky* in **Idle screen** (Home Assistant) to have it in
+  place of the clock.
+- Drag the map to move it, and use **+**, **-** and the house to zoom and to come back home. Tap an
+  aircraft for its card.
+- Home is where Home Assistant's home zone is, as for the rain map.
+
+The aircraft come from [adsb.lol](https://adsb.lol), a free community network, with no key. The map is
+from OpenStreetMap and the rain from RainViewer. They are asked only while the screen is up and for a
+minute after ([network.md](network.md)). The map tiles seen are kept on the device, up to about 30 MB.
+
+What else there is to choose is in an optional file, `/data/misc/techo5/sky.json`, read again when it
+changes. Every field may be left out:
+
+```json
+{
+  "aircraft": "auto",
+  "dump1090": "http://receiver.local/tar1090/data/aircraft.json",
+  "radius_km": 150,
+  "map": "dark",
+  "radar": true,
+  "lat": 0, "lon": 0,
+  "zoom": 9
+}
+```
+
+`dump1090` is an ADS-B receiver of your own (dump1090 or readsb), used in place of adsb.lol. `aircraft`
+is `auto`, `adsblol`, `dump1090` or `off`. `map` is `dark` or `osm` (OpenStreetMap's own colors). `lat`
+and `lon` replace home's place, and `zoom` (5 to 13) is where the map opens.
+
 ### Dashboards
 
 Show a Home Assistant dashboard on a Show, a Spot, a Skylight or a Panel — drawn on the device,

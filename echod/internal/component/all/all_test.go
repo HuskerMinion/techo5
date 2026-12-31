@@ -215,6 +215,7 @@ var registered = []string{
 	"screen_dim_after_idle",
 	"screen_dimmed",
 	"screen_font",
+	"screen_sky",
 	"screen_text_size",
 	"screen_date_color",
 	"screen_weather_position",
