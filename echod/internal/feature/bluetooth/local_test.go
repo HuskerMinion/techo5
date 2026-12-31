@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/ble"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/bluez"
 )
 
 func TestALocalLinkGetsItsDevicesValuesAndNotHomeAssistant(t *testing.T) {
@@ -112,5 +113,94 @@ func TestNoLocalLinkWhileHeld(t *testing.T) {
 	b := &Proxy{held: 1}
 	if _, err := b.Connect(t.Context(), "12:34:56:78:9A:BC", false, nil, nil); !errors.Is(err, ErrHeld) {
 		t.Fatalf("Connect while held: %v, want ErrHeld", err)
+	}
+}
+
+// Closing a link the device dropped already leaves the newer connection to the same device alone.
+func TestClosingALostLinkLeavesTheNewerOne(t *testing.T) {
+	const address = "C0:FF:EE:12:34:56"
+	c, f, _ := newFakes()
+	told := 0
+	old, err := c.local(context.Background(), address, false, nil, func() { told++ })
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.lost(address)
+	if told != 1 {
+		t.Fatalf("lost told %d times, want once", told)
+	}
+	if _, err := c.local(context.Background(), address, false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !f.connected[address] {
+		t.Error("closing the lost link ended the newer connection")
+	}
+}
+
+// droppy is a central whose device is lost during its connect calls, and only stays from the kept-th on.
+type droppy struct {
+	*fakeCentral
+	calls, kept int
+	fail        bool // the call the device is lost in fails too
+}
+
+func (d *droppy) Connect(ctx context.Context, a string, random bool) (int, error) {
+	d.calls++
+	if d.calls >= d.kept {
+		return d.fakeCentral.Connect(ctx, a, random)
+	}
+	d.lost(a)
+	if d.fail {
+		return 0, errors.New("went")
+	}
+	return 247, nil
+}
+
+func (d *droppy) Services(a string) ([]bluez.Service, error) {
+	if !d.connected[a] {
+		return nil, errors.New("not connected")
+	}
+	return d.fakeCentral.Services(a)
+}
+
+// A device lost while it is being connected is Connect's error alone, or nothing when a later try holds.
+func TestALinkLostWhileConnectingIsNotAlsoToldAsLost(t *testing.T) {
+	const address = "C0:FF:EE:12:34:56"
+	for _, l := range []struct {
+		name string
+		kept int
+		fail bool
+		ok   bool
+	}{
+		{"lost as the call succeeded", 99, false, false},
+		{"lost in a try that failed, then connected", 2, true, true},
+	} {
+		t.Run(l.name, func(t *testing.T) {
+			f := &fakeCentral{connected: map[string]bool{}}
+			d := &droppy{fakeCentral: f, kept: l.kept, fail: l.fail}
+			c := newConnections(func(v func(string, uint16, []byte), lost func(string)) (central, error) {
+				f.value, f.lost = v, lost
+				return d, nil
+			})
+			told := 0
+			link, err := c.local(context.Background(), address, false, nil, func() { told++ })
+			if (err == nil) != l.ok || told != 0 {
+				t.Fatalf("err %v, lost told %d times", err, told)
+			}
+			if !l.ok {
+				if len(c.locals) != 0 {
+					t.Error("the address is still taken")
+				}
+				return
+			}
+			f.lost(address)
+			if told != 1 {
+				t.Errorf("lost told %d times once it was up, want once", told)
+			}
+			_ = link
+		})
 	}
 }

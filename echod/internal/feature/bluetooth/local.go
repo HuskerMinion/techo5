@@ -93,6 +93,9 @@ type Link struct {
 	lost    func()
 
 	once sync.Once
+	// Under c.mu. up is that Connect has it to hand over, dropped that the device went before that, and
+	// closing that Close is ending it: lost is told only of a link that is up and not being closed.
+	up, dropped, closing bool
 }
 
 // Connect connects to the device at address (12:34:56:78:9A:BC), random saying its address is a
@@ -143,6 +146,21 @@ func (c *connections) local(ctx context.Context, address string, random bool, va
 		c.dropLocal(a, l)
 		return nil, err
 	}
+	// Gone again already? A drop can also be of an earlier try's connection, so the client is asked, until
+	// no drop came while it was.
+	for {
+		c.mu.Lock()
+		dropped := l.dropped
+		l.up, l.dropped = !dropped, false
+		c.mu.Unlock()
+		if !dropped {
+			break
+		}
+		if _, err := ct.Services(address); err != nil {
+			c.dropLocal(a, l)
+			return nil, fmt.Errorf("bluetooth: %s went as it was connected: %w", address, err)
+		}
+	}
 	slog.Info("ble: connected for the device itself", "address", address)
 	return l, nil
 }
@@ -176,11 +194,18 @@ func (c *connections) localValue(a uint64, handle uint16, data []byte) bool {
 func (c *connections) localLost(a uint64) bool {
 	c.mu.Lock()
 	l, ok := c.locals[a]
-	c.mu.Unlock()
 	if !ok {
+		c.mu.Unlock()
 		return false
 	}
-	if c.dropLocal(a, l) {
+	tell := l.up && !l.closing
+	if tell {
+		delete(c.locals, a)
+	} else {
+		l.dropped = true // local's to answer for, or Close's to finish
+	}
+	c.mu.Unlock()
+	if tell {
 		slog.Info("ble: device dropped the device's own connection", "address", l.address)
 		if l.lost != nil {
 			l.lost()
@@ -226,13 +251,22 @@ func (l *Link) Notify(ctx context.Context, handle uint16, on bool) error {
 	return l.ct.Notify(ctx, l.address, handle, on)
 }
 
-// Close disconnects. lost is not told.
+// Close disconnects. lost is not told. A link the device dropped already is left at that: the address can
+// have a newer connection by now, the device's own or Home Assistant's. The link keeps its address until
+// it is disconnected, so none is made meanwhile either.
 func (l *Link) Close(ctx context.Context) error {
 	var err error
 	l.once.Do(func() {
 		a, _ := addressValue(l.address)
-		l.c.dropLocal(a, l)
+		l.c.mu.Lock()
+		held := l.c.locals[a] == l
+		l.closing = true
+		l.c.mu.Unlock()
+		if !held {
+			return
+		}
 		err = l.ct.Disconnect(ctx, l.address)
+		l.c.dropLocal(a, l)
 	})
 	return err
 }
