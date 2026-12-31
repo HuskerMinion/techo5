@@ -10,7 +10,8 @@ import (
 )
 
 const (
-	// Required is the locale whose Alexa set every copy must hold: it proves the engine is complete.
+	// Required is the locale whose Alexa set every copy takes when the source holds it. A unit sold outside
+	// the US may not have it (a UK Echo Dot 4 holds en-GB alone); then another takes its place (Base).
 	Required = "en-US"
 	// Alexa is the folder of the Alexa set, always copied with the engine.
 	Alexa = "ALEXA"
@@ -109,6 +110,49 @@ func Order(requested, held []string) []string {
 	return out
 }
 
+// english is the English regions tried when US English is missing, the same order as vendorwake's languages.
+var english = []string{"en-GB", "en-AU", "en-CA", "en-IN"}
+
+// English is the best English locale of those has accepts: US English, then the other known regions, then
+// any other en- one of held, sorted. Empty when there is none.
+func English(held []string, has func(locale string) bool) string {
+	for _, l := range append([]string{Required}, english...) {
+		if has(l) {
+			return l
+		}
+	}
+	for _, l := range slices.Sorted(slices.Values(held)) {
+		if strings.HasPrefix(l, "en-") && ValidLocale(l) && has(l) {
+			return l
+		}
+	}
+	return ""
+}
+
+// Base is the locale whose Alexa set a copy cannot do without: US English when the source holds it, else
+// the first requested locale that does, else another English one, else any. Empty when the source holds no
+// Alexa at all, so has no complete engine.
+func Base(locales, held []string, has func(locale, word string) bool) string {
+	alexa := func(l string) bool { return has(l, Alexa) }
+	if alexa(Required) {
+		return Required
+	}
+	for _, l := range locales {
+		if l = strings.TrimSpace(l); l != "" && alexa(l) {
+			return l
+		}
+	}
+	if l := English(held, alexa); l != "" {
+		return l
+	}
+	for _, l := range slices.Sorted(slices.Values(held)) {
+		if ValidLocale(l) && alexa(l) {
+			return l
+		}
+	}
+	return ""
+}
+
 // Found is the words besides Alexa a source holds, and the languages it holds each in, in Order.
 type Found map[string][]string
 
@@ -124,8 +168,8 @@ func (f Found) Words() []string { return slices.Sorted(maps.Keys(f)) }
 
 // Pick is the folders a copy takes, given the requested locales in order of preference (en-US need not
 // be among them), the locales the source holds, and has(locale, word), whether the source holds that folder:
-//   - Alexa from en-US (required; the caller reports its absence) and from every requested locale that
-//     has it, as before;
+//   - Alexa from Base (en-US wherever the source holds it), first, and from every requested locale that
+//     has it. No Alexa folder at all when the source holds none: the caller reports that;
 //   - each other word once (owner, 2026-12-18): from the first requested locale other than en-US that
 //     has it, else from en-US, else from another language the source holds it in (Order), else not at all.
 //
@@ -133,7 +177,10 @@ func (f Found) Words() []string { return slices.Sorted(maps.Keys(f)) }
 func Pick(words, locales, held []string, has func(locale, word string) bool) []Dir {
 	var out []Dir
 	seenLoc := map[string]bool{Required: true}
-	out = append(out, Dir{Required, Alexa})
+	if base := Base(locales, held, has); base != "" {
+		seenLoc[base] = true
+		out = append(out, Dir{base, Alexa})
+	}
 	var order []string
 	for _, l := range locales {
 		l = strings.TrimSpace(l)

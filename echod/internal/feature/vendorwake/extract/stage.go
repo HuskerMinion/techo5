@@ -64,7 +64,7 @@ type Staged struct {
 	Libs       int            // libraries written under lib/
 	ModelFiles int            // model files written under local/models/keyword/*/ALEXA/
 	Bytes      int64          // total bytes written across all staged files
-	Locales    []string       // locales Alexa was staged from (always includes "en-US")
+	Locales    []string       // locales Alexa was staged from ("en-US" always among them when the source holds it)
 	Dropped    []string       // sorted regional variants left out because they would not fit the byte limit
 	Words      []string       // sorted words besides Alexa staged
 	Found      keywords.Found // the words besides Alexa the source holds, with their languages
@@ -233,7 +233,7 @@ func (s *streamStageTarget) copyFile(fsys FS, srcResolved string, ent Entry, dst
 //   - bin/linker
 //   - lib/libpryon*.so, lib/libPryonDetector.so, and their recursive DT_NEEDED closure from lib/
 //     or vendor/lib/, all staged in lib/
-//   - local/models/keyword/<loc>/ALEXA/** for en-US (required) plus requested extra locales
+//   - local/models/keyword/<loc>/ALEXA/** for en-US (keywords.Base without it) plus requested extra locales
 //
 // Symlinks are resolved inside fsys only and never created in dst: a symlinked library is copied
 // as the target's bytes under the link's name, and a symlinked locale directory is copied as real
@@ -906,7 +906,7 @@ type stagePlannedDir struct {
 	bytes int64
 }
 
-// planStageModels resolves the keyword model folders keywords.Pick chooses (Alexa's en-US one required)
+// planStageModels resolves the keyword model folders keywords.Pick chooses (one of Alexa's required)
 // and walks them, recording on staged the locales Alexa comes from, the words taken and the words found.
 // Over budget, the regional variants of Alexa are left out, the least preferred first (#866).
 func planStageModels(fsys FS, req stageModelRequest, lim StageLimits, staged *Staged, budget int64) ([]stagePlannedModel, []string, error) {
@@ -998,6 +998,7 @@ func walkStageModels(fsys FS, req stageModelRequest, lim StageLimits, staged *St
 		}
 	}
 
+	haveRequired := true // whether the source holds Alexa's en-US folder
 	resolved := map[keywords.Dir]string{}
 	var walkErr error
 	has := func(loc, word string) bool {
@@ -1012,8 +1013,9 @@ func walkStageModels(fsys FS, req stageModelRequest, lim StageLimits, staged *St
 		if !ent.Mode.IsDir() {
 			return false
 		}
-		if word != stageKeywordWord {
-			// A word needs its manifest; Alexa's folders are taken as before.
+		if word != stageKeywordWord || !haveRequired {
+			// A word needs its manifest, and so does an Alexa that may have to stand in for en-US's;
+			// otherwise Alexa's folders are taken as before.
 			if _, mEnt, err := resolveInFS(fsys, d.Path()+"/pryon.manifest", lim.MaxDepth, lim.MaxSymlinks); err != nil || !mEnt.Mode.IsRegular() {
 				return false
 			}
@@ -1023,25 +1025,25 @@ func walkStageModels(fsys FS, req stageModelRequest, lim StageLimits, staged *St
 	}
 
 	if !req.wordsOnly {
-		// Alexa's en-US folder must be there, as a directory.
+		// Alexa's en-US folder, where there is one, must be a directory.
 		alexaRel := path.Join("local/models/keyword", stageRequiredLocale, stageKeywordWord)
 		_, alexaEnt, err := resolveInFS(fsys, alexaRel, lim.MaxDepth, lim.MaxSymlinks)
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return nil, fmt.Errorf("%w: required %s %s model directory not found", ErrNotFound, stageRequiredLocale, stageKeywordWord)
-			}
+		if errors.Is(err, ErrNotFound) {
+			haveRequired = false
+		} else if err != nil {
 			return nil, fmt.Errorf("locale %s: %w", stageRequiredLocale, err)
-		}
-		if !alexaEnt.Mode.IsDir() {
+		} else if !alexaEnt.Mode.IsDir() {
 			return nil, fmt.Errorf("%w: required %s %s model path is not a directory", ErrFormat, stageRequiredLocale, stageKeywordWord)
 		}
-		has(stageRequiredLocale, stageKeywordWord)
 	}
 
 	held := stageLocales(fsys, lim)
 	dirs := keywords.Pick(req.words, order, held, has)
 	if walkErr != nil {
 		return nil, walkErr
+	}
+	if !req.wordsOnly && (len(dirs) == 0 || dirs[0].Word != stageKeywordWord) {
+		return nil, fmt.Errorf("%w: no %s model directory found in any language", ErrNotFound, stageKeywordWord)
 	}
 	if req.wordsOnly {
 		// Another model's Alexa is never taken: the unit keeps its own.
