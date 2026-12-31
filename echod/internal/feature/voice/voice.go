@@ -609,6 +609,9 @@ func SetShownHere(fn func(heard string) bool) { shownHere = fn }
 // would be worse than not listening for it at all. Nothing is playing then, so there is nothing the word
 // could sensibly mean.
 func (v *Voice) Interrupt() {
+	// What realtime voice remembers of the last exchanges (realtime_memory.go) is let go whatever the word
+	// stops, and with nothing to stop too: saying it is the one way to have that at once.
+	v.turn.realtime.forget()
 	// In an add-on's live turn "stop" ends the turn at any step of it, sounding or not: the microphones are
 	// open to the add-on all the while, and there is always a word that shuts them.
 	if v.turn.inLive.Load() && !ring.IsSounding() {
@@ -676,7 +679,18 @@ func (v *Voice) LookHere() { v.turn.LookHere() }
 // One ladder, because there is one meaning: a turn is canceled, a sound is silenced, a track is
 // stopped. The action button falls through to starting a turn when it returns false; a stop word has
 // nothing to fall through to and simply does nothing.
+//
+// Whatever it ends, what realtime voice remembers of the last exchanges (realtime_memory.go) goes with
+// it. Not with nothing to end: the action button then asks a question, which is told them.
 func (v *Voice) Stop() bool {
+	if !v.stop() {
+		return false
+	}
+	v.turn.realtime.forget()
+	return true
+}
+
+func (v *Voice) stop() bool {
 	// Before the turn, because a timer or an alarm ringing over one is what the person is reaching for.
 	// Only while one sounds: ring.End also takes down a reminder left on the screen, and that must
 	// not stand in for stopping the music or a turn.

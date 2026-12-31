@@ -30,7 +30,9 @@ import (
 // through the reply, under the same claim on the speaker, so whatever outranks a reply cuts it off.
 //
 // Every turn has a session of its own, opened at its start and closed at its end: nothing a turn read is
-// in the next one's session, and the next turn's lockout starts clean because its session does.
+// in the next one's session, and the next turn's lockout starts clean because its session does. What the
+// next one is told of the last exchanges, for a few minutes, has nothing a turn read in it either
+// (realtime_memory.go).
 //
 // The model may call the device's own tools and, with a token for it, Home Assistant's (its MCP server),
 // every call under the same lockout as the assistant's own (feature/assistant's TurnGate): once a turn
@@ -71,6 +73,8 @@ type ToolGate interface {
 	// LooksUp is whether one of the device's own tools only looks something up, or may: an add-on's command.
 	LooksUp(name string) bool
 	EndRound()
+	// Read is whether the turn has read outside words, which decides what of it a later session is told.
+	Read() bool
 }
 
 var (
@@ -192,6 +196,15 @@ type rtBackend struct {
 	preroll []int16
 	ended   bool // the speaker finished before the session was open
 
+	// mem is the last exchanges, oldest first, for the next wake word's session (realtime_memory.go):
+	// the last ended at memAt, under the settings memFor. memDrop lets them go when their time is up, if
+	// they are still the ones it was set for (memGen).
+	mem     []*exchange
+	memAt   time.Time
+	memFor  memSettings
+	memGen  int
+	memDrop *time.Timer
+
 	// counting is the turns' minutes being counted (closeLocked), off the conversation's goroutine.
 	counting sync.WaitGroup
 }
@@ -242,6 +255,18 @@ type rtTurn struct {
 	// heard is whether what was said has been posted, and again whether the refused session had posted it, so
 	// this one's first is the same said twice. Only the pump touches them.
 	heard, again bool
+	// under is realtime voice's settings as the turn was opened (settingsOf): what it remembers is kept
+	// under them. Not cfg, which has no model in a session that stands in for a refused one.
+	under memSettings
+	// ex is the exchange under way, for what a later session is told (realtime_memory.go). kept is the
+	// last one remembered, whose transcript may come after its answer. readBefore is whether the session
+	// had read outside words before this exchange began. All three are the pump's.
+	ex         exchange
+	kept       *exchange
+	readBefore bool
+	// asked, under the backend's mu, is whether speech has ended since the last answer: what is heard
+	// from then on is the next exchange's.
+	asked bool
 }
 
 type rtSession interface {
@@ -356,7 +381,7 @@ func (r *rtBackend) open(gen int) {
 	if newGate != nil {
 		gate = newGate()
 	}
-	t := &rtTurn{gen: gen, gate: gate, tools: map[string]mcp.Tool{}, token: rc.MCPToken}
+	t := &rtTurn{gen: gen, gate: gate, tools: map[string]mcp.Tool{}, token: rc.MCPToken, under: settingsOf(rc)}
 	if len(rc.HouseTools) > 0 {
 		t.house = make(map[string]bool, len(rc.HouseTools))
 		for _, name := range rc.HouseTools {
@@ -443,9 +468,16 @@ func (r *rtBackend) connect(t *rtTurn) {
 	if !t.chosen {
 		r.preroll, r.ended = nil, false
 	}
+	// The last exchanges, as they stand now, go before any of that: a note is answered by nothing until
+	// speech ends. A session that stands in for a refused one is told them again, being new as well.
+	note, exchanges := r.recall(t)
+	var noteErr error
 	t.send.Lock()
 	r.turn = t
 	r.mu.Unlock()
+	if note != "" {
+		noteErr = sess.Note(note)
+	}
 	if len(pre) > 0 {
 		_ = sess.Audio(pre)
 	}
@@ -454,6 +486,7 @@ func (r *rtBackend) connect(t *rtTurn) {
 	}
 	t.send.Unlock()
 	slog.Info("realtime: session open", "provider", t.cfg.Provider, "model", t.model(), "functions", len(t.cfg.Functions))
+	recalled(exchanges, noteErr)
 	// The local date and time the model was told, to tell its answers from the device's clock (#1089).
 	slog.Info("realtime: told the model the local time", "now", nowtext.Stamp(t.told))
 	safe.Go("realtime events", func() { r.pump(t) })
@@ -485,8 +518,9 @@ func (r *rtBackend) instead(t *rtTurn, err error) bool {
 	r.mu.Unlock()
 
 	own := &rtTurn{gen: t.gen, gate: t.gate, tools: t.tools, token: t.token, house: t.house, cfg: t.cfg,
-		told: t.told, refused: t.cfg.Model, again: t.heard}
+		told: t.told, refused: t.cfg.Model, again: t.heard, under: t.under, readBefore: t.readBefore}
 	own.cfg.Model = ""
+	own.ex.heard = t.ex.heard // its own first transcript is the same said twice, and may not come
 	slog.Warn("realtime: the provider refused the chosen model, trying its own",
 		"provider", own.cfg.Provider, "refused", own.refused, "trying", own.model(), "err", err)
 	r.connect(own)
@@ -577,6 +611,7 @@ func (r *rtBackend) End() error {
 		return nil
 	}
 	r.mu.Lock()
+	t.asked = true
 	late := t.late
 	t.late = nil
 	// A session kept for a follow-up can outlast local midnight (a turn's session runs up to
@@ -678,6 +713,7 @@ func (r *rtBackend) pump(t *rtTurn) {
 		switch e.Kind {
 		case realtime.Heard:
 			slog.Info("realtime: heard", "text", activity.Said(e.Text))
+			r.hears(t, e.Text)
 			if t.again {
 				t.again = false
 				continue
@@ -706,8 +742,10 @@ func (r *rtBackend) pump(t *rtTurn) {
 			r.speak(t, t.voice(e.PCM, e.Rate))
 		case realtime.Call:
 			r.calling(t)
+			before := t.hasRead()
 			out := r.call(t, e.Name, e.Args)
 			t.called(e.Name, out)
+			t.keepCall(e.Name, e.Args, out, before)
 			t.send.Lock()
 			_ = t.sess.ToolResult(e.CallID, e.Name, out)
 			t.send.Unlock()
@@ -752,10 +790,11 @@ func (r *rtBackend) finish(t *rtTurn) {
 	t.saying.Reset()
 	spoke := t.spoke
 	t.spoke = false
+	r.remember(t, said)
 	r.mu.Unlock()
 
-	// No listening after it, even for a question: the next turn is a session of its own, which would not
-	// know what the question was.
+	// No listening after it, even for a question: the next turn is a session of its own, which is told
+	// the question for a few minutes (realtime_memory.go) but is not opened by it.
 	if said != "" {
 		slog.Info("realtime: replying", "text", activity.Said(said))
 		r.postFor(t, event{kind: evReplyText, text: said, spoken: spoke})
@@ -1012,7 +1051,7 @@ func (h toolAnswer) log(msg, name, args string) {
 // turn in the same session (End), if the session is still open.
 func (r *rtBackend) late(t *rtTurn, k slowTool, name, args string, h toolAnswer) {
 	h.log("realtime: "+k.what+" finished after it was answered as still running", name, args)
-	note := "(Not said by the user: the " + k.what + " " + name + ", which was still running when it " +
+	note := notSaid + " the " + k.what + " " + name + ", which was still running when it " +
 		"was answered, has now finished. Its result: " + h.result() + ")"
 	r.mu.Lock()
 	open := r.turn == t && r.gen == t.gen
