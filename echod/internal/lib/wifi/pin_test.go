@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // pinSupplicant is a wpa_cli that keeps the pins it is given and writes down what else it is asked. saved
@@ -36,6 +37,7 @@ scan_results)
 	echo "$*" >> $D/asked
 	[ "$1" = set_network ] && echo "$4" > $D/pin
 	[ "$1" = reassociate ] && [ -e $D/refuse ] && { echo FAIL; exit 0; }
+	[ "$1" = reassociate ] && [ -e $D/slow ] && exec sleep 5
 	[ "$1" = bssid_ignore ] && { echo FAIL; exit 0; }
 	echo OK
 	;;
@@ -124,6 +126,22 @@ func TestAPinIsNotLeftBehind(t *testing.T) {
 	}
 	if err := reconfigure(ctx); err != nil || Pinned() {
 		t.Errorf("after a reconfigure: err %v, pinned %v", err, Pinned())
+	}
+}
+
+// The pin comes off when what ended the join is the time it was given.
+func TestAPinComesOffWhenTheTimeRunsOut(t *testing.T) {
+	asked, dir := pinSupplicant(t)
+	if err := os.WriteFile(filepath.Join(dir, "slow"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := PinNext(ctx, "", map[string]bool{}); err == nil || Pinned() {
+		t.Errorf("err %v, pinned %v", err, Pinned())
+	}
+	if got := asked(); got[len(got)-1] != "set_network 0 bssid any" {
+		t.Errorf("asked %q, want the pin taken off last", got)
 	}
 }
 

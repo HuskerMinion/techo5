@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Some Wi-Fi drivers pick the access point themselves, whichever one the supplicant chose. The Echo 2nd
@@ -70,6 +71,9 @@ func PinNext(ctx context.Context, first string, tried map[string]bool) (AP, erro
 	}
 	tried[ap.bssid] = true
 	releasePinLocked(ctx)
+	if ourPin.network != "" && ourPin.network != ap.network {
+		return AP{}, errors.New("wifi: the last network is still kept to one access point")
+	}
 	if _, err := cli(ctx, "set_network", ap.network, "bssid", ap.bssid); err != nil {
 		return AP{}, err
 	}
@@ -77,7 +81,10 @@ func PinNext(ctx context.Context, first string, tried map[string]bool) (AP, erro
 	// The supplicant blames the one it chose for what the driver's choice did, and shuns it for a while.
 	_, _ = cli(ctx, "bssid_ignore", "clear")
 	if err := reassociate(ctx); err != nil {
-		releasePinLocked(ctx)
+		// With a time of its own: ctx may be what ended.
+		undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		releasePinLocked(undo)
 		return AP{}, err
 	}
 	return ap.AP, nil
