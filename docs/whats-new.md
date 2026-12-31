@@ -2,6 +2,19 @@
 
 Every bigger change from September to December 2026, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
 
+- 🧠 **Realtime voice remembers, and unmute from Home Assistant on two more Shows** (v1.6.93, spot-v1.4.93,
+  dot-v1.0.121). For five minutes after an answer, realtime voice knows what you just talked about
+  ([#1392](https://github.com/HuskerMinion/techo5/pull/1392), thanks markusbaumg). It can run Home Assistant scripts you pick, one after another
+  ([#1391](https://github.com/HuskerMinion/techo5/pull/1391), thanks markusbaumg), and its instructions can be 6,000 characters long
+  ([#1434](https://github.com/HuskerMinion/techo5/pull/1434), thanks markusbaumg). Home Assistant can undo its own mute on the Echo Show 5
+  1st gen and the Echo Show 8 1st gen ([#902](https://github.com/HuskerMinion/techo5/issues/902), thanks BenHur2018 and apnar). Dates, weather and voice phrases come in
+  Lithuanian ([#1423](https://github.com/HuskerMinion/techo5/pull/1423), thanks masimusas). An add-on can connect to a Bluetooth device it names, once
+  you agree ([#1409](https://github.com/HuskerMinion/techo5/pull/1409), thanks dwyschka), and a home screen from an add-on can draw the timers
+  ([#1406](https://github.com/HuskerMinion/techo5/pull/1406), thanks mohoel). The first word after the wake word isn't lost when Home Assistant
+  confirms it ([#1444](https://github.com/HuskerMinion/techo5/issues/1444), thanks chrisby4563). The Echo Dot 5th gen with clock dims further in a dark
+  room ([#1445](https://github.com/HuskerMinion/techo5/pull/1445), thanks mpross512), and an Echo's Wi-Fi that stays off is brought back without
+  unplugging it. On Linux 6.18, the Echo Show 5 1st gen's camera uses its JPEG encoder
+  ([#1410](https://github.com/HuskerMinion/techo5/pull/1410), thanks filiporlo). On the Lenovo Smart Clock 1st gen, video plays.
 - 📡 **The Echo Plus 2nd gen, the Lenovo Smart Display 8, and quiet hours of your own** (v1.6.92, spot-v1.4.92,
   dot-v1.0.120). The Echo Plus 2nd gen is supported, and can be Home Assistant's Zigbee or Thread radio
   ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-lidar.md), thanks LeagueRaINi and davidwatters). The Lenovo Smart Display 8 is

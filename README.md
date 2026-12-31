@@ -160,17 +160,15 @@ To ask for music by voice, see [Playing music by voice with Music Assistant](doc
 
 ## What's new
 
-**v1.6.92** (with spot-v1.4.92 and dot-v1.0.120):
+**v1.6.93** (with spot-v1.4.93 and dot-v1.0.121):
 
-- The Echo Plus 2nd gen is supported.
-  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-lidar.md))
-- The Lenovo Smart Display 8 is supported. You build its image on your computer.
-  ([guide](https://github.com/HuskerMinion/techo5-lenovo/blob/main/docs/install-amber.md))
-- Set your own quiet hours, with a start and an end.
-- A title too long for the screen slides on Now Playing.
-- Drawn dashboards show graphs from an apexcharts-card. ([guide](docs/dashboards.md))
-- An intercom call rings for a minute.
-- "Home Assistant" as the wake word can wake the device now.
+- Realtime voice remembers what you just talked about, for five minutes.
+- Realtime voice can run Home Assistant scripts you pick, one after another.
+  ([guide](docs/setup.md#realtime-voice))
+- Home Assistant can undo its own mute on the Echo Show 5 and Echo Show 8, 1st gen.
+- An add-on can connect to a Bluetooth device it names, once you agree.
+- Dates, weather and voice phrases in Lithuanian.
+- The first word after the wake word isn't lost when Home Assistant confirms it.
 
 Older changes are in [docs/whats-new.md](docs/whats-new.md). Every
 [release](https://github.com/HuskerMinion/techo5/releases) has the full list.
