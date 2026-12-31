@@ -225,6 +225,12 @@ func (s *Server) bleOp(a *addon, req addonapi.Request) (any, error) {
 			s.mu.Unlock()
 			return nil, err
 		}
+		s.mu.Lock()
+		dropped := a.ble.linked != connect.Address
+		s.mu.Unlock()
+		if dropped { // the add-on stopped, or let go, before there was a connection to end
+			sink.BLEDisconnect(id)
+		}
 		return nil, nil
 
 	case addonapi.OpBLEDisconnect:

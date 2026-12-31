@@ -21,9 +21,13 @@ type fakeBLE struct {
 	disconnects int
 	writes      [][]byte
 	subs        []addonapi.BLECharacteristic
+	during      func() // runs before the radio knows of the connection
 }
 
 func (f *fakeBLE) BLEConnect(id, address string, random bool) error {
+	if f.during != nil {
+		f.during()
+	}
 	f.mu.Lock()
 	f.connects, f.randoms = append(f.connects, address), append(f.randoms, random)
 	f.mu.Unlock()
@@ -242,6 +246,27 @@ func TestBLELostAndDropped(t *testing.T) {
 }
 
 // The names in "ble" are checked: printable, at most 29 bytes, each once, at most MaxBLENames.
+// An add-on that goes while its connection is being asked for leaves none behind.
+func TestBLEDroppedWhileConnecting(t *testing.T) {
+	r := newRig(t, scale)
+	f := &fakeBLE{s: r.s}
+	f.during = func() {
+		r.s.mu.Lock()
+		a := r.s.addons["meals"]
+		r.s.mu.Unlock()
+		r.s.bleDrop(a)
+	}
+	r.s.SetBLE(f)
+	c := r.dial()
+	r.s.BLESeen(addonapi.BLESeen{Address: scaleAddr, Name: "ES-SNG01"})
+	if err := c.BLEConnect(ctx(t), scaleAddr); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.disconnected(); got != 2 { // the drop's own, too early to end anything, and the one after
+		t.Errorf("disconnected %d times, want 2", got)
+	}
+}
+
 func TestValidBLENames(t *testing.T) {
 	for _, ok := range [][]string{nil, {"ES-SNG01"}, {"Flower care", "LYWSD03MMC"}} {
 		if err := addonapi.ValidBLENames(ok); err != nil {
