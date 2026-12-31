@@ -19,7 +19,10 @@ const (
 	maxFLACBuffer = 1 << 20
 	// maxFLACQueued bounds the decoded samples waiting to be handed over, over 40 seconds of 48 kHz stereo:
 	// a few bytes can stand for a whole frame of silence, so maxFLACBuffer alone does not bound them.
-	maxFLACQueued     = 1 << 22
+	maxFLACQueued = 1 << 22
+	// maxFLACReread bounds the bytes read again for one frame that comes in pieces: each piece has the frame
+	// read from its start, so a large one in very small pieces costs far more than its size.
+	maxFLACReread     = 1 << 27
 	maxFrameSyncTries = 256
 	streamInfoLen     = 34
 )
@@ -31,7 +34,9 @@ type flacDecoder struct {
 	buf   []byte
 	tried int // offset past candidate sync positions already tried for the current frame
 	tries int // number of failed candidate sync tries for the current frame
-	queue [][]int16
+	// reread is how many bytes were read for the current frame without finding it whole.
+	reread int
+	queue  [][]int16
 	// queued is how many samples queue holds.
 	queued int
 	err    error
@@ -107,15 +112,13 @@ func (d *flacDecoder) parseHeader() error {
 
 func (d *flacDecoder) consume(n int) {
 	d.buf = d.buf[:copy(d.buf, d.buf[min(n, len(d.buf)):])]
-	d.tried = 0
-	d.tries = 0
+	d.tried, d.tries, d.reread = 0, 0, 0
 }
 
 func (d *flacDecoder) fail(err error) error {
 	d.err = err
 	d.buf = nil
-	d.tried = 0
-	d.tries = 0
+	d.tried, d.tries, d.reread = 0, 0, 0
 	d.queue, d.queued = nil, 0
 	d.fd = nil
 	return err
@@ -182,6 +185,7 @@ func (d *flacDecoder) tryDecode(end int) (bool, error) {
 		d.consume(end)
 		return true, nil
 	}
+	d.reread += end
 	if errors.Is(err, flac.ErrTruncatedStream) {
 		return false, nil
 	}
@@ -215,6 +219,9 @@ func (d *flacDecoder) feedAndParse(chunk []byte) error {
 	for len(d.buf) >= 2 {
 		if d.queued > maxFLACQueued {
 			return d.fail(fmt.Errorf("sendspin: flac: more than %d decoded samples waiting", maxFLACQueued))
+		}
+		if d.reread > maxFLACReread {
+			return d.fail(errors.New("sendspin: flac: a frame in too many pieces"))
 		}
 		sync := nextSync(d.buf, 0)
 		if sync < 0 {

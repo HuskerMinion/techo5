@@ -407,3 +407,24 @@ func TestFLACBoundsWhatWaitsDecoded(t *testing.T) {
 		t.Error("nothing decoded from the frames one by one")
 	}
 }
+
+// A large frame in very small pieces is read again from its start for each, so that has a limit.
+func TestFLACBoundsAFrameInTooManyPieces(t *testing.T) {
+	encoded, _ := flacStream(t, 1)
+	d, err := newFLACDecoder(encoded[:42])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.close()
+	if _, err := d.decode(encoded[42:64]); err != nil {
+		t.Fatal(err)
+	}
+	fd := d.(*flacDecoder)
+	if fd.reread == 0 {
+		t.Fatal("reading a frame that is not whole was not counted")
+	}
+	fd.reread = maxFLACReread + 1
+	if _, err := d.decode(encoded[64:65]); err == nil {
+		t.Error("read on past the limit")
+	}
+}
