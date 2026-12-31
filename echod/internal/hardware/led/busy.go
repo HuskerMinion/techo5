@@ -34,10 +34,11 @@ const (
 // that got it there, held still because nothing is running to animate it.
 var UpdateColor = Color{R: 0x00, G: 0xB0, B: 0xC0}
 
-// busyLimit is the longest any one piece of work may hold the ring. Whatever ends a busy indication is
-// a signal from elsewhere, and a signal that never arrives would otherwise animate the device for
-// ever.
-const busyLimit = time.Minute
+// busyLimit is the longest any one piece of work may hold the ring without a word from it. Whatever
+// ends a busy indication is a signal from elsewhere, and a signal that never arrives would otherwise
+// animate the device for ever. Work that takes longer says it is still going (Still), and the limit
+// is counted from when it last did. A variable for the tests.
+var busyLimit = time.Minute
 
 // appearance is the motion and color for a kind of work. One motion for all of them on purpose: it
 // means "working", and it is the color that says at what.
@@ -120,6 +121,26 @@ func (t *Task) Done() {
 	t.timer.Stop()
 	t.busy.tasks = slices.Delete(t.busy.tasks, i, i+1)
 	t.busy.show()
+}
+
+// Still says the work is still under way, for work that can take longer than busyLimit and knows that
+// it is going (an update's download and install report their progress): the limit is counted again
+// from now, so it ends the indication only once the work has gone quiet for that long, which is what
+// it is for. Without it an update that took more than a minute lost the ring halfway, with "giving up
+// a busy indication nothing finished" in the log for work that was finishing. Safe on nothing and on
+// work that is over.
+func (t *Task) Still() {
+	if t == nil {
+		return
+	}
+
+	t.busy.mu.Lock()
+	defer t.busy.mu.Unlock()
+
+	if slices.Index(t.busy.tasks, t) < 0 {
+		return
+	}
+	t.timer.Reset(busyLimit)
 }
 
 // Running reports whether anything is working, for whoever wants to know without holding a task.
