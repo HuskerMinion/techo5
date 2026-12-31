@@ -23,6 +23,18 @@ type words struct {
 }
 
 var langs = map[string]*words{
+	"lt": {
+		days:        [7]string{"sekmadienis", "pirmadienis", "antradienis", "trečiadienis", "ketvirtadienis", "penktadienis", "šeštadienis"},
+		shortDays:   [7]string{"Sk", "Pr", "An", "Tr", "Kt", "Pn", "Št"},
+		months:      [12]string{"sausio", "vasario", "kovo", "balandžio", "gegužės", "birželio", "liepos", "rugpjūčio", "rugsėjo", "spalio", "lapkričio", "gruodžio"},
+		shortMonths: [12]string{"saus.", "vas.", "kov.", "bal.", "geg.", "birž.", "liep.", "rugpj.", "rugs.", "spal.", "lapkr.", "gruod."},
+		sky: map[string]string{
+			"clear-night": "Giedra", "cloudy": "Debesuota", "exceptional": "Pavojingi orai", "fog": "Rūkas", "hail": "Kruša",
+			"lightning": "Perkūnija", "lightning-rainy": "Lietus su perkūnija", "partlycloudy": "Su pragiedruliais",
+			"pouring": "Liūtis", "rainy": "Lietus", "snowy": "Sniegas", "snowy-rainy": "Šlapdriba",
+			"sunny": "Saulėta", "windy": "Vėjuota", "windy-variant": "Vėjuota",
+		},
+	},
 	"ja": {
 		days:        [7]string{"日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"},
 		shortDays:   [7]string{"日", "月", "火", "水", "木", "金", "土"},
@@ -195,6 +207,9 @@ var langs = map[string]*words{
 	},
 }
 
+// ltMonths are the nominative Lithuanian month headings; dates use the genitive.
+var ltMonths = [12]string{"sausis", "vasaris", "kovas", "balandis", "gegužė", "birželis", "liepa", "rugpjūtis", "rugsėjis", "spalis", "lapkritis", "gruodis"}
+
 // plMonths are the Polish months on their own, as a calendar heads one: a date says "5 stycznia",
 // but the month is "Styczeń 2026".
 var plMonths = [12]string{"styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"}
@@ -208,6 +223,9 @@ var ruMonths = [12]string{"январь", "февраль", "март", "апр�
 // And the words of the clock styles that list a day: the Agenda's (today, tomorrow, an event under way
 // or all day, a calendar with nothing on it) and the World clock's (a place a day ahead or behind).
 var phrases = map[string]map[string]string{
+	"lt": {"here": "Čia", "today": "Šiandien", "alarm": "Žadintuvas", "snoozed": "Atidėta iki", "tomorrow": "Rytoj", "yesterday": "Vakar",
+		"now": "Dabar", "allday": "Visą dieną", "nothing": "Kalendoriuje nėra įvykių", "nothingtoday": "Šiandien nėra įvykių",
+		"nothingelse": "Šiandien daugiau nieko", "upcoming": "ARTIMIAUSI", "nothingsoon": "Nieko nenumatyta"},
 	"ja": {"here": "現在地", "today": "今日", "alarm": "アラーム", "snoozed": "スヌーズ終了", "tomorrow": "明日", "yesterday": "昨日",
 		"now": "現在", "allday": "終日", "nothing": "予定はありません", "nothingtoday": "今日の予定はありません",
 		"nothingelse": "今日の予定は以上です", "upcoming": "今後の予定", "nothingsoon": "今後の予定はありません"},
@@ -310,6 +328,9 @@ func MonthYear(t time.Time, lang string) string {
 	if lang == "ja" {
 		return t.Format("2006年1月")
 	}
+	if lang == "lt" {
+		return strconv.Itoa(t.Year()) + " m. " + ltMonths[t.Month()-1]
+	}
 	if lang == "pl" {
 		return up(plMonths[t.Month()-1]) + " " + strconv.Itoa(t.Year())
 	}
@@ -324,6 +345,9 @@ func MonthYear(t time.Time, lang string) string {
 
 // ShortMonthYear is MonthYear where there is less room: "Oct 2026", "Okt. 2026".
 func ShortMonthYear(t time.Time, lang string) string {
+	if lang == "lt" {
+		return strconv.Itoa(t.Year()) + " m. " + langs["lt"].shortMonths[t.Month()-1]
+	}
 	if lang == "ja" {
 		return t.Format("2006年1月")
 	}
@@ -346,6 +370,8 @@ func LongDate(t time.Time, lang string) string {
 	}
 	d, m := w.days[t.Weekday()], w.months[t.Month()-1]
 	switch lang {
+	case "lt":
+		return up(d) + ", " + m + " " + day(t) + " d."
 	case "de":
 		return up(d) + ", " + day(t) + ". " + m
 	case "ca", "ca-valencia":
@@ -369,6 +395,8 @@ func ShortDate(t time.Time, lang string) string {
 	}
 	d, m := w.shortDays[t.Weekday()], w.shortMonths[t.Month()-1]
 	switch lang {
+	case "lt":
+		return up(d) + ", " + m + " " + day(t) + " d."
 	case "de":
 		return up(d) + "., " + day(t) + ". " + m
 	case "ca", "ca-valencia", "es", "gl", "pl", "pt", "ro", "ru", "tr":
@@ -404,6 +432,8 @@ func MonthDay(t time.Time, lang string) string {
 	}
 	m := w.months[t.Month()-1]
 	switch lang {
+	case "lt":
+		return m + " " + day(t) + " d."
 	case "de":
 		return day(t) + ". " + m
 	case "ca", "ca-valencia":
@@ -425,6 +455,9 @@ func ShortMonthDay(t time.Time, lang string) string {
 		return t.Format("Jan 2")
 	}
 	m := w.shortMonths[t.Month()-1]
+	if lang == "lt" {
+		return m + " " + day(t) + " d."
+	}
 	if lang == "de" {
 		return day(t) + ". " + m
 	}
@@ -438,6 +471,9 @@ func PhotoDate(t time.Time, lang string) string {
 		return t.Format("2006年1月2日")
 	}
 	y := strconv.Itoa(t.Year())
+	if lang == "lt" {
+		return y + " m. " + MonthDay(t, lang)
+	}
 	if _, ok := langs[lang]; !ok {
 		return MonthDay(t, lang) + ", " + y
 	}
@@ -489,6 +525,15 @@ func Sky(cond, lang string) string {
 	return up(strings.ReplaceAll(cond, "_", " "))
 }
 
+// WeatherTemperature localizes the decimal separator in the already formatted clock weather reading.
+// Keep canonical numbers and API values unchanged.
+func WeatherTemperature(value, lang string) string {
+	if lang == "lt" {
+		return strings.ReplaceAll(value, ".", ",")
+	}
+	return value
+}
+
 // Upper is s in capitals as lang writes them. Turkish capitalizes i as a dotted İ (and ı as I), which
 // strings.ToUpper does not know: "Pazartesi" is PAZARTESİ, not PAZARTESI.
 func Upper(lang, s string) string {
@@ -509,6 +554,8 @@ func UpperRune(lang string, r rune) rune {
 // OnThisDay is the heading for an "On this day" memories collage in lang.
 func OnThisDay(lang string) string {
 	switch lang {
+	case "lt":
+		return "Šią dieną"
 	case "pt":
 		return "Neste dia"
 	case "ru":
@@ -533,6 +580,11 @@ func YearsAgo(lang string, years int) string {
 
 func yearsAgo(lang string, years int) string {
 	switch lang {
+	case "lt":
+		if years%10 == 0 || (years%100 >= 11 && years%100 <= 19) {
+			return fmt.Sprintf("prieš %d metų", years)
+		}
+		return fmt.Sprintf("prieš %d metus", years)
 	case "ca", "ca-valencia":
 		if years == 1 {
 			return "fa 1 any"

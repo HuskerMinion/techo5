@@ -1327,7 +1327,7 @@ other Shows don't have the switches.
   [Video](video.md).
 - **Screen language** (Settings → General): the language of the screen. German, Catalan, Dutch, French, Galician,
   Italian, Japanese, Polish, Romanian, Spanish, Turkish and Valencian translate the whole screen, settings included (Dutch
-  almost all of it). Portuguese and Russian write the clock's day and date, the forecast's days, the weather's
+  almost all of it). Portuguese, Russian and Lithuanian write the clock's day and date, the forecast's days, the weather's
   words and the alarm after the date; the rest stays in English, as with *Match all* or *English*.
   Untranslated messages fall back to English ([how far each language is](translating.md)). The setup
   page follows it too. It also picks which words the screen listens for. It
