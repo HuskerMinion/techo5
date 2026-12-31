@@ -1728,6 +1728,17 @@ With one of Amazon's wake words the device knows when the word ended. A request 
 with this switch on, then starts there instead of a quarter of a second back. The Echo 2nd gen's older
 engine does not say, so there it stays a quarter of a second.
 
+**Microphone pre-roll length** is a number in Home Assistant (the device's microphone settings), 0 to 1000 ms,
+for when the first word of a request said without a break is still missing ("the light on" for "turn the
+light on"). At 0, the default, it is the quarter of a second above, and nothing when Home Assistant's own
+engine heard the word (**Wake word on Home Assistant**): that engine hears it a moment after it ends too, and
+what was said until then doesn't go to speech-to-text. Set it, and both send that much of what was said before
+the word was heard, unless you paused after the word: then nothing from before the pause is sent, so the end
+of the word isn't taken for the request, and you have about 3 seconds to begin. Start at 300 and go up by 100
+at a time. More of the wake word can then reach speech-to-text with the request, and in a room nearly as loud
+as you are a pause can't be told. Where the device knows when the word ended, its own wakes still start there.
+With a wake sound it follows the switch above, and needs echo cancellation on.
+
 On the setup page (Sound) or in Home Assistant, **Night volume** turns the device down to that
 level as quiet hours start, if it is louder, and back to where it was as they end. Turned up or down
 during the night, it stays where it was put. Changing Night volume during the night moves the device to

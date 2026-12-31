@@ -1,5 +1,7 @@
 package config
 
+import "time"
+
 // Microphone is the array: whether it is cut, how it is combined, and how hard it is driven.
 type Microphone struct {
 	// ASP is the persisted user selection; fallback never overwrites it.
@@ -56,6 +58,12 @@ type Microphone struct {
 	// speech-to-text as its last two syllables). It needs Cancel: without it the turn waits the sound out
 	// and sends no history.
 	PrerollWithSound bool `json:"preroll_with_sound,omitempty"`
+
+	// PrerollLength is how much of what was said before a wake word was heard a turn sends, in
+	// milliseconds. Zero, the default, leaves it to the device: 250 ms for a wake it heard itself, and
+	// none for one Home Assistant's engine heard while streaming (Wake word on Home Assistant), whose
+	// audio until then went to Home Assistant's wake word stage and not to speech-to-text.
+	PrerollLength int `json:"preroll_length_ms,omitempty"`
 
 	// Noise measures how loud the room is for the ambient noise sensor. Off unless somebody turns it on:
 	// it is a new use of the microphones, even if only a number leaves them.
@@ -236,6 +244,20 @@ func (w MicrophoneWriter) Denoise(v bool) error {
 // DeviceEnds is whether the device ends a turn when it hears the speaker stop.
 func (w MicrophoneWriter) DeviceEnds(v bool) error {
 	return w.st.Update(func(c *Config) { c.Microphone.PipelineEnds = !v })
+}
+
+// MaxPrerollLength is the most PrerollLength can be, in milliseconds: the word and the start of the request.
+const MaxPrerollLength = 1000
+
+// Preroll is PrerollLength as a duration, within its range; zero leaves it to the device.
+func (m Microphone) Preroll() time.Duration {
+	return time.Duration(min(max(m.PrerollLength, 0), MaxPrerollLength)) * time.Millisecond
+}
+
+// PrerollLength is how much of what was said before the wake word a turn sends, in milliseconds.
+func (w MicrophoneWriter) PrerollLength(ms int) error {
+	ms = min(max(ms, 0), MaxPrerollLength)
+	return w.st.Update(func(c *Config) { c.Microphone.PrerollLength = ms })
 }
 
 // PrerollWithSound is whether a turn with a wake sound keeps the 250 ms before the wake word.

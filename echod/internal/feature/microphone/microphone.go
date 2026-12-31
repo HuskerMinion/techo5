@@ -32,6 +32,7 @@ type Microphone struct {
 	denoise     *esphome.Switch
 	ends        *esphome.Switch
 	preroll     *esphome.Switch // the 250 ms before the wake word, with a wake sound too
+	prerollLen  *esphome.Number // how much from before the wake word, 0 for the device's own choice
 	pause       *esphome.Number // how long a pause ends a turn
 	sensitivity *esphome.Number
 }
@@ -112,6 +113,16 @@ func build() *Microphone {
 				Category: esphome.CategoryConfig,
 			},
 		},
+		prerollLen: &esphome.Number{
+			Base: esphome.Base{
+				ObjectID: "microphone_preroll_length",
+				Name:     "Microphone pre-roll length",
+				Icon:     "mdi:rewind-outline",
+				Category: esphome.CategoryConfig,
+			},
+			Min: 0, Max: config.MaxPrerollLength, Step: 50, Unit: "ms",
+			Mode: esphome.NumberBox,
+		},
 		pause: &esphome.Number{
 			Base: esphome.Base{
 				ObjectID: "microphone_end_of_speech_pause",
@@ -147,7 +158,7 @@ func build() *Microphone {
 	for _, b := range []*esphome.Base{
 		&m.aspSelected.Base, &m.aspActive.Base,
 		&m.mixing.Base, &m.gain.Base, &m.leveling.Base, &m.cancel.Base, &m.engine.Base, &m.denoise.Base,
-		&m.ends.Base, &m.preroll.Base, &m.pause.Base, &m.sensitivity.Base,
+		&m.ends.Base, &m.preroll.Base, &m.prerollLen.Base, &m.pause.Base, &m.sensitivity.Base,
 	} {
 		b.DeviceID = component.DeviceMicrophone
 	}
@@ -206,6 +217,14 @@ func build() *Microphone {
 	}
 
 	// Read by each turn as it opens, like the end of speech switch.
+	m.prerollLen.OnCommand = func(v float32) {
+		ms := min(max(int(v+0.5), 0), config.MaxPrerollLength)
+		m.prerollLen.Set(float32(ms))
+		if err := config.Set().Microphone().PrerollLength(ms); err != nil {
+			slog.Error("saving the pre-roll length failed", "err", err)
+		}
+		slog.Info("microphone pre-roll length", "ms", ms)
+	}
 	m.preroll.OnCommand = func(on bool) {
 		m.preroll.Set(on)
 		if err := config.Set().Microphone().PrerollWithSound(on); err != nil {
@@ -242,7 +261,7 @@ func build() *Microphone {
 func (m *Microphone) Name() string { return "microphone settings" }
 
 func (m *Microphone) Entities() []esphome.Entity {
-	return append([]esphome.Entity{m.aspSelected, m.aspActive, m.mixing, m.gain, m.leveling, m.cancel, m.engine, m.denoise, m.ends, m.preroll,
+	return append([]esphome.Entity{m.aspSelected, m.aspActive, m.mixing, m.gain, m.leveling, m.cancel, m.engine, m.denoise, m.ends, m.preroll, m.prerollLen,
 		m.pause, m.sensitivity},
 		buildEntities()...)
 }
@@ -282,6 +301,8 @@ func (m *Microphone) Restore(c config.Config) {
 
 	m.preroll.Set(c.Microphone.PrerollWithSound)
 	slog.Info("restored", "what", m.preroll.ObjectID, "using", c.Microphone.PrerollWithSound)
+	m.prerollLen.Set(float32(c.Microphone.Preroll().Milliseconds()))
+	slog.Info("restored", "what", m.prerollLen.ObjectID, "using", c.Microphone.Preroll())
 
 	m.pause.Set(float32(c.Microphone.EndPauseTenths()) / 10)
 	slog.Info("restored", "what", m.pause.ObjectID, "using", c.Microphone.EndPauseTenths())

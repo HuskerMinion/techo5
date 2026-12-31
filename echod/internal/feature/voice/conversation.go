@@ -1887,6 +1887,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	if n.confirmed {
 		ended = n.wordEnded // not the crossing's, which can be the word said again since (#1444)
 	}
+	var settle bool // what is sent from before is only wanted without a pause after the word (preroll.go)
 	if preAudio == nil {
 		// A wake word's turn opens a moment after the word was heard (the mute check, the ducking, the
 		// sound queued): the history covers that too.
@@ -1922,6 +1923,14 @@ func (c *conversation) start(n nextTurn) (started bool) {
 					atEnd = max(atEnd, history)
 				}
 				history = atEnd
+			} else if set := prerollSet(slot); set > 0 && n.woke && !n.followUp && !n.confirmed && !n.overTurn {
+				// Microphone pre-roll length, in place of the fixed mic.History, and counted from when the word
+				// was heard: a turn that waited for a run to close opens later. No further into a reply of this
+				// device's own than before. The word itself can be in it, and is not the speaker starting on
+				// the request.
+				history = min(max(heard, n.waited)+set, max(history, c.clearOfReply()))
+				afterAsk = max(heard, time.Millisecond)
+				settle = true
 			}
 			if n.overTurn && !n.confirmed && !holdsForTone(slot, n.followUp) {
 				var sinceEnd time.Duration
@@ -1948,7 +1957,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			return false
 		}
 	} else {
-		c.startAudio(slot, n.followUp, hadAudio(n), history, afterAsk, replyHold, n.chimed, preAudio)
+		c.startAudio(slot, n.followUp, hadAudio(n), settle, history, afterAsk, replyHold, n.chimed, preAudio)
 	}
 	// The phrase is logged for a follow-up too, because it is what chose the pipeline — not because
 	// anyone said it.
@@ -2782,9 +2791,10 @@ func (c *conversation) ringSamples() int {
 // startAudio begins sending microphone frames. The streamer only reads, so it needs no coordination
 // beyond being told to stop. continued is a run that has had the audio up to now already; afterAsk is
 // the tail of history since a confirmed candidate was asked about (#832), zero otherwise; replyHold
-// is how long live frames must wait for a preceding reply or announcement to clear (#960). preAudio
-// is non-nil when start already took history and subscribed to live frames ahead of the start request.
-func (c *conversation) startAudio(slot int, followUp, continued bool, history, afterAsk, replyHold time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
+// is how long live frames must wait for a preceding reply or announcement to clear (#960). settle leaves
+// out of the history what was said before a pause (settled). preAudio is non-nil when start already took
+// history and subscribed to live frames ahead of the start request.
+func (c *conversation) startAudio(slot int, followUp, continued, settle bool, history, afterAsk, replyHold time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
 	var (
 		ctx    context.Context
 		cancel context.CancelFunc
@@ -2812,7 +2822,7 @@ func (c *conversation) startAudio(slot int, followUp, continued bool, history, a
 		}
 		defer streams.Done()
 		defer listened()
-		c.stream(ctx, be, slot, followUp, continued, id, history, afterAsk, replyHold, chimed, preAudio)
+		c.stream(ctx, be, slot, followUp, continued, settle, id, history, afterAsk, replyHold, chimed, preAudio)
 	})
 }
 
@@ -2841,7 +2851,7 @@ func hadAudio(n nextTurn) bool { return n.continued && !n.confirmed }
 
 // stream sends microphone frames until it is told to stop. chimed is when the wake sound played, for a
 // turn whose wake word chimed as it was heard (#727), zero for one that chimed as it opened.
-func (c *conversation) stream(ctx context.Context, be backend, slot int, followUp, continued bool, id string, history, afterAsk, replyHold time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
+func (c *conversation) stream(ctx context.Context, be backend, slot int, followUp, continued, settle bool, id string, history, afterAsk, replyHold time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
 	var (
 		frames      <-chan []int16
 		pre         []int16
@@ -2856,11 +2866,18 @@ func (c *conversation) stream(ctx context.Context, be backend, slot int, followU
 		frames, pre, unlisten = preAudio.frames, preAudio.pre, preAudio.unlisten
 		wakeSamples, lv, hasLV, at, chimePlayed = preAudio.wakeSamples, preAudio.lv, true, preAudio.at, preAudio.chimePlayed
 	} else {
-		frames, pre, unlisten = c.listenHistory("turn", history)
+		reach := history
+		if settle {
+			reach = min(history+roomBefore, mic.Held)
+		}
+		frames, pre, unlisten = c.listenHistory("turn", reach)
 	}
 	defer unlisten()
 	if preAudio != nil && ctx.Err() != nil {
 		return
+	}
+	if settle && preAudio == nil {
+		pre = settled(ctx, pre, samplesIn(history), samplesIn(afterAsk), frames)
 	}
 	// How long before the end of the history the sound began places it in what is sent.
 	ago := time.Duration(-1)
