@@ -85,6 +85,7 @@ type Proxy struct {
 
 	mu     sync.Mutex
 	active bool
+	on     bool // the proxy was switched on when the radio was last matched to what is wanted
 	// held counts Holds: while any is out the radio is off, scanning and iBeacon both.
 	held int
 	// lent is the held radio out on Offer: tune leaves it alone until it comes back.
@@ -486,8 +487,8 @@ func (b *Proxy) tune(beacon beaconState) bool {
 
 	b.mu.Lock()
 	settled := want == b.radio.Running() && scan == b.radio.Scanning() &&
-		(!scan || active == b.active) && !lost
-	b.active = active
+		(!scan || active == b.active) && enabled == b.on && !lost
+	b.active, b.on = active, enabled
 	b.mu.Unlock()
 
 	if settled {
@@ -496,10 +497,11 @@ func (b *Proxy) tune(beacon beaconState) bool {
 	if b.radio.Running() {
 		b.radio.Stop()
 	}
+	if !enabled || !want {
+		// Said with a watcher's scan going on too: for Home Assistant the scanner stopped with the switch.
+		_ = b.proxy.Report(esphome.ScannerStopped)
+	}
 	if !want {
-		if enabled {
-			_ = b.proxy.Report(esphome.ScannerStopped)
-		}
 		return true
 	}
 
@@ -538,7 +540,8 @@ func (b *Proxy) found(a ble.Advertisement) {
 	tell(a)
 	// The radio stays up to preserve its Home Assistant scan state, but reports have nowhere to go
 	// before a client subscribes and would only fill the queue.
-	if !b.proxy.Subscribed() {
+	// With the proxy off the radio scans only for a watcher, and Home Assistant hears none of it.
+	if !b.proxy.Subscribed() || !b.Enabled() {
 		return
 	}
 	select {

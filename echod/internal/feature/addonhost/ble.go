@@ -126,8 +126,9 @@ func (b *hostBLE) follow() {
 	for _, id := range stopped {
 		b.mu.Lock()
 		l := b.links[id]
+		ended := l == nil || l.gone // meanwhile, and told so
 		b.mu.Unlock()
-		if l == nil {
+		if ended {
 			continue
 		}
 		b.BLEDisconnect(id)

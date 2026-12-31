@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 
@@ -24,7 +25,8 @@ type watcher struct {
 }
 
 var (
-	watchMu  sync.Mutex
+	watchMu sync.Mutex
+	// watchers is replaced and never changed in place: tell reads it without the lock.
 	watchers []*watcher
 )
 
@@ -34,7 +36,7 @@ var (
 func (b *Proxy) Watch(fn func(ble.Advertisement)) (stop func()) {
 	w := &watcher{fn: fn}
 	watchMu.Lock()
-	watchers = append(watchers, w)
+	watchers = append(slices.Clone(watchers), w)
 	watchMu.Unlock()
 	b.apply()
 	var once sync.Once
@@ -43,7 +45,7 @@ func (b *Proxy) Watch(fn func(ble.Advertisement)) (stop func()) {
 			watchMu.Lock()
 			for i, x := range watchers {
 				if x == w {
-					watchers = append(watchers[:i], watchers[i+1:]...)
+					watchers = slices.Concat(watchers[:i], watchers[i+1:])
 					break
 				}
 			}
