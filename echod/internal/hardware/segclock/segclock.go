@@ -178,15 +178,17 @@ type Clock struct {
 	// nothing driving it, and a clock redrawn every second would otherwise be an I2C write every second.
 	// Nil until the first write, since what is on the readout before that is not ours to assume.
 	last *Frame
-	// lastBrightness is the module brightness written, nil until the first and after a failed write, and
-	// lastSegments the value the lit segments were last given with it.
+	// lastBrightness is the module brightness written (the matrix's white balance), nil until the first and
+	// after a failed write, and lastSegments the value the lit segments were last given with it.
 	lastBrightness *byte
 	lastSegments   byte
 
 	// matrix is the dot matrix's three driver directories (matrix.go), nil on the four-digit readout, and
-	// lastMatrix what was last written to them.
-	matrix     []string
-	lastMatrix *matrixFrames
+	// lastMatrix what was last written to them. whiteBalance is each driver's white balance attribute, which
+	// dims the matrix as the module brightness does the readout; nil where the drivers have none.
+	matrix       []string
+	lastMatrix   *matrixFrames
+	whiteBalance []string
 }
 
 // New is the readout written through the frame attribute at path: for the tests, and the tools'
@@ -234,25 +236,22 @@ func drive(level byte) (segments, module byte) {
 }
 
 // ShowFace shows f with its lit LEDs at level: 0 dark, 1 very dim, 255 the driver's full scale. A readout
-// with no module brightness is dimmed by the frame alone.
+// with no module brightness, or a matrix with no white balance, is dimmed by the frame alone.
 func (c *Clock) ShowFace(f Face, level byte) error {
-	if c.matrix != nil {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return c.showMatrixLocked(matrixFace(f, level))
-	}
-	if c.brightnessPath == "" || level == 0 {
-		return c.Show(f.Frame(level))
-	}
-	segments, module := drive(level)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.dims() || level == 0 {
+		return c.showFaceLocked(f, level)
+	}
+	segments, module := drive(level)
+	if c.matrix != nil {
+		segments, module = driveMatrix(level)
+	}
 	// The two are written one after the other. Whichever goes down is first, so that crossing minFrame
 	// does not flash. On a dark readout it is the module brightness, whatever the segments last had.
-	dark := c.last != nil && *c.last == Frame{}
-	down := !dark && segments < c.lastSegments
+	down := !c.darkLocked() && segments < c.lastSegments
 	if down {
-		if err := c.showLocked(f.Frame(segments)); err != nil {
+		if err := c.showFaceLocked(f, segments); err != nil {
 			return err
 		}
 	}
@@ -263,19 +262,46 @@ func (c *Clock) ShowFace(f Face, level byte) error {
 	if down {
 		return nil
 	}
-	return c.showLocked(f.Frame(segments))
+	return c.showFaceLocked(f, segments)
+}
+
+// dims is whether there is a second control below minFrame: the readout's module brightness, or the
+// matrix's white balance.
+func (c *Clock) dims() bool { return c.brightnessPath != "" || c.whiteBalance != nil }
+
+// darkLocked is whether what was last written lights nothing.
+func (c *Clock) darkLocked() bool {
+	if c.matrix != nil {
+		return c.lastMatrix != nil && *c.lastMatrix == matrixFrames{}
+	}
+	return c.last != nil && *c.last == Frame{}
+}
+
+// showFaceLocked writes f with its lit LEDs at value, by the frame alone.
+func (c *Clock) showFaceLocked(f Face, value byte) error {
+	if c.matrix != nil {
+		return c.showMatrixLocked(matrixFace(f, value))
+	}
+	return c.showLocked(f.Frame(value))
 }
 
 func (c *Clock) setBrightnessLocked(level byte) error {
 	if c.lastBrightness == nil || *c.lastBrightness != level {
-		value := fmt.Sprintf("%02X", level)
-		if err := os.WriteFile(c.brightnessPath, []byte(strings.Repeat(value, LEDs/3)+"\n"), 0o644); err != nil {
+		if err := c.writeBrightness(level); err != nil {
 			c.lastBrightness = nil
 			return err
 		}
 		c.lastBrightness = &level
 	}
 	return nil
+}
+
+func (c *Clock) writeBrightness(level byte) error {
+	if c.matrix != nil {
+		return c.writeWhiteBalance(level)
+	}
+	value := fmt.Sprintf("%02X", level)
+	return os.WriteFile(c.brightnessPath, []byte(strings.Repeat(value, LEDs/3)+"\n"), 0o644)
 }
 
 func (c *Clock) showLocked(f Frame) error {
@@ -296,10 +322,7 @@ func (c *Clock) showLocked(f Frame) error {
 func (c *Clock) Off() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.matrix != nil {
-		return c.showMatrixLocked(matrixFrames{})
-	}
-	if err := c.showLocked(Frame{}); err != nil {
+	if err := c.showFaceLocked(Face{}, 0); err != nil {
 		return err
 	}
 	if c.lastBrightness != nil {
