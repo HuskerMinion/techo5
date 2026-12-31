@@ -167,3 +167,43 @@ func TestHomeAssistantThresholdsAndEntities(t *testing.T) {
 		t.Errorf("slot 1 explicit 0.85 = %v, want 0.85", got)
 	}
 }
+
+// The threshold for room sound is shown as the normal one until it is set, through a change of the
+// normal threshold and a change of wake word, and stays where it was put afterwards.
+func TestTheRoomSoundThresholdIsShownFollowingTheNormalOneUntilSet(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	w := Get()
+	w.Restore(config.Get())
+	room := func(slot int) float32 { return w.slots[slot].roomThreshold.Get() }
+
+	if got := room(0); got != float32(config.DefaultThreshold) {
+		t.Fatalf("never set: entity shows %v, want the normal %v", got, config.DefaultThreshold)
+	}
+	w.slots[0].threshold.OnCommand(0.9)
+	if got := room(0); got != float32(0.9) {
+		t.Errorf("normal threshold moved to 0.9: entity shows %v", got)
+	}
+	if err := config.Set().Wake(1).ID("home_assistant"); err != nil {
+		t.Fatal(err)
+	}
+	w.SyncThresholds()
+	if got := room(1); got != float32(config.HomeAssistantDefaultThreshold) {
+		t.Errorf("slot 1 switched to home_assistant: entity shows %v, want %v", got, config.HomeAssistantDefaultThreshold)
+	}
+
+	w.slots[0].roomThreshold.OnCommand(0.95)
+	if got := RoomThreshold(0); float32(got) != float32(0.95) {
+		t.Fatalf("RoomThreshold(0) = %v, want 0.95", got)
+	}
+	if got := float32(Threshold(0)); got != float32(0.9) {
+		t.Errorf("setting it moved the normal threshold to %v", got)
+	}
+	w.slots[0].threshold.OnCommand(0.8)
+	w.SyncThresholds()
+	if got := room(0); got != float32(0.95) {
+		t.Errorf("set to 0.95, then the normal threshold moved: entity shows %v", got)
+	}
+	if got := RoomThreshold(1); got != config.HomeAssistantDefaultThreshold {
+		t.Errorf("slot 0's value reached slot 1: %v", got)
+	}
+}

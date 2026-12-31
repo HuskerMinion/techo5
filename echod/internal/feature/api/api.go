@@ -27,6 +27,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/bluetooth"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/detect"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/sendspin"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
@@ -165,6 +166,8 @@ func Get() *API {
 		component.Relist.Listen(func(struct{}) { shared.relist.Store(true) })
 		component.Fire.Listen(func(e component.Event) { shared.fire(e) })
 		component.CallService.Listen(func(c component.Call) { shared.call(c) })
+		// Room sound holds only while a connection is open, and detect cannot ask here itself.
+		detect.HomeConnected = shared.Connected
 	})
 	return shared
 }

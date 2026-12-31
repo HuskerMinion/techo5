@@ -29,6 +29,35 @@ func TestRepeatedWord(t *testing.T) {
 	}
 }
 
+// The threshold for room sound is the normal one until it is set, whichever word the slot holds, so
+// Room sound changes nothing by itself. Once set it stays where it was put.
+func TestRoomThresholdFollowsTheNormalOneUntilSet(t *testing.T) {
+	for _, tc := range []struct {
+		word WakeWord
+		want float64
+	}{
+		{WakeWord{Threshold: 0.85}, 0.85},
+		{WakeWord{Threshold: 0.95}, 0.95},
+		{WakeWord{ID: "home_assistant", Threshold: 0.85}, HomeAssistantDefaultThreshold},
+		{WakeWord{ID: "home_assistant", Threshold: 0.85, ThresholdChosen: true}, 0.85},
+	} {
+		if got := tc.word.RoomThresholdAt(); got != tc.want {
+			t.Errorf("%+v: got %v, want %v", tc.word, got, tc.want)
+		}
+	}
+	w := WakeWord{Threshold: 0.85, RoomThreshold: 0.93}
+	if got := w.RoomThresholdAt(); got != 0.93 {
+		t.Errorf("explicit threshold = %v, want 0.93", got)
+	}
+	w.Threshold = 0.91
+	if got := w.RoomThresholdAt(); got != 0.93 {
+		t.Errorf("changing the normal threshold changed the explicit room sound threshold to %v", got)
+	}
+	if got := w.PlayingThresholdAt(); got-0.81 > 1e-9 || 0.81-got > 1e-9 {
+		t.Errorf("the room sound threshold moved the playing one to %v, want 0.81", got)
+	}
+}
+
 func TestPlayingThresholdFallback(t *testing.T) {
 	for _, tc := range []struct{ threshold, want float64 }{
 		{0.85, 0.75}, {0.95, 0.85}, {0.52, 0.50},

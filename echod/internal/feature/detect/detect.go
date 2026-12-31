@@ -99,6 +99,13 @@ type Detect struct {
 	// direction is Wake word direction and its switch, nil on a board that cannot tell (newDirection).
 	direction *direction
 
+	// room is Room sound: Home Assistant saying that something else in the room plays (roomsound.go).
+	room *roomSound
+
+	// slack is whether a slot is judged with the speaker's allowance now (slackFor), for Scores to say
+	// why a cutoff is not the threshold. Nil in a Detect put together without it.
+	slack func(slot int) bool
+
 	// clipsTotal and clipsKinds are how many wake clips the device keeps, and keepClips is Keep wake
 	// clips, which turns the recorder on: see clips.go.
 	clipsTotal *esphome.Sensor
@@ -187,7 +194,8 @@ func thresholdFor(slot int, base func(int) float64, stop float64, canceling bool
 }
 
 // thresholdWithPlayback changes only the two wake word slots. All other words keep their existing
-// allowance and call/ring exceptions; canceling is still the existing AEC gate.
+// allowance and call/ring exceptions; canceling is still the existing AEC gate. Sound in the room
+// that is not the device's own is thresholdWithRoom's (roomsound.go).
 func thresholdWithPlayback(slot int, base func(int) float64, stop float64, canceling bool, playing func(int) float64) float64 {
 	if canceling && slot >= 0 && slot < wakeword.Slots {
 		return playing(slot)
@@ -256,9 +264,8 @@ func newDetect() *Detect {
 		onCall := phone.Get().Busy() && !phone.Get().State().Waiting
 		return slackFor(slot, mic.Get().Canceling(), onCall, ring.IsSounding())
 	}
-	e.Threshold = func(slot int) float64 {
-		return thresholdWithPlayback(slot, base, config.Get().Wake.Stop.Threshold, slack(slot), wakeword.PlayingThreshold)
-	}
+	room := newRoomSound()
+	e.Threshold = cutoffWith(base, slack, room)
 	// While the speaker's allowance is off its threshold, the stop word's near misses are logged from
 	// under its cutoff, rather than from NearMiss, which is where its cutoff then sits (stop.go). The
 	// engine asks in the same breath as it asks for the cutoff, when the word peaks.
@@ -412,7 +419,7 @@ func newDetect() *Detect {
 	d = &Detect{engine: e, busy: newWakeBusy(led.Get().Busy(), func(slot int) bool {
 		// Engines down with the microphones score nothing until they come back: nothing to wait for.
 		return e.Ready(slot) || e.Quieted()
-	}), base: base}
+	}), base: base, slack: slack, room: room}
 	d.ducker = newDucker()
 	followCallWords(e)
 	d.ducker.watch(e)

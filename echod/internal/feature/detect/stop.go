@@ -194,6 +194,7 @@ func (d *Detect) Entities() []esphome.Entity {
 	}
 	out = append(out, d.frames.busy, d.frames.rate, d.frames.worst)
 	out = append(out, d.direction.entities()...)
+	out = append(out, d.room.entities()...)
 	return append(out, d.score, d.wakeProblem, d.onHA.stream, d.onHA.confirm, d.onHA.threshold, d.onHA.faint, d.clipsTotal, d.clipsKinds,
 		d.keepClips, d.send.to, d.send.unsent, d.send.status)
 }

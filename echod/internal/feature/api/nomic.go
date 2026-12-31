@@ -34,6 +34,7 @@ var listeningObjects = map[string]bool{
 	// feature/detect
 	"confirm_threshold": true, "confirm_below_nearest_score": true, "confirm_wake_with_home_assistant": true, "wake_word_on_home_assistant": true,
 	"keep_wake_clips": true, "send_wake_clips_to": true, "wake_clips_unsent": true, "wake_clips_send_status": true, "last_wake_score": true, "wake_word_problem": true, "stop_word_sensitivity": true, "stop_word": true,
+	"room_sound": true,
 	"wake_clips": true, "wake_clips_by_kind": true, "wake_word_load": true, "wake_frames": true, "worst_wake_frame": true,
 	// feature/security: recording takes of a word from the setup page (feature/takes)
 	"record_takes": true,
@@ -67,8 +68,8 @@ var listeningActions = map[string]bool{
 }
 
 var listeningPrefixes = []string{
-	"wake_assistant_", "wake_threshold_", "wake_playing_threshold_", "wake_tone_", "wake_effect_", "thinking_effect_",
-	"replying_effect_", "reply_delivery_", "reply_buffer_", "keep_recordings_",
+	"wake_assistant_", "wake_threshold_", "wake_playing_threshold_", "wake_room_threshold_", "wake_tone_", "wake_effect_",
+	"thinking_effect_", "replying_effect_", "reply_delivery_", "reply_buffer_", "keep_recordings_",
 	"follow_up_", "follow_ups_", "follow_up_tone_", "max_listen_", "max_think_", "wake_call_",
 }
 

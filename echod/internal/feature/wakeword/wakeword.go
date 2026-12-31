@@ -51,6 +51,7 @@ type slot struct {
 
 	threshold        *esphome.Number
 	playingThreshold *esphome.Number
+	roomThreshold    *esphome.Number
 	tone             *esphome.Select
 	effect           *esphome.Select
 	thinking         *esphome.Select
@@ -171,6 +172,16 @@ func newSlot(n int) slot {
 			Min: 0.5, Max: 0.99, Step: 0.01,
 			Mode: esphome.NumberBox,
 		},
+		roomThreshold: &esphome.Number{
+			Base: esphome.Base{
+				ObjectID: fmt.Sprintf("wake_room_threshold_%d", n+1),
+				Name:     "Wake word threshold (room sound)",
+				Icon:     "mdi:tune",
+				Category: esphome.CategoryConfig,
+			},
+			Min: 0.5, Max: 0.99, Step: 0.01,
+			Mode: esphome.NumberBox,
+		},
 		tone: &esphome.Select{
 			Base: esphome.Base{
 				ObjectID: fmt.Sprintf("wake_tone_%d", n+1),
@@ -277,8 +288,8 @@ func newSlot(n int) slot {
 
 	// All the slot settings on an assistant page of their own.
 	for _, b := range []*esphome.Base{
-		&s.wake.Base, &s.threshold.Base, &s.playingThreshold.Base, &s.tone.Base, &s.effect.Base,
-		&s.thinking.Base, &s.replying.Base, &s.delivery.Base,
+		&s.wake.Base, &s.threshold.Base, &s.playingThreshold.Base, &s.roomThreshold.Base, &s.tone.Base,
+		&s.effect.Base, &s.thinking.Base, &s.replying.Base, &s.delivery.Base,
 		&s.buffer.Base, &s.followUp.Base, &s.followUps.Base, &s.followUpTone.Base,
 		&s.maxListen.Base, &s.maxThink.Base,
 	} {
@@ -293,6 +304,10 @@ func newSlot(n int) slot {
 			// Older configurations continue to use the 0.10 allowance until explicitly tuned.
 			s.playingThreshold.Set(float32(config.Get().Wake.Slot(n).PlayingThresholdAt()))
 		}
+		// The one for room sound is the normal threshold until it is set, so it is shown moving with it.
+		if config.Get().Wake.Slot(n).RoomThreshold == 0 {
+			s.roomThreshold.Set(float32(config.Get().Wake.Slot(n).RoomThresholdAt()))
+		}
 		slog.Info("wake threshold", "slot", n+1, "cutoff", v)
 	}
 	s.playingThreshold.OnCommand = func(v float32) {
@@ -301,6 +316,13 @@ func newSlot(n int) slot {
 			slog.Error("saving the playing wake threshold failed", "slot", n+1, "err", err)
 		}
 		slog.Info("wake threshold while playing", "slot", n+1, "cutoff", v)
+	}
+	s.roomThreshold.OnCommand = func(v float32) {
+		s.roomThreshold.Set(v)
+		if err := config.Set().Wake(n).RoomThreshold(float64(v)); err != nil {
+			slog.Error("saving the room sound wake threshold failed", "slot", n+1, "err", err)
+		}
+		slog.Info("wake threshold with room sound", "slot", n+1, "cutoff", v)
 	}
 	s.tone.OnCommand = func(label string) {
 		tone, ok := config.ByLabel(speaker.WakeTones(), label)
@@ -412,13 +434,14 @@ func (w *WakeWord) SetPlayingThreshold(n int, v float64) {
 	}
 }
 
-// SyncThresholds republishes every slot's quiet and playing threshold entities from config so Home
-// Assistant shows the value in use after a wake word change switches between word defaults.
+// SyncThresholds republishes every slot's quiet, playing and room sound threshold entities from config
+// so Home Assistant shows the value in use after a wake word change switches between word defaults.
 func (w *WakeWord) SyncThresholds() {
 	for i, s := range w.slots {
 		saved := config.Get().Wake.Slot(i)
 		s.threshold.Set(float32(saved.ThresholdAt()))
 		s.playingThreshold.Set(float32(saved.PlayingThresholdAt()))
+		s.roomThreshold.Set(float32(saved.RoomThresholdAt()))
 	}
 }
 
@@ -448,7 +471,7 @@ func (w *WakeWord) Name() string { return "wake word settings" }
 func (w *WakeWord) Entities() []esphome.Entity {
 	ents := []esphome.Entity{w.cancel}
 	for _, s := range w.slots {
-		ents = append(ents, s.wake, s.threshold, s.playingThreshold, s.tone)
+		ents = append(ents, s.wake, s.threshold, s.playingThreshold, s.roomThreshold, s.tone)
 		// What the ring shows for each phase, where there is a ring to show it (#325).
 		if led.HasRing {
 			ents = append(ents, s.effect, s.thinking, s.replying)
@@ -463,6 +486,7 @@ func (w *WakeWord) Restore(c config.Config) {
 		saved := c.Wake.Slot(i)
 		s.threshold.Set(float32(saved.ThresholdAt()))
 		s.playingThreshold.Set(float32(saved.PlayingThresholdAt()))
+		s.roomThreshold.Set(float32(saved.RoomThresholdAt()))
 		s.tone.Set(saved.Tone.Label())
 
 		component.RestoreEffect(s.effect, saved.Effect, nil,

@@ -39,7 +39,9 @@ func (d *Detect) Scores(after uint64, from int64, watch bool) wakeword.Scores {
 		if e.Threshold != nil {
 			row.Cutoff = e.Threshold(h.n)
 		}
-		row.Slack = row.Cutoff < row.Threshold
+		// The note is about the speaker. A threshold for room sound set under the normal one is lower
+		// with the speaker silent, and is not what it says.
+		row.Slack = row.Cutoff < row.Threshold && (d.slack == nil || d.slack(h.n))
 		sc.Rows = append(sc.Rows, row)
 	}
 	return sc

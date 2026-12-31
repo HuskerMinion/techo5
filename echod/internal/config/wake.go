@@ -253,6 +253,10 @@ type WakeWord struct {
 	// older config: retain its original 0.10 allowance, including the 0.50 floor.
 	PlayingThreshold float64 `json:"playing_threshold,omitempty"`
 
+	// RoomThreshold is the cutoff while Home Assistant says something else in the room is playing
+	// (Room sound, detect's roomsound.go). Zero is never set: the normal threshold.
+	RoomThreshold float64 `json:"room_threshold,omitempty"`
+
 	Tone   Tone   `json:"tone"`
 	Effect string `json:"effect"`
 
@@ -370,6 +374,15 @@ func (w WakeWord) PlayingThresholdAt() float64 {
 		return max(w.Threshold-DefaultPlayingSlack, MinWakeThreshold)
 	}
 	return DefaultPlayingThresholdFor(w.defaultID())
+}
+
+// RoomThresholdAt is the effective cutoff while Room sound is on. Until it is set it is the normal
+// threshold, so the switch changes nothing by itself; once set it is independent, as the playing one is.
+func (w WakeWord) RoomThresholdAt() float64 {
+	if w.RoomThreshold > 0 {
+		return w.RoomThreshold
+	}
+	return w.ThresholdAt()
 }
 
 // DefaultWakeWord is a slot nobody has set: switched off, and everything else ready for when it is.
@@ -605,6 +618,10 @@ func (w WakeWriter) Threshold(v float64) error {
 
 func (w WakeWriter) PlayingThreshold(v float64) error {
 	return w.word(func(word *WakeWord) { word.PlayingThreshold = v })
+}
+
+func (w WakeWriter) RoomThreshold(v float64) error {
+	return w.word(func(word *WakeWord) { word.RoomThreshold = v })
 }
 
 func (w WakeWriter) Tone(v Tone) error {

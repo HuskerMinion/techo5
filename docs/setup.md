@@ -1686,6 +1686,9 @@ Under Settings → **Sound**, or on the device's Assist satellite in Home Assist
   plays and echo cancellation is active, a ringing timer or alarm included. Until you change it, the device keeps the old behavior:
   0.10 below the normal threshold, but no lower than 0.50. Once set, it is independent of the
   normal threshold. The screen sets the first wake word; Home Assistant has one for each assistant.
+- **Wake word threshold (room sound)** (in Home Assistant, one for each assistant): the wake word's
+  cutoff while Home Assistant says something else in the room is playing. See
+  [A television or another speaker in the room](#a-television-or-another-speaker-in-the-room).
 - **Wake word on Home Assistant** and **Confirm wake with Home Assistant** (both off by default, under the device's microphone settings in Home Assistant):
   let Home Assistant's own wake word engine listen as well as the device, or check a wake the device
   wasn't sure of. See [Wake word on Home Assistant](#wake-word-on-home-assistant) below.
@@ -1940,6 +1943,7 @@ Each wake word's own settings are on a sub-device of its own in Home Assistant, 
 - **Wake**: a button that starts that assistant by hand, as its wake word would.
 - **Wake word threshold**: how sure the device has to be (see above).
 - **Wake word threshold (playing)**: its independent threshold during playback (see above).
+- **Wake word threshold (room sound)**: its threshold while **Room sound** is on (see above).
 - **Wake word tone**: the sound it makes when it wakes.
 - **Wake word effect**, **Thinking effect** and **Replying effect**: what the ring shows (the Dot
   only: a Show or Spot has no ring). With all three set to None for both wake words, and **Ring on
@@ -2619,7 +2623,9 @@ your own**, on a device with microphones.
   during a call, and the command words while music plays. For each it gives the model, its slot as the
   log numbers it (`slot=104`), its threshold, and what a score is judged against now. During
   playback with echo cancellation active, wake words use their **Wake word threshold (playing)**, which can
-  be higher or lower than the normal threshold. The stop word keeps its fixed 0.10 allowance;
+  be higher or lower than the normal threshold. With **Room sound** on and echo cancellation not
+  active they use their **Wake word threshold (room sound)**; the column then shows that value with no
+  note beside it. The stop word keeps its fixed 0.10 allowance;
   command words and the hang-up word during a call do not get that allowance.
 - **Last heard** lists the latest detections, near misses, wakes the device was unsure of (with
   **Confirm wake with Home Assistant** on: a score over its threshold but under the wake word's), and
@@ -2654,6 +2660,74 @@ the way it keeps `wake detected` and `wake near miss`: as each answer ends, a `s
 reply` line has the stop word's highest score while the answer was on its way and playing, and the
 cutoff it was judged against. It is the best of the whole answer, so to compare, say "stop" once an
 answer, and let a few answers play with nothing said.
+
+### A television or another speaker in the room
+
+The device knows when its own speaker plays: that sound is taken back out of the microphones, and the
+wake words are judged against **Wake word threshold (playing)** meanwhile. A television, a soundbar or
+another speaker in the same room is different. The device has nothing to take it out with and cannot
+tell it from any other sound, so the wake words are judged against the normal threshold just when a
+voice in a film or a song is likeliest to score as one of them.
+
+Home Assistant knows what else plays in the room, and can say so:
+
+- **Room sound** (a switch on the device's microphone in Home Assistant, off by default): something
+  else in this room is playing. While it is on and echo cancellation is not active (the device's own
+  speaker is silent, or its sound is not being canceled), each wake word is judged against its
+  **Wake word threshold (room sound)** instead of its normal threshold.
+- **Wake word threshold (room sound)** (0.5 to 0.99, one for each assistant): that cutoff. Until you
+  change it, it is the normal threshold, so turning Room sound on changes nothing until you pick a
+  value. Once set, it is independent of the normal threshold.
+
+Room sound is not a setting, and the device doesn't save it. It is off after every restart, and the
+device turns it off by itself when no connection to Home Assistant is left, so a Home Assistant that
+restarts or shuts down in the middle of a film can't leave the device hard to wake. After a power cut
+or a lost network the device can take some minutes to find the connection gone, and a Home Assistant
+that is connected but stuck is not noticed. Anything else connected to the device's API, such as an
+ESPHome log view, counts as a connection too.
+
+While the device's own speaker plays and echo cancellation is active, the playing threshold applies
+as before, whatever Room sound says. Nothing else changes: not echo cancellation, not what the music
+does during a request, and not the stop word, the hang-up word or the command words. Room sound does
+nothing for **Alexa (Amazon's engine)**, which answers yes or no without a score, or for a wake word
+that an add-on detects itself; the number is still shown for those.
+
+An automation that follows the room's media player keeps the switch right. It also runs when Home
+Assistant starts and when the device comes back, which is when the switch has gone off by itself.
+`to: ~` leaves out changes of volume, position and title, `mode: restart` lets the latest change win,
+and the condition waits for the device when it is away:
+
+```yaml
+- alias: Room sound for the living room Dot
+  mode: restart
+  triggers:
+    - trigger: state
+      entity_id: media_player.living_room
+      to: ~
+    - trigger: state
+      entity_id: switch.living_room_echo_microphone_room_sound
+      from: unavailable
+    - trigger: homeassistant
+      event: start
+  conditions:
+    - condition: template
+      value_template: "{{ has_value('switch.living_room_echo_microphone_room_sound') }}"
+  actions:
+    - action: "switch.turn_{{ 'on' if is_state('media_player.living_room', 'playing') else 'off' }}"
+      target: { entity_id: switch.living_room_echo_microphone_room_sound }
+```
+
+Many televisions report `on` rather than `playing`: use the state yours shows while it makes sound.
+A template can also be narrower: not muted, say, or louder than a volume you choose.
+
+Pick the threshold by watching, as for the normal one. Leave the television or the music on for an
+evening with Room sound on and look at the wakes nobody asked for, on the scores above or in **Last
+wake score**: one that scored 0.91 is gone at 0.93. It is a trade. Your own voice over music scores
+lower than it does in a quiet room too, so a higher value means fewer wakes by mistake and more calls
+that have to be said twice. A score under the cutoff is still listed as a near miss, so both show.
+With **Confirm wake with Home Assistant** on, a score of the first wake word under the cutoff and over
+the **Confirm threshold** is asked about instead of dropped, which gets some of those calls back
+([Wake word on Home Assistant](#wake-word-on-home-assistant)).
 
 ### Recording takes of a word
 
@@ -3683,7 +3757,7 @@ words over the API](#wake-words-over-the-api)). It never changes a privacy or
 security setting (SSH, the camera and screen pages, the setup page, Drop In, talking through cameras,
 recording takes of a word, the baby monitor, presence and gestures, sending the room to Home Assistant, keeping clips, calls, Bluetooth pairing and
 the proxy, AirPlay, Spotify Connect, DLNA, video, Sendspin, the settings lock, updates, restarts, camera
-streaming, the ambient noise sensor, the clap gesture, hold on the clock, nearest device answers, the microphone mute, the wake words' thresholds and
+streaming, the ambient noise sensor, the clap gesture, hold on the clock, nearest device answers, the microphone mute, the wake words' thresholds, Room sound and
 listening time, the stop word's model, Send voice text, Wi-Fi quiet hours, Snapcast, casting,
 Tailscale, the setup page over VPN only, settings sharing, an add-on's entities and its switch, any diagnostic entity, or the API itself): those
 it can read, not change. It never runs Home Assistant actions, and it carries none
