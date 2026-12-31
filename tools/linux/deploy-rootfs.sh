@@ -95,6 +95,10 @@ esac
 # finished tarball is listed again (t5_checkers_parts). Only a tarball kept with --out can be checked that way.
 # A part is there only with something in it, and techo5-ffmpeg64 must be a build with the filter hardware video
 # needs: releases carried an older one.
+# The JPEG encoder's modules are checkers618's alone: only its kernel builds them.
+CHECKERS_KO="extra/mt76x8_wlan.ko extra/btmtk.ko extra/btmtksdio.ko extra/mtk-vcodec-legacy.ko"
+[ "$dboard" != checkers618 ] ||
+	CHECKERS_KO="$CHECKERS_KO extra/mtk_jpeg.ko extra/mtk-jpeg-enc-hw.ko extra/mtk-jpeg-dec-hw.ko extra/v4l2-mem2mem.ko"
 CHECKERS_MODELS="okay_nabu hey_jarvis hey_mycroft alexa computer jarvis hey_friday glados hal marvin home_assistant"
 if [ "$dboard" = checkers618 ] || [ "$dboard" = crown618 ]; then
 	[ -n "$KEEP" ] && [ -z "$INSTALL" ] ||
@@ -124,7 +128,7 @@ if [ "$dboard" = checkers618 ] || [ "$dboard" = crown618 ]; then
   MODULES_TGZ (the 6.18 kernel build's rootfs-modules-${dboard%618}.tar.gz, BOARD=${dboard%618})"
 	else
 		mods=$(tar -tzf "$MODULES_TGZ" | sed 's|^\./||') || { echo "MODULES_TGZ is not a readable .tar.gz: $MODULES_TGZ" >&2; exit 1; }
-		for m in extra/mt76x8_wlan.ko extra/btmtk.ko extra/btmtksdio.ko extra/mtk-vcodec-legacy.ko; do
+		for m in $CHECKERS_KO; do
 			grep -Eqx "lib/modules/[^/]+/$m" <<<"$mods" || missing="$missing
   lib/modules/<release>/$m in MODULES_TGZ"
 		done
@@ -172,7 +176,7 @@ PY
 		*) grep -qx "$f" <<<"$list" || missing="$missing $f" ;;
 		esac
 	done
-	for f in extra/mt76x8_wlan.ko extra/btmtk.ko extra/btmtksdio.ko extra/mtk-vcodec-legacy.ko; do
+	for f in $CHECKERS_KO; do
 		grep -Eqx "(usr/)?lib/modules/[^/]+/$f" <<<"$list" || missing="$missing $f"
 	done
 	for m in $CHECKERS_MODELS; do

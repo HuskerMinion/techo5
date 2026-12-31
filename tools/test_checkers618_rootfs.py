@@ -123,6 +123,8 @@ BINS = {
     "techo5-gpu-arm": ELF32, "techo5-vdec-arm": ELF32, "techo5-mesa-arm.tar.gz": None,
 }
 MODS = ("mt76x8_wlan.ko", "btmtk.ko", "btmtksdio.ko", "mtk-vcodec-legacy.ko")
+# The JPEG encoder and what it depends on: of the checkers kernel alone.
+JPEG = ("mtk_jpeg.ko", "mtk-jpeg-enc-hw.ko", "mtk-jpeg-dec-hw.ko", "v4l2-mem2mem.ko")
 KREL = "6.18.56-mt8163-show"
 
 # Stands for WSL: it lays out the staged files with mkrootfs.sh's own steps (binaries, wake helpers, overlay, Mesa,
@@ -273,10 +275,12 @@ class Tree:
 
 class CheckersBuild(unittest.TestCase):
     BOARD = "checkers618"
+    KO = MODS + JPEG
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.t = Tree(self.tmp.name)
+        self.t.modules(self.KO)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -290,6 +294,7 @@ class CheckersBuild(unittest.TestCase):
 
     def test_the_wifi_guard_needs_a_kernel_with_the_watchdog_patch(self):
         self.t.boot_image(b"")
+        self.t.modules(MODS + JPEG)
         for board in ("checkers618", "crown618", "cronos618"):
             self.stops("KERNEL_IMAGE lacks patch 0080", board=board)
         self.assertEqual(self.t.run("rook618").returncode, 0)  # no guard there
@@ -344,14 +349,14 @@ class CheckersBuild(unittest.TestCase):
                 p.write_bytes(b"")
                 self.stops("wake word model %s" % f)
                 p.write_bytes(kept)
-        for m in MODS:
+        for m in self.KO:
             with self.subTest(m):
-                self.t.modules([x for x in MODS if x != m])
+                self.t.modules([x for x in self.KO if x != m])
                 self.stops("extra/%s in MODULES_TGZ" % m)
-        self.t.modules(MODS, build=False)
+        self.t.modules(self.KO, build=False)
         self.stops("kernel's id")
         self.stops("rootfs-modules-%s.tar.gz" % self.BOARD[:-3], MODULES_TGZ=str(self.t.td / "no-such.tgz"))
-        self.t.modules(MODS)
+        self.t.modules(self.KO)
         self.stops("KERNEL_IMAGE=", KERNEL_IMAGE=str(self.t.td / "no-such.img"))
 
     def test_a_part_lost_while_the_image_is_made_stops_the_build(self):
@@ -370,7 +375,7 @@ class CheckersBuild(unittest.TestCase):
                 p.write_bytes(b"")
                 self.stops("bin/%s (" % n)
                 p.write_bytes(kept)
-        files = {"lib/modules/%s/extra/%s" % (KREL, m): b"ko" for m in MODS}
+        files = {"lib/modules/%s/extra/%s" % (KREL, m): b"ko" for m in self.KO}
         files["etc/techo5/kernel-build"] = b"4242\n"
         files["lib/modules/%s/extra/btmtk.ko" % KREL] = b""
         write_tar(self.t.mtgz, files)
@@ -417,7 +422,7 @@ class CheckersBuild(unittest.TestCase):
 
     def test_another_boards_kernel_id_is_refused(self):
         k = self.t.td / "other.tgz"
-        write_tar(k, dict({"lib/modules/%s/extra/%s" % (KREL, m): b"ko" for m in MODS},
+        write_tar(k, dict({"lib/modules/%s/extra/%s" % (KREL, m): b"ko" for m in self.KO},
                           **{"etc/techo5/kernel-build": b"4243\n"}))
         self.stops("not from the same build", MODULES_TGZ=str(k))
 
@@ -445,6 +450,10 @@ class TrialSlot(unittest.TestCase):
         vdir = work / "ktree/drivers/media/platform/mediatek/vcodec-legacy"
         vdir.mkdir(parents=True)
         (vdir / "mtk-vcodec-legacy.ko").write_bytes(b"trial vcodec")
+        for n in JPEG:
+            d = work / "ktree/drivers/media" / ("v4l2-core" if n.startswith("v4l2") else "platform/mediatek/jpeg")
+            d.mkdir(parents=True, exist_ok=True)
+            (d / n).write_bytes(b"trial " + n.encode())
         kern = gzip.compress(b"Linux version %s (a@b) (clang) #%s SMP PREEMPT\n" % (KREL.encode(), trial_id.encode()))
         hdr = bytearray(2048)
         hdr[0:8] = b"ANDROID!"
@@ -465,7 +474,7 @@ class TrialSlot(unittest.TestCase):
             r, out = self.make_archive(t)
             self.assertEqual(r.returncode, 0, r.stderr)
             x = "lib/modules/%s/extra/" % KREL
-            self.assertEqual(names(out), sorted(["etc/techo5/kernel-build"] + [x + m for m in MODS]))
+            self.assertEqual(names(out), sorted(["etc/techo5/kernel-build"] + [x + m for m in MODS + JPEG]))
             with tarfile.open(out) as tar:
                 self.assertEqual(tar.extractfile("etc/techo5/kernel-build").read(), b"7777\n")
                 self.assertEqual(tar.extractfile(x + "mt76x8_wlan.ko").read(), b"trial wifi")
@@ -645,6 +654,7 @@ class Crown(CheckersBuild):
     """The Echo Show 8 1st gen's image (crown618) is built and checked as checkers618's is."""
 
     BOARD = "crown618"
+    KO = MODS
 
     def test_the_whole_image(self):
         r = self.t.run("crown618")

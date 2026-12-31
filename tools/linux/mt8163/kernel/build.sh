@@ -993,6 +993,13 @@ trial_rootfs_modules() {
 	f=drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.ko
 	[ -f "$f" ] || { echo "$f was not built (CONFIG_VIDEO_MEDIATEK_MT8163_VCODEC_LEGACY=m)" >&2; return 1; }
 	"${STRIP_KO[@]}" -o "$R/$x/mtk-vcodec-legacy.ko" "$f"
+	if [ "$BOARD" = checkers ]; then # as in the release's modules, above
+		for f in v4l2-core/v4l2-mem2mem platform/mediatek/jpeg/mtk-jpeg-enc-hw \
+			platform/mediatek/jpeg/mtk-jpeg-dec-hw platform/mediatek/jpeg/mtk_jpeg; do
+			[ -f "drivers/media/$f.ko" ] || { echo "drivers/media/$f.ko was not built (CONFIG_VIDEO_MEDIATEK_JPEG=m)" >&2; return 1; }
+			"${STRIP_KO[@]}" -o "$R/$x/${f##*/}.ko" "drivers/media/$f.ko"
+		done
+	fi
 	find "$R" -type d -exec chmod 0755 {} +
 	chmod 0644 "$R/etc/techo5/kernel-build" "$R/$x/"*.ko
 	LC_ALL=C tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP" \
