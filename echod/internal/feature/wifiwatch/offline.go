@@ -248,7 +248,15 @@ func (o *offline) look(ctx context.Context) {
 		o.forget()
 		return
 	}
+	untried := o.tried == nil
 	o.tried = nil
+	if err != nil && untried {
+		// There was no supplicant to try the access points with. There is one now, and the driver may be
+		// stuck on one of them, so that comes next rather than after the back-off.
+		o.say("wifi: starting the supplicant again did not bring the link up", "err", err, "next_try_in", settle)
+		o.notTill = o.now().Add(settle)
+		return
+	}
 	o.notTill = o.now().Add(o.wait)
 	if err != nil {
 		o.say("wifi: starting the supplicant again did not bring the link up", "err", err, "next_try_in", o.wait)

@@ -174,6 +174,18 @@ func TestNoSupplicantIsStartedWithoutWaiting(t *testing.T) {
 	ow.state, ow.askErr = "no supplicant", errors.New("wpa_cli reassociate: exit status 255")
 	ow.run(ow.watch(), 5*time.Minute)
 	ow.want(t, "ask 3m0s", "restart 3m0s")
+
+	// The new one is asked for the network's access points before the back-off, once.
+	ow = newOffWorld()
+	ow.state, ow.askErr = "no supplicant", errors.New("wpa_cli reassociate: exit status 255")
+	ow.others, ow.answers = 2, 2
+	ow.run(ow.watch(), 20*time.Minute)
+	ow.want(t, "ask 3m0s", "restart 3m0s", "pin 1 5m0s", "pin 2 6m0s")
+
+	ow = newOffWorld()
+	ow.state, ow.askErr = "no supplicant", errors.New("wpa_cli reassociate: exit status 255")
+	ow.run(ow.watch(), 30*time.Minute)
+	ow.want(t, "ask 3m0s", "restart 3m0s", "restart 5m0s", "restart 15m0s")
 }
 
 func TestItLeavesALinkAloneThatIsNotItsBusiness(t *testing.T) {
