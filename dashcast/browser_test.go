@@ -86,3 +86,18 @@ func TestKioskIsOnlyWhereAsked(t *testing.T) {
 		t.Error("kiosk is not the plain script with the header hidden after it")
 	}
 }
+
+func TestValidateZoom(t *testing.T) {
+	invalidExamples := []string{"garbage", "120%%", "10.01", "0.09", "1001%", "9%"}
+	for _, invalid := range invalidExamples {
+		if len(validateZoom(invalid)) > 0 {
+			t.Errorf("should not accept %s", invalid)
+		}
+	}
+	validExamples := []string{"10%", "100%", "120%", "123.4%", "1000%", "0.1", "1", "1.0", "1.2345678901234567890123456789", "10"}
+	for _, valid := range validExamples {
+		if validateZoom(valid) != valid {
+			t.Errorf("should accept %s and return it unchanged", valid)
+		}
+	}
+}

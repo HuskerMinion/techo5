@@ -23,7 +23,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -102,16 +102,24 @@ func main() {
 	}
 }
 
-var validZoom = regexp.MustCompile(`^\d+(\.\d+)?$|^\d+%$|^[a-z-]+$`)
-
 func validateZoom(input string) string {
 	if len(input) < 1 {
 		return ""
 	}
-	if !validZoom.MatchString(input) {
-		slog.Warn("DASHCAST_ZOOM does not look valid; ignoring it")
+	unsuffixed, hadPercent := strings.CutSuffix(input, "%")
+	zoom, err := strconv.ParseFloat(unsuffixed, 64)
+	if err != nil {
+		slog.Warn("DASHCAST_ZOOM does not look valid (e.g. 1.3 or 130%); ignoring it", "input", input)
 		return ""
 	}
+	if hadPercent {
+		zoom /= 100
+	}
+	if zoom < 0.1 || zoom > 10 {
+		slog.Warn("DASHCAST_ZOOM is outside of range 10% to 1000%; ignoring it", "input", input)
+		return ""
+	}
+	// Valid, now pass the exact input into CSS to avoid introducing rounding errors
 	return input
 }
 
