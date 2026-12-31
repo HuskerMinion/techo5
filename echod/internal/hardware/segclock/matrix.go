@@ -10,9 +10,12 @@ package segclock
 
 import (
 	"encoding/hex"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // ledsDir is where the kernel lists LEDs; a variable for the tests.
@@ -27,6 +30,14 @@ const (
 	// driver is unconnected, so an LED is one channel on from its number.
 	matrixTimerDot = matrixCols * matrixRows
 	matrixAlarmDot = matrixTimerDot + 1
+
+	// whiteBalanceAttr is the AW21036 driver's scale for all its LEDs, a value for each of three colors.
+	whiteBalanceAttr = "whitebalance"
+
+	// Below minFrame the white balance dims the matrix, as the module brightness does the four-digit
+	// readout (drive), over dots held at matrixDim. At white balance 1, the least, that was picked by eye
+	// for a dark bedroom on one unit (2026-12-30).
+	matrixDim = 32
 )
 
 // matrixCells is the column each of the four characters starts at, and matrixColon the colon's.
@@ -98,6 +109,17 @@ func matrixFace(f Face, level byte) matrixFrames {
 	return out
 }
 
+// driveMatrix is drive for the matrix. The white balance is taken to scale the light evenly, where the
+// readout's module brightness is on a logarithmic scale: each level is about the same ratio over the one
+// below it, so that the steps look alike. The curve reaches minFrame's own light at minFrame.
+func driveMatrix(level byte) (dots, whiteBalance byte) {
+	if level >= minFrame {
+		return level, 255
+	}
+	share := float64(max(level, 1)-1) / (minFrame - 1)
+	return matrixDim, byte(math.Round(math.Pow(255*minFrame/matrixDim, share)))
+}
+
 // findMatrix is the dot matrix under dir, nil where the three frame LEDs are not all there.
 func findMatrix(dir string) *Clock {
 	var chips []string
@@ -108,14 +130,44 @@ func findMatrix(dir string) *Clock {
 		}
 		chips = append(chips, found[0])
 	}
-	return &Clock{path: filepath.Join(chips[0], frameAttr), matrix: chips}
+	return &Clock{path: filepath.Join(chips[0], frameAttr), matrix: chips, whiteBalance: findWhiteBalance(chips)}
+}
+
+// findWhiteBalance is the white balance attribute of each driver, nil unless they all have one that reads
+// as three values: the matrix is also made with other drivers.
+func findWhiteBalance(chips []string) []string {
+	var out []string
+	for _, chip := range chips {
+		path := filepath.Join(chip, "device", whiteBalanceAttr)
+		b, err := os.ReadFile(path)
+		if err != nil || len(strings.Fields(string(b))) != 3 {
+			return nil
+		}
+		out = append(out, path)
+	}
+	return out
+}
+
+// writeWhiteBalance scales every dot. Each driver's own brightness is written again after it, as it was when
+// the levels were picked, so as not to count on the driver applying a white balance by itself.
+func (c *Clock) writeWhiteBalance(v byte) error {
+	for i, path := range c.whiteBalance {
+		if err := os.WriteFile(path, fmt.Appendf(nil, "%d %d %d\n", v, v, v), 0o644); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(c.matrix[i], brightnessAttr), []byte("255"), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Matrix is whether the readout is the dot matrix, which takes a Face only.
 func (c *Clock) Matrix() bool { return c.matrix != nil }
 
 // showMatrixLocked writes the frames unless the readout already shows them. Each driver's own brightness
-// is set to full before the first write: the level is carried by the frame.
+// is set to full before the first write: the level is carried by the frame, and by the white balance below
+// minFrame.
 func (c *Clock) showMatrixLocked(f matrixFrames) error {
 	if c.lastMatrix != nil && *c.lastMatrix == f {
 		return nil
