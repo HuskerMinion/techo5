@@ -38,6 +38,7 @@ var soundTitles = map[string][2]string{
 	"drop_in":             {"web_sounds_drop_in", "web_sounds_drop_in_when"},
 	"announcement":        {"web_sounds_announcement", "web_sounds_announcement_when"},
 	"intercom_ring":       {"web_sounds_intercom_ring", "web_sounds_intercom_ring_when"},
+	"doorbell":            {"web_doorbell_title", "web_sounds_doorbell_when"},
 }
 
 // soundsSection lists the sounds, whether each is the device's own or one sent here, and takes a file
