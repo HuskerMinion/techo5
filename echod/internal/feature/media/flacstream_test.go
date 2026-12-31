@@ -15,22 +15,25 @@ import (
 // encodeFLAC makes a FLAC stream of n frames per channel: a left and right ramp at the given rate and depth.
 func encodeFLAC(t *testing.T, rate uint32, bits uint8, channels, n int) []byte {
 	t.Helper()
-	bytesPS := int(bits+7) / 8
+	bytesPS := (int(bits) + 7) / 8
 	raw := make([]byte, n*channels*bytesPS)
 	shift := int(bits) - 16
 	off := 0
 	for i := range n {
 		for ch := range channels {
 			v := int32(i % 100)
-			switch ch {
-			case 1:
+			switch {
+			case ch == 1:
 				v = -v
-			default:
-				if ch > 1 {
-					v = 50
-				}
+			case ch > 1:
+				v = 50
 			}
-			s := v << shift
+			s := v
+			if shift > 0 {
+				s <<= shift
+			} else if shift < 0 {
+				s >>= -shift
+			}
 			for b := range bytesPS {
 				raw[off+b] = byte(s >> (8 * b))
 			}
@@ -39,10 +42,9 @@ func encodeFLAC(t *testing.T, rate uint32, bits uint8, channels, n int) []byte {
 	}
 	var buf bytes.Buffer
 	err := flacpcm.EncodeInterleaved(&buf, flacpcm.Config{
-		SampleRate:   int(rate),
-		BitDepth:     int(bits),
-		Channels:     channels,
-		TotalSamples: uint64(n),
+		SampleRate: int(rate),
+		BitDepth:   int(bits),
+		Channels:   channels,
 	}, raw)
 	if err != nil {
 		t.Fatal(err)

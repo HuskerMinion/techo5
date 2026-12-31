@@ -82,9 +82,6 @@ func (f *flacSamples) Read(p []byte) (n int, err error) {
 		rem := total - frames*frameBytes
 		if frames == 0 {
 			f.carry = rem
-			if rem > 0 {
-				copy(f.raw, f.raw[:rem])
-			}
 			continue
 		}
 		if cap(f.samples) < 2*frames {
