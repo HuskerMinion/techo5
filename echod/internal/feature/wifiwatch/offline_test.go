@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,8 @@ type offWorld struct {
 	traffic   bool // packets keep coming in
 	packets   uint64
 	did       []string // what was done and when, from the start: "ask 3m0s", "restart 5m0s"
+	others    int      // access points of the network heard
+	answers   int      // which of them lets it in when pinned to, counted from 1; none is 0
 	start     time.Time
 	said      []string
 }
@@ -49,6 +52,17 @@ func (ow *offWorld) watch() *offline {
 		gatewayUp:   func(context.Context) bool { return ow.gateway },
 		reassociate: func(context.Context) error { act("ask"); return ow.askErr },
 		restart:     func(context.Context) error { act("restart"); return ow.restarted },
+		unpin:       func(context.Context) error { act("unpin"); return nil },
+		pinNext: func(_ context.Context, tried map[string]bool) (wifi.AP, error) {
+			n := len(tried) + 1
+			if n > ow.others {
+				return wifi.AP{}, wifi.ErrNoOther
+			}
+			tried[strconv.Itoa(n)] = true
+			act("pin " + strconv.Itoa(n))
+			ow.joined = n == ow.answers
+			return wifi.AP{Freq: 5180, Signal: -55}, nil
+		},
 		carrier:     func() bool { return ow.carrier },
 		addressed:   func() bool { return ow.addressed },
 		haConnected: func() bool { return ow.ha },
@@ -88,6 +102,33 @@ func TestALinkThatStaysOffIsBroughtBackInSteps(t *testing.T) {
 	ow.want(t)
 	ow.run(o, 4*time.Hour)
 	ow.want(t, "ask 3m0s", "restart 5m0s", "restart 15m0s", "restart 35m0s", "restart 1h15m0s", "restart 2h15m0s", "restart 3h15m0s")
+}
+
+// The access point the driver insists on never answers: the others are tried one by one, and the link is
+// kept to the one that answers. Gone for a minute, that one is let go of, and the steps start from there.
+func TestASilentAccessPointIsGoneAround(t *testing.T) {
+	ow := newOffWorld()
+	ow.others, ow.answers = 3, 2
+	o := ow.watch()
+	ow.run(o, 30*time.Minute)
+	ow.want(t, "ask 3m0s", "pin 1 5m0s", "pin 2 6m0s")
+	if !o.pinned {
+		t.Error("the link is not kept to the one that answered")
+	}
+	ow.joined, ow.others = false, 0
+	ow.run(o, 10*time.Minute) // off from 30
+	ow.want(t, "ask 3m0s", "pin 1 5m0s", "pin 2 6m0s", "unpin 31m0s", "ask 33m0s", "restart 35m0s")
+}
+
+// With none answering the supplicant is started again, and each round after it tries them again, a few
+// at most.
+func TestEveryRoundTriesTheAccessPointsAgain(t *testing.T) {
+	ow := newOffWorld()
+	ow.others = 9
+	o := ow.watch()
+	ow.run(o, 25*time.Minute)
+	ow.want(t, "ask 3m0s", "pin 1 5m0s", "pin 2 6m0s", "pin 3 7m0s", "pin 4 8m0s", "restart 9m0s",
+		"pin 1 19m0s", "pin 2 20m0s", "pin 3 21m0s", "pin 4 22m0s", "restart 23m0s")
 }
 
 // A link that comes back ends it, and is said once; one that drops again straight away keeps the wait

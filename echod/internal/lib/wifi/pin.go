@@ -1,0 +1,165 @@
+package wifi
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// Some Wi-Fi drivers pick the access point themselves, whichever one the supplicant chose. The Echo 2nd
+// gen's goes to the strongest every time, also when that one never answers: it was seen asking one 58
+// times in a row, with another of the same network answering at once. Neither a new supplicant nor
+// turning the radio off and on changes its mind. It does keep to an access point the network is pinned to.
+//
+// The pin is the supplicant's alone (set_network bssid): nothing is saved, and a new supplicant has none.
+// A network the configuration file itself keeps to one access point is left as it is.
+
+// ourPin is the network pinned here and the access point it is pinned to, empty without one.
+var ourPin struct {
+	sync.Mutex
+	network, bssid string
+}
+
+// AP is an access point a pin was put on, as it may be said: without its address.
+type AP struct {
+	Freq, Signal int
+}
+
+// ErrNoOther is PinNext with no access point left to try.
+var ErrNoOther = errors.New("wifi: no other access point to try")
+
+// heardAP is one access point of a saved network in the supplicant's last scan.
+type heardAP struct {
+	AP
+	bssid, network string
+}
+
+// PinNext pins its network to the next access point heard that is not in tried, adds that to tried, and
+// asks the supplicant to join it. first, the one last joined, goes ahead of the others, which go by
+// signal. It returns ErrNoOther when there is none left, and ErrHeld as Rejoin does.
+func PinNext(ctx context.Context, first string, tried map[string]bool) (AP, error) {
+	b, err := beginBringBack("pin")
+	if err != nil {
+		return AP{}, err
+	}
+	defer b.end()
+
+	nets, err := cli(ctx, "list_networks")
+	if err != nil {
+		return AP{}, err
+	}
+	scan, err := cli(ctx, "scan_results")
+	if err != nil {
+		return AP{}, err
+	}
+	heard := heardAPs(nets, scan, first)
+	i := slices.IndexFunc(heard, func(a heardAP) bool { return !tried[a.bssid] })
+	// A network heard on one access point alone has nothing else to try.
+	if i < 0 || len(heard) < 2 {
+		return AP{}, ErrNoOther
+	}
+	ap := heard[i]
+	tried[ap.bssid] = true
+	releasePin(ctx)
+	if _, err := cli(ctx, "set_network", ap.network, "bssid", ap.bssid); err != nil {
+		return AP{}, err
+	}
+	ourPin.Lock()
+	ourPin.network, ourPin.bssid = ap.network, ap.bssid
+	ourPin.Unlock()
+	// The supplicant blames the one it chose for what the driver's choice did, and shuns it for a while.
+	_, _ = cli(ctx, "bssid_ignore", "clear")
+	return ap.AP, reassociate(ctx)
+}
+
+// Unpin lets the network pinned here use any access point again, and asks the supplicant to join.
+func Unpin(ctx context.Context) error {
+	b, err := beginBringBack("unpin")
+	if err != nil {
+		return err
+	}
+	defer b.end()
+	return Reassociate(ctx)
+}
+
+// releasePin takes the pin off again, if it is still there: a new supplicant has none, and may have given
+// the network's number to another.
+func releasePin(ctx context.Context) {
+	ourPin.Lock()
+	defer ourPin.Unlock()
+	if ourPin.network == "" {
+		return
+	}
+	nets, err := cli(ctx, "list_networks")
+	if err != nil {
+		return // no supplicant, so no pin; or one that is busy, and this is asked again
+	}
+	for _, f := range table(nets, 3) {
+		if f[0] != ourPin.network || strings.ToLower(f[2]) != ourPin.bssid {
+			continue
+		}
+		if _, err := cli(ctx, "set_network", f[0], "bssid", "any"); err != nil {
+			slog.Warn("wifi: letting the network use any access point again failed", "err", err)
+			return
+		}
+	}
+	ourPin.network, ourPin.bssid = "", ""
+}
+
+// heardAPs is the access points of the saved networks in scan_results, first ahead and then by signal.
+func heardAPs(nets, scan, first string) []heardAP {
+	ids := map[string]string{}
+	for _, f := range table(nets, 3) {
+		if len(f) > 3 && strings.Contains(f[3], "[DISABLED]") {
+			continue
+		}
+		if f[2] != "any" && !isOurPin(f[0], f[2]) {
+			continue // kept to one by the configuration file
+		}
+		if name := decodeName(f[1]); name != "" && ids[name] == "" {
+			ids[name] = f[0]
+		}
+	}
+	var out []heardAP
+	for _, f := range table(scan, 5) {
+		id, bssid := ids[decodeName(f[4])], strings.ToLower(f[0])
+		if id == "" || slices.ContainsFunc(out, func(a heardAP) bool { return a.bssid == bssid }) {
+			continue
+		}
+		freq, err := strconv.Atoi(f[1])
+		if err != nil {
+			continue
+		}
+		signal, _ := strconv.Atoi(f[2])
+		out = append(out, heardAP{AP{freq, signal}, bssid, id})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if a, b := out[i].bssid == first, out[j].bssid == first; a != b {
+			return a
+		}
+		return out[i].Signal > out[j].Signal
+	})
+	return out
+}
+
+func isOurPin(network, bssid string) bool {
+	ourPin.Lock()
+	defer ourPin.Unlock()
+	return network == ourPin.network && strings.ToLower(bssid) == ourPin.bssid
+}
+
+// table is the rows of a wpa_cli table with at least n columns, without its heading.
+func table(out string, n int) [][]string {
+	var rows [][]string
+	for i, line := range strings.Split(out, "\n") {
+		if f := strings.Split(strings.TrimRight(line, "\r"), "\t"); i > 0 && len(f) >= n {
+			rows = append(rows, f)
+		}
+	}
+	return rows
+}
