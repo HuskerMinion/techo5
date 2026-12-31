@@ -304,6 +304,10 @@
 	status = "okay";
 };
 
+&venc {
+	status = "okay";
+};
+
 &jpgenc {
 	status = "okay";
 };

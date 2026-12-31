@@ -554,11 +554,13 @@ if { [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = crown ]; }
 	vko=drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.ko
 	[ -f "$vko" ] || { echo "$vko was not built (CONFIG_VIDEO_MEDIATEK_MT8163_VCODEC_LEGACY=m)" >&2; exit 1; }
 	"${STRIP_KO[@]}" -o "$RMOD/lib/modules/$KREL/extra/mtk-vcodec-legacy.ko" "$vko"
-	# checkers: the JPEG encoder (CONFIG_VIDEO_MEDIATEK_JPEG=m) and what mtk_jpeg.ko depends on
+	# checkers: the JPEG encoder (CONFIG_VIDEO_MEDIATEK_JPEG=m), the H.264 encoder
+	# (CONFIG_VIDEO_MEDIATEK_MT8163_VENC=m) and what they depend on
 	if [ "$BOARD" = checkers ]; then
 		for f in v4l2-core/v4l2-mem2mem platform/mediatek/jpeg/mtk-jpeg-enc-hw \
-			platform/mediatek/jpeg/mtk-jpeg-dec-hw platform/mediatek/jpeg/mtk_jpeg; do
-			[ -f "drivers/media/$f.ko" ] || { echo "drivers/media/$f.ko was not built (CONFIG_VIDEO_MEDIATEK_JPEG=m)" >&2; exit 1; }
+			platform/mediatek/jpeg/mtk-jpeg-dec-hw platform/mediatek/jpeg/mtk_jpeg \
+			platform/mediatek/venc-mt8163/mt8163-vcodec-enc; do
+			[ -f "drivers/media/$f.ko" ] || { echo "drivers/media/$f.ko was not built (see mt8163-checkers.config)" >&2; exit 1; }
 			"${STRIP_KO[@]}" -o "$RMOD/lib/modules/$KREL/extra/${f##*/}.ko" "drivers/media/$f.ko"
 		done
 	fi
