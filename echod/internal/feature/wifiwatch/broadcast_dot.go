@@ -11,3 +11,7 @@ const watchBroadcasts = true
 // refreshAfterReassociate is whether a reassociation is followed by a refresh of the receive filter
 // (rejoin.go): the Dots' driver drops most multicast after one (techo5-dot#45).
 const refreshAfterReassociate = true
+
+// bringBack is whether a link that stays off is brought back from here (offline.go): the Dots' images
+// have no network keeper to do it.
+const bringBack = true

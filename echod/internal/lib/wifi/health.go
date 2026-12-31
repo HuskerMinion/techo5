@@ -15,6 +15,12 @@ import (
 // Reassociate has the supplicant drop and rejoin the network it is on, which renews every key. It is
 // the cure for a radio that is still joined but has stopped hearing the network's broadcasts.
 func Reassociate(ctx context.Context) error {
+	// A link kept to one access point (pin.go) that needs this is no better off there.
+	releasePin(ctx)
+	return reassociate(ctx)
+}
+
+func reassociate(ctx context.Context) error {
 	_, err := cli(ctx, "reassociate")
 	return err
 }
