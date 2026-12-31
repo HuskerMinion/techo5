@@ -89,6 +89,7 @@ func printUsage(w io.Writer) {
 func runAdopt(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("adopt", flag.ContinueOnError)
 	system := fs.String("system", "", "mounted Fire OS /system directory (read-only)")
+	davs := fs.String("davs", vendorwake.DavsDir, "Fire OS's downloads, read for Alexa when --system has none (empty: don't look)")
 	store := fs.String("store", "", "writable device store directory")
 	locales := fs.String("locales", "", "extra comma-separated locales to adopt alongside en-US")
 	words := fs.String("words", "", "comma-separated words besides Alexa to copy (keyword folder names such as COMPUTER); the words the store holds are kept")
@@ -112,7 +113,7 @@ func runAdopt(args []string, out io.Writer) error {
 			ws = append(ws, w)
 		}
 	}
-	res, err := vendorwake.Adopt(vendorwake.Options{SystemDir: *system, StoreDir: *store, Locales: ls, Words: ws, DryRun: *dryRun, TECHO5Build: *build})
+	res, err := vendorwake.Adopt(vendorwake.Options{SystemDir: *system, DavsDir: *davs, StoreDir: *store, Locales: ls, Words: ws, DryRun: *dryRun, TECHO5Build: *build})
 	if err != nil {
 		return err
 	}
