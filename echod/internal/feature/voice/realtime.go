@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -185,6 +187,7 @@ type rtBackend struct {
 	// ha is Home Assistant's tools as last listed, for the token they were listed with.
 	haMu      sync.Mutex
 	haList    []mcp.Tool
+	haLeft    mcp.Left // what that listing left out
 	haToken   string
 	haAt      time.Time
 	haBusy    bool
@@ -282,7 +285,7 @@ type rtSession interface {
 
 type mcpClient interface {
 	Start(ctx context.Context) error
-	Tools(ctx context.Context) ([]mcp.Tool, error)
+	Tools(ctx context.Context) ([]mcp.Tool, mcp.Left, error)
 	Call(ctx context.Context, name string, args map[string]any) (string, bool, error)
 }
 
@@ -404,7 +407,7 @@ func (r *rtBackend) open(gen int) {
 			slog.Info("realtime: a Home Assistant tool left out: its name is taken", "name", ht.Name)
 			continue
 		}
-		if b, _ := json.Marshal(ht.InputSchema); len(b) > maxToolSchema {
+		if schemaTooLong(ht) {
 			slog.Info("realtime: a Home Assistant tool left out: its parameters are too long", "name", ht.Name)
 			continue
 		}
@@ -909,9 +912,10 @@ func (r *rtBackend) refreshHA(token string, ask bool) <-chan struct{} {
 		ctx, cancel := context.WithTimeout(context.Background(), mcpWithin)
 		defer cancel()
 		var ts []mcp.Tool
+		var left mcp.Left
 		err := c.Start(ctx)
 		if err == nil {
-			ts, err = c.Tools(ctx)
+			ts, left, err = c.Tools(ctx)
 		}
 		r.haMu.Lock()
 		defer r.haMu.Unlock()
@@ -920,9 +924,57 @@ func (r *rtBackend) refreshHA(token string, ask bool) <-chan struct{} {
 			slog.Warn("realtime: Home Assistant's tools could not be listed", "err", err)
 			return
 		}
-		r.haList, r.haToken, r.haAt = ts, token, r.now()
+		// What the model will not see of the list is logged when the list is new or has changed, not at
+		// every listing, and not at every wake word.
+		if r.haToken != token || !reflect.DeepEqual(r.haList, ts) || !reflect.DeepEqual(r.haLeft, left) {
+			logShortened(ts, left)
+		}
+		r.haList, r.haLeft, r.haToken, r.haAt = ts, left, token, r.now()
 	})
 	return done
+}
+
+// schemaTooLong is whether a Home Assistant tool's parameters are more than a turn takes.
+func schemaTooLong(t mcp.Tool) bool {
+	b, _ := json.Marshal(t.InputSchema)
+	return len(b) > maxToolSchema
+}
+
+// logShortened says what of Home Assistant's list never reaches the model: the tools whose descriptions
+// are cut, by name and length and never by their words, and the tools the listing left out. A tool left
+// out for its parameters, or for a name that is taken, is logged by the turn that leaves it out, and not
+// here for its description.
+func logShortened(ts []mcp.Tool, left mcp.Left) {
+	// As a turn takes them: a name the device's own tools or an earlier one of the list has is left out.
+	seen := map[string]bool{}
+	if newGate != nil {
+		for _, d := range newGate().Tools() {
+			seen[d.Name] = true
+		}
+	}
+	for _, t := range ts {
+		if seen[t.Name] || schemaTooLong(t) {
+			continue
+		}
+		seen[t.Name] = true
+		if len(t.Description) > maxToolDescription {
+			slog.Warn("realtime: a Home Assistant tool's description is cut, the model sees only its start",
+				"name", t.Name, "bytes", len(t.Description), "limit", maxToolDescription)
+		}
+	}
+	if left.Over > 0 {
+		slog.Warn("realtime: Home Assistant tools left out: more than the device takes",
+			"limit", mcp.MaxTools, "left_out", left.Over, "first", strings.Join(left.OverNames, " "))
+	}
+	if left.Misnamed > 0 {
+		// The names are whatever the server sent: quoted, so nothing in one reads as the log's own.
+		quoted := make([]string, len(left.MisnamedNames))
+		for i, name := range left.MisnamedNames {
+			quoted[i] = strconv.Quote(name)
+		}
+		slog.Warn("realtime: Home Assistant tools left out: their names are not tool names",
+			"left_out", left.Misnamed, "first", strings.Join(quoted, " "))
+	}
 }
 
 // call runs a function the model called, under the turn's lockout: the device's own and the add-ons'

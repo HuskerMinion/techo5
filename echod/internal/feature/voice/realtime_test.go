@@ -121,8 +121,8 @@ type fakeMCP struct {
 }
 
 func (m *fakeMCP) Start(context.Context) error { return nil }
-func (m *fakeMCP) Tools(context.Context) ([]mcp.Tool, error) {
-	return []mcp.Tool{{Name: "HassTurnOn"}, {Name: "GetLiveContext"}, {Name: "calendar_get_events"}}, nil
+func (m *fakeMCP) Tools(context.Context) ([]mcp.Tool, mcp.Left, error) {
+	return []mcp.Tool{{Name: "HassTurnOn"}, {Name: "GetLiveContext"}, {Name: "calendar_get_events"}}, mcp.Left{}, nil
 }
 func (m *fakeMCP) Call(_ context.Context, name string, _ map[string]any) (string, bool, error) {
 	m.mu.Lock()
@@ -373,8 +373,8 @@ func TestRealtimeCallsWithTheIntegrationInFront(t *testing.T) {
 
 type prefixedMCP struct{ mcpClient }
 
-func (prefixedMCP) Tools(context.Context) ([]mcp.Tool, error) {
-	return []mcp.Tool{{Name: "homeassistant__GetLiveContext"}, {Name: "light__HassLightSet"}, {Name: "calendar__get_events"}}, nil
+func (prefixedMCP) Tools(context.Context) ([]mcp.Tool, mcp.Left, error) {
+	return []mcp.Tool{{Name: "homeassistant__GetLiveContext"}, {Name: "light__HassLightSet"}, {Name: "calendar__get_events"}}, mcp.Left{}, nil
 }
 
 // A Home Assistant tool with the name of one of the device's own is left out, not offered twice.
@@ -401,8 +401,8 @@ func TestAToolsNameIsTakenOnce(t *testing.T) {
 
 type clashMCP struct{ fakeMCP }
 
-func (m *clashMCP) Tools(context.Context) ([]mcp.Tool, error) {
-	return []mcp.Tool{{Name: "set_timer"}, {Name: "HassTurnOn"}}, nil
+func (m *clashMCP) Tools(context.Context) ([]mcp.Tool, mcp.Left, error) {
+	return []mcp.Tool{{Name: "set_timer"}, {Name: "HassTurnOn"}}, mcp.Left{}, nil
 }
 
 // Audio after the reply's stream has ended is dropped, not sent into a closed queue.
@@ -569,14 +569,15 @@ type countingMCP struct {
 	lists int
 	delay time.Duration
 	tools []mcp.Tool
+	left  mcp.Left
 }
 
-func (m *countingMCP) Tools(context.Context) ([]mcp.Tool, error) {
+func (m *countingMCP) Tools(context.Context) ([]mcp.Tool, mcp.Left, error) {
 	time.Sleep(m.delay)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.lists++
-	return append([]mcp.Tool(nil), m.tools...), nil
+	return append([]mcp.Tool(nil), m.tools...), m.left, nil
 }
 
 func (m *countingMCP) count() int { m.mu.Lock(); defer m.mu.Unlock(); return m.lists }

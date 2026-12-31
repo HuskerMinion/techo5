@@ -2088,6 +2088,17 @@ the volume). Either way the same rule as for the device's own assistant holds: o
 the web, a calendar or anything else from outside, nothing that changes anything runs in it, and none
 of the provider's own tools (its web search, code, files) are ever turned on.
 
+Of a tool's description in Home Assistant, the first 1,024 bytes go to the model and the rest is cut, so
+the model never sees it: put first what the tool does and when to use it. A character with an accent or
+an umlaut is two bytes or more, so in most languages that is fewer than 1,024 characters. A tool is
+left out altogether when Home Assistant lists more than 128 (the first 128 are taken), when its name is
+not a tool's name (letters without accents, digits, `_`, `.` and `-`, at most 64), when its parameters
+are more than 4,096 bytes as JSON, or when it has the name of one of the device's own. The log says so.
+A warning names each tool whose description is cut, with how many bytes it has, and the tools left out
+for their number or their names, when the tools are first listed and again whenever Home Assistant's
+list has changed, not at every wake word; a tool left out for its parameters or for a name that is
+taken is named at each wake word. Nothing of a description's words is logged.
+
 Of Home Assistant's tools, only its own intents (turning a light on, setting the volume), the two
 that read the house's state and the time, and the one that has a voice assistant announce something
 count as not reading from outside. Every other tool counts as if it had: a script, a sentence of your

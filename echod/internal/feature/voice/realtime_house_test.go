@@ -14,8 +14,8 @@ import (
 // scriptMCP is a Home Assistant whose Assist tools are scripts, as 2026.12 names them.
 type scriptMCP struct{ mcpClient }
 
-func (scriptMCP) Tools(context.Context) ([]mcp.Tool, error) {
-	return []mcp.Tool{{Name: "script__movie_night"}, {Name: "script__volume"}, {Name: "script__read_news"}}, nil
+func (scriptMCP) Tools(context.Context) ([]mcp.Tool, mcp.Left, error) {
+	return []mcp.Tool{{Name: "script__movie_night"}, {Name: "script__volume"}, {Name: "script__read_news"}}, mcp.Left{}, nil
 }
 
 // houseRig is a turn open on scriptMCP's tools, with these house tools.

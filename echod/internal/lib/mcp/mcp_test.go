@@ -72,9 +72,12 @@ func TestASession(t *testing.T) {
 			if err := c.Start(ctx); err != nil {
 				t.Fatal(err)
 			}
-			tools, err := c.Tools(ctx)
+			tools, left, err := c.Tools(ctx)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if left.Misnamed != 1 || len(left.MisnamedNames) != 1 || left.MisnamedNames[0] != "bad name; drop" || left.Over != 0 {
+				t.Fatalf("left out: %+v", left)
 			}
 			if len(tools) != 2 || tools[0].ReadOnly() || !tools[1].ReadOnly() {
 				t.Fatalf("%+v", tools)
@@ -159,5 +162,44 @@ func TestACallersDeadlineDecides(t *testing.T) {
 	text, failed, err := New(slow.URL, "secret").Call(ctx, "script__slow", nil)
 	if err != nil || failed || text != "started" {
 		t.Fatalf("a request within its caller's deadline: %q %v %v", text, failed, err)
+	}
+}
+
+// What Tools leaves out is counted, and named for the first few: the tools past MaxTools, and those with
+// names that are not names, cut short.
+func TestWhatToolsLeavesOut(t *testing.T) {
+	var list []string
+	for i := range MaxTools + 20 {
+		list = append(list, fmt.Sprintf(`{"name":"script__scene_%d"}`, i))
+		if i < 10 {
+			list = append(list, fmt.Sprintf(`{"name":"%s é %d"}`, strings.Repeat("long", 100), i))
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[%s]}}`, strings.Join(list, ","))
+	}))
+	defer srv.Close()
+	tools, left, err := New(srv.URL, "secret").Tools(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tools) != MaxTools || tools[MaxTools-1].Name != fmt.Sprintf("script__scene_%d", MaxTools-1) {
+		t.Fatalf("%d tools, the last %q", len(tools), tools[len(tools)-1].Name)
+	}
+	if left.Over != 20 || len(left.OverNames) != maxLeftNames || left.OverNames[0] != fmt.Sprintf("script__scene_%d", MaxTools) {
+		t.Fatalf("past the most: %+v", left)
+	}
+	if left.Misnamed != 10 || len(left.MisnamedNames) != maxLeftNames {
+		t.Fatalf("not names: %+v", left)
+	}
+	for _, name := range left.MisnamedNames {
+		if len(name) > maxLeftName || !strings.HasPrefix(name, "longlong") {
+			t.Fatalf("a name not cut: %q", name)
+		}
+	}
+	// A name is cut between characters.
+	if got := cutName(strings.Repeat("a", maxLeftName-1) + "é"); got != strings.Repeat("a", maxLeftName-1) {
+		t.Fatalf("%q", got)
 	}
 }
