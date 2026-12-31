@@ -197,9 +197,7 @@ func (j *dualJack) push(b []byte) {
 	select {
 	case dst = <-j.free:
 	default:
-		if n := j.dropped.Add(1); n == 1 || n%100 == 0 {
-			slog.Warn("speaker: dual jack queue full, dropped period", "device", j.spec.device, "times", n)
-		}
+		j.drop()
 		return
 	}
 	if len(dst) != len(b) {
@@ -213,7 +211,14 @@ func (j *dualJack) push(b []byte) {
 		j.pushed++
 	default:
 		j.release(dst)
-		j.dropped.Add(1)
+		j.drop()
+	}
+}
+
+// drop counts a period the jack had no room for, and says so now and then.
+func (j *dualJack) drop() {
+	if n := j.dropped.Add(1); n == 1 || n%100 == 0 {
+		slog.Warn("speaker: dual jack queue full, dropped period", "device", j.spec.device, "times", n)
 	}
 }
 

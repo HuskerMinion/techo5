@@ -1290,7 +1290,8 @@ func (p *Player) Run(ctx context.Context) error {
 
 		// Keep any secondary dual-PCM jack stream aligned with the selected output before reformatting
 		// the primary stream (on MT8512 4.9, DL3 must release O20/O21 before DL2 moves to 48 kHz).
-		wantJack := jackFormatFor(p.Output())
+		out := p.Output() // once: both streams go by the same output
+		wantJack := jackFormatFor(out)
 		if wantJack == nil {
 			auxFailed = nil
 		}
@@ -1303,7 +1304,7 @@ func (p *Player) Run(ctx context.Context) error {
 
 		// The output moved to one the device is opened differently for: it is closed and opened
 		// again in the new format, here, where nothing else is writing to it.
-		if want := formatFor(p.Output()); !want.same(cur) {
+		if want := formatFor(out); !want.same(cur) {
 			np, err := p.reformat(ctx, pb, want)
 			if err != nil {
 				return err
