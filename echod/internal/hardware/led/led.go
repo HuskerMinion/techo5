@@ -131,9 +131,14 @@ type Ring struct {
 	// R, G, B order per segment, holding each channel's brightness path and max_brightness.
 	channelPaths []string
 	channelMax   []int
+	// iris is the Lenovo Smart Clock Essential's five RGB LEDs, on its display's driver (iris.go).
+	iris bool
 }
 
 func New() *Ring {
+	if r, ok := findIrisRing(); ok {
+		return r
+	}
 	r := &Ring{Path: DefaultPath}
 	// Check for the frame attribute itself rather than DefaultPath alone: on lidar the IS31FL3236A
 	// also sits at 0-003f, but mainline leds-is31fl32xx exposes per-channel LED class devices under
@@ -491,6 +496,13 @@ func (r *Ring) SetFrame(vals []byte) error {
 		r.last = append(r.last[:0], vals...)
 		return nil
 	}
+	if r.iris {
+		if err := irisSetFrame(vals); err != nil {
+			return err
+		}
+		r.last = append(r.last[:0], vals...)
+		return nil
+	}
 	if r.classDirs != nil {
 		if err := r.setClass(vals); err != nil {
 			return err
@@ -535,7 +547,7 @@ func (r *Ring) Forget() {
 
 // Frame reads back the current frame.
 func (r *Ring) Frame() ([]byte, error) {
-	if r.absent || r.single || r.classDirs != nil || r.channelPaths != nil {
+	if r.absent || r.iris || r.single || r.classDirs != nil || r.channelPaths != nil {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		return append(make([]byte, 0, Channels), r.last...), nil
@@ -583,7 +595,7 @@ func (r *Ring) SetCurrent(v int) error {
 // does; the is31fl32xx driver of the Echo 2nd gen's Linux 6.1 kernel writes frame at full current
 // already, so there is nothing to set.
 func (r *Ring) hasCurrent() bool {
-	if r.single || r.classDirs != nil || r.channelPaths != nil {
+	if r.iris || r.single || r.classDirs != nil || r.channelPaths != nil {
 		return false
 	}
 	_, err := os.Stat(r.attr("led_current"))
@@ -595,7 +607,7 @@ func (r *Ring) hasCurrent() bool {
 // LED blue every 88 ms until it is told to stop, so left on it pulses over everything drawn (#641). A
 // kernel without it has nothing to stop.
 func (r *Ring) SetBootAnimation(on bool) error {
-	if r.absent {
+	if r.absent || r.iris {
 		return nil
 	}
 	v := "0"

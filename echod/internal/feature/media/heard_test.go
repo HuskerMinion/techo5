@@ -28,9 +28,10 @@ func TestHeardFollowsTheReceivedTrack(t *testing.T) {
 		t.Fatal("heard a track that is not playing")
 	}
 	s.PlayPCM("Video", pipeSrc{r}, speaker.Rate, 2)
-	// Half a second of stereo.
-	go func() { _, _ = w.Write(make([]byte, speaker.Rate/2*4)) }()
-	want := time.Second/2 - speaker.OutputLatency
+	// Half a second of stereo, or more on a board whose card holds that much by itself.
+	const sent = max(time.Second/2, speaker.OutputLatency+time.Second/4)
+	go func() { _, _ = w.Write(make([]byte, int(sent*speaker.Rate/time.Second)*4)) }()
+	want := sent - speaker.OutputLatency
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		at, ok := s.Heard("Video")

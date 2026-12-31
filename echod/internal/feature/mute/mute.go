@@ -438,6 +438,10 @@ func (m *Mute) mustMove(was bool) bool {
 	return err != nil || is == was
 }
 
+// snoozeFirst, where a board sets it (iris.go), has the first press at a ring snooze it, rather than quiet
+// it and offer the snooze to a second.
+var snoozeFirst bool
+
 // pressed is the mute button. A hold only sounds: nothing is bound to it, and the tone says the
 // press was heard. Where the latch's own move was published, that sounded already.
 func (m *Mute) pressed(e buttons.Event) {
@@ -450,7 +454,7 @@ func (m *Mute) pressed(e buttons.Event) {
 		// where the hardware has already moved). Cutting the microphone is the last thing somebody
 		// wants at a ringing alarm, since it would take the stop word with it — and on a device with
 		// no action button this is one of the three that can stop a ring.
-		if ring.Offered() {
+		if ring.Offered() || snoozeFirst && ring.IsSounding() {
 			ring.Accept()
 			m.keep()
 			return

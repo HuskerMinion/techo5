@@ -1351,6 +1351,9 @@ func (p *Player) Run(ctx context.Context) error {
 			}
 		}
 		sent := to
+		if softEQ != nil && !sinking {
+			softEQ(to)
+		}
 		if ch := cur.chans(); ch != Channels {
 			// A card with a slot per driver: the sink, the spectrum and the echo reference keep the
 			// stereo period, the card gets the drivers.
@@ -1467,6 +1470,10 @@ func (p *Player) reopen(ctx context.Context, pb playback, want cardFormat, route
 	}
 	return nil, fmt.Errorf("speaker: opening playback again at %d Hz: %w", want.rate, err)
 }
+
+// softEQ, where a board sets it, shapes each period for the speaker, in place, as the last thing before the
+// card (eq_iris.go): S16_LE stereo at Rate. A sink gets the audio without it.
+var softEQ func(period []byte)
 
 // reopenTries and reopenWait are how often, and how far apart, reformat tries a stream that will not open.
 const (

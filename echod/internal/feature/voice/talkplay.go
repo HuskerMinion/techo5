@@ -16,8 +16,10 @@ import (
 
 const (
 	// talkAhead is how much of an add-on's voice waits to be played at most: Play holds the add-on back
-	// beyond it, so a cut-in has little to drop and the add-on knows where it was cut.
-	talkAhead = 600 * time.Millisecond
+	// beyond it, so a cut-in has little to drop and the add-on knows where it was cut. What is in the ring
+	// counts as waiting, so a board with a ring longer than this would hold the add-on back for good (the
+	// Iris: 683 ms).
+	talkAhead = max(600*time.Millisecond, speaker.DefaultLatency+400*time.Millisecond)
 	// talkCushion is how much of an answer is collected before any of it plays.
 	talkCushion = 200 * time.Millisecond
 	// talkPoll is how often a Play that waits looks for room.

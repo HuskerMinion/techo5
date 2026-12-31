@@ -117,6 +117,23 @@ type Face struct {
 	// Timer and Alarm are the two dots.
 	Timer, Alarm bool
 
+	// Iris-only fields, ignored on the LP5036 readout. Temperature and Humidity are two-character
+	// strings of digits; Weekday is 0–6 (Sunday–Saturday), -1 for none; WeatherIcon indexes into
+	// the IS31FL3279 weather column's rows, -1 for none; PM is 0 for AM, 1 for PM, -1 for off
+	// (24-hour mode); Thunder lights the thunderstorm icon (0x1a); Rain lights
+	// the rain icon (0x0a); Celsius selects °C vs °F; Negative and Hundred are the minus sign and the 1
+	// before the temperature.
+	Temperature  string
+	Humidity     string
+	Weekday      int
+	WeatherIcon  int
+	WeatherIcon2 int // second weather icon row, -1 for none
+	PM           int
+	Thunder      bool
+	Rain         bool
+	Celsius      bool
+	Negative     bool
+	Hundred      bool
 	// Message is words shown in place of Text and the colon, and Shift how far a long one has scrolled.
 	// Only the dot matrix shows them (message.go).
 	Message string
@@ -168,10 +185,21 @@ func Check(text string) error {
 	return nil
 }
 
+// altBackend is an alternative display backend (e.g. IS31FL3279 on the Iris).
+type altBackend interface {
+	showFace(Face, byte) error
+	show(Frame) error
+	off() error
+}
+
 // Clock is the readout: the frame and, when available, the module brightness attribute.
 type Clock struct {
 	path           string
 	brightnessPath string
+
+	// alt is a non-sysfs backend, non-nil on devices like the Iris (IS31FL3279). When set, Show
+	// and ShowFace go through it instead of the sysfs frame path.
+	alt altBackend
 
 	mu sync.Mutex
 	// last is what was written, so a frame identical to it is skipped: the readout holds a frame with
@@ -207,6 +235,9 @@ func (c *Clock) Path() string { return c.path }
 
 // Show writes f, unless it is what the readout already shows.
 func (c *Clock) Show(f Frame) error {
+	if c.alt != nil {
+		return c.alt.show(f)
+	}
 	if c.matrix != nil {
 		return errors.New("segclock: the dot matrix takes a face, not a frame of the four-digit readout")
 	}
@@ -238,6 +269,9 @@ func drive(level byte) (segments, module byte) {
 // ShowFace shows f with its lit LEDs at level: 0 dark, 1 very dim, 255 the driver's full scale. A readout
 // with no module brightness, or a matrix with no white balance, is dimmed by the frame alone.
 func (c *Clock) ShowFace(f Face, level byte) error {
+	if c.alt != nil {
+		return c.alt.showFace(f, level)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.dims() || level == 0 {
@@ -320,6 +354,9 @@ func (c *Clock) showLocked(f Frame) error {
 // Off darkens the whole readout and restores full module brightness if this clock controlled it.
 // The next daemon, including one that uses only frame values, can start with the driver's full scale.
 func (c *Clock) Off() error {
+	if c.alt != nil {
+		return c.alt.off()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.showFaceLocked(Face{}, 0); err != nil {
@@ -333,6 +370,9 @@ func (c *Clock) Off() error {
 
 // Find is the readout this device has, nil on a device with none this package drives.
 func Find() *Clock {
+	if c := findIris(); c != nil {
+		return c
+	}
 	// The matrix first: its drivers may be LP5036s too, which the search by I2C device would take for the
 	// four-digit readout.
 	if c := findMatrix(ledsDir); c != nil {

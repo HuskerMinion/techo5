@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/segclock"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 func newClockCmd() *cobra.Command {
@@ -55,8 +56,8 @@ func newClockCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			face := segclock.Face{Text: text, Colon: colon, Timer: timerDot, Alarm: alarmDot}
-			if r.Matrix() {
+			face := segclock.Face{Text: text, Colon: colon, Timer: timerDot, Alarm: alarmDot, Weekday: -1, WeatherIcon: -1, WeatherIcon2: -1, PM: -1}
+			if r.Matrix() || layout.Iris() {
 				return r.ShowFace(face, lvl)
 			}
 			return r.Show(face.Frame(lvl))

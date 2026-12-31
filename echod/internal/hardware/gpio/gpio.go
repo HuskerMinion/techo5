@@ -1,4 +1,4 @@
-//go:build dot
+//go:build dot && !iris
 
 // Package gpio drives sysfs GPIOs, and the Echo Dot's hardware microphone mute in
 // particular.

@@ -1,4 +1,4 @@
-//go:build !dot && !panel
+//go:build (!dot && !panel) || iris
 
 package ambient
 

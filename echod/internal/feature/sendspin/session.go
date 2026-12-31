@@ -801,9 +801,13 @@ func (s *session) stateFor(available bool, step int) clientState {
 // latency (Player.Latency, at most a full ring: 64 ms on a Show 5 or a Spot, about 85 on a Dot) and a decoder
 // starting from cold sit well inside the lead, and the buffer is Wi-Fi jitter with room to spare. The
 // room can hold 30 s (bufferSeconds), so these are floors, not caps.
+//
+// A board with a longer ring (the Iris: 683 ms) asks for that much more. With 300 ms every stream there began
+// 400 ms late, and caught up in some 25 audible skips over its first seconds.
 const (
-	requiredLeadTimeMs = 300
-	minBufferMs        = 200
+	ringMs             = int(speaker.DefaultLatency / time.Millisecond)
+	requiredLeadTimeMs = max(300, ringMs+170)
+	minBufferMs        = max(200, ringMs+70)
 )
 
 // clientState and playerState are the library's ClientStateMessage and PlayerState without its

@@ -25,6 +25,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/rootonly"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
@@ -203,7 +204,10 @@ const airplay2Offset = 1 * time.Millisecond
 // in a row ran it dry, a stutter every few seconds on an Echo 2nd gen (techo5-dot#96: 79 in five minutes
 // of AirPlay, none at 600 ms, where the queue never fell under about 450 ms). It is lead, not delay: the
 // receiver counts it (airplayPending), so the sound stays in step with the sender.
-const airplayLead = 600 * time.Millisecond
+//
+// The ring is part of what it counts, so a board with a longer one needs that much more: with a lead shorter
+// than the ring, all audio comes too late, and shairport-sync throws most of it away to catch up.
+const airplayLead = max(600*time.Millisecond, speaker.DefaultLatency+470*time.Millisecond)
 
 // airplayPendingFile is where the daemon says how much AirPlay audio is still to be heard, for the AirPlay 2
 // receiver to read (SPS_STDOUT_DELAY_FILE): nanoseconds pending, and the wall-clock nanosecond it was true

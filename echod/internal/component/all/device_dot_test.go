@@ -51,8 +51,14 @@ var deviceSpecific = slices.Concat(actionButton(), []string{"airplay", "airplay_
 
 // clockDisplay is the Echo Dot 4th gen with clock's readout (feature/clockdisplay): on, brightness,
 // adaptive brightness, and its 12 or 24 hours, the screen's setting, which the Dot has no
-// screen_clock_format for.
-var clockDisplay = []string{"clock_display", "clock_display_brightness", "clock_display_adaptive_brightness", "clock_display_format"}
+// screen_clock_format for. The Lenovo Smart Clock Essential's shows the weather too, in a unit of its own.
+var clockDisplay = func() []string {
+	ids := []string{"clock_display", "clock_display_brightness", "clock_display_adaptive_brightness", "clock_display_format"}
+	if layout.Iris() {
+		ids = append(ids, "temperature_unit")
+	}
+	return ids
+}()
 
 // dot5 is whether this is the Echo Dot 5th gen's build, the only one with a dot matrix to find.
 var dot5 = layout.Board == "cannoli"
@@ -71,9 +77,9 @@ func matrixDisplay() []string {
 //
 // On the Echo Pop it is off: the amplifier's volume above 0 dB is gain the kernel refuses
 // (hardware/speaker/paths_churro.go). On the Echo Plus 2nd gen it is off too: no headroom above 0 dB has
-// been measured (hardware/speaker/paths_lidar.go).
+// been measured (hardware/speaker/paths_lidar.go). The Lenovo Smart Clock Essential has no control for it.
 func speakerGain() []string {
-	if layout.Brownie() || layout.Churro() || layout.Lidar() {
+	if layout.Brownie() || layout.Churro() || layout.Lidar() || layout.Iris() {
 		return nil
 	}
 	return []string{"speaker_gain"}

@@ -89,6 +89,9 @@ func (r *roomLight) fraction() (float64, bool) { return r.frac, r.ok }
 // findLux is the room's light sensor as a read, nil on a device with none: the file the metrics reader
 // finds (the Echo Dot 4th gen's TSL2572 gives lux in in_illuminance0_input).
 func findLux() func() (float64, bool) {
+	if lux := irisLux(); lux != nil {
+		return lux
+	}
 	path := metrics.Reader{}.LuxPath()
 	if path == "" {
 		return nil
