@@ -16,8 +16,9 @@ import (
 const (
 	// maxFLACBuffer bounds buffered stream bytes so an unauthenticated peer sending garbage without a
 	// valid frame cannot grow memory without limit.
-	maxFLACBuffer = 1 << 20
-	streamInfoLen = 34
+	maxFLACBuffer     = 1 << 20
+	maxFrameSyncTries = 256
+	streamInfoLen     = 34
 )
 
 // flacDecoder wraps go-flac's FrameDecoder to decode FLAC frames delivered as discrete chunks
@@ -25,6 +26,8 @@ const (
 type flacDecoder struct {
 	fd    *pcm.FrameDecoder
 	buf   []byte
+	tried int // offset past candidate sync positions already tried for the current frame
+	tries int // number of failed candidate sync tries for the current frame
 	queue [][]int16
 	err   error
 }
@@ -32,6 +35,9 @@ type flacDecoder struct {
 func newFLACDecoder(header []byte) (decoder, error) {
 	if len(header) == 0 {
 		return nil, fmt.Errorf("sendspin: flac needs the codec header stream/start carries")
+	}
+	if len(header) > maxFLACBuffer {
+		return nil, fmt.Errorf("sendspin: flac header exceeded %d bytes", maxFLACBuffer)
 	}
 
 	d := &flacDecoder{buf: append([]byte(nil), header...)}
@@ -96,11 +102,15 @@ func (d *flacDecoder) parseHeader() error {
 
 func (d *flacDecoder) consume(n int) {
 	d.buf = d.buf[:copy(d.buf, d.buf[min(n, len(d.buf)):])]
+	d.tried = 0
+	d.tries = 0
 }
 
 func (d *flacDecoder) fail(err error) error {
 	d.err = err
 	d.buf = nil
+	d.tried = 0
+	d.tries = 0
 	d.queue = nil
 	d.fd = nil
 	return err
@@ -156,6 +166,8 @@ func (d *flacDecoder) unpack(pcmBytes []byte) []int16 {
 }
 
 // tryDecode attempts to decode d.buf[:end], consuming those bytes and queueing the frame on success.
+// It returns (false, nil) only when the frame is incomplete (flac.ErrTruncatedStream); any other
+// decode failure is returned as an error.
 func (d *flacDecoder) tryDecode(end int) (bool, error) {
 	pcmBytes, _, err := d.fd.DecodeInterleaved(d.buf[:end])
 	if err == nil {
@@ -163,10 +175,14 @@ func (d *flacDecoder) tryDecode(end int) (bool, error) {
 		d.consume(end)
 		return true, nil
 	}
-	if errors.Is(err, flac.ErrStreamInfoMismatch) || errors.Is(err, flac.ErrSampleOutOfRange) {
-		return false, d.fail(fmt.Errorf("sendspin: flac: %w", err))
+	if errors.Is(err, flac.ErrTruncatedStream) {
+		return false, nil
 	}
-	return false, nil
+	return false, err
+}
+
+func isFatalFLACError(err error) bool {
+	return errors.Is(err, flac.ErrStreamInfoMismatch) || errors.Is(err, flac.ErrSampleOutOfRange)
 }
 
 func (d *flacDecoder) feedAndParse(chunk []byte) error {
@@ -199,43 +215,53 @@ func (d *flacDecoder) feedAndParse(chunk []byte) error {
 			} else {
 				d.buf = d.buf[:0]
 			}
+			d.tried = 0
+			d.tries = 0
 			return nil
 		}
 		if sync > 0 {
 			d.consume(sync)
 		}
 
-		// Try earlier candidate sync boundaries before the whole buffer so a multi-frame chunk does
-		// not consume bytes belonging to the next frame.
-		for pos := nextSync(d.buf, 2); ; pos = nextSync(d.buf, pos+1) {
-			if pos > 0 {
-				ok, err := d.tryDecode(pos)
-				if err != nil {
-					return err
-				}
-				if ok {
-					break
-				}
+		// Try only new candidate sync boundaries since the previous chunk so repeated FF F8 bytes
+		// are never re-decoded on every arrival.
+		decoded := false
+		for pos := nextSync(d.buf, max(d.tried, 2)); pos > 0; pos = nextSync(d.buf, pos+1) {
+			if d.tries >= maxFrameSyncTries {
+				return d.fail(fmt.Errorf("sendspin: flac: too many candidate frame syncs"))
+			}
+			ok, err := d.tryDecode(pos)
+			if ok {
+				decoded = true
+				break
+			}
+			if err != nil && isFatalFLACError(err) {
+				return d.fail(fmt.Errorf("sendspin: flac: %w", err))
+			}
+			d.tried = pos + 1
+			d.tries++
+		}
+		if decoded {
+			continue
+		}
+
+		// Avoid dropping a trailing 0xFF that may start the next frame's split sync.
+		if d.buf[len(d.buf)-1] == 0xFF {
+			ok, err := d.tryDecode(len(d.buf) - 1)
+			if ok {
 				continue
 			}
-			// Avoid dropping a trailing 0xFF that may start the next frame's split sync.
-			if d.buf[len(d.buf)-1] == 0xFF {
-				ok, err := d.tryDecode(len(d.buf) - 1)
-				if err != nil {
-					return err
-				}
-				if ok {
-					break
-				}
+			if err != nil && isFatalFLACError(err) {
+				return d.fail(fmt.Errorf("sendspin: flac: %w", err))
 			}
-			ok, err := d.tryDecode(len(d.buf))
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return nil
-			}
-			break
+		}
+
+		ok, err := d.tryDecode(len(d.buf))
+		if err != nil {
+			return d.fail(fmt.Errorf("sendspin: flac: %w", err))
+		}
+		if !ok {
+			return nil
 		}
 	}
 	return nil

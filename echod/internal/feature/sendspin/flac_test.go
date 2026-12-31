@@ -2,6 +2,7 @@ package sendspin
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/mewkiz/flac"
@@ -298,4 +299,53 @@ func TestFLACSurvivesAMangledStream(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFLACRefusesOversizedHeader(t *testing.T) {
+	header := make([]byte, maxFLACBuffer+1)
+	copy(header, "fLaC")
+	_, err := newFLACDecoder(header)
+	if err == nil {
+		t.Fatal("accepted header larger than maxFLACBuffer")
+	}
+	if !strings.Contains(err.Error(), "exceeded") {
+		t.Errorf("unexpected error for oversized header: %v", err)
+	}
+}
+
+func TestFLACRefusesBadCRC(t *testing.T) {
+	encoded, _ := flacStream(t, 1)
+	// Flip the final byte (inside the frame's CRC-16 footer).
+	encoded[len(encoded)-1] ^= 0xFF
+
+	d, err := newFLACDecoder(encoded[:4])
+	if err != nil {
+		t.Fatalf("newFLACDecoder: %v", err)
+	}
+	defer d.close()
+
+	if _, err := d.decode(encoded[4:]); err == nil {
+		t.Error("frame with a bad CRC did not return an error")
+	}
+}
+
+func TestFLACHandlesRepeatedSyncChunks(t *testing.T) {
+	encoded, _ := flacStream(t, 1)
+	d, err := newFLACDecoder(encoded[:42])
+	if err != nil {
+		t.Fatalf("newFLACDecoder: %v", err)
+	}
+	defer d.close()
+
+	// Start with a real truncated frame prefix so repeated FF F8 chunks exercise candidate sync tracking.
+	if _, err := d.decode(encoded[42:64]); err != nil {
+		t.Fatalf("decoding truncated frame prefix: %v", err)
+	}
+	chunk := bytes.Repeat([]byte{0xFF, 0xF8}, 16)
+	for range 200 {
+		if _, err := d.decode(chunk); err != nil {
+			return
+		}
+	}
+	t.Error("repeated FF F8 chunks were never rejected")
 }
