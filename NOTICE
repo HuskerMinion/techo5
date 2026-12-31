@@ -193,6 +193,16 @@ echod (dependency)
   github.com/pion/opus — MIT License, Copyright (c) 2018 (the MIT terms as quoted above)
   Opus decoding for Ogg Opus streams (feature/media) and Sendspin audio.
 
+echod (dependency)
+  github.com/tphakala/go-flac v1.5.0 — MIT License, Copyright (c) 2026 Tomi P. Hakala (the MIT terms as
+  quoted above)
+  FLAC decoding for Sendspin audio.
+
+echod (dependency)
+  github.com/tphakala/simd v1.16.0 — MIT License, Copyright (c) 2025 Tomi P. Hakala (the MIT terms as
+  quoted above)
+  The vector instructions github.com/tphakala/go-flac uses.
+
 echod (dependency, TECHO5 Panel only)
   github.com/tetratelabs/wazero v1.12.0 — Apache License 2.0, Copyright 2020-2023 wazero authors
   Runs add-ons on the Panel as WebAssembly modules (feature/addons).
