@@ -107,8 +107,10 @@ mountpoint -q /dev/shm || mount -t tmpfs -o mode=1777,size=1m tmpfs /dev/shm
 t5_data_fsck "$LOGDIR"
 t5_data_commit
 # A board with no store (STORE_DEV=none: the Surface RT) skips it: mounting a name that is no block
-# device leaves "Can't lookup blockdev" in the kernel log.
-mountpoint -q /store || { [ -b "$STORE_DEV" ] && mount -t ext4 -o ro,noatime $STORE_DEV /store; }
+# device leaves "Can't lookup blockdev" in the kernel log. Under a slot the init has moved the store
+# here already, and mountpoint does not see it (t5_mounted): mounting it again was refused, "mount:
+# mounting /dev/mmcblk0p12 on /store failed: Resource busy" in the kernel log at every slot boot.
+t5_mounted /store || { [ -b "$STORE_DEV" ] && mount -t ext4 -o ro,noatime $STORE_DEV /store; }
 # The root is read-only; what needs writing lives on tmpfs or userdata.
 # 0755, and the logs in it root's alone (techo5-lib.sh, t5_private_logs): a tmpfs without a mode is 1777.
 mount -t tmpfs -o mode=0755 tmpfs /var/log

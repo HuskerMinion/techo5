@@ -54,6 +54,9 @@ jobs:
       - name: Boot layer tests (bootctl, slotctl, under busybox in Docker)
         run: python3 tools/test_boot_layer.py
 
+      - name: Boot script (the store mounted once)
+        run: python3 tools/test_store_mounted.py
+
       - name: IPv6 address settings (stable secret, #1063)
         run: python3 tools/test_ipv6_private.py
 
