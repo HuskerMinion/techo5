@@ -315,5 +315,7 @@ func platformMute() (Mute, error) {
 
 func platformLight() (LED, error) { return noLED{}, nil }
 
+func platformLightHasLevels() bool { return false }
+
 // seedSoftwareCut puts the saved mute in force before capture opens. See privacy.Seed.
 func seedSoftwareCut(muted bool) { softwareCut.Store(muted) }

@@ -146,6 +146,8 @@ func platformMute() (Mute, error) {
 
 func platformLight() (LED, error) { return noLED{}, nil }
 
+func platformLightHasLevels() bool { return false }
+
 func write(path, value string) error { return os.WriteFile(path, []byte(value), 0o644) }
 
 func reads(path, value string) (bool, error) {

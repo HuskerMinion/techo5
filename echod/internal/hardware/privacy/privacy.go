@@ -46,6 +46,11 @@ var ErrButtonOnly = errors.New("privacy: the microphones can only be unmuted wit
 // Light is the mute button's LED.
 func Light() (LED, error) { return platformLight() }
 
+// LightHasLevels is whether this device's mute light has a brightness to choose. Most have none: a Show's
+// red light has one level, wired to the button's latch, and others show the mute on the ring or the screen
+// (#1448).
+func LightHasLevels() bool { return platformLightHasLevels() }
+
 func present(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil

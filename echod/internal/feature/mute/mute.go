@@ -135,7 +135,8 @@ func build() *Mute {
 	component.BindEffect(m.ring, led.EffectNames(), m.show, config.Set().Ring().Muted)
 
 	// The entities exist whether or not the pins do. A device that hides controls when its hardware
-	// fails is a device nobody can tell has failed, and the log says which of the two went missing.
+	// fails is a device nobody can tell has failed, and the log says which of the two went missing. A
+	// device whose mute light never had a brightness to set is another matter: Entities leaves it out.
 	m.brightness = &esphome.Select{
 		Base: esphome.Base{
 			ObjectID: "mute_led_brightness",
@@ -254,10 +255,14 @@ func (m *Mute) CutHere() bool {
 func (m *Mute) Name() string { return "microphone mute" }
 
 func (m *Mute) Entities() []esphome.Entity {
-	if !led.HasRing {
-		return []esphome.Entity{m.sw, m.brightness}
+	out := []esphome.Entity{m.sw}
+	if led.HasRing {
+		out = append(out, m.ring)
 	}
-	return []esphome.Entity{m.sw, m.ring, m.brightness}
+	if privacy.LightHasLevels() {
+		out = append(out, m.brightness)
+	}
+	return out
 }
 
 // UnlitMute is whether a mute is on that no mute light shows: the software mute beside the button's
@@ -307,8 +312,10 @@ func (m *Mute) Restore(c config.Config) {
 	m.settled(false)
 	slog.Info("restored", "what", "microphone mute", "muted", m.sw.Get(), "asked", want)
 
-	m.applyBrightness(c.Microphone.LEDBright)
-	slog.Info("restored", "what", m.brightness.ObjectID, "using", label(c.Microphone.LEDBright))
+	if privacy.LightHasLevels() {
+		m.applyBrightness(c.Microphone.LEDBright)
+		slog.Info("restored", "what", m.brightness.ObjectID, "using", label(c.Microphone.LEDBright))
+	}
 }
 
 // restoreLine puts the saved mute back on a line that reads was, and reports whether there was one.
