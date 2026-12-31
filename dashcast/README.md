@@ -3,6 +3,9 @@
 Shows Home Assistant dashboards on TECHO5 screens, exactly as Home Assistant draws them, custom cards
 and themes included.
 
+This isn't the DashCast integration in Home Assistant's Marketplace. That one is for Chromecast and
+Nest Hub. TECHO5's dashcast is its own program, and it streams dashboards to your Echo's screen.
+
 An Echo Show is too small to run Home Assistant's frontend itself. dashcast runs a headless Chrome
 on a machine that can, opens the dashboard at the screen's size, and sends the screen only the parts
 that change, as pictures, over a connection encrypted with a key you choose. Where the screen is touched goes back and is replayed on the page. While

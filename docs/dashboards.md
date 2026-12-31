@@ -18,6 +18,9 @@ knows. For drawn mode, build a dashboard for the screen out of those cards. Don'
 like a dashboard built for a browser. If you want your dashboard exactly as you made it, use
 Streamed.
 
+This isn't the DashCast integration in Home Assistant's Marketplace. That one is for Chromecast and
+Nest Hub. TECHO5's dashcast is its own program, and it streams dashboards to your Echo's screen.
+
 ## Quick start
 
 Three ways, each a few steps. If you're not sure, start with the first: it needs nothing installed.
