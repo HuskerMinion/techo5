@@ -54,6 +54,9 @@ jobs:
       - name: Boot layer tests (bootctl, slotctl, under busybox in Docker)
         run: python3 tools/test_boot_layer.py
 
+      - name: Wi-Fi country from the joined network
+        run: python3 tools/test_wifi_country.py
+
       - name: IPv6 address settings (stable secret, #1063)
         run: python3 tools/test_ipv6_private.py
 

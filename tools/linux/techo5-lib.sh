@@ -810,8 +810,21 @@ t5_wifi_joined() { wpa_cli -p /run/wpa -i wlan0 status 2>/dev/null | grep -q '^w
 # A built-in cfg80211 asks for regulatory.db once, at boot, while the root is still the ramdisk, which
 # does not have it; the failure is kept, and a country set after it falls back to CRDA, which is not
 # here. reload reads the database again from the real root first.
+#
+# The scan results are read up to T5_COUNTRY_TRIES times [5], a second apart, until the joined network
+# has a country in them: asked once, the moment the supplicant says it has joined, they now and then
+# do not have it yet, and a network that does announce its country was read as announcing none (one
+# of two units joined to the same access point, at the same point of the same boot script). The radio
+# then stayed on the world domain until the next boot. A network that announces none costs the wait,
+# and the time zone is asked as before.
 t5_wifi_country() {
-	cc=$(iw dev wlan0 scan dump 2>/dev/null | awk '/^BSS / { joined = /associated/ } joined && /Country:/ { print $2; exit }')
+	_t5_cn=0
+	while :; do
+		cc=$(iw dev wlan0 scan dump 2>/dev/null | awk '/^BSS / { joined = /associated/ } joined && /Country:/ { print $2; exit }')
+		_t5_cn=$((_t5_cn+1))
+		{ [ -n "$cc" ] && [ "$cc" != XX ]; } || [ $_t5_cn -ge "${T5_COUNTRY_TRIES:-5}" ] && break
+		sleep 1
+	done
 	from="the network"
 	if [ -z "$cc" ] || [ "$cc" = XX ]; then
 		zone=$(cat /data/misc/techo5/timezone 2>/dev/null)
