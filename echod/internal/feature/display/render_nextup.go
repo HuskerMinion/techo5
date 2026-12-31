@@ -40,7 +40,8 @@ func (k *nextUpKept) card(style string, now time.Time) *nextUpCard {
 // nextUpFor is the card for now in the clock style shown, or nil for none.
 func nextUpFor(style string, now time.Time) *nextUpCard {
 	c := config.Get().Calendar
-	if c.NoNextUp || len(c.Sources) == 0 || style == styleDashboard || style == styleAgenda {
+	if c.NoNextUp || len(c.Sources) == 0 || style == styleDashboard || style == styleAgenda ||
+		style == styleMusic || style == styleShopping {
 		return nil
 	}
 	events, _ := agendaEvents(now)

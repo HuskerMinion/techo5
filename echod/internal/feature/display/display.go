@@ -2211,7 +2211,8 @@ func (d *Display) gesture(g touch.Gesture) {
 		// free, which is where a tap meant for a voice turn lands. Not with the strip up, either: the
 		// word is not drawn then, and its corner is the strip's.
 		if d.r != nil && idle && word && !showing && away && !inStrip &&
-			image.Pt(g.X, g.Y).In(d.r.playingButton()) {
+			(image.Pt(g.X, g.Y).In(d.r.playingButton()) ||
+				clockStyle() == styleMusic && musicTapped(image.Pt(g.X, g.Y))) {
 			d.mu.Lock()
 			d.away, d.awayTrack, d.awayStation, d.awayPlaying = false, "", "", false
 			d.musicQuiet.reopened(time.Now())
@@ -3798,7 +3799,8 @@ func (d *Display) frame() (next time.Duration) {
 		d.callees = s.callees
 		d.mu.Unlock()
 	}
-	if s.showDrawer && s.drawerTab == drawerTodo {
+	if (s.showDrawer && s.drawerTab == drawerTodo) || clockStyle() == styleShopping {
+		// The drawer's to-do tab, and the shopping page, which is the tab's words as a home face.
 		s.todo = todoSections()
 	}
 	if (s.showDrawer && s.drawerTab == drawerRadio) || wants {
@@ -3822,6 +3824,15 @@ func (d *Display) frame() (next time.Duration) {
 	if s.nowPlaying {
 		pos, _ := home.TrackPosition(s.radio)
 		musicRoute = musicSeekRoute(s.radio, s.paused, pos)
+	}
+	if wants && !s.nowPlaying && clockStyle() == styleMusic {
+		// The music page has the song's bar too, and this is the frame it is the face on: the music
+		// is on but Now Playing is put away, so the position is asked here, before d.mu like above.
+		pos, _ := home.TrackPosition(s.radio)
+		s.musicPosition = pos
+		if !s.playing || s.paused {
+			s.musicPosition.Rate = 0
+		}
 	}
 	// What the volume slider sets, read before d.mu as the seek's way is.
 	volTarget := nowPlayingVolume()
