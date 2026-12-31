@@ -32,6 +32,7 @@ func (g *rtRig) opened(t *testing.T, s *fakeSession) {
 		return turn != nil && turn.sess == rtSession(s)
 	})
 	turn.send.Lock() // held while the note and what was kept are written
+	//lint:ignore SA2001 waiting for whoever holds it is all this does
 	turn.send.Unlock()
 }
 
