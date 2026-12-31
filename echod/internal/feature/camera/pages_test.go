@@ -68,6 +68,25 @@ func TestOtherBoardsKeepHalfSizePagesAt85(t *testing.T) {
 	}
 }
 
+// On the 1st gen Show 5 a picture the encoder fails (here, a host that has none) is encoded on the cores, the
+// same picture as without the encoder.
+func TestTheShow5FallsBackToTheCores(t *testing.T) {
+	was, warned := hwSameSize, hwWarned.Load()
+	t.Cleanup(func() { hwSameSize = was; hwWarned.Store(warned) })
+	if hwSameSize {
+		t.Fatal("the JPEG encoder is used on a board that is not the 1st gen Show 5 on its mainline kernel")
+	}
+	f := fakeFrame{half: picture(640, 360), full: picture(1280, 720)}
+	want, err := encodeHalf(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hwSameSize = true
+	if got, err := encodeHalf(f); err != nil || !bytes.Equal(got, want) {
+		t.Errorf("a failed hardware encode did not leave the cores' picture (%v)", err)
+	}
+}
+
 // Where the JPEG encoder makes the full-size pages, they go at most encoderFPS a second at
 // qualityEncoder; elsewhere a page stream is not paced, as before.
 func TestEncoderPagesArePaced(t *testing.T) {

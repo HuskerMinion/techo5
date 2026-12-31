@@ -108,6 +108,21 @@ func fullPagesOn(cronosMainline, hwEncode bool) bool { return cronosMainline || 
 // kernel, with the encoder there (mtk-jpeg-enc). No other board looks for it.
 var hwEncode = layout.AthenaMainline() && jpegenc.Available()
 
+// hwSameSize is whether the JPEG encoder makes the pages' and Home Assistant's pictures at the sizes and the
+// quality the cores make them: the 1st gen Show 5 on its mainline kernel, with the encoder there. It is the
+// cores' time that is saved, so nothing is made bigger or more often for it.
+var hwSameSize = layout.CheckersMainline() && jpegenc.Available()
+
+// onEncoder is a picture made by enc on the JPEG encoder; ok is false if it failed, for the cores.
+func onEncoder(enc func() ([]byte, error)) (jpeg []byte, ok bool) {
+	b, err := enc()
+	if err != nil {
+		hwFailure(err, time.Now())
+		return nil, false
+	}
+	return b, true
+}
+
 // encode is a streamed frame: at the sensor's full size where fullPages, where viewers of the same
 // frame share one encode (the last one is kept, and a second viewer asking for it while it is being
 // made waits for it); elsewhere the half-size picture.
@@ -131,14 +146,20 @@ func encode(f *camera.Frame) ([]byte, error) {
 	return b, nil
 }
 
-// encodeHalf is a streamed frame's half-size picture at quality. The Show 5 1st gen encodes it in
-// strips across its cores (encodeStripes) to keep the live picture fresh; every other board but the
-// 2nd gen Show 5 sends it as one encode, as before.
+// encodeHalf is a streamed frame's half-size picture at quality. The Show 5 1st gen has it made by the JPEG
+// encoder (hwSameSize), else encodes it in strips across its cores (encodeStripes) to keep the live picture
+// fresh; every other board but the 2nd gen Show 5 sends it as one encode, as before.
 func encodeHalf(f interface{ Image() *image.RGBA }) ([]byte, error) {
-	if layout.Checkers() {
-		return encodeStripes(f.Image(), quality)
+	img := f.Image()
+	if hwSameSize && jpegenc.Fits(img.Bounds()) {
+		if b, ok := onEncoder(func() ([]byte, error) { return jpegenc.Encode(img, quality) }); ok {
+			return b, nil
+		}
 	}
-	return encodeWhole(f.Image(), quality)
+	if layout.Checkers() {
+		return encodeStripes(img, quality)
+	}
+	return encodeWhole(img, quality)
 }
 
 // Native Checkers mode is opt-in. The ordinary MJPEG URL remains the established
@@ -189,12 +210,24 @@ func encodeNative(f *camera.Frame) ([]byte, error) {
 	if nativeEncoded.frame == f {
 		return nativeEncoded.jpg, nil
 	}
-	jpg, err := encodeStripes(f.Full(), quality)
-	if err != nil {
-		return nil, err
+	jpg, ok := encodeSameSize(f)
+	if !ok {
+		var err error
+		if jpg, err = encodeStripes(f.Full(), quality); err != nil {
+			return nil, err
+		}
 	}
 	nativeEncoded.frame, nativeEncoded.jpg = f, jpg
 	return jpg, nil
+}
+
+// encodeSameSize is a frame at the sensor's size and at quality from the JPEG encoder; ok is false where
+// hwSameSize is not, for the black frame of a stopped sensor, and where the encoder failed it.
+func encodeSameSize(f *camera.Frame) (jpeg []byte, ok bool) {
+	if !hwSameSize || f.Blank() {
+		return nil, false
+	}
+	return onEncoder(func() ([]byte, error) { return encodeOnEncoder(f, quality) })
 }
 
 // stillFrame is a frame for a still: the next frame.
@@ -202,14 +235,17 @@ func stillFrame(ctx context.Context) (*camera.Frame, error) {
 	return camera.Get().Snapshot(ctx)
 }
 
-// encodeStill is a still's JPEG: by encodeFrame where fullPages, else developed at full size (Full)
-// and encoded at quality.
+// encodeStill is a still's JPEG: by encodeFrame where fullPages, else at full size and quality, by the JPEG
+// encoder (encodeSameSize) or developed (Full) and encoded on the cores.
 func encodeStill(f *camera.Frame) ([]byte, error) {
 	if raw, ok := any(f).(interface{ RawJPEG() []byte }); ok && len(raw.RawJPEG()) > 0 {
 		return raw.RawJPEG(), nil
 	}
 	if fullPages {
 		return encodeFrame(f)
+	}
+	if b, ok := encodeSameSize(f); ok {
+		return b, nil
 	}
 	return encodeFull(f)
 }
@@ -242,7 +278,7 @@ func encodeFrame(f *camera.Frame) ([]byte, error) {
 				return b, nil
 			}
 		}
-		b, err := encodeOnEncoder(f)
+		b, err := encodeOnEncoder(f, qualityEncoder)
 		if err == nil {
 			return b, nil
 		}
@@ -337,15 +373,15 @@ type yuyvFrame interface {
 	FullYUYV(dst []byte) bool
 }
 
-// encodeOnEncoder is a frame as a JPEG at qualityEncoder made by the JPEG encoder.
-func encodeOnEncoder(f *camera.Frame) ([]byte, error) {
+// encodeOnEncoder is a frame as a JPEG at quality made by the JPEG encoder.
+func encodeOnEncoder(f *camera.Frame, quality int) ([]byte, error) {
 	y, ok := any(f).(yuyvFrame)
 	if !ok {
-		return jpegenc.Encode(f.Full(), qualityEncoder)
+		return jpegenc.Encode(f.Full(), quality)
 	}
 	w, h := y.Dims()
 	developed := false
-	b, err := jpegenc.EncodeYUYV(w, h, qualityEncoder, func(dst []byte) { developed = y.FullYUYV(dst) })
+	b, err := jpegenc.EncodeYUYV(w, h, quality, func(dst []byte) { developed = y.FullYUYV(dst) })
 	if err == nil && !developed {
 		return nil, errors.New("the frame has no picture to develop")
 	}

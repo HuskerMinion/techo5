@@ -604,12 +604,13 @@ for 15 minutes, so a guesser who keeps changing addresses is stopped too. A reco
 the last day is not kept out by that, only by wrong logins from its own address; one that shares an
 address with a guesser (behind the same router, say) is refused with it.
 
-The device has no video encoder, so the stream is a series of JPEGs (RTP/JPEG, over TCP only), not
-H.264. On a 2nd gen Show 8 whose kernel has the MT8183's JPEG encoder, that encoder makes them rather
-than the cores: the same 1056x784 pictures at up to 15 a second instead of 10, for about the CPU the
-cores took for fewer, and about 5 Mbit/s in a lit room (15 in a dark one). ffmpeg, and Frigate and
-go2rtc with it, read it; a recorder that wants H.264 has to re-encode it, which in Frigate is an
-ffmpeg output argument:
+The device has no video encoder, so the stream is a series of JPEGs (RTP/JPEG, over TCP only), not H.264.
+On a 2nd gen Show 8 whose kernel has the MT8183's JPEG encoder, that encoder makes them rather than the
+cores: the same 1056x784 pictures at up to 15 a second instead of 10, for about the CPU the cores took for
+fewer, and about 5 Mbit/s in a lit room (15 in a dark one). On a 1st gen Show 5 on Linux 6.18 the MT8163's
+encoder makes the stream's pictures, the camera pages' and Home Assistant's, at the sizes the cores made
+them, for less of the CPU. ffmpeg, and Frigate and go2rtc with it, read the stream; a recorder that wants
+H.264 has to re-encode it, which in Frigate is an ffmpeg output argument:
 
 ```yaml
 cameras:
