@@ -327,7 +327,7 @@ func TestAClientOfAPartnerTakenBackIsLetGo(t *testing.T) {
 	defer joined(addrV)()
 	z.on.OnCommand(true)
 	z.shows(t, stateWaiting)
-	c, err := net.Dial("tcp", addr())
+	c, err := net.Dial("tcp", opened(t, addr))
 	if err != nil {
 		t.Fatal(err)
 	}

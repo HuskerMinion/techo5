@@ -296,7 +296,7 @@ func TestLeavingHomeAssistantShutsTheRadio(t *testing.T) {
 	defer left()
 	z.on.OnCommand(true)
 	z.shows(t, stateWaiting)
-	c, err := net.Dial("tcp", addr())
+	c, err := net.Dial("tcp", opened(t, addr))
 	if err != nil {
 		t.Fatal(err)
 	}

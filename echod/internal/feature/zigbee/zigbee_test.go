@@ -620,6 +620,13 @@ func feature(t *testing.T, path string) (f *Feature, addr func() string) {
 	return f, func() string { mu.Lock(); defer mu.Unlock(); return at }
 }
 
+// opened is the port once it is open: the state says what the radio waits for a moment before that.
+func opened(t *testing.T, addr func() string) string {
+	t.Helper()
+	eventually(t, "the port open", func() bool { return addr() != "" })
+	return addr()
+}
+
 func (f *Feature) shows(t *testing.T, want string) {
 	t.Helper()
 	eventually(t, "the state "+want, func() bool { return f.state.Get() == want })
@@ -637,7 +644,7 @@ func TestTheSwitch(t *testing.T) {
 	}
 	f.on.OnCommand(true)
 	f.shows(t, stateWaiting)
-	c := dial(t, addr(), "")
+	c := dial(t, opened(t, addr), "")
 	has(t, c, "hello")
 	f.shows(t, stateInUse)
 	f.on.OnCommand(true) // said twice: nothing changes
@@ -714,7 +721,7 @@ func TestAnAddressTakenAway(t *testing.T) {
 	defer left()
 	f.on.OnCommand(true)
 	f.shows(t, stateWaiting)
-	c := dial(t, addr(), "")
+	c := dial(t, opened(t, addr), "")
 	has(t, c, "hello")
 	if err := f.SetAddress("198.51.100.9"); err != nil {
 		t.Fatal(err)
