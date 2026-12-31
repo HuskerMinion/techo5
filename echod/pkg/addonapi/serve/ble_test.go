@@ -336,3 +336,32 @@ func TestBLESeenKeepsFewAndNewSlowly(t *testing.T) {
 		t.Errorf("connecting to the device seen last: %v", err)
 	}
 }
+
+// An add-on that keeps asking for connections past the limit is banned, and what it holds is dropped, as
+// the ban closes its connections from inside the request that went too far.
+func TestBLEConnectPastTheLimitIsBanned(t *testing.T) {
+	was := strikeLimit.Swap(3)
+	t.Cleanup(func() { strikeLimit.Store(was) })
+	r := newRig(t, scale)
+	f := &fakeBLE{s: r.s}
+	r.s.SetBLE(f)
+	r.freeze()
+	c := r.dial()
+	r.s.BLESeen(addonapi.BLESeen{Address: scaleAddr, Name: "ES-SNG01"})
+	if err := c.BLEConnect(ctx(t), scaleAddr); err != nil {
+		t.Fatal(err)
+	}
+	for range addonapi.BLEConnectBurst - 1 + 3 {
+		_ = c.BLEConnect(ctx(t), scaleAddr)
+	}
+	if _, banned := r.s.Banned("meals"); !banned {
+		t.Fatal("not banned")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for f.disconnected() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := f.disconnected(); n != 1 {
+		t.Errorf("the radio was asked to disconnect %d times as the add-on was banned, want 1", n)
+	}
+}

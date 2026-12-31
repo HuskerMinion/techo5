@@ -204,16 +204,20 @@ func (s *Server) bleOp(a *addon, req addonapi.Request) (any, error) {
 	id := a.grant.ID
 	switch req.Op {
 	case addonapi.OpBLEConnect:
-		a.ble.asks.Lock()
-		defer a.ble.asks.Unlock()
+		// Before asks is held: the strike that bans the add-on closes its connections here, and that
+		// takes asks to drop its link (bleDrop).
 		s.mu.Lock()
-		now := s.Now()
-		if !a.ble.connects.take(now) {
-			s.mu.Unlock()
+		ok := a.ble.connects.take(s.Now())
+		s.mu.Unlock()
+		if !ok {
 			s.strike(a)
 			return nil, addonapi.Errorf(addonapi.CodeRateLimited, "ble.connect %d at once, then once every %v",
 				addonapi.BLEConnectBurst, addonapi.BLEConnectEvery)
 		}
+		a.ble.asks.Lock()
+		defer a.ble.asks.Unlock()
+		s.mu.Lock()
+		now := s.Now()
 		seen, ok := a.ble.seen[connect.Address]
 		switch {
 		case !ok || now.Sub(seen.at) > addonapi.BLESeenFor:
