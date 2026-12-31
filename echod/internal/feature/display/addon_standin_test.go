@@ -311,23 +311,27 @@ func TestDashboardShownAfterStandInWins(t *testing.T) {
 	if fell.Load() {
 		t.Fatal("the forecast came up over the dashboard asked for after it")
 	}
-	if _, hides := h.counts(); hides != 1 {
-		t.Fatalf("%d page.hide for the ask the dashboard ended, want 1", hides)
+	// One hide or two, as in TestWeatherPageFallsBack: page.show may still have been going out.
+	standinSends.Wait()
+	_, first := h.counts()
+	if first < 1 || first > 2 {
+		t.Fatalf("%d page.hide for the ask the dashboard ended, want 1 or 2", first)
 	}
 
 	d.standinWeather(standinWhyQuestion, false, func() { fell.Store(true) })
 	eventuallyTrue(t, "page.show", func() bool { n, _ := h.counts(); return n >= 1 })
+	standinSends.Wait()
 	d.openAddon("techo5-weather", "Live Weather")
 	d.standinSettle("techo5-weather", time.Now())
 	d.dashboardAsked(true)
 	if d.pageUp() != "" {
 		t.Fatal("the add-on's weather page stayed over the dashboard asked for after it")
 	}
-	if _, hides := h.counts(); hides != 2 {
-		t.Errorf("%d page.hide in all, want 2", hides)
+	if _, hides := h.counts(); hides != first+1 {
+		t.Errorf("%d page.hide in all, want %d", hides, first+1)
 	}
 	d.standinSettle("", time.Now().Add(time.Minute))
-	if _, hides := h.counts(); hides != 2 || fell.Load() {
+	if _, hides := h.counts(); hides != first+1 || fell.Load() {
 		t.Errorf("after the dashboard: %d hides, fell back %v", hides, fell.Load())
 	}
 
