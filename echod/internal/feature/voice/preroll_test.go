@@ -8,6 +8,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/endpoint"
 )
 
@@ -309,8 +310,65 @@ func TestAWakeOverAReplyKeepsWhatWasSaidWhileTheRunClosed(t *testing.T) {
 			}
 		})
 	}
-	if got := overTurnHistory(0, false, time.Minute); got != mic.Held {
+	if got := overTurnHistory(0, false, time.Minute, 0); got != mic.Held {
 		t.Errorf("heard a minute ago: %v, want %v", got, mic.Held)
+	}
+}
+
+// Where the canceller cannot take the cut reply out of the microphones, a wake over it reaches back only to
+// where the reply was over in the room, and never less than a turn that opens at once does (#1462).
+func TestAWakeOverAReplyLeavesAnUncanceledReplyOut(t *testing.T) {
+	const ago = 150 * time.Millisecond
+	for _, l := range []struct {
+		name           string
+		tone           config.Tone
+		cancel, sink   bool
+		ended          bool
+		closing        time.Duration
+		least, clearOf time.Duration
+	}{
+		{"no canceller, no sound, end not known", config.ToneNone, false, false, false, 600 * time.Millisecond, mic.History, speaker.HardwareTail},
+		{"no canceller, sound: no longer reach", config.ToneHA, false, false, true, 600 * time.Millisecond, mic.History, time.Hour},
+		{"bluetooth, sound", config.ToneHA, true, true, true, 740 * time.Millisecond, mic.History, speaker.HardwareTail + followUpSinkLag},
+		{"bluetooth, sound, closed at once", config.ToneHA, true, true, true, 100 * time.Millisecond, 100 * time.Millisecond, speaker.HardwareTail + followUpSinkLag},
+	} {
+		t.Run(l.name, func(t *testing.T) {
+			r := newWakeRig(t, "Home Assistant 2026.5.3")
+			_ = config.Set().Wake(0).Tone(l.tone)
+			_ = config.Set().Microphone().Cancel(l.cancel)
+			r.speaker = speaker.Get()
+			if l.sink {
+				r.speaker.SetSink(noopSink{}, "bt-speaker", speaker.Rate, speaker.Channels)
+				t.Cleanup(func() { r.speaker.SetSink(nil, "", 0, 0) })
+			}
+			r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
+			r.drain()
+			r.think()
+			r.enter(phaseReplying)
+			var took []time.Duration
+			listen := r.listen
+			r.listen = func(name string, d time.Duration) (<-chan []int16, []int16, func()) {
+				took = append(took, d)
+				return listen(name, d)
+			}
+			heard := r.at
+			var ended time.Time
+			if l.ended {
+				ended = heard.Add(-ago)
+			}
+			r.wakeCrossed(0, 1, 0.97, heard, ended)
+			r.handle(event{kind: evStart, slot: 0, woke: true, at: heard})
+			r.mu.Lock()
+			r.at = r.at.Add(l.closing)
+			r.mu.Unlock()
+			r.handle(event{kind: evRunEnd})
+			r.drain()
+			out := max(l.clearOf, r.speakerLatency()+l.clearOf-speaker.HardwareTail)
+			want := max(l.least, l.closing-out-captureLag)
+			if r.phase != phaseListening || len(took) != 1 || took[0] != want {
+				t.Errorf("phase %s, history taken %v, want one of %v", r.phase, took, want)
+			}
+		})
 	}
 }
 
