@@ -99,6 +99,9 @@ type connections struct {
 	central central
 	peers   map[uint64]*peer
 	watcher sender // who asked to hear about free slots
+	// locals are the links the device made for itself (local.go): not Home Assistant's, and not
+	// counted against its slots.
+	locals map[uint64]*Link
 }
 
 // peer is one device Home Assistant has connected, or is connecting. mtu is set once it is connected.
@@ -282,6 +285,12 @@ func (c *connections) device(conn sender, m *api.BluetoothDeviceRequest) error {
 	if len(c.peers) >= slots {
 		c.mu.Unlock()
 		return conn.Send(&api.BluetoothDeviceConnectionResponse{Address: address, Error: espNoResources})
+	}
+	if _, ok := c.locals[address]; ok {
+		// The device holds it for itself (local.go), and most BLE devices take one connection only.
+		c.mu.Unlock()
+		slog.Info("ble: device is connected for the device itself", "address", addressString(address))
+		return conn.Send(&api.BluetoothDeviceConnectionResponse{Address: address, Error: espGattError})
 	}
 	ct, err := c.centralLocked()
 	if err != nil {
@@ -555,6 +564,9 @@ func (c *connections) value(address string, handle uint16, data []byte) {
 	if !ok {
 		return
 	}
+	if c.localValue(a, handle, data) {
+		return
+	}
 	c.mu.Lock()
 	p, ok := c.peers[a]
 	c.mu.Unlock()
@@ -570,6 +582,9 @@ func (c *connections) value(address string, handle uint16, data []byte) {
 func (c *connections) lost(address string) {
 	a, ok := addressValue(address)
 	if !ok {
+		return
+	}
+	if c.localLost(a) {
 		return
 	}
 	c.mu.Lock()

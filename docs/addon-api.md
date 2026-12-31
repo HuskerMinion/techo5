@@ -135,10 +135,11 @@ Each is one line on the consent screen, word for word:
 | `library.read` | **Reads the files in the folders of your network libraries that you choose for it: *Your game collection (.nes, .gba, .chd); System firmware files*.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
 | `listen.longer` | **Can keep the device listening for a while after an answer, without the wake word. What is said near it in that time goes to your voice service.** | `listen_seconds` in `command.reply` (requires `listen1`; only beside `assistant`; Shows, Spot and Dots) |
 | `camera.view` | **Shows the cameras you choose on this screen, and takes still pictures from them while they are shown.** | `camera.list`, `camera.open`, `camera.still`, `camera.close`; the `camera.state` event (requires `camera1`; the Shows and the Spot; refused on the Dots) |
+| `ble.connect` | **Connects to these Bluetooth devices when they are near this device, and talks to them: *ES-SNG01*.** | `ble.connect`, `ble.disconnect`, `ble.write`, `ble.subscribe`; the `ble.seen`, `ble.state` and `ble.value` events (requires `ble1`; only with `"ble"`; every device with Bluetooth) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
 listed, and so are `ha_read`, `ha_call`, `libraries` and `assistant` (below). The `screen.hold`, `panel`,
-`voice.transcripts`, `answer.entities`, `answer.control`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call`, `library.read`, `camera.view`, `listen.longer` and `assistant` lines are drawn in bold,
+`voice.transcripts`, `answer.entities`, `answer.control`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call`, `library.read`, `camera.view`, `ble.connect`, `listen.longer` and `assistant` lines are drawn in bold,
 as running as root is, and every capability's consent line is in every screen language's catalog.
 
 An update that adds only commands, entities, `ha_read` entries or capabilities not in bold can be installed
@@ -1955,6 +1956,110 @@ ops, and `Event.Decode` reads `addonapi.EventCameraState` into `addonapi.CameraS
 `techo5-addon-fake` has three cameras, all ticked, with plain colored pictures. From the keyboard,
 `camera close`, `camera replace` and `camera untick` end the view and send `camera.state`. With
 `-family dot` every `camera.*` op answers `unavailable`.
+
+## Bluetooth LE devices (`ble1`)
+
+An add-on runs as a user of its own and cannot use the radio. With `ble.connect` it asks TECHO5 to
+connect to a Bluetooth LE device, such as a kitchen scale, a plant sensor or a thermometer, and to pass
+writes and notifications between them. It names the devices it is for in `addon.json`, by the name they
+advertise, and the consent line lists those names, so the owner agrees to exactly them:
+
+```json
+{"capabilities": ["screen", "ble.connect"], "ble": ["ES-SNG01"]}
+```
+
+The catalog entry repeats `ble` and requires `ble1`:
+
+```json
+{"version": "0.1.0", "requires": ["api1", "ble1"], "api": 1,
+ "capabilities": ["screen", "ble.connect"], "ble": ["ES-SNG01"], "...": "the rest as for any version"}
+```
+
+At most 8 names, each the whole advertised name (the complete local name, else the shortened one), 1 to
+29 bytes, printable, without spaces at either end. An update that adds a name asks for the box again.
+
+While an add-on with `ble.connect` is connected to the API, TECHO5 listens for those names, actively so a
+name sent only in the scan response is heard too. Listening is not connecting: Home Assistant's Bluetooth
+proxy keeps working, and a device the proxy holds for Home Assistant is not given to an add-on (`taken`).
+
+The Echo Dot 3rd gen, the Echo Input and the Echo Plus 2nd gen make no Bluetooth LE connections, so
+there every `ble.*` op answers `unavailable` and nothing listens for an add-on's names.
+
+### ble.seen
+
+Sent when a device with one of the add-on's names is heard, at most once every 2 seconds for each. New
+addresses are told of 8 at once, then one a second; one past that is told of when it is heard again. An
+add-on is kept at most 64 devices to connect to, the one heard longest ago dropped first, so a device
+that keeps changing its address floods neither:
+
+```json
+{"address": "D0:01:02:03:04:05", "random": true, "name": "ES-SNG01", "rssi": -61}
+```
+
+The add-on hears of no other device, and is never told what else is near.
+
+### ble.connect
+
+`{"address": "D0:01:02:03:04:05"}` connects to a device the add-on was told of in a `ble.seen` within the
+last 2 minutes, with the address type it was heard with. It answers ok as the connection starts; a
+`ble.state` says when it is up, with the services the device has, or that it failed. An add-on holds one
+connection at a time, and all add-ons together at most 2.
+
+| Answer | When |
+| --- | --- |
+| `not_found` | no `ble.seen` for that address in the last 2 minutes |
+| `busy` | the add-on holds a connection, or is making one, or add-ons hold 2 already |
+| `unavailable` | the device has no Bluetooth, or makes no connections (above), or it is off |
+| `rate_limited` | past 3 at once, then one every 5 seconds |
+
+### ble.disconnect
+
+Takes `{}`. Ends the add-on's connection, with a `ble.state` whose `why` is `addon`; ok when there is none.
+
+### ble.write
+
+`{"service": "1a10", "characteristic": "1a11", "data": "VaqXAAEBmA==", "response": true}` writes 1 to 512
+bytes (base64) to a characteristic of the connected device, with a write request when `response` is true
+and a write command otherwise. A UUID is 16-bit (`"1a10"`) or 128-bit, in any case. At most 20 at once,
+then one every 50 ms. `not_found` when the device has no such characteristic, `unavailable` without a
+connection.
+
+### ble.subscribe
+
+`{"service": "1a10", "characteristic": "1a12"}` turns on the characteristic's notifications (or
+indications), which then come as `ble.value`. At most 8 for a connection; they end with it.
+
+### ble.state
+
+Sent when the connection comes up or ends, and answers `ble.connect` and `ble.disconnect`:
+
+```json
+{"address": "D0:01:02:03:04:05", "connected": true, "services": ["00001a10-0000-1000-8000-00805f9b34fb"]}
+{"address": "D0:01:02:03:04:05", "connected": false, "why": "lost"}
+```
+
+| `why` | Means |
+| --- | --- |
+| `failed` | the connection could not be made |
+| `lost` | the device went away or ended it |
+| `addon` | the add-on ended it |
+| `taken` | Home Assistant's Bluetooth proxy holds the device |
+| `stopped` | the owner took the add-on's Bluetooth devices away, or the radio was held (pairing) as it connected |
+
+### ble.value
+
+A notification from a subscribed characteristic, at most 50 a second:
+
+```json
+{"service": "00001a10-0000-1000-8000-00805f9b34fb", "characteristic": "00001a12-0000-1000-8000-00805f9b34fb", "data": "VaoQAAUAAAD1AWs="}
+```
+
+The connection ends when the add-on stops, is removed or loses its last connection to the API.
+
+In Go, `Client.BLEConnect`, `Client.BLEDisconnect`, `Client.BLEWrite` and `Client.BLESubscribe` call the
+ops, `addonapi.BLEUUID` makes a 16-bit UUID whole, and `Event.Decode` reads `addonapi.EventBLESeen`,
+`addonapi.EventBLEState` and `addonapi.EventBLEValue` into `addonapi.BLESeen`, `addonapi.BLEState` and
+`addonapi.BLEValue`.
 
 ## Looks (`look1`)
 

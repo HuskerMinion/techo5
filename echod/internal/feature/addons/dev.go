@@ -112,6 +112,7 @@ func asksOf(man catalog.Manifest) catalog.Asks {
 		Entities:     addonapi.EntityRefs(man.Entities),
 		HARead:       man.HARead,
 		HACall:       man.HACall,
+		BLE:          man.BLE,
 		Assistant:    man.Assistant.Names(),
 	}
 	if man.Assistant != nil {

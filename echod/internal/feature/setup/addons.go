@@ -117,6 +117,8 @@ func capabilityLine(c string, v catalog.Version) string {
 		return fmt.Sprintf(line, strings.Join(words, ", "))
 	case addonapi.CapHACall:
 		return fmt.Sprintf(line, strings.Join(v.HACall, ", "))
+	case addonapi.CapBLEConnect:
+		return fmt.Sprintf(line, strings.Join(v.BLE, ", "))
 	case addonapi.CapLibraryRead:
 		var uses []string
 		for _, u := range v.Libraries {
@@ -137,6 +139,7 @@ var moreAsks = []struct{ prefix, key string }{
 	{"the command ", "web_addons_more_command_s"},
 	{"the entity ", "web_addons_more_entity_s"},
 	{"the Home Assistant action ", "web_addons_more_ha_action_s"},
+	{"connecting to the Bluetooth device ", "web_addons_more_ble_s"},
 	{"a library folder for ", "web_addons_more_library_s"},
 	{"the assistant running ", "web_addons_more_assistant_s"},
 	{"what it sends out: ", "web_addons_more_sends_s"},
