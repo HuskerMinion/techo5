@@ -146,6 +146,7 @@ func RestartNet(ctx context.Context) error {
 	if err != nil {
 		slog.Warn("wifi: stopping the supplicant failed", "err", err, "out", out)
 	}
+	forgetPin()
 
 	rctx, cancel := context.WithTimeout(whole, restartTimeout)
 	defer cancel()

@@ -71,6 +71,7 @@ type offline struct {
 	gatewayUp   func(context.Context) bool
 	reassociate func(context.Context) error
 	pinNext     func(ctx context.Context, tried map[string]bool) (wifi.AP, error)
+	pinned      func() bool // whether the link is kept to one access point
 	unpin       func(context.Context) error
 	restart     func(context.Context) error
 	record      func(ctx context.Context, when string)
@@ -82,13 +83,14 @@ type offline struct {
 	acted   bool      // something has been done since offAt, and what came of it has not been said
 	notTill time.Time // nothing more before this
 	wait    time.Duration
-	pinned  bool            // the link is kept to one access point
 	tried   map[string]bool // the access points tried since offAt, or since the last restart
 	packets uint64          // received at the last look the link was off
 }
 
 func newOffline() *offline {
 	var last string // the access point last joined
+	joined := func(ctx context.Context) bool { return wifi.Current(ctx).Connected }
+	warn := func(msg string, args ...any) { slog.Warn(msg, args...) }
 	return &offline{
 		now: time.Now,
 		link: func(ctx context.Context) (bool, string) {
@@ -110,7 +112,7 @@ func newOffline() *offline {
 			gw := wifi.Gateway()
 			return gw != nil && wifi.Answers(ctx, gw)
 		},
-		reassociate: rejoiner(wifi.Rejoin, func(ctx context.Context) bool { return wifi.Current(ctx).Connected }, wifi.RefreshRxFilter, func(msg string, args ...any) { slog.Warn(msg, args...) }),
+		reassociate: rejoiner(wifi.Rejoin, joined, wifi.RefreshRxFilter, warn),
 		pinNext: func(ctx context.Context, tried map[string]bool) (wifi.AP, error) {
 			return wifi.PinNext(ctx, last, tried)
 		},
@@ -169,16 +171,19 @@ func (o *offline) look(ctx context.Context) {
 		o.offAt = now // counted from here
 		return
 	}
-	if o.pinned && len(o.tried) == 0 && !carrier && now.Sub(o.offAt) >= pinGrace {
+	if len(o.tried) == 0 && !carrier && now.Sub(o.offAt) >= pinGrace && o.pinned() {
 		// The access point it was kept to is gone. The count goes on: any other may not answer either.
 		err := o.unpin(ctx)
 		if errors.Is(err, wifi.ErrHeld) {
 			o.forget()
 			return
 		}
-		o.pinned = false
-		o.say("wifi: the access point it was kept to is gone; any will do again", "err", err)
-		return
+		if err != nil {
+			o.say("wifi: letting go of the access point it was kept to failed", "err", err)
+		} else {
+			o.say("wifi: the access point it was kept to is gone; any will do again")
+			return
+		}
 	}
 	if now.Sub(o.offAt) < offLong || now.Before(o.notTill) {
 		return
@@ -217,7 +222,6 @@ func (o *offline) look(ctx context.Context) {
 			return
 		}
 		if err == nil {
-			o.pinned = true
 			o.say("wifi: still not joined; trying one access point", "off_for", off, "state", state, "freq", ap.Freq, "signal", ap.Signal)
 			o.notTill = o.now().Add(pinWait)
 			return
@@ -233,9 +237,6 @@ func (o *offline) look(ctx context.Context) {
 		return
 	}
 	o.tried = nil
-	if !errors.Is(err, wifi.ErrNoRestart) {
-		o.pinned = false // a new supplicant has no pin
-	}
 	o.notTill = o.now().Add(o.wait)
 	if err != nil {
 		o.say("wifi: starting the supplicant again did not bring the link up", "err", err, "next_try_in", o.wait)

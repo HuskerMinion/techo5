@@ -59,22 +59,28 @@ func PinNext(ctx context.Context, first string, tried map[string]bool) (AP, erro
 	}
 	heard := heardAPs(nets, scan, first)
 	i := slices.IndexFunc(heard, func(a heardAP) bool { return !tried[a.bssid] })
-	// A network heard on one access point alone has nothing else to try.
-	if i < 0 || len(heard) < 2 {
+	if i < 0 {
 		return AP{}, ErrNoOther
 	}
 	ap := heard[i]
+	ourPin.Lock()
+	defer ourPin.Unlock()
+	if b.gaveWay() {
+		return AP{}, errGaveWay
+	}
 	tried[ap.bssid] = true
-	releasePin(ctx)
+	releasePinLocked(ctx)
 	if _, err := cli(ctx, "set_network", ap.network, "bssid", ap.bssid); err != nil {
 		return AP{}, err
 	}
-	ourPin.Lock()
 	ourPin.network, ourPin.bssid = ap.network, ap.bssid
-	ourPin.Unlock()
 	// The supplicant blames the one it chose for what the driver's choice did, and shuns it for a while.
 	_, _ = cli(ctx, "bssid_ignore", "clear")
-	return ap.AP, reassociate(ctx)
+	if err := reassociate(ctx); err != nil {
+		releasePinLocked(ctx)
+		return AP{}, err
+	}
+	return ap.AP, nil
 }
 
 // Unpin lets the network pinned here use any access point again, and asks the supplicant to join.
@@ -92,6 +98,10 @@ func Unpin(ctx context.Context) error {
 func releasePin(ctx context.Context) {
 	ourPin.Lock()
 	defer ourPin.Unlock()
+	releasePinLocked(ctx)
+}
+
+func releasePinLocked(ctx context.Context) {
 	if ourPin.network == "" {
 		return
 	}
@@ -111,7 +121,9 @@ func releasePin(ctx context.Context) {
 	ourPin.network, ourPin.bssid = "", ""
 }
 
-// heardAPs is the access points of the saved networks in scan_results, first ahead and then by signal.
+// heardAPs is the access points in scan_results of the saved networks heard on more than one: a network with
+// one alone has nothing else to try. first is ahead, then they go by network, the supplicant's order of
+// preference (conf), and by signal within one.
 func heardAPs(nets, scan, first string) []heardAP {
 	ids := map[string]string{}
 	for _, f := range table(nets, 3) {
@@ -125,7 +137,9 @@ func heardAPs(nets, scan, first string) []heardAP {
 			ids[name] = f[0]
 		}
 	}
+	first = strings.ToLower(first)
 	var out []heardAP
+	count := map[string]int{}
 	for _, f := range table(scan, 5) {
 		id, bssid := ids[decodeName(f[4])], strings.ToLower(f[0])
 		if id == "" || slices.ContainsFunc(out, func(a heardAP) bool { return a.bssid == bssid }) {
@@ -137,14 +151,43 @@ func heardAPs(nets, scan, first string) []heardAP {
 		}
 		signal, _ := strconv.Atoi(f[2])
 		out = append(out, heardAP{AP{freq, signal}, bssid, id})
+		count[id]++
 	}
+	out = slices.DeleteFunc(out, func(a heardAP) bool { return count[a.network] < 2 })
+	number := func(a heardAP) int { n, _ := strconv.Atoi(a.network); return n }
 	sort.SliceStable(out, func(i, j int) bool {
 		if a, b := out[i].bssid == first, out[j].bssid == first; a != b {
 			return a
 		}
+		if a, b := number(out[i]), number(out[j]); a != b {
+			return a < b
+		}
 		return out[i].Signal > out[j].Signal
 	})
 	return out
+}
+
+// reconfigure has the supplicant read its configuration again, which ends any pin.
+func reconfigure(ctx context.Context) error {
+	_, err := cli(ctx, "reconfigure")
+	if err == nil {
+		forgetPin()
+	}
+	return err
+}
+
+// forgetPin is for when the supplicant that had the pin has lost it.
+func forgetPin() {
+	ourPin.Lock()
+	defer ourPin.Unlock()
+	ourPin.network, ourPin.bssid = "", ""
+}
+
+// Pinned is whether the network is kept to one access point by PinNext now.
+func Pinned() bool {
+	ourPin.Lock()
+	defer ourPin.Unlock()
+	return ourPin.network != ""
 }
 
 func isOurPin(network, bssid string) bool {

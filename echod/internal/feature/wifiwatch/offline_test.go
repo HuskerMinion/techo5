@@ -31,7 +31,8 @@ type offWorld struct {
 	packets   uint64
 	did       []string // what was done and when, from the start: "ask 3m0s", "restart 5m0s"
 	others    int      // access points of the network heard
-	answers   int      // which of them lets it in when pinned to, counted from 1; none is 0
+	pinned    bool
+	answers   int // which of them lets it in when pinned to, counted from 1; none is 0
 	start     time.Time
 	said      []string
 }
@@ -50,9 +51,10 @@ func (ow *offWorld) watch() *offline {
 		onPurpose:   func() bool { return ow.onPurpose },
 		saved:       func() bool { return ow.saved },
 		gatewayUp:   func(context.Context) bool { return ow.gateway },
-		reassociate: func(context.Context) error { act("ask"); return ow.askErr },
-		restart:     func(context.Context) error { act("restart"); return ow.restarted },
-		unpin:       func(context.Context) error { act("unpin"); return nil },
+		reassociate: func(context.Context) error { act("ask"); ow.pinned = false; return ow.askErr },
+		restart:     func(context.Context) error { act("restart"); ow.pinned = false; return ow.restarted },
+		pinned:      func() bool { return ow.pinned },
+		unpin:       func(context.Context) error { act("unpin"); ow.pinned = false; return nil },
 		pinNext: func(_ context.Context, tried map[string]bool) (wifi.AP, error) {
 			n := len(tried) + 1
 			if n > ow.others {
@@ -60,7 +62,7 @@ func (ow *offWorld) watch() *offline {
 			}
 			tried[strconv.Itoa(n)] = true
 			act("pin " + strconv.Itoa(n))
-			ow.joined = n == ow.answers
+			ow.joined, ow.pinned = n == ow.answers, true
 			return wifi.AP{Freq: 5180, Signal: -55}, nil
 		},
 		carrier:     func() bool { return ow.carrier },
@@ -112,7 +114,7 @@ func TestASilentAccessPointIsGoneAround(t *testing.T) {
 	o := ow.watch()
 	ow.run(o, 30*time.Minute)
 	ow.want(t, "ask 3m0s", "pin 1 5m0s", "pin 2 6m0s")
-	if !o.pinned {
+	if !ow.pinned {
 		t.Error("the link is not kept to the one that answered")
 	}
 	ow.joined, ow.others = false, 0

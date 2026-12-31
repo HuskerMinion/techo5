@@ -262,9 +262,9 @@ func join(ctx context.Context, ssid, stanza string) error {
 			// reconfigure succeeds and drops the unverified network from memory.
 			_ = writeFile(Conf, conf(nil))
 		}
-		_, _ = cli(context.Background(), "reconfigure")
+		_ = reconfigure(context.Background())
 	}()
-	if _, err := cli(ctx, "reconfigure"); err != nil {
+	if err := reconfigure(ctx); err != nil {
 		return err
 	}
 	// Say which one, rather than leave it to be chosen. The supplicant picks among the networks it has

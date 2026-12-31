@@ -61,8 +61,7 @@ func Forget(ctx context.Context, ssid string) error {
 			_ = writeFile(Conf+".prev", conf(left))
 		}
 	}
-	_, err = cli(ctx, "reconfigure")
-	return err
+	return reconfigure(ctx)
 }
 
 // writeFile replaces a file whole and has it on the flash before it returns: written beside it,
