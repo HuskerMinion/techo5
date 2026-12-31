@@ -418,6 +418,9 @@ func TestTheQuietBeforeTheFirstWordIsTaken(t *testing.T) {
 		if secs := float64(len(want)) / float64(tc.rate); math.Abs(s.Seconds()-secs) > 1e-6 || s.Bytes() != len(data) {
 			t.Fatalf("%+v: counts %.3f s and %d bytes, want %.3f and %d", tc, s.Seconds(), s.Bytes(), secs, len(data))
 		}
+		if took := time.Duration(tc.quiet-tc.want) * time.Millisecond; s.Trimmed() != took {
+			t.Fatalf("%+v: counts %v taken off, want %v", tc, s.Trimmed(), took)
+		}
 	}
 
 	// Quiet all through, it is played as it came.

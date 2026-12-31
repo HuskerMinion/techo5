@@ -78,8 +78,9 @@ type SpeechStream struct {
 	energy  float64
 	samples int
 
-	// seconds is how long the speech that has arrived plays for.
+	// seconds is how long the speech that has arrived plays for, and trimmed how much trimLead took.
 	seconds float64
+	trimmed time.Duration
 
 	bytes     int
 	peak      int
@@ -159,6 +160,7 @@ func (s *SpeechStream) trimLead() {
 	s.energy -= SumSquares(s.held[:cut])
 	s.samples -= cut
 	s.seconds -= float64(cut) / float64(s.rate)
+	s.trimmed = time.Duration(cut) * time.Second / time.Duration(s.rate)
 	s.held = s.held[cut:]
 }
 
@@ -232,13 +234,14 @@ func clampSample(v float32) int16 {
 	return int16(v)
 }
 
-// Bytes is how much speech has arrived, Seconds how long it plays for (without what trimLead took), Peak
-// the loudest sample of it as it arrived, and PlayingAt when it began to play (zero until the cushion
-// first filled).
-func (s *SpeechStream) Bytes() int           { return s.bytes }
-func (s *SpeechStream) Seconds() float64     { return s.seconds }
-func (s *SpeechStream) Peak() int            { return s.peak }
-func (s *SpeechStream) PlayingAt() time.Time { return s.playingAt }
+// Bytes is how much speech has arrived, Seconds how long it plays for (without what trimLead took), Trimmed
+// how much trimLead took, Peak the loudest sample of it as it arrived, and PlayingAt when it began to play
+// (zero until the cushion first filled). Trimmed is settled by the time Started is told.
+func (s *SpeechStream) Bytes() int             { return s.bytes }
+func (s *SpeechStream) Seconds() float64       { return s.seconds }
+func (s *SpeechStream) Trimmed() time.Duration { return s.trimmed }
+func (s *SpeechStream) Peak() int              { return s.peak }
+func (s *SpeechStream) PlayingAt() time.Time   { return s.playingAt }
 
 // samplesAt is a duration as a count of samples at rate.
 func samplesAt(d time.Duration, rate int) int {
