@@ -95,6 +95,46 @@ func TestAStopThatGoesOnIsAnswered(t *testing.T) {
 	}
 }
 
+// A stop of something with a short name is a request: its answer is spoken, as the words come or whole.
+func TestAStopOfSomethingShortIsAnswered(t *testing.T) {
+	done := realtime.Event{Kind: realtime.Done}
+	for _, text := range []string{"TV off", "AC off", "TV aus", "PC ausschalten"} {
+		whole := realtime.Event{Kind: realtime.Heard, Text: text}
+		for _, evs := range [][]realtime.Event{
+			{saying(text, 6), saying(text, 6), whole, done},
+			{whole, saying("", 12), done},
+		} {
+			g, s := openTurn(t)
+			if kinds, _, tenths := answered(t, g, s, evs...); tenths != 12 || kinds[len(kinds)-1] != evRunEnd {
+				t.Errorf("%q: told %v, %d tenths of a second spoken, want 12", text, kinds, tenths)
+			}
+		}
+	}
+}
+
+// A stop is not answered after a tool call either, where an answer said again is held back (realtime_repeat.go),
+// and one that goes on as a request is, with what was held in its order.
+func TestAStopAfterAnAnswerAndACall(t *testing.T) {
+	words := func(s string) realtime.Event { return realtime.Event{Kind: realtime.Saying, Text: s} }
+	call := realtime.Event{Kind: realtime.Call, CallID: "1", Name: "set_timer", Args: "{}"}
+	calls, done := realtime.Event{Kind: realtime.Calls}, realtime.Event{Kind: realtime.Done}
+	for name, c := range map[string]struct {
+		evs    []realtime.Event
+		ends   eventKind
+		tenths int
+	}{
+		"a stop": {[]realtime.Event{words("It is off."), saying("", 2), call, calls,
+			words("It is off."), saying("Aus", 5), saying("Aus", 6)}, evStopped, 2},
+		"one that goes on": {[]realtime.Event{words("It is off."), saying("", 2), call, calls,
+			saying("", 3), saying("Aus", 4), saying("Aus welchem Land", 4), words("From here."), done}, evRunEnd, 13},
+	} {
+		g, s := openTurn(t)
+		if kinds, _, tenths := answered(t, g, s, c.evs...); kinds[len(kinds)-1] != c.ends || tenths != c.tenths {
+			t.Errorf("%s: told %v, %d tenths of a second spoken, want %d", name, kinds, tenths, c.tenths)
+		}
+	}
+}
+
 // What the model does about a stop, before it speaks, is done: it may be for the music.
 func TestWhatAStopIsForIsDone(t *testing.T) {
 	g, s := openTurn(t)

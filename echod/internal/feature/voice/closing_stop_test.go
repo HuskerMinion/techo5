@@ -43,10 +43,35 @@ func TestAWakeWordInARequest(t *testing.T) {
 	}
 }
 
+// A short word before a stop is what the stop is for, unless it is the end of the wake word, cut short.
+func TestAShortWordBeforeAStop(t *testing.T) {
+	for _, phrase := range []string{"Hey Luna", "Hey Jarvis", "Computer", "Alexa", "Okay Nabu", ""} {
+		for _, text := range []string{"TV off", "AC off", "TV aus", "PC ausschalten", "TV stop", "No, stop", "PC aus M."} {
+			if stopAlone(text, phrase) {
+				t.Errorf("%q to %q is taken for a stop alone", text, phrase)
+			}
+		}
+	}
+	for _, c := range []struct {
+		text, phrase string
+		stops        bool
+	}{
+		{"ne? Stopp", "Hey Luna", true}, {"na, aus", "Hey Luna", true}, {"a stop", "Hey Luna", true},
+		{"is? Stop", "Hey Jarvis", true}, {"er, aus", "Computer", true}, {"xa. Stop", "Alexa", true},
+		{"ne? Stopp", "Hey Jarvis", false}, {"ne? Stopp", "", false}, {"una, stop", "Hey Luna", false},
+		{"ne? TV aus", "Hey Luna", false}, {"Hey Luna, TV off", "Hey Luna", false},
+	} {
+		if stopAlone(c.text, c.phrase) != c.stops {
+			t.Errorf("%q to %q: a stop alone %v, want %v", c.text, c.phrase, !c.stops, c.stops)
+		}
+	}
+}
+
 // A conversation is over after a stop, and goes on after a request.
 func TestAStopAloneEndsTheConversation(t *testing.T) {
 	for heard, ends := range map[string]bool{
 		"Stop.": true, "Aus.": true, "Basta": true, "Стоп": true, "Licht aus.": false, "Stop the music.": false,
+		"TV off.": false, "PC ausschalten.": false,
 	} {
 		if c := followUpHeard(t, heard, false); c.followsReply(0) == ends {
 			t.Errorf("%q: listens again %v, want %v", heard, ends, !ends)
