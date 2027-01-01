@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	flac "github.com/tphakala/go-flac"
 	flacpcm "github.com/tphakala/go-flac/pcm"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
@@ -75,6 +76,11 @@ func (f *flacSamples) Read(p []byte) (n int, err error) {
 		}
 		got, err := f.d.Read(f.raw[f.carry:])
 		total := f.carry + got
+		// A song that ends between two frames, short of the length its header claims, has ended all the same.
+		// Compared as it is: one cut inside a frame wraps this, and is a stream that broke off.
+		if err == flac.ErrTruncatedStream {
+			err = io.EOF
+		}
 		if err != nil {
 			f.err = err
 		}

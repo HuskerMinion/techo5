@@ -373,6 +373,9 @@ const (
 
 	// pictureQueueLeast is ffmpeg's own length, and the fewest pictures asked for.
 	pictureQueueLeast = 8
+
+	// pictureQueueMost is the most asked for, 10 s at 60 a second, whatever rates the stream claims.
+	pictureQueueMost = 600
 )
 
 // pictureQueue is the length of that queue in pictures, which is how ffmpeg counts it.
@@ -386,7 +389,7 @@ func pictureQueue(i Info) int {
 		rate = pictureRateUnknown
 	}
 	ahead := min(pictureAhead.Seconds(), pictureQueueBytes*8/float64(rate))
-	return max(int(math.Ceil(ahead*fps)), pictureQueueLeast)
+	return min(max(int(math.Ceil(ahead*fps)), pictureQueueLeast), pictureQueueMost)
 }
 
 // StreamDemuxArgs is DemuxArgs for an add-on's pipe-fed hardware video stream (videostream1):

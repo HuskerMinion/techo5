@@ -2328,8 +2328,11 @@ It runs Amazon's own wake word engine on the device instead of microWakeWord, lo
 TECHO5 doesn't ship or download any of Amazon's files. The engine comes from your own device's Fire OS,
 so you bring the file.
 
-**Echo Dots** that still have Fire OS on them copy the engine by themselves when you pick it
-([#866](https://github.com/HuskerMinion/techo5/issues/866)). Nothing else to do.
+**Echo Dots and the Echo Plus 2nd gen** that still have Fire OS on them copy the engine by themselves when
+you pick it ([#866](https://github.com/HuskerMinion/techo5/issues/866)). Nothing else to do.
+
+**The Echo Pop** does the same when its Fire OS has the engine. Some older ones don't. Then it needs a file
+from you, as the Shows do.
 
 **Echo Shows and the Echo Spot** (Show 5 1st and 2nd gen, Show 8 1st and 2nd gen) need a file from you.
 So does a Dot that no longer has Fire OS. Until the engine is on the device, the choice reads
@@ -2817,7 +2820,8 @@ Voice assistants). Home Assistant listens for one wake word per voice assistant.
   setting only drops a wake Home Assistant's engine didn't hear. With no other TECHO5 device in the
   house to compare with, there's no score and nothing changes. With a slow Home Assistant (over a
   second to answer), the first moment of a request said straight after the wake word can be cut off.
-  It needs Confirm wake with Home Assistant on, and it checks the first wake word only.
+  From v1.6.94 the scores are higher in a quiet room, so look at yours in the log again and raise the
+  number if a TV gets past it. It needs Confirm wake with Home Assistant on, and it checks the first wake word only.
 
 What to know before turning them on:
 
@@ -3727,7 +3731,9 @@ here.
 **Anything the assistant should know** can be shared too, under **Voice assistant** in the list. Only
 that text goes, never a key or a server's address, and it stays out of the log. When you link it, a
 device with no text takes the other's. If both have one, one of them replaces the other, so save a copy
-of anything you want to keep first. **Copy once** always replaces the text on the other device.
+of anything you want to keep first. **Copy once** always replaces the text on the other device. The text
+crosses your own network unencrypted, like the other shared settings, so leave out what nobody else on it
+should read.
 
 Only everyday settings can be shared: the speaker's sound, how an answer is shown and spoken, what the
 assistant should know, alarms' sound and snooze, the screen, night, photos' timing and look, calendar pop-up timing and the calendar's look, the

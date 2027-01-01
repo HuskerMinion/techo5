@@ -136,3 +136,40 @@ func TestAFLACStreamMultiChannelAndSmallReads(t *testing.T) {
 		}
 	}
 }
+
+// A song whose header claims more samples than come ends as one that says it right does, so what is queued
+// next plays; one cut off inside a frame is still an error.
+func TestAFLACShorterThanItsHeaderEnds(t *testing.T) {
+	song := encodeFLAC(t, 48000, 16, 2, 8192)
+	whole, err := newFLACSamples(bytes.NewReader(song))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := io.ReadAll(whole)
+	if err != nil || len(want) == 0 {
+		t.Fatalf("%d bytes, %v", len(want), err)
+	}
+
+	claims := bytes.Clone(song)
+	// STREAMINFO follows "fLaC" and its 4-byte block header; the low byte of its sample count is its 18th.
+	claims[4+4+17]++
+	longer, err := newFLACSamples(bytes.NewReader(claims))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(longer)
+	if err != nil {
+		t.Errorf("a song one sample short of its header: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("%d bytes came, want %d", len(got), len(want))
+	}
+
+	cut, err := newFLACSamples(bytes.NewReader(song[:len(song)-20]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(cut); err == nil {
+		t.Error("a song cut off inside a frame ended well")
+	}
+}

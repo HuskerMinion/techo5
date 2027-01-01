@@ -90,7 +90,7 @@ func TestKioskIsOnlyWhereAsked(t *testing.T) {
 }
 
 func TestValidateZoom(t *testing.T) {
-	invalidExamples := []string{"garbage", "120%%", "10.01", "0.09", "1001%", "9%"}
+	invalidExamples := []string{"garbage", "120%%", "10.01", "0.09", "1001%", "9%", "NaN"}
 	for _, invalid := range invalidExamples {
 		if len(validateZoom(invalid)) > 0 {
 			t.Errorf("should not accept %s", invalid)

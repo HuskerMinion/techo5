@@ -115,7 +115,7 @@ func validateZoom(input string) string {
 	if hadPercent {
 		zoom /= 100
 	}
-	if zoom < 0.1 || zoom > 10 {
+	if !(zoom >= 0.1 && zoom <= 10) { // not a number is neither
 		slog.Warn("DASHCAST_ZOOM is outside of range 10% to 1000%; ignoring it", "input", input)
 		return ""
 	}

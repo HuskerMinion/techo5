@@ -384,6 +384,7 @@ func TestThePicturesQueue(t *testing.T) {
 		{24, 0, 240},
 		{30, 0, 300},
 		{0, 0, 600},
+		{240, 1000, 600},
 		{1, 900_000_000, 8},
 	} {
 		if got := pictureQueue(Info{FPS: tc.fps, BitRate: tc.rate}); got != tc.want {
