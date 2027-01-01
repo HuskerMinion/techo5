@@ -267,6 +267,8 @@ type rtTurn struct {
 	// still at it when its answer begins. phrase is the wake word's. Only the pump touches them, as held.
 	words, phrase string
 	whole         bool
+	// answered is whether an answer has ended in this session, so that what is heard may be late (overdue).
+	answered bool
 	// held is the answer to what is only a stop so far ("stop", "aus"), kept from being spoken: said to one,
 	// "What should I turn off?" is the opposite of what was asked for. More words let it go.
 	held []int16
@@ -734,7 +736,9 @@ func (r *rtBackend) pump(t *rtTurn) {
 		switch e.Kind {
 		case realtime.Heard:
 			slog.Info("realtime: heard", "text", activity.Said(e.Text))
-			t.words, t.whole = e.Text, true
+			if !r.overdue(t) {
+				t.words, t.whole = e.Text, true
+			}
 			r.hears(t, e.Text)
 			if t.again {
 				t.again = false
@@ -817,6 +821,15 @@ func (r *rtBackend) pump(t *rtTurn) {
 	}
 }
 
+// overdue is whether a transcript that comes now is of the exchange that has just been answered: OpenAI's can come
+// after its answer. Until speech ends again it is not the next one's, as in hears: a "stop" among them says nothing
+// of the follow-up.
+func (r *rtBackend) overdue(t *rtTurn) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return t.answered && !t.asked
+}
+
 // letGo has what was held of the answer spoken.
 func (r *rtBackend) letGo(t *rtTurn) {
 	if len(t.held) == 0 {
@@ -845,7 +858,7 @@ func (r *rtBackend) finish(t *rtTurn) {
 	t.again = false // what is heard from here on is a follow-up
 	r.settle(t)
 	t.looked = false
-	t.words, t.whole = "", false
+	t.words, t.whole, t.answered = "", false, true
 	r.letGo(t)
 	r.speak(t, t.voiceEnd())
 	r.mu.Lock()

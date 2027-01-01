@@ -1234,6 +1234,9 @@ func (c *conversation) turnEvent(e event) {
 		}
 		slog.Info("heard only a stop; the conversation is over", "slot", c.slot+1)
 		c.clearPending()
+		if c.phase == phaseReplying {
+			c.sound.Silence() // what was said before the words came: nothing else gives the speaker back
+		}
 		c.idle("stopped", activity.Answered)
 
 	case evPending:

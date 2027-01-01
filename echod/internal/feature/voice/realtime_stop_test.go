@@ -171,6 +171,34 @@ func TestAFollowUpIsJudgedByItsOwnWords(t *testing.T) {
 	}
 }
 
+// A stop whose words come after its answer (OpenAI) is of the exchange that is over: the follow-up is answered, and a
+// stop in the follow-up itself is still one.
+func TestALateStopIsNotTheFollowUps(t *testing.T) {
+	done := realtime.Event{Kind: realtime.Done}
+	whole := func(s string) realtime.Event { return realtime.Event{Kind: realtime.Heard, Text: s} }
+	for name, c := range map[string]struct {
+		evs    []realtime.Event
+		ends   eventKind
+		tenths int
+	}{
+		"words before the answer": {[]realtime.Event{whole("What time is it?"), saying("", 12), done}, evRunEnd, 12},
+		"words after the answer":  {[]realtime.Event{saying("", 12), done}, evRunEnd, 12},
+		"a stop":                  {[]realtime.Event{whole("Stop."), saying("", 12)}, evStopped, 0},
+	} {
+		g, s := openTurn(t)
+		_ = g.r.End()
+		if kinds, _, tenths := answered(t, g, s, saying("", 5), done); tenths != 5 || kinds[len(kinds)-1] != evRunEnd {
+			t.Fatalf("the first answer: told %v, %d tenths of a second spoken", kinds, tenths)
+		}
+		s.events <- whole("Stop.")
+		g.waitPosted(t, evHeard)
+		_ = g.r.End()
+		if kinds, _, tenths := answered(t, g, s, c.evs...); kinds[len(kinds)-1] != c.ends || tenths != c.tenths {
+			t.Errorf("%s: told %v, %d tenths of a second spoken, want %d", name, kinds, tenths, c.tenths)
+		}
+	}
+}
+
 // Told of a stop, the conversation is over at once, with nothing left to listen for, whether it had begun to
 // speak or not.
 func TestAStopToRealtimeVoiceEndsTheTurn(t *testing.T) {
@@ -180,14 +208,17 @@ func TestAStopToRealtimeVoiceEndsTheTurn(t *testing.T) {
 		c.followUp = true
 		if speaking {
 			c.handle(event{kind: evStreamAudio, audio: make([]byte, 3200), rate: 16000})
-			if c.phase != phaseReplying {
-				t.Fatalf("not replying: %v", c.phase)
+			if c.phase != phaseReplying || !c.sound.Busy() {
+				t.Fatalf("not replying: %v, speaker taken %v", c.phase, c.sound.Busy())
 			}
 		}
 		c.handle(event{kind: evHeard, text: "Aus."})
 		c.handle(event{kind: evStopped})
 		if c.phase != phaseIdle || c.pending != nil {
 			t.Errorf("speaking %v: %v, pending %+v", speaking, c.phase, c.pending)
+		}
+		if c.sound.Busy() {
+			t.Errorf("speaking %v: the speaker is still taken", speaking)
 		}
 		c.handle(event{kind: evStopped}) // one that comes late has nothing to end
 	}
