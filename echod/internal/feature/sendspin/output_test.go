@@ -261,7 +261,8 @@ func TestDriftCorrectionRepeatsFramesWhenEarly(t *testing.T) {
 		t.Fatalf("queue holds %d frames, want %d", got, 4800+int(o.corrected))
 	}
 	// Everything repeated is the frame at the head; the original run follows intact.
-	first := int16(heard - 1000)
+	at := heard // a variable: a ring as long as the Iris's is past what a constant int16 may hold
+	first := int16(at - 1000)
 	for i := range int(o.corrected) + 1 {
 		if *o.pcm.at(i * speaker.Channels) != first {
 			t.Fatalf("frame %d is %d, want a repeat of frame %d", i, *o.pcm.at(i * speaker.Channels), first)
@@ -287,7 +288,8 @@ func TestDriftCorrectionSkipsFramesWhenLate(t *testing.T) {
 	if int64(o.frame) != 1000+o.corrected {
 		t.Fatalf("anchor frame %d did not move with the %d frames skipped", o.frame, -o.corrected)
 	}
-	if want := int16(heard-1000) + int16(-o.corrected); *o.pcm.at(0) != want {
+	at := heard
+	if want := int16(at-1000) + int16(-o.corrected); *o.pcm.at(0) != want {
 		t.Fatalf("queue head is frame %d, want %d", *o.pcm.at(0), want)
 	}
 }

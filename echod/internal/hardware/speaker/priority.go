@@ -16,10 +16,11 @@ import (
 // fault that kept the loop busy would then only slow the device, not stop it.
 const writeNice = -10
 
-// raiseWritePriority locks the calling goroutine to its thread and lowers that thread's nice level
-// (Linux keeps one per thread; PRIO_PROCESS with who 0 is the calling thread). The returned function
-// puts both back, for a deferred call when the loop ends.
-func raiseWritePriority() func() {
+// raiseWritePriority locks the calling goroutine to its thread and raises that thread's scheduling
+// priority. Boards that need real-time scheduling replace this in their init (e.g. iris → SCHED_FIFO).
+var raiseWritePriority = raiseWritePriorityNice
+
+func raiseWritePriorityNice() func() {
 	runtime.LockOSThread()
 	old, err := unix.Getpriority(unix.PRIO_PROCESS, 0)
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/segclock"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 func at(hh, mm, ss int) time.Time {
@@ -429,7 +430,11 @@ func TestEntitiesOnlyWithTheReadout(t *testing.T) {
 		t.Errorf("no readout, but %d entities", len(got))
 	}
 	Here = func() bool { return true }
-	if got := d.Entities(); len(got) != 4 {
-		t.Errorf("a readout, and %d entities; want 4", len(got))
+	want := 4
+	if layout.Iris() {
+		want++ // the temperature's unit
+	}
+	if got := d.Entities(); len(got) != want {
+		t.Errorf("a readout, and %d entities; want %d", len(got), want)
 	}
 }

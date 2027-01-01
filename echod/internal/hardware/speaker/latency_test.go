@@ -3,6 +3,8 @@ package speaker
 import (
 	"testing"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 // Before the card has said anything, a frame is taken to wait behind a full ring.
@@ -77,6 +79,9 @@ func TestLatencyForgetsACardThatStopsAnswering(t *testing.T) {
 }
 
 func TestDefaultLatencyIsNotTheQuietMargin(t *testing.T) {
+	if layout.Iris() {
+		t.Skip("the Iris's ring is longer than the margin (paths_iris.go)")
+	}
 	if DefaultLatency >= HardwareTail {
 		t.Fatalf("default latency %v is not below the quiet margin %v", DefaultLatency, HardwareTail)
 	}

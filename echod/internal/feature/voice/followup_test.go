@@ -207,10 +207,20 @@ func TestFollowUpOpensPromptlyAndCapturesImmediateAnswer(t *testing.T) {
 	}
 }
 
+// usualLatency skips a test that counts on the speaker's latency being under HardwareTail, as it is on every
+// board but the Iris: there the clean part starts later, which the tests of a longer latency cover.
+func usualLatency(t *testing.T) {
+	t.Helper()
+	if speaker.DefaultLatency >= speaker.HardwareTail {
+		t.Skip("this board's playback ring is longer than HardwareTail")
+	}
+}
+
 // Without the echo canceller, a silent follow-up must stay clear of HardwareTail so the device's own
 // reply and room tail are never sent as the user's answer (#960). On whole-file playback, tail
 // subtraction still recovers clean history captured after HardwareTail.
 func TestFollowUpWithoutCancellerDoesNotReachIntoReply(t *testing.T) {
+	usualLatency(t)
 	c, gotHistory, _ := followUpRig(t, config.DeliveryWhole, config.ToneNone, false, true)
 	url, release := shortSpeechAt(t, speaker.Rate, 250*time.Millisecond)
 	close(release)
@@ -412,6 +422,7 @@ func TestFollowUpDoesNotDoubleOpen(t *testing.T) {
 // go through immediately.
 func TestFollowUpLiveAudioHeldUntilClear(t *testing.T) {
 	t.Run("without canceller holds captureLag on streamed follow-up", func(t *testing.T) {
+		usualLatency(t)
 		c, _, _ := followUpRig(t, config.DeliveryStream, config.ToneNone, false, true)
 		c.handle(event{kind: evCancel})
 		streams.Wait()
@@ -545,6 +556,7 @@ func TestFollowUpLiveAudioHeldUntilClear(t *testing.T) {
 	})
 
 	t.Run("with canceller and standard latency forwards immediate live frames", func(t *testing.T) {
+		usualLatency(t)
 		c, _, _ := followUpRig(t, config.DeliveryStream, config.ToneNone, true, true)
 		c.handle(event{kind: evCancel})
 		streams.Wait()

@@ -410,6 +410,11 @@ func (c *Controller) Start(context.Context) error {
 		slog.Info("no buttons of the device's own to read")
 		return nil
 	}
+	if boardInit != nil {
+		if err := boardInit(); err != nil {
+			return fmt.Errorf("buttons: %w", err)
+		}
+	}
 	devices, err := input.List()
 	if err != nil {
 		return fmt.Errorf("buttons: listing input devices: %w", err)
@@ -669,6 +674,9 @@ func (c *Controller) watch(ctx context.Context, d *input.Device) error {
 		}
 	}
 }
+
+// boardInit, where a board sets it, readies its buttons before they are read (iris.go: the pins).
+var boardInit func() error
 
 // boardPoll, where a board sets it, reads buttons that are no input device's (sparrow.go: the Lenovo
 // Smart Clock's, read off its pins) alongside the input nodes, until ctx ends. An error restarts the

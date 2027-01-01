@@ -147,6 +147,15 @@ go test -tags dot,lidar ./...
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags dot,lidar -o ../bin/echod-arm64-lidar ./cmd/echod
 ```
 
+The Lenovo Smart Clock Essential with Alexa (`iris`, Amlogic A113X) is `-tags dot,iris`, the Dot 2nd gen's
+build with its own board files. It is experimental, and no release carries it:
+
+```
+cd echod
+go test -tags dot,iris ./...
+GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -tags dot,iris -o ../bin/echod-arm-iris ./cmd/echod
+```
+
 What is read off the hardware and what is still open (which of the converter's channels is which
 microphone on the top, which of eTDM2's two slots the mono amplifier plays) is said at the top of
 `internal/hardware/mic/device_cannoli.go`, `internal/hardware/speaker/paths_cannoli.go` and

@@ -30,6 +30,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/segclock"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 func init() {
@@ -43,6 +44,9 @@ func init() {
 const (
 	clock12Label = "12-hour"
 	clock24Label = "24-hour"
+
+	celsiusLabel    = "Celsius"
+	fahrenheitLabel = "Fahrenheit"
 
 	// quietScale and quietMin dim the readout in quiet hours as the ring's status animations are dimmed
 	// (hardware/led color.go): to 15%, never below 10 of 255, and a level already at or below that is left
@@ -61,6 +65,7 @@ const (
 )
 
 var formats = []string{clock12Label, clock24Label}
+var tempUnits = []string{celsiusLabel, fahrenheitLabel}
 
 // Display is the component, with what it asks the world for as functions so a test can be the world.
 type Display struct {
@@ -68,6 +73,7 @@ type Display struct {
 	bright   *esphome.Number
 	adaptive *esphome.Switch
 	format   *esphome.Select
+	tempUnit *esphome.Select
 	alarmDot *esphome.Switch // the dot matrix only
 
 	readout func() *segclock.Clock
@@ -90,6 +96,7 @@ type Display struct {
 	saveBright   func(int) error
 	saveAdaptive func(bool) error
 	saveClock24  func(bool) error
+	saveUnits    func(string) error
 	saveAlarmDot func(bool) error
 
 	kick chan struct{}
@@ -171,6 +178,11 @@ func New() *Display {
 				Icon: "mdi:hours-24", Category: esphome.CategoryConfig},
 			Options: formats,
 		},
+		tempUnit: &esphome.Select{
+			Base: esphome.Base{ObjectID: "temperature_unit", Name: "Temperature unit",
+				Icon: "mdi:thermometer", Category: esphome.CategoryConfig},
+			Options: tempUnits,
+		},
 		alarmDot: &esphome.Switch{Base: esphome.Base{
 			ObjectID: "clock_display_alarm_dot", Name: "Clock alarm dot", Icon: "mdi:alarm",
 			Category: esphome.CategoryConfig,
@@ -189,6 +201,7 @@ func New() *Display {
 		saveBright:   func(v int) error { return config.Set().ClockDisplay().Brightness(v) },
 		saveAdaptive: func(on bool) error { return config.Set().ClockDisplay().Adaptive(on) },
 		saveClock24:  func(on bool) error { return config.Set().Screen().Clock24(on) },
+		saveUnits:    func(u string) error { return config.Set().Home().Units(u) },
 		saveAlarmDot: func(on bool) error { return config.Set().ClockDisplay().AlarmDot(on) },
 		kick:         make(chan struct{}, 1),
 		cfg:          settings{on: true, level: config.DefaultClockBrightness, adaptive: true, alarmDot: true},
@@ -211,6 +224,18 @@ func New() *Display {
 		h24 := v == clock24Label
 		d.change(d.format.ObjectID, v, func(s *settings) { s.clock24 = h24 },
 			func() error { return d.saveClock24(h24) })
+	}
+	d.tempUnit.OnCommand = func(v string) {
+		var u string
+		switch v {
+		case celsiusLabel:
+			u = config.UnitsC
+		case fahrenheitLabel:
+			u = config.UnitsF
+		default:
+			return
+		}
+		d.change(d.tempUnit.ObjectID, v, func(*settings) {}, func() error { return d.saveUnits(u) })
 	}
 	d.alarmDot.OnCommand = func(on bool) {
 		d.change(d.alarmDot.ObjectID, on, func(s *settings) { s.alarmDot = on },
@@ -245,6 +270,9 @@ func (d *Display) Entities() []esphome.Entity {
 	if MatrixHere() {
 		es = append(es, d.alarmDot)
 	}
+	if layout.Iris() {
+		es = append(es, d.tempUnit)
+	}
 	return es
 }
 
@@ -255,6 +283,7 @@ func (d *Display) Restore(c config.Config) {
 	d.cfg = s
 	d.mu.Unlock()
 	d.show(s)
+	d.showTempUnit(c.Home)
 	d.poke()
 	if Here() {
 		slog.Info("restored", "what", d.sw.ObjectID, "on", s.on, "brightness", s.level, "adaptive", s.adaptive,
@@ -269,6 +298,14 @@ func (d *Display) show(s settings) {
 	d.adaptive.Set(s.adaptive)
 	d.format.Set(formats[boolIndex(s.clock24)])
 	d.alarmDot.Set(s.alarmDot)
+}
+
+func (d *Display) showTempUnit(h config.Home) {
+	if h.Fahrenheit() {
+		d.tempUnit.Set(fahrenheitLabel)
+	} else {
+		d.tempUnit.Set(celsiusLabel)
+	}
 }
 
 func boolIndex(b bool) int {
@@ -400,6 +437,9 @@ func (d *Display) draw(c *segclock.Clock) time.Duration {
 		// Turned on again, it comes on at its level rather than fading up to it.
 		d.fade = fade{}
 	}
+	if s.on {
+		irisWeather(&f, now, s.clock24)
+	}
 	d.write(c, f, v)
 	return wait
 }
@@ -423,7 +463,7 @@ func (d *Display) write(c *segclock.Clock, f segclock.Face, level byte) {
 // tempUntil; else the time, or dashes while the clock has not been set. The dots say a timer is running
 // and an alarm is set.
 func face(now time.Time, clock24 bool, t timers, a alarms, temp string, tempUntil time.Time) (segclock.Face, time.Duration) {
-	f := segclock.Face{Colon: true, Timer: t.running, Alarm: a.set}
+	f := segclock.Face{Colon: true, Timer: t.running, Alarm: a.set, Weekday: -1, WeatherIcon: -1, WeatherIcon2: -1, PM: -1}
 	// However long the face holds, it is looked at again on the minute: quiet hours start and end there.
 	// The blinking 00:00 changes within the second, before the minute.
 	minute := now.Truncate(time.Minute).Add(time.Minute).Sub(now)

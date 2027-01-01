@@ -1,4 +1,4 @@
-//go:build !dot
+//go:build !dot || iris
 
 // Package ambient is the Echo Show's light sensor: how bright the room is, for a screen that
 // should not glare at night.
@@ -118,6 +118,9 @@ func (s *Sensor) Start(context.Context) error {
 	}
 	if layout.Sparrow() {
 		return s.startLTR578()
+	}
+	if layout.Iris() {
+		return s.startSTK3311()
 	}
 	if _, err := os.Stat(misc); os.IsNotExist(err) {
 		path := metrics.Reader{}.LuxPath()

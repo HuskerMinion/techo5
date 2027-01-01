@@ -3479,6 +3479,18 @@ timer countdowns, the temperature after a weather question, dimming, and the sam
 
 Of the SSH commands above, `echod tools clock show` and `off` work on this display, and `walk` doesn't.
 
+### The clock on a Lenovo Smart Clock Essential
+
+This clock (the one with Alexa) works as the Echo Dot 4th gen's does, with the same four settings, and
+shows more beside the time: the weekday, AM or PM in 12-hour format, and the temperature, humidity and
+weather of the device's **Weather source**. A dot is lit while an alarm is set. There is none for a timer.
+
+- **Temperature unit** (*Celsius* or *Fahrenheit*): the unit the clock shows the temperature in. Until
+  you choose one, it is the weather source's own.
+
+The alarm button snoozes a ringing alarm with the first press. Holding the action button and volume down
+together does not reset this clock for someone else, as it does a Dot.
+
 ### Another Wi-Fi on an Echo Dot
 
 An Echo Dot or an Echo 2nd gen has no screen to pick a network on, so it takes one over Bluetooth
