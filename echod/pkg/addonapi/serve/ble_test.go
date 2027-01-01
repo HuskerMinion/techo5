@@ -365,3 +365,33 @@ func TestBLEConnectPastTheLimitIsBanned(t *testing.T) {
 		t.Errorf("the radio was asked to disconnect %d times as the add-on was banned, want 1", n)
 	}
 }
+
+// A connection asked for as the add-on went, answered only after its link was dropped, is refused:
+// nothing would end it.
+func TestBLEConnectAfterTheAddonWent(t *testing.T) {
+	r := newRig(t, scale)
+	f := &fakeBLE{s: r.s}
+	r.s.SetBLE(f)
+	c := r.dial()
+	r.s.BLESeen(addonapi.BLESeen{Address: scaleAddr, Name: "ES-SNG01"})
+	if err := c.BLEConnect(ctx(t), scaleAddr); err != nil {
+		t.Fatal(err)
+	}
+	r.s.mu.Lock()
+	a := r.s.addons["meals"]
+	r.s.mu.Unlock()
+	c.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for f.disconnected() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, err := r.s.bleOp(a, addonapi.Request{Op: addonapi.OpBLEConnect, Args: json.RawMessage(`{"address":"` + scaleAddr + `"}`)})
+	if code(err) != addonapi.CodeUnavailable {
+		t.Errorf("connecting for an add-on that went: %v, want %s", err, addonapi.CodeUnavailable)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if want := []string{"connect", "disconnect"}; !slices.Equal(f.order, want) {
+		t.Errorf("the radio was asked to %v, want %v", f.order, want)
+	}
+}

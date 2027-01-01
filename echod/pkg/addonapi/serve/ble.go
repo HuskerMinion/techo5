@@ -220,6 +220,10 @@ func (s *Server) bleOp(a *addon, req addonapi.Request) (any, error) {
 		now := s.Now()
 		seen, ok := a.ble.seen[connect.Address]
 		switch {
+		case len(a.conns) == 0:
+			// It went while this waited for asks, and its link was dropped: nothing would end a new one.
+			s.mu.Unlock()
+			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the add-on is no longer connected")
 		case !ok || now.Sub(seen.at) > addonapi.BLESeenFor:
 			s.mu.Unlock()
 			return nil, addonapi.Errorf(addonapi.CodeNotFound, "ble.connect names a device ble.seen told of in the last %v", addonapi.BLESeenFor)
