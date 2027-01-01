@@ -82,11 +82,12 @@ const chimeLevel = 0.9
 // atDoorFor is how long "Someone's at the door" stays on a call's page after a press.
 const atDoorFor = time.Minute
 
-// chime plays the chime at the louder of the alarm volume and the volume the device is at now: a
-// doorbell is never quieter than an alarm, and turning the device up turns its doorbell up too.
+// chime plays the chime, or the owner's recording in its place, at the louder of the alarm volume and
+// the volume the device is at now: a doorbell is never quieter than an alarm, and turning the device up
+// turns its doorbell up too.
 func chime() {
 	speaker.Sound().Interject(func(p *speaker.Player) {
-		p.Bell(max(ring.Level(), p.Step()), chimeLevel, dingDong()...)
+		p.Bell(max(ring.Level(), p.Step()), chimeLevel, speaker.DoorbellSound()...)
 	})
 }
 

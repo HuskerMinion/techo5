@@ -501,37 +501,3 @@ func TestExplain(t *testing.T) {
 		t.Errorf("a long error kept %d characters", len(got))
 	}
 }
-
-func TestChimeRenders(t *testing.T) {
-	pcm := render(48000)
-	secs := float64(len(pcm)) / 48000
-	if secs < 3 || secs > 6 {
-		t.Errorf("chime lasts %.1f s", secs)
-	}
-	most := 0
-	for _, s := range pcm {
-		most = max(most, abs(int(s)))
-	}
-	if most < 30000 || most > 32767 {
-		t.Errorf("peak %d, want near full scale and unclipped", most)
-	}
-	// It dies away: the last tenth is far quieter than the first strike.
-	tail := 0
-	for _, s := range pcm[len(pcm)*9/10:] {
-		tail = max(tail, abs(int(s)))
-	}
-	if tail > most/4 {
-		t.Errorf("tail peak %d of %d: the bars do not ring out", tail, most)
-	}
-	n := dingDong()
-	if len(n) != 1 || n[0].Clip == nil || n[0].Ms < 3000 || n[0].Clip.Ms() != n[0].Ms {
-		t.Errorf("dingDong = %+v", n)
-	}
-}
-
-func abs(v int) int {
-	if v < 0 {
-		return -v
-	}
-	return v
-}

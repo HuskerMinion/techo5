@@ -95,6 +95,8 @@ var (
 	ClipBTConnect    = &Clip{file: "bluetooth_connected", most: shortOwn}
 	ClipDropIn       = &Clip{file: "drop_in", most: shortOwn}
 	ClipIntercomRing = &Clip{file: "intercom_ring"}
+	// ClipDoorbell is what a press of the doorbell plays (feature/doorbell).
+	ClipDoorbell = &Clip{file: "doorbell"}
 	// ClipAnnounce is the chime an announcement arrives with (#465).
 	ClipAnnounce = &Clip{file: "announcement", most: shortOwn}
 )

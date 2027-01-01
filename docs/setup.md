@@ -559,10 +559,12 @@ does not ring it.
 The Doorbell section then says whether the device is listening, and when the button was last
 pressed. **Play the chime** plays it once, to hear it without going to the door. The chime is a
 mechanical door chime's three tones, played twice, at the alarm volume or the volume the device is
-at, whichever is louder. During a call there is no chime and no camera: the call's page says
-"Someone's at the door" instead (a Dot stays silent). Each press also puts an
-`esphome.techo5_doorbell` event on Home Assistant's bus, with `camera` and `device`, for an
-automation that wants to know too.
+at, whichever is louder. To ring with a recording instead, upload one as **Doorbell** under
+[Sounds of your own](#sounds-of-your-own). A quiet recording is raised, up to three times, but one
+recorded near full level rings loudest; a few seconds is long enough, since quick presses overlap.
+During a call there is no chime and no camera: the call's page says "Someone's at the door" instead (a
+Dot stays silent). Each press also puts an `esphome.techo5_doorbell` event on Home Assistant's bus, with
+`camera` and `device`, for an automation that wants to know too.
 
 > **Good to know**
 >
@@ -3023,6 +3025,7 @@ Or copy a WAVE file named for the sound into the device's sounds folder over SSH
 | `drop_in.wav` | the chime before a Drop In opens a room's microphones |
 | `announcement.wav` | the chime before an announcement, spoken or recorded |
 | `intercom_ring.wav` | the ring of every incoming call, intercom or phone, where **Call ring** is **Your own** |
+| `doorbell.wav` | the chime when somebody presses the [doorbell](#a-doorbell) |
 
 The timer and mute files play where **Home Assistant sounds** is on, and an alarm set to the
 Home Assistant sound plays `timer_finished.wav` either way. A file has to be 16-bit, at
