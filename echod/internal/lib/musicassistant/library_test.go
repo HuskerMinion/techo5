@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"testing"
 )
 
@@ -55,8 +56,8 @@ func TestLibraryCalls(t *testing.T) {
 		func() error { _, err := c.Library(ctx, KindRadios, 0, 12, ""); return err },
 		func() error { _, err := c.ArtistAlbums(ctx, artist); return err },
 		func() error { _, err := c.TopTracks(ctx, artist); return err },
-		func() error { _, err := c.AlbumTracks(ctx, album); return err },
-		func() error { _, err := c.PlaylistTracks(ctx, playlist); return err },
+		func() error { _, _, err := c.AlbumTracks(ctx, album, 0); return err },
+		func() error { _, _, err := c.PlaylistTracks(ctx, playlist, 0); return err },
 	}
 	for _, s := range steps {
 		if err := s(); err != nil {
@@ -77,8 +78,8 @@ func TestLibraryCalls(t *testing.T) {
 		{"music/radios/library_items", map[string]any{"limit": 12.0, "offset": 0.0, "order_by": "sort_name"}},
 		{"music/artists/artist_albums", map[string]any{"item_id": "1", "provider_instance_id_or_domain": "library"}},
 		{"music/artists/top_tracks", map[string]any{"item_id": "1", "provider_instance_id_or_domain": "library"}},
-		{"music/albums/album_tracks", map[string]any{"item_id": "5", "provider_instance_id_or_domain": "library"}},
-		{"music/playlists/playlist_tracks", map[string]any{"item_id": "9", "provider_instance_id_or_domain": "spotify--x"}},
+		{"music/albums/album_tracks", map[string]any{"limit": 500.0, "offset": 0.0, "item_id": "5", "provider_instance_id_or_domain": "library"}},
+		{"music/playlists/playlist_tracks", map[string]any{"limit": 500.0, "offset": 0.0, "item_id": "9", "provider_instance_id_or_domain": "spotify--x"}},
 		{"music/search", map[string]any{"search_query": "eagles", "limit": 12.0}},
 	}
 	if len(seen) != len(want) {
@@ -116,6 +117,55 @@ func TestImageURL(t *testing.T) {
 	} {
 		if got := c.ImageURL(c2.e, c2.size); got != c2.want {
 			t.Errorf("%s: %q, want %q", c2.name, got, c2.want)
+		}
+	}
+}
+
+// A list is read to its end a part at a time, and once only from a server that knows no parts.
+func TestListsArePaged(t *testing.T) {
+	for _, tc := range []struct {
+		total int
+		older bool // a server before 2.11, which answers with the whole list each time
+		asks  int
+	}{
+		{0, false, 1}, {499, false, 1}, {500, false, 2}, {999, false, 3}, {1200, false, 3},
+		{0, true, 1}, {499, true, 1}, {500, true, 2}, {1200, true, 1},
+	} {
+		asks := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req struct{ Args struct{ Limit, Offset int } }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			asks++
+			from, to := req.Args.Offset, min(req.Args.Offset+req.Args.Limit, tc.total)
+			if tc.older {
+				from, to = 0, tc.total
+			}
+			list := []map[string]string{}
+			for i := from; i < to; i++ {
+				list = append(list, map[string]string{"item_id": strconv.Itoa(i), "name": "Track"})
+			}
+			_ = json.NewEncoder(w).Encode(list)
+		}))
+		c := Client{URL: srv.URL}
+		var got []Entry
+		for offset, first := 0, true; first || offset > 0; first = false {
+			part, next, err := c.PlaylistTracks(context.Background(), Entry{ItemID: "1", Provider: "library"}, offset)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, offset = append(got, part...), next
+		}
+		srv.Close()
+		if len(got) != tc.total || asks != tc.asks {
+			t.Errorf("%+v: %d entries in %d asks", tc, len(got), asks)
+		}
+		for i, e := range got {
+			if e.ItemID != strconv.Itoa(i) {
+				t.Errorf("%+v: entry %d is %s", tc, i, e.ItemID)
+				break
+			}
 		}
 	}
 }

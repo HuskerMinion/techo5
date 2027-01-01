@@ -291,11 +291,35 @@ func ChapterEntry(book Entry, ch Chapter) Entry {
 	}
 }
 
-// PodcastEpisodes are a podcast's episodes, newest first as the server lists them.
-func (c Client) PodcastEpisodes(ctx context.Context, podcast Entry) ([]Entry, error) {
+// ListPage is how many entries of a folder, an album, a playlist or a podcast are read at a time: as many
+// as Music Assistant 2.11 and later answer with when no limit is named.
+const ListPage = 500
+
+// listFrom reads the part of a list that starts at offset, and says where the next one starts; 0 when
+// there is none. Servers before 2.11 ignore limit and offset, and answer with the whole list each time.
+func (c Client) listFrom(ctx context.Context, command string, args map[string]any, offset int) ([]Entry, int, error) {
+	limit := ListPage
+	if offset > 0 {
+		limit-- // an older server's list of just ListPage entries is then longer than asked for, not the next part
+	}
+	args["limit"], args["offset"] = limit, offset
 	var out []Entry
-	err := c.do(ctx, "music/podcasts/podcast_episodes", itemArgs(podcast), &out)
-	return out, err
+	if err := c.do(ctx, command, args, &out); err != nil {
+		return nil, 0, err
+	}
+	switch {
+	case len(out) == limit:
+		return out, offset + limit, nil
+	case len(out) > limit && offset > 0:
+		return nil, 0, nil // all of it once more
+	}
+	return out, 0, nil
+}
+
+// PodcastEpisodes are a podcast's episodes, newest first as the server lists them, a part at a time as
+// listFrom says.
+func (c Client) PodcastEpisodes(ctx context.Context, podcast Entry, offset int) ([]Entry, int, error) {
+	return c.listFrom(ctx, "music/podcasts/podcast_episodes", itemArgs(podcast), offset)
 }
 
 // Library is a page of the library's items of kind (KindArtists ...), by name, starting at offset.
@@ -328,18 +352,14 @@ func (c Client) TopTracks(ctx context.Context, artist Entry) ([]Entry, error) {
 	return out, err
 }
 
-// AlbumTracks are an album's tracks, in order.
-func (c Client) AlbumTracks(ctx context.Context, album Entry) ([]Entry, error) {
-	var out []Entry
-	err := c.do(ctx, "music/albums/album_tracks", itemArgs(album), &out)
-	return out, err
+// AlbumTracks are an album's tracks, in order, a part at a time as listFrom says.
+func (c Client) AlbumTracks(ctx context.Context, album Entry, offset int) ([]Entry, int, error) {
+	return c.listFrom(ctx, "music/albums/album_tracks", itemArgs(album), offset)
 }
 
-// PlaylistTracks are a playlist's tracks, all of them: the server does not page them.
-func (c Client) PlaylistTracks(ctx context.Context, playlist Entry) ([]Entry, error) {
-	var out []Entry
-	err := c.do(ctx, "music/playlists/playlist_tracks", itemArgs(playlist), &out)
-	return out, err
+// PlaylistTracks are a playlist's tracks, in order, a part at a time as listFrom says.
+func (c Client) PlaylistTracks(ctx context.Context, playlist Entry, offset int) ([]Entry, int, error) {
+	return c.listFrom(ctx, "music/playlists/playlist_tracks", itemArgs(playlist), offset)
 }
 
 // SearchAll is a search of the library and every service for query, limit of each kind.

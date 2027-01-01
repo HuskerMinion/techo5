@@ -85,14 +85,14 @@ func TestBrowseLeavesOutTheWayUp(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := Client{URL: srv.URL}
-	top, err := c.Browse(context.Background(), "")
+	top, next, err := c.Browse(context.Background(), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(top) != 2 || top[0].Name != "Albums" || top[0].Path != "fs://Artist/Albums" || top[1].MediaType != "track" {
+	if len(top) != 2 || next != 0 || top[0].Name != "Albums" || top[0].Path != "fs://Artist/Albums" || top[1].MediaType != "track" {
 		t.Fatalf("browse = %+v", top)
 	}
-	if _, err := c.Browse(context.Background(), "fs://Artist"); err != nil {
+	if _, _, err := c.Browse(context.Background(), "fs://Artist", 0); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(paths, []any{nil, "fs://Artist"}) {

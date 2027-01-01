@@ -141,7 +141,8 @@ type libPage struct {
 	loading  bool
 	loaded   bool
 	problem  string
-	more     bool // a tab with more of the library to ask for
+	more     bool // a tab or a list with more to ask for
+	from     int  // where the next part of an opened list starts (musicassistant's ListPage)
 	query    string
 	// scroll is how far down the page is scrolled, and along how far each section shown as a row is,
 	// in pixels; drawing keeps both within what there is (libClamp).
@@ -621,7 +622,7 @@ func (d *Display) libLoad(id int64) {
 			pg.loading, pg.loaded = false, true
 			// The queue the page was read from, for a tap or a hold on one of its items, and the book or
 			// episode as read in full, for its details and where it was left.
-			pg.queue, pg.entry = p.queue, p.entry
+			pg.queue, pg.entry, pg.from = p.queue, p.entry, p.from
 			if err != nil {
 				pg.problem = err.Error()
 				slog.Warn("dashboard music library", "what", pg.what, "err", err)
@@ -651,9 +652,27 @@ func (d *Display) libLoad(id int64) {
 	}()
 }
 
-// libPaged is whether a tab of what is read a part at a time, the next part as it is scrolled to.
+// libPaged is whether a page of what is read a part at a time, the next part as it is scrolled to.
 func libPaged(what int) bool {
-	return what < libSearch || what == libPodcasts
+	switch what {
+	case libPodcasts, libBrowse, libFolder, libAlbum, libPlaylist, libPodcast:
+		return true
+	}
+	return what < libSearch
+}
+
+// libList is the next part of an opened list, which read reads from an offset, and whether there is more
+// after it. p keeps where that starts: counting what the page shows would miss what usable left out.
+func libList(p *libPage, kind string, read func(offset int) ([]musicassistant.Entry, int, error)) ([]libSection, bool, error) {
+	from := 0
+	if p.loaded && len(p.sections) > 0 {
+		from = p.from
+	}
+	got, next, err := read(from)
+	if err == nil {
+		p.from = next
+	}
+	return []libSection{{word: -1, show: libShowTracks, kind: kind, entries: usable(got)}}, next > 0, err
 }
 
 // fetchLibPage asks for page p's items: the next limit of a tab, a search's findings, an artist's
@@ -709,8 +728,7 @@ func fetchLibPageInto(ctx context.Context, c musicassistant.Client, p *libPage, 
 		got, err := c.Queue(ctx, p.queue, libQueueLimit)
 		return []libSection{{word: -1, show: libShowTracks, kind: "track", entries: usable(got)}}, false, err
 	case libBrowse, libFolder:
-		got, err := c.Browse(ctx, p.path)
-		return []libSection{{word: -1, show: libShowTracks, kind: "", entries: usable(got)}}, false, err
+		return libList(p, "", func(offset int) ([]musicassistant.Entry, int, error) { return c.Browse(ctx, p.path, offset) })
 	case libAudiobooks:
 		// The whole list at once, so it can be put in order by author and series; a library of a few
 		// thousand books is still a few reads of the server. Each series is one entry, its parts in it.
@@ -807,14 +825,11 @@ func fetchLibPageInto(ctx context.Context, c musicassistant.Client, p *libPage, 
 		}
 		return out, false, nil
 	case libAlbum:
-		got, err := c.AlbumTracks(ctx, p.entry)
-		return []libSection{{word: -1, show: libShowTracks, kind: "track", entries: usable(got)}}, false, err
+		return libList(p, "track", func(offset int) ([]musicassistant.Entry, int, error) { return c.AlbumTracks(ctx, p.entry, offset) })
 	case libPlaylist:
-		got, err := c.PlaylistTracks(ctx, p.entry)
-		return []libSection{{word: -1, show: libShowTracks, kind: "track", entries: usable(got)}}, false, err
+		return libList(p, "track", func(offset int) ([]musicassistant.Entry, int, error) { return c.PlaylistTracks(ctx, p.entry, offset) })
 	case libPodcast:
-		got, err := c.PodcastEpisodes(ctx, p.entry)
-		return []libSection{{word: -1, show: libShowTracks, kind: "podcast_episode", entries: usable(got)}}, false, err
+		return libList(p, "podcast_episode", func(offset int) ([]musicassistant.Entry, int, error) { return c.PodcastEpisodes(ctx, p.entry, offset) })
 	case libAudiobook:
 		book, chapters, err := c.Audiobook(ctx, p.entry)
 		if err != nil {

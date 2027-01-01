@@ -119,15 +119,16 @@ func IsForbidden(err error) bool { return errors.Is(err, errForbidden) }
 
 // Browse is what the folder at path holds in the server's browse tree: its folders, each with the path
 // to open it by, and its playable items. The empty path is the top, one folder for each provider. The
-// tree's own way back up ("..") is left out: the page has a Back of its own.
-func (c Client) Browse(ctx context.Context, path string) ([]Entry, error) {
+// tree's own way back up ("..") is left out: the page has a Back of its own. It is read a part at a time,
+// as listFrom says.
+func (c Client) Browse(ctx context.Context, path string, offset int) ([]Entry, int, error) {
 	args := map[string]any{}
 	if path != "" {
 		args["path"] = path
 	}
-	var got []Entry
-	if err := c.do(ctx, "music/browse", args, &got); err != nil {
-		return nil, err
+	got, next, err := c.listFrom(ctx, "music/browse", args, offset)
+	if err != nil {
+		return nil, 0, err
 	}
 	out := got[:0]
 	for _, e := range got {
@@ -136,5 +137,5 @@ func (c Client) Browse(ctx context.Context, path string) ([]Entry, error) {
 		}
 		out = append(out, e)
 	}
-	return out, nil
+	return out, next, nil
 }
