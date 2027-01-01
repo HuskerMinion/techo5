@@ -1,0 +1,913 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 59/64] video: fbdev: Add MT8163 LK early framebuffer diagnostic console
+
+On headless-UART MediaTek MT8163 boards such as the round 480x480 Amazon
+Echo Spot ("rook"), stock LK leaves DISP_OVL0 scanning out the physical
+32-bpp BGRA/XRGB8888 surface reported in /chosen/atag,videolfb.
+
+Add an optional diagnostic early boot console and centered
+simple-framebuffer registrant (CONFIG_FB_MT8163_LK_DIAG, default n,
+activated only when "mt8163_earlyfb" is passed on the kernel command
+line):
+- Reserves LK's active scanout VRAM in memblock during setup_arch() so
+  the page allocator never overwrites active display scanout RAM.
+- Paints an immediate Stage 1 visual banner (DTB /version, fb_base, and
+  segmented progress pills) inside the round 480x480 visible circle via
+  chunked early_ioremap() before paging_init() or smp_init().
+- Marks the scanout MEMBLOCK_NOMAP (arm64 refuses ioremap() of linear-mapped
+  RAM, which would also break simplefb), prints the /memory banks and
+  /reserved-memory regions of the FDT (after LK's edits) in the text window
+  and the log, flagging regions outside the banks and overlaps, and paints
+  a marker strip (setup_arch(), mm_core_init(), sched_init(), time_init(),
+  console_init(), rest_init()) so a stall shows its last stage.
+- Switches to a permanent ioremap_wc() mapping at early_initcall (before
+  SMP bring-up) and registers a CON_BOOT | CON_PRINTBUFFER | CON_ANYTIME
+  early console rendering 36x19 VGA8x16 text inside the centered,
+  zero-clipping 288x304 window at page-aligned offset fb_base + 0x27000
+  (x=96, y=83, stride=1920).
+- Updates visual progress pills post-SMP and registers a matching
+  "simple-framebuffer" platform_device at fs_initcall so simplefb and
+  fbcon (tty0) take over seamlessly into userspace while preserving the
+  pinned top diagnostic header.
+
+Origin: TECHO5 stage A1/A2 bring-up diagnostics
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/video/fbdev/Kconfig b/drivers/video/fbdev/Kconfig
+--- a/drivers/video/fbdev/Kconfig
++++ b/drivers/video/fbdev/Kconfig
+@@ -1797,6 +1797,20 @@
+ 	  Configuration re: surface address, size, and format must be provided
+ 	  through device tree, or plain old platform data.
+ 
++config FB_MT8163_LK_DIAG
++	bool "MediaTek MT8163 LK early framebuffer diagnostic console"
++	depends on FB_SIMPLE && OF_EARLY_FLATTREE && ARCH_MEDIATEK
++	select FONTS
++	select FONT_8x16
++	help
++	  Early boot diagnostic console and centered simple-framebuffer
++	  registrant for MediaTek MT8163 boards (such as the round 480x480
++	  Amazon Echo Spot) where stock LK leaves the DSI video-mode panel
++	  scanning out the physical address reported in /chosen/atag,videolfb.
++
++	  Activated only when "mt8163_earlyfb" is present on the kernel
++	  command line. Keep disabled in normal production kernels.
++
+ config FB_SSD1307
+ 	tristate "Solomon SSD1307 framebuffer support"
+ 	depends on FB && I2C
+diff --git a/drivers/video/fbdev/Makefile b/drivers/video/fbdev/Makefile
+--- a/drivers/video/fbdev/Makefile
++++ b/drivers/video/fbdev/Makefile
+@@ -123,6 +123,7 @@
+ obj-$(CONFIG_FB_OF)               += offb.o
+ obj-$(CONFIG_FB_SSD1307)	  += ssd1307fb.o
+ obj-$(CONFIG_FB_SIMPLE)           += simplefb.o
++obj-$(CONFIG_FB_MT8163_LK_DIAG)   += mt8163_lk_earlyfb.o
+ 
+ # the test framebuffer is last
+ obj-$(CONFIG_FB_VIRTUAL)          += vfb.o
+diff --git a/arch/arm64/kernel/setup.c b/arch/arm64/kernel/setup.c
+--- a/arch/arm64/kernel/setup.c
++++ b/arch/arm64/kernel/setup.c
+@@ -54,6 +54,7 @@
+ #include <asm/efi.h>
+ #include <asm/xen/hypervisor.h>
+ #include <asm/mmu_context.h>
++#include <linux/mt8163_earlyfb.h>
+ 
+ static int num_standard_resources;
+ static struct resource *standard_resources;
+@@ -330,8 +331,10 @@
+ 	}
+ 
+ 	arm64_memblock_init();
++	mt8163_earlyfb_mark("memblock_init");
+ 
+ 	paging_init();
++	mt8163_earlyfb_mark("paging_init");
+ 
+ 	acpi_table_upgrade();
+ 
+@@ -342,10 +345,12 @@
+ 		unflatten_device_tree();
+ 
+ 	bootmem_init();
++	mt8163_earlyfb_mark("bootmem_init");
+ 
+ 	kasan_init();
+ 
+ 	request_standard_resources();
++	mt8163_earlyfb_mark("std_resources");
+ 
+ 	early_ioremap_reset();
+ 
+diff --git a/init/main.c b/init/main.c
+--- a/init/main.c
++++ b/init/main.c
+@@ -114,6 +114,7 @@
+ 
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/initcall.h>
++#include <linux/mt8163_earlyfb.h>
+ 
+ #include <kunit/test.h>
+ 
+@@ -890,6 +891,7 @@
+ 	page_address_init();
+ 	pr_notice("%s", linux_banner);
+ 	setup_arch(&command_line);
++	mt8163_earlyfb_mark("setup_arch done");
+ 	/* Static keys and static calls are needed by LSMs */
+ 	jump_label_init();
+ 	static_call_init();
+@@ -929,6 +931,7 @@
+ 	sort_main_extable();
+ 	trap_init();
+ 	mm_core_init();
++	mt8163_earlyfb_mark("mm_core_init");
+ 	maple_tree_init();
+ 	poking_init();
+ 	ftrace_init();
+@@ -942,6 +945,7 @@
+ 	 * time - but meanwhile we still have a functioning scheduler.
+ 	 */
+ 	sched_init();
++	mt8163_earlyfb_mark("sched_init");
+ 
+ 	if (WARN(!irqs_disabled(),
+ 		 "Interrupts were enabled *very* early, fixing it\n"))
+@@ -982,6 +986,7 @@
+ 	softirq_init();
+ 	timekeeping_init();
+ 	time_init();
++	mt8163_earlyfb_mark("time_init");
+ 
+ 	/* This must be after timekeeping is initialized */
+ 	random_init();
+@@ -1006,6 +1011,7 @@
+ 	 * this. But we do want output early, in case something goes wrong.
+ 	 */
+ 	console_init();
++	mt8163_earlyfb_mark("console_init");
+ 	if (panic_later)
+ 		panic("Too many boot %s vars at `%s'", panic_later,
+ 		      panic_param);
+@@ -1068,6 +1074,7 @@
+ 	kcsan_init();
+ 
+ 	/* Do the rest non-__init'ed, we're now alive */
++	mt8163_earlyfb_mark("rest_init");
+ 	rest_init();
+ 
+ 	/*
+diff --git a/include/linux/mt8163_earlyfb.h b/include/linux/mt8163_earlyfb.h
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/include/linux/mt8163_earlyfb.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _LINUX_MT8163_EARLYFB_H
++#define _LINUX_MT8163_EARLYFB_H
++
++#include <linux/init.h>
++
++#ifdef CONFIG_FB_MT8163_LK_DIAG
++/* Paint a progress marker on the LK scanout (no-op unless mt8163_earlyfb is on the cmdline). */
++void __init mt8163_earlyfb_mark(const char *label);
++#else
++static inline void __init mt8163_earlyfb_mark(const char *label) { }
++#endif
++
++#endif
+diff --git a/drivers/video/fbdev/mt8163_lk_earlyfb.c b/drivers/video/fbdev/mt8163_lk_earlyfb.c
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/drivers/video/fbdev/mt8163_lk_earlyfb.c
+@@ -0,0 +1,721 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Early boot screen diagnostic console and centered simple-framebuffer
++ * handoff for MediaTek MT8163 boards with stock LK video-mode scanout
++ * (round 480x480 Amazon Echo Spot "rook").
++ *
++ * Painting rules (try-3 rework):
++ * - Everything before the early_initcall uses short-lived early_ioremap()
++ *   chunks (device attributes, valid from setup_arch() until the system
++ *   reaches SYSTEM_RUNNING, also after paging_init()).
++ * - The scanout RAM is marked MEMBLOCK_NOMAP so the arm64 linear map never
++ *   aliases it; ioremap_wc() (and simplefb's own ioremap_wc()) are refused
++ *   by arm64 for RAM that is in the linear map.
++ */
++
++#include <linux/console.h>
++#include <linux/cpumask.h>
++#include <linux/font.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/ioport.h>
++#include <linux/kernel.h>
++#include <linux/memblock.h>
++#include <linux/mm.h>
++#include <linux/mt8163_earlyfb.h>
++#include <linux/of_fdt.h>
++#include <linux/platform_data/simplefb.h>
++#include <linux/platform_device.h>
++#include <linux/sizes.h>
++#include <linux/spinlock.h>
++#include <linux/string.h>
++#include <linux/types.h>
++#include <linux/unaligned.h>
++#include <asm/sections.h>
++#include <asm-generic/early_ioremap.h>
++
++#define MT8163_LK_FB_WIDTH	480U
++#define MT8163_LK_FB_HEIGHT	480U
++#define MT8163_LK_FB_BPP	4U
++#define MT8163_LK_FB_STRIDE	(MT8163_LK_FB_WIDTH * MT8163_LK_FB_BPP)
++#define MT8163_LK_FB_BYTES	(MT8163_LK_FB_STRIDE * MT8163_LK_FB_HEIGHT)
++
++/*
++ * Centered 288x304 (36x19 VGA8x16) text window inside the 480x480 circle:
++ * - All four corners sit at radius <= 213 px (< 240 px round bezel).
++ * - Byte offset 83 * 1920 + 96 * 4 = 159,744 = 0x27000 (exact 4 KiB page
++ *   multiple), satisfying fb_mmap / vm_iomap_memory page alignment for
++ *   simplefb while leaving the top y=0..82 header pinned above fbcon.
++ */
++#define DIAG_WIN_X		96U
++#define DIAG_WIN_Y		83U
++#define DIAG_FONT_W		8U
++#define DIAG_FONT_H		16U
++#define DIAG_COLS		36U
++#define DIAG_ROWS		19U
++#define DIAG_WIN_W		(DIAG_COLS * DIAG_FONT_W)
++#define DIAG_WIN_H		(DIAG_ROWS * DIAG_FONT_H)
++#define DIAG_WIN_PAGE_OFF	(DIAG_WIN_Y * MT8163_LK_FB_STRIDE + DIAG_WIN_X * MT8163_LK_FB_BPP)
++
++/*
++ * Marker strip below the console window (y = 392..455, 24 columns, centered,
++ * inside the circle). Row 0 lists every marker reached, rows 1..3 the last
++ * three marker names. Painted through one 64-line early_ioremap() chunk
++ * starting at y = 384 (page aligned: 384 * 1920 = 0xB4000).
++ */
++#define DIAG_STRIP_Y0		392U
++#define DIAG_STRIP_COLS		24U
++#define DIAG_STRIP_X		144U
++#define DIAG_STRIP_CHUNK_Y	384U
++#define DIAG_STRIP_CHUNK_LINES	64U
++
++#define DIAG_CHUNK_LINES	32U
++
++/* XRGB8888 / ARGB8888 little-endian pixel constants */
++#define COL_BG_OUTER		0xFF060D1AU
++#define COL_BG_CONSOLE		0xFF0A1426U
++#define COL_RIM			0xFF1C4E80U
++#define COL_FG_TEXT		0xFFEAF2FFU
++#define COL_FG_HEADER		0xFFFFFFFFU
++#define COL_FG_SUB		0xFF90CAF9U
++#define COL_FG_WARN		0xFFFFB74DU
++#define COL_PILL_IDLE		0xFF1A273BU
++#define COL_PILL_FDT		0xFF00838FU
++#define COL_PILL_MM		0xFF1565C0U
++#define COL_PILL_SMP_OK		0xFF00897BU
++#define COL_PILL_SMP_WARN	0xFFEF6C00U
++#define COL_PILL_FB0		0xFF2E7D32U
++
++/* Raw little-endian tag injected by MediaTek LK into /chosen/atag,videolfb. */
++struct mtk_lk_videolfb_hdr {
++	__le64 fb_base;
++	__le32 islcmfound;
++	__le32 fps;
++	__le32 vram;
++} __packed;
++
++/* A mapped band of scanout lines [y_base, y_base + lines). */
++struct diag_surf {
++	void __iomem *p;
++	unsigned int y_base;
++	unsigned int lines;
++};
++
++#define DIAG_MAX_RGN	16U
++
++struct diag_rgn {
++	u64 start;
++	u64 size;
++	char name[12];
++	bool nomap;
++};
++
++static phys_addr_t diag_fb_phys;
++static u32 diag_fb_vram;
++static u32 diag_fb_fps;
++static char diag_dtb_ver[16] = "?";
++static char diag_lcm_name[48] = "videolfb";
++static bool diag_enabled;
++
++static struct diag_rgn diag_banks[DIAG_MAX_RGN] __initdata;
++static struct diag_rgn diag_resv[DIAG_MAX_RGN] __initdata;
++static unsigned int diag_nbanks __initdata;
++static unsigned int diag_nresv __initdata;
++static bool diag_in_resv __initdata;
++
++static void __iomem *diag_fb_va;
++static DEFINE_SPINLOCK(diag_lock);
++static char diag_grid[DIAG_ROWS][DIAG_COLS];
++static unsigned int diag_cur_row;
++static unsigned int diag_cur_col;
++
++static void diag_put_px(const struct diag_surf *s, unsigned int x, unsigned int y, u32 color)
++{
++	if (x >= MT8163_LK_FB_WIDTH || y < s->y_base || y >= s->y_base + s->lines)
++		return;
++	writel_relaxed(color, s->p + (y - s->y_base) * MT8163_LK_FB_STRIDE +
++			      x * MT8163_LK_FB_BPP);
++}
++
++static void diag_fill_rect(const struct diag_surf *s, unsigned int x0, unsigned int y0,
++			   unsigned int w, unsigned int h, u32 color)
++{
++	unsigned int x, y;
++
++	for (y = max(y0, s->y_base); y < min(y0 + h, s->y_base + s->lines); y++) {
++		for (x = x0; x < x0 + w && x < MT8163_LK_FB_WIDTH; x++)
++			diag_put_px(s, x, y, color);
++	}
++}
++
++static void diag_draw_glyph(const struct diag_surf *s, unsigned int px, unsigned int py,
++			    unsigned char ch, u32 fg, u32 bg)
++{
++	const u8 *glyph = (const u8 *)font_vga_8x16.data + ((unsigned int)ch * DIAG_FONT_H);
++	unsigned int r, c;
++
++	for (r = 0; r < DIAG_FONT_H; r++) {
++		u8 bits = glyph[r];
++
++		if (py + r < s->y_base || py + r >= s->y_base + s->lines)
++			continue;
++		for (c = 0; c < DIAG_FONT_W; c++)
++			diag_put_px(s, px + c, py + r,
++				    (bits & (0x80U >> c)) ? fg : bg);
++	}
++}
++
++static void diag_draw_str(const struct diag_surf *s, unsigned int px, unsigned int py,
++			  const char *str, u32 fg, u32 bg)
++{
++	for (; *str; str++, px += DIAG_FONT_W) {
++		if (px + DIAG_FONT_W > MT8163_LK_FB_WIDTH)
++			break;
++		diag_draw_glyph(s, px, py, (unsigned char)*str, fg, bg);
++	}
++}
++
++static void diag_draw_pill(const struct diag_surf *s, unsigned int idx,
++			   const char *label, u32 bg)
++{
++	unsigned int x0 = 102U + idx * 70U;
++	unsigned int y0 = 64U;
++	size_t len = strlen(label);
++	unsigned int tx;
++
++	if (len > 8)
++		len = 8;
++	diag_fill_rect(s, x0, y0, 66U, 16U, bg);
++	tx = x0 + (66U - (unsigned int)len * DIAG_FONT_W) / 2U;
++	diag_draw_str(s, tx, y0, label, COL_FG_HEADER, bg);
++}
++
++static void diag_redraw_console(const struct diag_surf *s)
++{
++	unsigned int r, c;
++
++	for (r = 0; r < DIAG_ROWS; r++) {
++		unsigned int py = DIAG_WIN_Y + r * DIAG_FONT_H;
++
++		for (c = 0; c < DIAG_COLS; c++) {
++			unsigned char ch = (unsigned char)diag_grid[r][c];
++
++			if (!ch)
++				ch = ' ';
++			diag_draw_glyph(s, DIAG_WIN_X + c * DIAG_FONT_W, py,
++					ch, COL_FG_TEXT, COL_BG_CONSOLE);
++		}
++	}
++}
++
++static void diag_scroll_up_locked(void)
++{
++	unsigned int r;
++
++	for (r = 0; r + 1U < DIAG_ROWS; r++)
++		memcpy(diag_grid[r], diag_grid[r + 1U], DIAG_COLS);
++	memset(diag_grid[DIAG_ROWS - 1U], ' ', DIAG_COLS);
++}
++
++static void diag_bootcon_write(struct console *co, const char *s, unsigned int count)
++{
++	struct diag_surf surf = { .y_base = 0, .lines = MT8163_LK_FB_HEIGHT };
++	unsigned long flags;
++	bool scrolled = false;
++	unsigned int i;
++
++	spin_lock_irqsave(&diag_lock, flags);
++	surf.p = READ_ONCE(diag_fb_va);
++
++	for (i = 0; i < count; i++) {
++		unsigned char ch = (unsigned char)s[i];
++
++		if (ch == '\r')
++			continue;
++		if (ch == '\n') {
++			diag_cur_col = 0;
++			if (diag_cur_row + 1U < DIAG_ROWS) {
++				diag_cur_row++;
++			} else {
++				diag_scroll_up_locked();
++				scrolled = true;
++			}
++			continue;
++		}
++		if (ch == '\t')
++			ch = ' ';
++		if (ch < 0x20 || ch > 0x7e)
++			ch = '.';
++
++		if (diag_cur_col >= DIAG_COLS) {
++			diag_cur_col = 0;
++			if (diag_cur_row + 1U < DIAG_ROWS) {
++				diag_cur_row++;
++			} else {
++				diag_scroll_up_locked();
++				scrolled = true;
++			}
++		}
++
++		diag_grid[diag_cur_row][diag_cur_col] = (char)ch;
++		if (surf.p && !scrolled) {
++			diag_draw_glyph(&surf,
++					DIAG_WIN_X + diag_cur_col * DIAG_FONT_W,
++					DIAG_WIN_Y + diag_cur_row * DIAG_FONT_H,
++					ch, COL_FG_TEXT, COL_BG_CONSOLE);
++		}
++		diag_cur_col++;
++	}
++
++	if (surf.p && scrolled)
++		diag_redraw_console(&surf);
++	if (surf.p) {
++		/* Flush write-combine framebuffer stores to DISP_OVL0 DMA scanout. */
++		wmb();
++	}
++
++	spin_unlock_irqrestore(&diag_lock, flags);
++}
++
++static struct console mt8163_lk_bootcon = {
++	.name	= "mt8163fb",
++	.write	= diag_bootcon_write,
++	.flags	= CON_PRINTBUFFER | CON_BOOT | CON_ANYTIME,
++	.index	= -1,
++};
++
++/* ---- FDT scan: version, videolfb, /memory banks, /reserved-memory ---- */
++
++static void __init diag_add_rgn(struct diag_rgn *tab, unsigned int *n, const char *name,
++				u64 start, u64 size, bool nomap)
++{
++	if (*n >= DIAG_MAX_RGN)
++		return;
++	tab[*n].start = start;
++	tab[*n].size = size;
++	tab[*n].nomap = nomap;
++	strscpy(tab[*n].name, name, sizeof(tab[*n].name));
++	(*n)++;
++}
++
++static void __init diag_scan_reg(unsigned long node, struct diag_rgn *tab,
++				 unsigned int *n, const char *name, bool nomap)
++{
++	const __be32 *reg;
++	int len = 0, entry;
++
++	reg = of_get_flat_dt_prop(node, "reg", &len);
++	entry = (dt_root_addr_cells + dt_root_size_cells) * (int)sizeof(__be32);
++	while (reg && entry > 0 && len >= entry) {
++		u64 base = dt_mem_next_cell(dt_root_addr_cells, &reg);
++		u64 size = dt_mem_next_cell(dt_root_size_cells, &reg);
++
++		diag_add_rgn(tab, n, name, base, size, nomap);
++		len -= entry;
++	}
++}
++
++static int __init diag_fdt_scan_root(unsigned long node, const char *uname,
++				     int depth, void *data)
++{
++	const char *ver;
++	int len = 0;
++
++	if (depth == 0) {
++		ver = of_get_flat_dt_prop(node, "version", &len);
++		if (ver && len > 0) {
++			size_t cap = min_t(size_t, sizeof(diag_dtb_ver), (size_t)len);
++
++			strscpy(diag_dtb_ver, ver, cap);
++		}
++		return 0;
++	}
++
++	if (depth == 1) {
++		const char *dt = of_get_flat_dt_prop(node, "device_type", NULL);
++
++		diag_in_resv = !strcmp(uname, "reserved-memory");
++		if (dt && !strcmp(dt, "memory"))
++			diag_scan_reg(node, diag_banks, &diag_nbanks, "bank", false);
++	}
++
++	if (depth == 2 && diag_in_resv) {
++		char nm[12];
++		const char *at = strchr(uname, '@');
++		size_t n = at ? (size_t)(at - uname) : strlen(uname);
++
++		strscpy(nm, uname, min_t(size_t, sizeof(nm), n + 1U));
++		diag_scan_reg(node, diag_resv, &diag_nresv, nm,
++			      of_get_flat_dt_prop(node, "no-map", NULL) != NULL);
++	}
++
++	if (depth == 1 && (!strcmp(uname, "chosen") || !strcmp(uname, "chosen@0"))) {
++		const void *prop;
++		int plen = 0;
++
++		prop = of_get_flat_dt_prop(node, "atag,videolfb", &plen);
++		if (prop && plen >= (int)sizeof(struct mtk_lk_videolfb_hdr)) {
++			u64 fb = get_unaligned_le64(prop);
++			u32 fps = get_unaligned_le32(prop + 12);
++			u32 vram = get_unaligned_le32(prop + 16);
++			const char *lcm = (const char *)prop + sizeof(struct mtk_lk_videolfb_hdr);
++			int lcm_max = plen - (int)sizeof(struct mtk_lk_videolfb_hdr);
++
++			/* Fallback if a test FDT ever encoded big-endian cells. */
++			if ((fb < 0x40000000ULL || fb >= 0xc0000000ULL) &&
++			    be64_to_cpup(prop) >= 0x40000000ULL &&
++			    be64_to_cpup(prop) < 0xc0000000ULL) {
++				fb = be64_to_cpup(prop);
++				fps = be32_to_cpup(prop + 12);
++				vram = be32_to_cpup(prop + 16);
++			}
++
++			if (fb >= 0x40000000ULL && fb <= 0xbfe00000ULL &&
++			    PAGE_ALIGNED(fb) && vram >= MT8163_LK_FB_BYTES &&
++			    fb + vram <= 0xc0000000ULL) {
++				diag_fb_phys = (phys_addr_t)fb;
++				diag_fb_vram = min_t(u32, vram, SZ_16M);
++				diag_fb_fps = fps;
++				if (lcm_max > 0) {
++					size_t n = strnlen(lcm, (size_t)lcm_max);
++
++					strscpy(diag_lcm_name, lcm,
++						min_t(size_t, sizeof(diag_lcm_name), n + 1U));
++				}
++			}
++		}
++	}
++
++	return 0;
++}
++
++/* ---- early (pre-initcall) painting through short-lived early_ioremap() bands ---- */
++
++static void __init diag_paint_stage1_band(const struct diag_surf *s)
++{
++	static const char title[] = "TECHO5 6.18.56 DIAG";
++	static const char stage1[] = "[0.000] S1: FDT+SETUP_ARCH OK";
++	char info[32];
++	unsigned int info_x, dy_row, x;
++
++	snprintf(info, sizeof(info), "DTB:%s FB:%08llx",
++		 diag_dtb_ver, (unsigned long long)diag_fb_phys);
++	info_x = (MT8163_LK_FB_WIDTH - (unsigned int)strlen(info) * 8U) / 2U;
++
++	for (dy_row = 0; dy_row < s->lines; dy_row++) {
++		unsigned int y = s->y_base + dy_row;
++		int cy = (int)y - 240;
++
++		for (x = 0; x < MT8163_LK_FB_WIDTH; x++) {
++			int cx = (int)x - 240;
++			int r2 = cx * cx + cy * cy;
++			u32 col = COL_BG_OUTER;
++
++			if (r2 >= 235 * 235 && r2 <= 238 * 238)
++				col = COL_RIM;
++			else if (x >= DIAG_WIN_X && x < DIAG_WIN_X + DIAG_WIN_W &&
++				 y >= DIAG_WIN_Y && y < DIAG_WIN_Y + DIAG_WIN_H)
++				col = COL_BG_CONSOLE;
++			diag_put_px(s, x, y, col);
++		}
++	}
++
++	diag_draw_str(s, (MT8163_LK_FB_WIDTH - (sizeof(title) - 1U) * 8U) / 2U,
++		      28U, title, COL_FG_HEADER, COL_BG_OUTER);
++	diag_draw_str(s, info_x, 45U, info, COL_FG_SUB, COL_BG_OUTER);
++
++	diag_fill_rect(s, 102U, 64U, 66U, 16U, COL_PILL_FDT);
++	diag_draw_str(s, 115U, 64U, "1:FDT", COL_FG_HEADER, COL_PILL_FDT);
++	diag_fill_rect(s, 172U, 64U, 66U, 16U, COL_PILL_IDLE);
++	diag_draw_str(s, 189U, 64U, "2:MM", COL_FG_SUB, COL_PILL_IDLE);
++	diag_fill_rect(s, 242U, 64U, 66U, 16U, COL_PILL_IDLE);
++	diag_draw_str(s, 255U, 64U, "3:SMP", COL_FG_SUB, COL_PILL_IDLE);
++	diag_fill_rect(s, 312U, 64U, 66U, 16U, COL_PILL_IDLE);
++	diag_draw_str(s, 325U, 64U, "4:FB0", COL_FG_SUB, COL_PILL_IDLE);
++
++	diag_draw_str(s, DIAG_WIN_X, DIAG_WIN_Y, stage1, COL_FG_TEXT, COL_BG_CONSOLE);
++}
++
++/* Draw text rows into the console window band-by-band (pre-initcall). */
++static void __init diag_paint_window_text(const char (*rows)[DIAG_COLS + 1], unsigned int n)
++{
++	unsigned int y_base, r;
++
++	for (y_base = 0; y_base < MT8163_LK_FB_HEIGHT; y_base += DIAG_CHUNK_LINES) {
++		struct diag_surf s = { .y_base = y_base, .lines = DIAG_CHUNK_LINES };
++
++		if (y_base + DIAG_CHUNK_LINES <= DIAG_WIN_Y ||
++		    y_base >= DIAG_WIN_Y + DIAG_WIN_H)
++			continue;
++		s.p = early_ioremap(diag_fb_phys + y_base * MT8163_LK_FB_STRIDE,
++				    DIAG_CHUNK_LINES * MT8163_LK_FB_STRIDE);
++		if (!s.p)
++			return;
++		for (r = 0; r < n && r < DIAG_ROWS; r++)
++			diag_draw_str(&s, DIAG_WIN_X, DIAG_WIN_Y + r * DIAG_FONT_H,
++				      rows[r], COL_FG_TEXT, COL_BG_CONSOLE);
++		wmb();
++		early_iounmap(s.p, DIAG_CHUNK_LINES * MT8163_LK_FB_STRIDE);
++	}
++}
++
++static bool __init diag_in_banks(u64 start, u64 size)
++{
++	struct diag_rgn un[DIAG_MAX_RGN];
++	unsigned int i, j, n = 0;
++	bool merged;
++
++	/* Union of all banks: merge overlapping/adjacent ranges until stable. */
++	for (i = 0; i < diag_nbanks; i++)
++		un[n++] = diag_banks[i];
++	do {
++		merged = false;
++		for (i = 0; i < n && !merged; i++) {
++			for (j = i + 1; j < n && !merged; j++) {
++				u64 ie = un[i].start + un[i].size;
++				u64 je = un[j].start + un[j].size;
++
++				if (un[i].start <= je && un[j].start <= ie) {
++					un[i].start = min(un[i].start, un[j].start);
++					un[i].size = max(ie, je) - un[i].start;
++					un[j] = un[--n];
++					merged = true;
++				}
++			}
++		}
++	} while (merged);
++
++	for (i = 0; i < n; i++)
++		if (start >= un[i].start && start + size <= un[i].start + un[i].size)
++			return true;
++	return false;
++}
++
++static bool __init diag_overlap(const struct diag_rgn *a, const struct diag_rgn *b)
++{
++	return a->start < b->start + b->size && b->start < a->start + a->size;
++}
++
++/*
++ * Print the memory banks and reserved regions exactly as this FDT carries
++ * them (after LK edited /memory) into the console window and the printk
++ * buffer, flagging regions outside the banks and overlaps.
++ */
++static void __init diag_dump_memory(void)
++{
++	static char rows[DIAG_ROWS][DIAG_COLS + 1] __initdata;
++	struct diag_rgn fb = { .start = diag_fb_phys, .size = diag_fb_vram };
++	struct diag_rgn kimg = { .start = __pa_symbol(_text),
++				 .size = __pa_symbol(_end) - __pa_symbol(_text) };
++	struct diag_rgn all[DIAG_MAX_RGN + 2];
++	unsigned int n = 0, i, j, nr = 0;
++	char line[DIAG_COLS + 1];
++
++	strscpy(fb.name, "videolfb", sizeof(fb.name));
++	strscpy(kimg.name, "kernel", sizeof(kimg.name));
++
++#define DIAG_ROW(...) do {						\
++		snprintf(line, sizeof(line), __VA_ARGS__);		\
++		pr_info("mt8163_earlyfb: %s\n", line);			\
++		if (nr < DIAG_ROWS)					\
++			strscpy(rows[nr++], line, sizeof(rows[0]));	\
++	} while (0)
++
++	DIAG_ROW("MEM banks=%u resv=%u", diag_nbanks, diag_nresv);
++	for (i = 0; i < diag_nbanks; i++)
++		DIAG_ROW("B%u %08llx-%08llx", i,
++			 (unsigned long long)diag_banks[i].start,
++			 (unsigned long long)(diag_banks[i].start + diag_banks[i].size - 1));
++	for (i = 0; i < diag_nresv; i++)
++		DIAG_ROW("R %-7.7s %08llx+%llx%s", diag_resv[i].name,
++			 (unsigned long long)diag_resv[i].start,
++			 (unsigned long long)diag_resv[i].size,
++			 diag_resv[i].nomap ? " N" : "");
++	DIAG_ROW("FB %08llx+%x", (unsigned long long)fb.start, (unsigned int)fb.size);
++	DIAG_ROW("K  %08llx-%08llx", (unsigned long long)kimg.start,
++		 (unsigned long long)(kimg.start + kimg.size - 1));
++
++	for (i = 0; i < diag_nresv; i++)
++		all[n++] = diag_resv[i];
++	all[n++] = fb;
++	all[n++] = kimg;
++
++	for (i = 0; i < n; i++) {
++		if (!diag_in_banks(all[i].start, all[i].size))
++			DIAG_ROW("!OUT %.8s not in banks", all[i].name);
++		for (j = i + 1; j < n; j++)
++			if (diag_overlap(&all[i], &all[j]))
++				DIAG_ROW("!OVL %.7s/%.7s", all[i].name, all[j].name);
++	}
++	if (!diag_nbanks)
++		DIAG_ROW("!NO /memory BANKS IN FDT");
++#undef DIAG_ROW
++
++	diag_paint_window_text((const char (*)[DIAG_COLS + 1])rows, nr);
++}
++
++static int __init mt8163_earlyfb_param(char *str)
++{
++	unsigned long long override = 0;
++	unsigned int y_base;
++
++	memset(diag_grid, ' ', sizeof(diag_grid));
++	of_scan_flat_dt(diag_fdt_scan_root, NULL);
++
++	if (str && *str && kstrtoull(str, 0, &override) == 0 &&
++	    override >= 0x40000000ULL && override <= 0xbfe00000ULL &&
++	    PAGE_ALIGNED(override)) {
++		diag_fb_phys = (phys_addr_t)override;
++		if (!diag_fb_vram)
++			diag_fb_vram = SZ_4M;
++	}
++
++	if (!diag_fb_phys)
++		return 0;
++
++	memblock_reserve(diag_fb_phys, diag_fb_vram);
++	/*
++	 * Keep the scanout out of the arm64 linear map: arm64 refuses ioremap()
++	 * of mapped RAM, which would kill both our permanent mapping and
++	 * simplefb's own ioremap_wc().
++	 */
++	memblock_mark_nomap(diag_fb_phys, diag_fb_vram);
++	diag_enabled = true;
++
++	for (y_base = 0; y_base < MT8163_LK_FB_HEIGHT; y_base += DIAG_CHUNK_LINES) {
++		struct diag_surf s = { .y_base = y_base, .lines = DIAG_CHUNK_LINES };
++
++		s.p = early_ioremap(diag_fb_phys + y_base * MT8163_LK_FB_STRIDE,
++				    DIAG_CHUNK_LINES * MT8163_LK_FB_STRIDE);
++		if (!s.p)
++			return 0;
++		diag_paint_stage1_band(&s);
++		wmb();
++		early_iounmap(s.p, DIAG_CHUNK_LINES * MT8163_LK_FB_STRIDE);
++	}
++
++	diag_dump_memory();
++	return 0;
++}
++early_param("mt8163_earlyfb", mt8163_earlyfb_param);
++
++/* ---- marker strip: where does boot stop between S1 and S2 ---- */
++
++static char diag_mark_log[3][DIAG_STRIP_COLS + 1] __initdata;
++static char diag_mark_seen[DIAG_STRIP_COLS + 1] __initdata;
++static unsigned int diag_mark_n __initdata;
++
++void __init mt8163_earlyfb_mark(const char *label)
++{
++	struct diag_surf s = { .y_base = DIAG_STRIP_CHUNK_Y,
++			       .lines = DIAG_STRIP_CHUNK_LINES };
++	char top[DIAG_STRIP_COLS + 1];
++	unsigned int i;
++
++	if (!diag_enabled || system_state >= SYSTEM_RUNNING)
++		return;
++
++	pr_info("mt8163_earlyfb: mark %u %s\n", diag_mark_n, label);
++	/* Shift the last-three log, newest at the bottom. */
++	memcpy(diag_mark_log[0], diag_mark_log[1], sizeof(diag_mark_log[0]));
++	memcpy(diag_mark_log[1], diag_mark_log[2], sizeof(diag_mark_log[0]));
++	snprintf(diag_mark_log[2], sizeof(diag_mark_log[2]), "M%x %s", diag_mark_n, label);
++	if (diag_mark_n < DIAG_STRIP_COLS - 1U)
++		diag_mark_seen[diag_mark_n] = "0123456789abcdefghijklmn"[diag_mark_n];
++	diag_mark_n++;
++	snprintf(top, sizeof(top), "MARKS %s", diag_mark_seen);
++
++	s.p = early_ioremap(diag_fb_phys + DIAG_STRIP_CHUNK_Y * MT8163_LK_FB_STRIDE,
++			    DIAG_STRIP_CHUNK_LINES * MT8163_LK_FB_STRIDE);
++	if (!s.p)
++		return;
++	for (i = 0; i < 4U; i++)
++		diag_fill_rect(&s, DIAG_STRIP_X, DIAG_STRIP_Y0 + i * DIAG_FONT_H,
++			       DIAG_STRIP_COLS * DIAG_FONT_W, DIAG_FONT_H, COL_BG_OUTER);
++	diag_draw_str(&s, DIAG_STRIP_X, DIAG_STRIP_Y0, top, COL_FG_WARN, COL_BG_OUTER);
++	for (i = 0; i < 3U; i++)
++		diag_draw_str(&s, DIAG_STRIP_X, DIAG_STRIP_Y0 + (i + 1U) * DIAG_FONT_H,
++			      diag_mark_log[i], COL_FG_SUB, COL_BG_OUTER);
++	wmb();
++	early_iounmap(s.p, DIAG_STRIP_CHUNK_LINES * MT8163_LK_FB_STRIDE);
++}
++
++static int __init mt8163_earlyfb_init_mm(void)
++{
++	struct diag_surf s = { .y_base = 0, .lines = MT8163_LK_FB_HEIGHT };
++	void __iomem *va;
++
++	if (!diag_enabled || !diag_fb_phys)
++		return 0;
++
++	va = ioremap_wc(diag_fb_phys, MT8163_LK_FB_BYTES);
++	if (!va) {
++		pr_err("mt8163_earlyfb: ioremap_wc of the scanout failed\n");
++		mt8163_earlyfb_mark("ioremap_wc FAIL");
++		return -ENOMEM;
++	}
++
++	s.p = va;
++	WRITE_ONCE(diag_fb_va, va);
++	diag_draw_pill(&s, 1U, "2:MM", COL_PILL_MM);
++	/* Start the live console from a clean window (the dump stays in the log). */
++	memset(diag_grid, ' ', sizeof(diag_grid));
++	diag_cur_row = 0;
++	diag_cur_col = 0;
++	diag_redraw_console(&s);
++	wmb();
++
++	pr_info("mt8163_earlyfb: LK scanout %pa (vram=%u fps=%u lcm=%s dtb=%s)\n",
++		&diag_fb_phys, diag_fb_vram, diag_fb_fps, diag_lcm_name, diag_dtb_ver);
++	register_console(&mt8163_lk_bootcon);
++	return 0;
++}
++early_initcall(mt8163_earlyfb_init_mm);
++
++static int __init mt8163_earlyfb_mark_smp(void)
++{
++	struct diag_surf s = { .y_base = 0, .lines = MT8163_LK_FB_HEIGHT };
++	unsigned int cpus = num_online_cpus();
++	char label[12];
++
++	s.p = READ_ONCE(diag_fb_va);
++	if (!diag_enabled || !s.p)
++		return 0;
++
++	snprintf(label, sizeof(label), "3:CPU%u", cpus);
++	diag_draw_pill(&s, 2U, label,
++		       cpus >= 4U ? COL_PILL_SMP_OK : COL_PILL_SMP_WARN);
++	/* Flush Stage 3 SMP badge update to scanout DRAM. */
++	wmb();
++	return 0;
++}
++subsys_initcall(mt8163_earlyfb_mark_smp);
++
++static int __init mt8163_earlyfb_register_simplefb(void)
++{
++	static const struct simplefb_platform_data pdata = {
++		.width	= DIAG_WIN_W,
++		.height	= DIAG_WIN_H,
++		.stride	= MT8163_LK_FB_STRIDE,
++		.format	= "x8r8g8b8",
++	};
++	struct resource res = DEFINE_RES_MEM(diag_fb_phys + DIAG_WIN_PAGE_OFF,
++					     MT8163_LK_FB_BYTES - DIAG_WIN_PAGE_OFF);
++	struct diag_surf s = { .y_base = 0, .lines = MT8163_LK_FB_HEIGHT };
++	struct platform_device *pdev;
++
++	s.p = READ_ONCE(diag_fb_va);
++	if (!diag_enabled || !diag_fb_phys)
++		return 0;
++
++	if (s.p) {
++		diag_draw_pill(&s, 3U, "4:FB0", COL_PILL_FB0);
++		/* Flush Stage 4 FB0 badge update before simplefb probes. */
++		wmb();
++	}
++
++	pdev = platform_device_register_resndata(NULL, "simple-framebuffer", 0,
++						 &res, 1, &pdata, sizeof(pdata));
++	return PTR_ERR_OR_ZERO(pdev);
++}
++fs_initcall(mt8163_earlyfb_register_simplefb);

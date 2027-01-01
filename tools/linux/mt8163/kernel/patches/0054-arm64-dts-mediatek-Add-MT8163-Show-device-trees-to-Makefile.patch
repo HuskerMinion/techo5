@@ -1,0 +1,48 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 54/54] arm64: dts: mediatek: Add MT8163 Show device trees to Makefile
+
+Wire all 21 Amazon Echo Show MT8163 board revision DTBs into the arm64
+MediaTek DTB build right after mt8163-amazon-rook.dtb:
+- Echo Show 5 1st gen ("checkers"): proto, hvt, evt, dvt, pvt (5 DTBs)
+- Echo Show 5 2nd gen ("cronos"): proto, hvt, evt, dvt, v3.1..v3.3,
+  pvt, v4.1..v4.3 (11 DTBs)
+- Echo Show 8 1st gen ("crown"): proto, evt, evt-1.1, dvt, pvt (5 DTBs)
+
+Origin: TECHO5 stage A3 (derived from bengris32/linux-mtk mt8163/7.0 and Amazon Echo Show GPL kernels)
+Credit: Ben Grisdale <bengris32@protonmail.ch>, Jack Matthews <jack@jackmatthe.ws>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A3)
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/arch/arm64/boot/dts/mediatek/Makefile b/arch/arm64/boot/dts/mediatek/Makefile
+--- a/arch/arm64/boot/dts/mediatek/Makefile
++++ b/arch/arm64/boot/dts/mediatek/Makefile
+@@ -26,6 +26,27 @@ dtb-$(CONFIG_ARCH_MEDIATEK) += mt7988a-bananapi-bpi-r4-2g5.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt7988a-bananapi-bpi-r4-emmc.dtbo
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt7988a-bananapi-bpi-r4-sd.dtbo
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-rook.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-checkers.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-checkers-dvt.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-checkers-evt.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-checkers-hvt.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-checkers-proto.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-cronos.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-cronos-dvt.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-cronos-evt.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-cronos-hvt.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-cronos-proto.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-cronos-v3.1.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-cronos-v3.2.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-cronos-v3.3.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-cronos-v4.1.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-cronos-v4.2.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-cronos-v4.3.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-crown.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-crown-dvt.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-crown-evt.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-crown-evt-1.1.dtb
++dtb-$(CONFIG_ARCH_MEDIATEK) += mt8163-amazon-crown-proto.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt8167-pumpkin.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt8173-elm.dtb
+ dtb-$(CONFIG_ARCH_MEDIATEK) += mt8173-elm-hana.dtb

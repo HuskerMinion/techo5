@@ -1,0 +1,80 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH 73/73] media: i2c: ov02b10: match the Amazon power-up timing and log the chip ID
+
+Follow Amazon's 4.9 cronos power-up (kd_camera_hw.c, OV02B10 branch) more
+closely: hold powerdown and reset asserted for 10 ms before any rail comes
+up (was 5 ms), bring DOVDD up first and AVDD 2 ms later instead of all
+rails at once, and go straight to the 24 MHz clock after AVDD (the extra
+3 ms wait is dropped; the clock is followed by the same 5 ms, 5 ms and
+10 ms waits as before). Power-off already matches Amazon's order.
+
+Log the chip ID once it has been read, so a bring-up trial can tell a sensor
+that answered with the right ID (0x002b) from one that was never probed
+(privacy latch engaged, or no sensor on the I2C bus).
+
+Origin: TECHO5 cronos 6.18 camera trial prep (2026-12-12); Amazon Echo Show 5 2nd gen 4.9 cronos/kd_camera_hw.c
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/media/i2c/ov02b10.c
++++ b/drivers/media/i2c/ov02b10.c
+@@ -449,6 +449,24 @@
+ 	return state < 0 && state != -ENODEV;
+ }
+ 
++/* DOVDD first, then AVDD (and DVDD if present) 2 ms later, as Amazon's 4.9 */
++static int ov02b10_enable_supplies(struct ov02b10 *sensor)
++{
++	int ret;
++
++	ret = regulator_enable(sensor->supplies[0].consumer);
++	if (ret)
++		return ret;
++	fsleep(2000);
++
++	ret = regulator_bulk_enable(ARRAY_SIZE(sensor->supplies) - 1,
++				    &sensor->supplies[1]);
++	if (ret)
++		regulator_disable(sensor->supplies[0].consumer);
++
++	return ret;
++}
++
+ static int ov02b10_power_on(struct device *dev)
+ {
+ 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+@@ -469,20 +487,20 @@
+ 
+ 	/*
+ 	 * Power-on sequence matching cronos/kd_camera_hw.c:
+-	 * 1. Assert active-low powerdown & reset (physical LOW on GPIOs 23/22).
+-	 * 2. Enable DOVDD (1.8 V), AVDD (2.8 V), and optional DVDD (1.2 V).
++	 * 1. Assert active-low powerdown & reset (physical LOW on GPIOs 23/22),
++	 *    wait 10 ms.
++	 * 2. Enable DOVDD (1.8 V), wait 2 ms, enable AVDD (2.8 V) and the
++	 *    optional DVDD (1.2 V).
+ 	 * 3. Enable 24 MHz XVCLK, wait 5 ms.
+ 	 * 4. Deassert powerdown (wait 5 ms), then deassert reset (wait 10 ms).
+ 	 */
+ 	gpiod_set_value_cansleep(sensor->powerdown, 1);
+ 	gpiod_set_value_cansleep(sensor->reset, 1);
+-	fsleep(5000);
++	fsleep(10000);
+ 
+-	ret = regulator_bulk_enable(ARRAY_SIZE(sensor->supplies),
+-				    sensor->supplies);
++	ret = ov02b10_enable_supplies(sensor);
+ 	if (ret)
+ 		goto out_unlock;
+-	fsleep(3000);
+ 
+ 	ret = clk_prepare_enable(sensor->xvclk);
+ 	if (ret)
+@@ -690,6 +708,7 @@
+ 				     "unexpected chip ID 0x%04llx (expected 0x%04x)\n",
+ 				     chip_id, OV02B10_CHIP_ID);
+ 
++	dev_info(sensor->dev, "OV02B10 chip ID 0x%04llx\n", chip_id);
+ 	return 0;
+ }
+ 

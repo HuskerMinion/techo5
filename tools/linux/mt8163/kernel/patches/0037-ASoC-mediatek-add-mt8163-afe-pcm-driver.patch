@@ -1,0 +1,2565 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Subject: [PATCH] ASoC: mediatek: add MT8163 AFE PCM and I2S DAI driver
+
+Add the MediaTek MT8163 Audio Front End (AFE) platform and I2S DAI driver
+(DL1, DL2, VUL, AWB memory interfaces and I2S0..I2S3 DAIs), ported to
+Linux 6.18 with refcounted APLL1/APLL2 and MCLK divider management,
+AFE_IRQ_MCU_EN unmasking, internal ADDA DL SRC2 bridge programming for
+external I2S1 playback, and continuous 24.576 MHz I2S2_MCK / 64-fs I2S
+framing support for boards whose mic ADCs and FPGA loopback share the AFE
+clocks.
+
+Origin: bengris32/linux-mtk mt8163/7.0, LibreEcho 6.1 MT8163 AFE ADDA port
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+Co-developed-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+diff --git a/sound/soc/mediatek/Kconfig b/sound/soc/mediatek/Kconfig
+--- a/sound/soc/mediatek/Kconfig
++++ b/sound/soc/mediatek/Kconfig
+@@ -76,6 +76,16 @@
+ 	  Select Y if you have such device.
+ 	  If unsure select "N".
+ 
++config SND_SOC_MT8163
++	tristate "ASoC support for MediaTek MT8163 chip"
++	depends on ARCH_MEDIATEK
++	select SND_SOC_MEDIATEK
++	help
++	  This adds ASoC platform driver support for MediaTek MT8163 SoCs
++	  that can be used with external codecs.
++	  Select Y if you have such device.
++	  If unsure select "N".
++
+ config SND_SOC_MT8173
+ 	tristate "ASoC support for Mediatek MT8173 chip"
+ 	depends on ARCH_MEDIATEK
+diff --git a/sound/soc/mediatek/Makefile b/sound/soc/mediatek/Makefile
+--- a/sound/soc/mediatek/Makefile
++++ b/sound/soc/mediatek/Makefile
+@@ -3,6 +3,7 @@
+ obj-$(CONFIG_SND_SOC_MT2701) += mt2701/
+ obj-$(CONFIG_SND_SOC_MT6797) += mt6797/
+ obj-$(CONFIG_SND_SOC_MT7986) += mt7986/
++obj-$(CONFIG_SND_SOC_MT8163) += mt8163/
+ obj-$(CONFIG_SND_SOC_MT8173) += mt8173/
+ obj-$(CONFIG_SND_SOC_MT8183) += mt8183/
+ obj-$(CONFIG_SND_SOC_MT8186) += mt8186/
+diff --git a/sound/soc/mediatek/mt8163/Makefile b/sound/soc/mediatek/mt8163/Makefile
+--- /dev/null
++++ b/sound/soc/mediatek/mt8163/Makefile
+@@ -0,0 +1,9 @@
++# SPDX-License-Identifier: GPL-2.0
++
++# Platform Driver
++snd-soc-mt8163-afe-y := \
++	mt8163-afe-clk.o \
++	mt8163-afe-pcm.o \
++	mt8163-dai-i2s.o
++
++obj-$(CONFIG_SND_SOC_MT8163) += snd-soc-mt8163-afe.o
+diff --git a/sound/soc/mediatek/mt8163/mt8163-afe-clk.c b/sound/soc/mediatek/mt8163/mt8163-afe-clk.c
+--- /dev/null
++++ b/sound/soc/mediatek/mt8163/mt8163-afe-clk.c
+@@ -0,0 +1,357 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * MediaTek MT8163 ALSA SoC Audio AFE clock control
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ */
++
++#include <linux/device.h>
++
++#include "mt8163-afe-clk.h"
++#include "mt8163-afe-common.h"
++#include "mt8163-afe-regs.h"
++
++#define MT8163_APLL1_RATE	90316800
++#define MT8163_APLL2_RATE	98304000
++
++static const char * const mt8163_afe_base_clks[MT8163_BASE_CLK_NUM] = {
++	[MT8163_BASE_CLK_INFRASYS_AUD] = "infrasys_aud",
++	[MT8163_BASE_CLK_TOP_PDN_AUD_BUS] = "top_pdn_aud_bus",
++	[MT8163_BASE_CLK_TOP_PDN_AUD] = "top_pdn_aud",
++	[MT8163_BASE_CLK_TOP_I2S] = "top_i2s",
++	[MT8163_BASE_CLK_AFE] = "afe",
++	[MT8163_BASE_CLK_ADC] = "adc",
++	[MT8163_BASE_CLK_DAC] = "dac",
++	[MT8163_BASE_CLK_DAC_PREDIS] = "dac_predis",
++};
++
++static const char * const mt8163_afe_misc_clks[MT8163_MISC_CLK_NUM] = {
++	[MT8163_MISC_CLK_APLL1] = "apll1",
++	[MT8163_MISC_CLK_APLL1_TUNER] = "apll1_tuner",
++	[MT8163_MISC_CLK_APLL2] = "apll2",
++	[MT8163_MISC_CLK_APLL2_TUNER] = "apll2_tuner",
++	[MT8163_MISC_CLK_22M] = "22m",
++	[MT8163_MISC_CLK_24M] = "24m",
++	[MT8163_MISC_CLK_APLL1_DIV] = "apll1_div",
++	[MT8163_MISC_CLK_APLL2_DIV] = "apll2_div",
++	[MT8163_MISC_CLK_AUD_1_SEL] = "aud_1_sel",
++	[MT8163_MISC_CLK_AUD_2_SEL] = "aud_2_sel",
++	[MT8163_MISC_CLK_I2S0] = "i2s0",
++	[MT8163_MISC_CLK_I2S1] = "i2s1",
++	[MT8163_MISC_CLK_I2S2] = "i2s2",
++	[MT8163_MISC_CLK_I2S3] = "i2s3",
++	[MT8163_MISC_CLK_CLK26M] = "clk26m",
++};
++
++int mt8163_init_clock(struct mtk_base_afe *afe)
++{
++	struct mt8163_afe_private *priv = afe->platform_priv;
++	int i, ret;
++
++	mutex_init(&priv->clk_lock);
++
++	for (i = 0; i < MT8163_BASE_CLK_NUM; i++)
++		priv->base_clocks[i].id = mt8163_afe_base_clks[i];
++	for (i = 0; i < MT8163_MISC_CLK_NUM; i++)
++		priv->misc_clocks[i].id = mt8163_afe_misc_clks[i];
++
++	ret = devm_clk_bulk_get(afe->dev, MT8163_BASE_CLK_NUM, priv->base_clocks);
++	if (ret) {
++		dev_err(afe->dev, "Failed to get AFE base clocks: %d\n", ret);
++		return ret;
++	}
++
++	ret = devm_clk_bulk_get(afe->dev, MT8163_MISC_CLK_NUM, priv->misc_clocks);
++	if (ret) {
++		dev_err(afe->dev, "Failed to get AFE misc clocks: %d\n", ret);
++		return ret;
++	}
++
++	return 0;
++}
++
++int mt8163_afe_enable_clock(struct mtk_base_afe *afe)
++{
++	struct mt8163_afe_private *priv = afe->platform_priv;
++	int ret;
++
++	ret = clk_bulk_prepare_enable(MT8163_BASE_CLK_NUM, priv->base_clocks);
++	if (ret)
++		dev_err(afe->dev, "Failed to enable base clocks: %d\n", ret);
++
++	return ret;
++}
++
++void mt8163_afe_disable_clock(struct mtk_base_afe *afe)
++{
++	struct mt8163_afe_private *priv = afe->platform_priv;
++
++	clk_bulk_disable_unprepare(MT8163_BASE_CLK_NUM, priv->base_clocks);
++}
++
++int mt8163_apll1_enable(struct mtk_base_afe *afe)
++{
++	struct mt8163_afe_private *priv = afe->platform_priv;
++	int ret;
++
++	mutex_lock(&priv->clk_lock);
++	if (priv->apll_ref[MT8163_APLL1] > 0) {
++		priv->apll_ref[MT8163_APLL1]++;
++		mutex_unlock(&priv->clk_lock);
++		return 0;
++	}
++
++	ret = clk_prepare_enable(priv->misc_clocks[MT8163_MISC_CLK_APLL1].clk);
++	if (ret)
++		goto err_unlock;
++
++	ret = clk_set_rate(priv->misc_clocks[MT8163_MISC_CLK_APLL1].clk,
++			   MT8163_APLL1_RATE);
++	if (ret)
++		goto err_apll1;
++
++	ret = clk_set_parent(priv->misc_clocks[MT8163_MISC_CLK_AUD_1_SEL].clk,
++			     priv->misc_clocks[MT8163_MISC_CLK_APLL1].clk);
++	if (ret)
++		goto err_apll1;
++
++	ret = clk_prepare_enable(priv->misc_clocks[MT8163_MISC_CLK_APLL1_DIV].clk);
++	if (ret)
++		goto err_parent;
++
++	ret = clk_set_rate(priv->misc_clocks[MT8163_MISC_CLK_APLL1_DIV].clk,
++			   MT8163_APLL1_RATE >> 2);
++	if (ret)
++		goto err_div;
++
++	ret = clk_prepare_enable(priv->misc_clocks[MT8163_MISC_CLK_22M].clk);
++	if (ret)
++		goto err_div;
++
++	ret = clk_prepare_enable(priv->misc_clocks[MT8163_MISC_CLK_APLL1_TUNER].clk);
++	if (ret)
++		goto err_22m;
++
++	regmap_update_bits(afe->regmap, AFE_APLL1_TUNER_CFG,
++			   0x0000fff7, 0x00008033);
++	priv->apll_ref[MT8163_APLL1] = 1;
++	mutex_unlock(&priv->clk_lock);
++	return 0;
++
++err_22m:
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_22M].clk);
++err_div:
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_APLL1_DIV].clk);
++err_parent:
++	clk_set_parent(priv->misc_clocks[MT8163_MISC_CLK_AUD_1_SEL].clk,
++		       priv->misc_clocks[MT8163_MISC_CLK_CLK26M].clk);
++err_apll1:
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_APLL1].clk);
++err_unlock:
++	dev_err(afe->dev, "Failed to enable APLL1: %d\n", ret);
++	mutex_unlock(&priv->clk_lock);
++	return ret;
++}
++
++void mt8163_apll1_disable(struct mtk_base_afe *afe)
++{
++	struct mt8163_afe_private *priv = afe->platform_priv;
++
++	mutex_lock(&priv->clk_lock);
++	if (priv->apll_ref[MT8163_APLL1] <= 0 ||
++	    --priv->apll_ref[MT8163_APLL1] > 0) {
++		mutex_unlock(&priv->clk_lock);
++		return;
++	}
++
++	clk_set_parent(priv->misc_clocks[MT8163_MISC_CLK_AUD_1_SEL].clk,
++		       priv->misc_clocks[MT8163_MISC_CLK_CLK26M].clk);
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_APLL1_TUNER].clk);
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_22M].clk);
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_APLL1_DIV].clk);
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_APLL1].clk);
++	mutex_unlock(&priv->clk_lock);
++}
++
++int mt8163_apll2_enable(struct mtk_base_afe *afe)
++{
++	struct mt8163_afe_private *priv = afe->platform_priv;
++	int ret;
++
++	mutex_lock(&priv->clk_lock);
++	if (priv->apll_ref[MT8163_APLL2] > 0) {
++		priv->apll_ref[MT8163_APLL2]++;
++		mutex_unlock(&priv->clk_lock);
++		return 0;
++	}
++
++	ret = clk_prepare_enable(priv->misc_clocks[MT8163_MISC_CLK_APLL2].clk);
++	if (ret)
++		goto err_unlock;
++
++	ret = clk_set_rate(priv->misc_clocks[MT8163_MISC_CLK_APLL2].clk,
++			   MT8163_APLL2_RATE);
++	if (ret)
++		goto err_apll2;
++
++	ret = clk_set_parent(priv->misc_clocks[MT8163_MISC_CLK_AUD_2_SEL].clk,
++			     priv->misc_clocks[MT8163_MISC_CLK_APLL2].clk);
++	if (ret)
++		goto err_apll2;
++
++	ret = clk_prepare_enable(priv->misc_clocks[MT8163_MISC_CLK_APLL2_DIV].clk);
++	if (ret)
++		goto err_parent;
++
++	ret = clk_set_rate(priv->misc_clocks[MT8163_MISC_CLK_APLL2_DIV].clk,
++			   MT8163_APLL2_RATE >> 2);
++	if (ret)
++		goto err_div;
++
++	ret = clk_prepare_enable(priv->misc_clocks[MT8163_MISC_CLK_24M].clk);
++	if (ret)
++		goto err_div;
++
++	ret = clk_prepare_enable(priv->misc_clocks[MT8163_MISC_CLK_APLL2_TUNER].clk);
++	if (ret)
++		goto err_24m;
++
++	regmap_update_bits(afe->regmap, AFE_APLL2_TUNER_CFG,
++			   0x0000fff7, 0x00000435);
++	priv->apll_ref[MT8163_APLL2] = 1;
++	mutex_unlock(&priv->clk_lock);
++	return 0;
++
++err_24m:
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_24M].clk);
++err_div:
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_APLL2_DIV].clk);
++err_parent:
++	clk_set_parent(priv->misc_clocks[MT8163_MISC_CLK_AUD_2_SEL].clk,
++		       priv->misc_clocks[MT8163_MISC_CLK_CLK26M].clk);
++err_apll2:
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_APLL2].clk);
++err_unlock:
++	dev_err(afe->dev, "Failed to enable APLL2: %d\n", ret);
++	mutex_unlock(&priv->clk_lock);
++	return ret;
++}
++
++void mt8163_apll2_disable(struct mtk_base_afe *afe)
++{
++	struct mt8163_afe_private *priv = afe->platform_priv;
++
++	mutex_lock(&priv->clk_lock);
++	if (priv->apll_ref[MT8163_APLL2] <= 0 ||
++	    --priv->apll_ref[MT8163_APLL2] > 0) {
++		mutex_unlock(&priv->clk_lock);
++		return;
++	}
++
++	clk_set_parent(priv->misc_clocks[MT8163_MISC_CLK_AUD_2_SEL].clk,
++		       priv->misc_clocks[MT8163_MISC_CLK_CLK26M].clk);
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_APLL2_TUNER].clk);
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_24M].clk);
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_APLL2_DIV].clk);
++	clk_disable_unprepare(priv->misc_clocks[MT8163_MISC_CLK_APLL2].clk);
++	mutex_unlock(&priv->clk_lock);
++}
++
++int mt8163_get_apll_rate(int apll)
++{
++	return (apll == MT8163_APLL1) ? MT8163_APLL1_RATE : MT8163_APLL2_RATE;
++}
++
++int mt8163_get_apll_by_rate(int rate)
++{
++	if (rate <= 0)
++		return -EINVAL;
++	if (!(MT8163_APLL1_RATE % rate))
++		return MT8163_APLL1;
++	if (!(MT8163_APLL2_RATE % rate))
++		return MT8163_APLL2;
++
++	return -EINVAL;
++}
++
++int mt8163_get_apll_by_name(const char *name)
++{
++	if (strcmp(name, APLL1_W_NAME) == 0)
++		return MT8163_APLL1;
++
++	return MT8163_APLL2;
++}
++
++static const int mck_clks[MT8163_MCK_NUM] = {
++	[MT8163_I2S0_MCK] = MT8163_MISC_CLK_I2S0,
++	[MT8163_I2S1_MCK] = MT8163_MISC_CLK_I2S1,
++	[MT8163_I2S2_MCK] = MT8163_MISC_CLK_I2S2,
++	[MT8163_I2S3_MCK] = MT8163_MISC_CLK_I2S3,
++};
++
++int mt8163_mck_enable(struct mtk_base_afe *afe, int mck_id, int rate)
++{
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++	int apll = mt8163_get_apll_by_rate(rate);
++	int apll_clk_id;
++	int i2s_clk_id;
++	int ret;
++
++	if (mck_id < 0 || mck_id >= MT8163_MCK_NUM || apll < 0)
++		return -EINVAL;
++
++	apll_clk_id = (apll == MT8163_APLL1) ?
++		      MT8163_MISC_CLK_AUD_1_SEL : MT8163_MISC_CLK_AUD_2_SEL;
++	i2s_clk_id = mck_clks[mck_id];
++
++	mutex_lock(&afe_priv->clk_lock);
++	if (afe_priv->mck_ref[mck_id] > 0) {
++		afe_priv->mck_ref[mck_id]++;
++		mutex_unlock(&afe_priv->clk_lock);
++		return 0;
++	}
++
++	ret = clk_prepare_enable(afe_priv->misc_clocks[i2s_clk_id].clk);
++	if (ret) {
++		dev_err(afe->dev, "Failed to enable I2S clock %s: %d\n",
++			mt8163_afe_misc_clks[i2s_clk_id], ret);
++		mutex_unlock(&afe_priv->clk_lock);
++		return ret;
++	}
++
++	ret = clk_set_parent(afe_priv->misc_clocks[i2s_clk_id].clk,
++			     afe_priv->misc_clocks[apll_clk_id].clk);
++	if (ret)
++		goto disable_i2s_clk;
++
++	ret = clk_set_rate(afe_priv->misc_clocks[i2s_clk_id].clk, rate);
++	if (ret)
++		goto disable_i2s_clk;
++
++	afe_priv->mck_ref[mck_id] = 1;
++	mutex_unlock(&afe_priv->clk_lock);
++	return 0;
++
++disable_i2s_clk:
++	clk_disable_unprepare(afe_priv->misc_clocks[i2s_clk_id].clk);
++	mutex_unlock(&afe_priv->clk_lock);
++	return ret;
++}
++
++void mt8163_mck_disable(struct mtk_base_afe *afe, int mck_id)
++{
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++	int i2s_clk_id;
++
++	if (mck_id < 0 || mck_id >= MT8163_MCK_NUM)
++		return;
++
++	i2s_clk_id = mck_clks[mck_id];
++	mutex_lock(&afe_priv->clk_lock);
++	if (afe_priv->mck_ref[mck_id] <= 0 ||
++	    --afe_priv->mck_ref[mck_id] > 0) {
++		mutex_unlock(&afe_priv->clk_lock);
++		return;
++	}
++	clk_disable_unprepare(afe_priv->misc_clocks[i2s_clk_id].clk);
++	mutex_unlock(&afe_priv->clk_lock);
++}
+diff --git a/sound/soc/mediatek/mt8163/mt8163-afe-clk.h b/sound/soc/mediatek/mt8163/mt8163-afe-clk.h
+--- /dev/null
++++ b/sound/soc/mediatek/mt8163/mt8163-afe-clk.h
+@@ -0,0 +1,38 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * MediaTek MT8163 AFE ASoC platform driver clock declarations.
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ */
++
++#ifndef _MT8163_AFE_CLK_H_
++#define _MT8163_AFE_CLK_H_
++
++#define APLL1_W_NAME "APLL1"
++#define APLL2_W_NAME "APLL2"
++
++enum {
++	MT8163_APLL1 = 0,
++	MT8163_APLL2,
++	MT8163_APLL_NUM,
++};
++
++struct mtk_base_afe;
++
++int mt8163_init_clock(struct mtk_base_afe *afe);
++int mt8163_afe_enable_clock(struct mtk_base_afe *afe);
++void mt8163_afe_disable_clock(struct mtk_base_afe *afe);
++
++int mt8163_apll1_enable(struct mtk_base_afe *afe);
++void mt8163_apll1_disable(struct mtk_base_afe *afe);
++
++int mt8163_apll2_enable(struct mtk_base_afe *afe);
++void mt8163_apll2_disable(struct mtk_base_afe *afe);
++
++int mt8163_get_apll_rate(int apll);
++int mt8163_get_apll_by_rate(int rate);
++int mt8163_get_apll_by_name(const char *name);
++
++int mt8163_mck_enable(struct mtk_base_afe *afe, int mck_id, int rate);
++void mt8163_mck_disable(struct mtk_base_afe *afe, int mck_id);
++
++#endif /* _MT8163_AFE_CLK_H_ */
+diff --git a/sound/soc/mediatek/mt8163/mt8163-afe-common.h b/sound/soc/mediatek/mt8163/mt8163-afe-common.h
+--- /dev/null
++++ b/sound/soc/mediatek/mt8163/mt8163-afe-common.h
+@@ -0,0 +1,111 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * MediaTek MT8163 AFE ASoC platform driver common definitions.
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ */
++
++#ifndef _MT8163_AFE_COMMON_H_
++#define _MT8163_AFE_COMMON_H_
++
++#include <linux/clk.h>
++#include <linux/list.h>
++#include <linux/mutex.h>
++#include <linux/regmap.h>
++#include <sound/soc.h>
++#include "../common/mtk-base-afe.h"
++
++#define MTK_PCM_RATES (SNDRV_PCM_RATE_8000_48000 | \
++		       SNDRV_PCM_RATE_88200 | \
++		       SNDRV_PCM_RATE_96000 | \
++		       SNDRV_PCM_RATE_176400 | \
++		       SNDRV_PCM_RATE_192000)
++
++#define MTK_PCM_FORMATS (SNDRV_PCM_FMTBIT_S16_LE | \
++			 SNDRV_PCM_FMTBIT_S24_LE | \
++			 SNDRV_PCM_FMTBIT_S32_LE)
++
++enum {
++	MT8163_BASE_CLK_INFRASYS_AUD = 0,
++	MT8163_BASE_CLK_TOP_PDN_AUD_BUS,
++	MT8163_BASE_CLK_TOP_PDN_AUD,
++	MT8163_BASE_CLK_TOP_I2S,
++	MT8163_BASE_CLK_AFE,
++	MT8163_BASE_CLK_ADC,
++	MT8163_BASE_CLK_DAC,
++	MT8163_BASE_CLK_DAC_PREDIS,
++	MT8163_BASE_CLK_NUM,
++};
++
++enum {
++	MT8163_MISC_CLK_APLL1 = 0,
++	MT8163_MISC_CLK_APLL1_TUNER,
++	MT8163_MISC_CLK_APLL2,
++	MT8163_MISC_CLK_APLL2_TUNER,
++	MT8163_MISC_CLK_22M,
++	MT8163_MISC_CLK_24M,
++	MT8163_MISC_CLK_APLL1_DIV,
++	MT8163_MISC_CLK_APLL2_DIV,
++	MT8163_MISC_CLK_AUD_1_SEL,
++	MT8163_MISC_CLK_AUD_2_SEL,
++	MT8163_MISC_CLK_I2S0,
++	MT8163_MISC_CLK_I2S1,
++	MT8163_MISC_CLK_I2S2,
++	MT8163_MISC_CLK_I2S3,
++	MT8163_MISC_CLK_CLK26M,
++	MT8163_MISC_CLK_NUM,
++};
++
++enum {
++	MT8163_I2S0_MCK = 0,
++	MT8163_I2S1_MCK,
++	MT8163_I2S2_MCK,
++	MT8163_I2S3_MCK,
++	MT8163_MCK_NUM,
++};
++
++enum {
++	MT8163_AFE_MEMIF_DL1 = 0,
++	MT8163_AFE_MEMIF_DL2,
++	MT8163_AFE_MEMIF_VUL,
++	MT8163_AFE_MEMIF_AWB,
++	MT8163_AFE_MEMIF_NUM,
++
++	MT8163_AFE_DAI_I2S0 = MT8163_AFE_MEMIF_NUM,
++	MT8163_AFE_DAI_I2S1,
++	MT8163_AFE_DAI_I2S2,
++	MT8163_AFE_DAI_I2S3,
++	MT8163_AFE_DAI_NUM,
++};
++
++enum {
++	MT8163_AFE_IRQ1_MCU = 0,
++	MT8163_AFE_IRQ2_MCU,
++	MT8163_AFE_IRQ_DL2_MCU,
++	MT8163_AFE_IRQ5_MCU,
++	MT8163_AFE_IRQ7_MCU,
++	MT8163_AFE_IRQ_NUM,
++};
++
++struct mt8163_afe_private {
++	struct clk_bulk_data base_clocks[MT8163_BASE_CLK_NUM];
++	struct clk_bulk_data misc_clocks[MT8163_MISC_CLK_NUM];
++	struct mutex clk_lock;
++	int apll_ref[2];
++	int mck_ref[MT8163_MCK_NUM];
++	bool continuous_i2s;
++	void *dai_priv[MT8163_AFE_DAI_NUM];
++};
++
++int mt8163_general_rate_transform(unsigned int rate);
++
++int mt8163_dai_i2s_set_share(struct mtk_base_afe *afe,
++			     const char *main_i2s_name,
++			     const char *secondary_i2s_name);
++int mt8163_afe_enable_continuous_i2s(struct mtk_base_afe *afe,
++				     int mck_id, unsigned int mclk_rate,
++				     unsigned int sample_rate);
++void mt8163_afe_disable_continuous_i2s(struct mtk_base_afe *afe, int mck_id);
++
++int mt8163_dai_i2s_register(struct mtk_base_afe *afe);
++
++#endif /* _MT8163_AFE_COMMON_H_ */
+diff --git a/sound/soc/mediatek/mt8163/mt8163-afe-pcm.c b/sound/soc/mediatek/mt8163/mt8163-afe-pcm.c
+--- /dev/null
++++ b/sound/soc/mediatek/mt8163/mt8163-afe-pcm.c
+@@ -0,0 +1,610 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * MediaTek MT8163 AFE ASoC platform driver.
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ */
++
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/of_reserved_mem.h>
++#include <linux/pm_runtime.h>
++#include <sound/soc.h>
++
++#include "../common/mtk-afe-fe-dai.h"
++#include "../common/mtk-afe-platform-driver.h"
++#include "mt8163-afe-clk.h"
++#include "mt8163-afe-common.h"
++#include "mt8163-afe-regs.h"
++
++enum {
++	MT8163_AFE_RATE_8K = 0,
++	MT8163_AFE_RATE_11K = 1,
++	MT8163_AFE_RATE_12K = 2,
++	MT8163_AFE_RATE_16K = 4,
++	MT8163_AFE_RATE_22K = 5,
++	MT8163_AFE_RATE_24K = 6,
++	MT8163_AFE_RATE_32K = 8,
++	MT8163_AFE_RATE_44K = 9,
++	MT8163_AFE_RATE_48K = 10,
++	MT8163_AFE_RATE_88K = 11,
++	MT8163_AFE_RATE_96K = 12,
++	MT8163_AFE_RATE_176K = 13,
++	MT8163_AFE_RATE_192K = 14,
++	MT8163_AFE_RATE_260K = 15,
++};
++
++static const unsigned int mt8163_afe_backup_list[] = {
++	AUDIO_TOP_CON1,
++	AUDIO_TOP_CON2,
++	AUDIO_TOP_CON3,
++	AFE_DAC_CON0,
++	AFE_DAC_CON1,
++	AFE_I2S_CON,
++	AFE_DAIBT_CON0,
++	AFE_CONN0,
++	AFE_CONN1,
++	AFE_CONN2,
++	AFE_CONN3,
++	AFE_CONN4,
++	AFE_I2S_CON1,
++	AFE_I2S_CON2,
++	AFE_MRGIF_CON,
++	AFE_DL1_BASE,
++	AFE_DL1_CUR,
++	AFE_DL1_END,
++	AFE_DL1_D2_BASE,
++	AFE_DL1_D2_CUR,
++	AFE_DL1_D2_END,
++	AFE_VUL_D2_BASE,
++	AFE_VUL_D2_END,
++	AFE_VUL_D2_CUR,
++	AFE_I2S_CON3,
++	AFE_DL2_BASE,
++	AFE_DL2_CUR,
++	AFE_DL2_END,
++	AFE_CONN5,
++	AFE_CONN_24BIT,
++	AFE_AWB_BASE,
++	AFE_AWB_END,
++	AFE_AWB_CUR,
++	AFE_VUL_BASE,
++	AFE_VUL_END,
++	AFE_VUL_CUR,
++	AFE_DAI_BASE,
++	AFE_DAI_END,
++	AFE_DAI_CUR,
++	AFE_CONN6,
++	AFE_MEMIF_MSB,
++	AFE_ADDA_DL_SRC2_CON0,
++	AFE_ADDA_DL_SRC2_CON1,
++	AFE_ADDA_UL_SRC_CON0,
++	AFE_ADDA_UL_SRC_CON1,
++	AFE_ADDA_TOP_CON0,
++	AFE_ADDA_UL_DL_CON0,
++	AFE_ADDA_NEWIF_CFG0,
++	AFE_ADDA_NEWIF_CFG1,
++	AFE_SIDETONE_CON0,
++	AFE_SIDETONE_COEFF,
++	AFE_SIDETONE_CON1,
++	AFE_SIDETONE_GAIN,
++	AFE_SGEN_CON0,
++	AFE_TOP_CON0,
++	AFE_ADDA_PREDIS_CON0,
++	AFE_ADDA_PREDIS_CON1,
++	AFE_MOD_DAI_BASE,
++	AFE_MOD_DAI_END,
++	AFE_MOD_DAI_CUR,
++	AFE_IRQ_MCU_CON,
++	AFE_IRQ_MCU_CNT1,
++	AFE_IRQ_MCU_CNT2,
++	AFE_IRQ_MCU_EN,
++	AFE_MEMIF_MAXLEN,
++	AFE_MEMIF_PBUF_SIZE,
++	AFE_IRQ_MCU_CNT7,
++	AFE_APLL1_TUNER_CFG,
++	AFE_APLL2_TUNER_CFG,
++	AFE_GAIN1_CON0,
++	AFE_GAIN1_CON1,
++	AFE_GAIN1_CON2,
++	AFE_GAIN1_CON3,
++	AFE_GAIN1_CONN,
++	AFE_GAIN1_CUR,
++	AFE_GAIN2_CON0,
++	AFE_GAIN2_CON1,
++	AFE_GAIN2_CON2,
++	AFE_GAIN2_CON3,
++	AFE_GAIN2_CONN,
++	AFE_GAIN2_CUR,
++	AFE_GAIN2_CONN2,
++	AFE_GAIN2_CONN3,
++	AFE_GAIN1_CONN2,
++	AFE_GAIN1_CONN3,
++	AFE_CONN7,
++	AFE_CONN8,
++	AFE_CONN9,
++	AFE_CONN10,
++	FPGA_CFG2,
++	FPGA_CFG3,
++	FPGA_CFG0,
++	FPGA_CFG1,
++	PCM_INTF_CON1,
++	PCM_INTF_CON2,
++	PCM2_INTF_CON,
++	AUDIO_CLK_AUDDIV_0,
++	AUDIO_CLK_AUDDIV_1,
++};
++
++int mt8163_general_rate_transform(unsigned int rate)
++{
++	switch (rate) {
++	case 8000:
++		return MT8163_AFE_RATE_8K;
++	case 11025:
++		return MT8163_AFE_RATE_11K;
++	case 12000:
++		return MT8163_AFE_RATE_12K;
++	case 16000:
++		return MT8163_AFE_RATE_16K;
++	case 22050:
++		return MT8163_AFE_RATE_22K;
++	case 24000:
++		return MT8163_AFE_RATE_24K;
++	case 32000:
++		return MT8163_AFE_RATE_32K;
++	case 44100:
++		return MT8163_AFE_RATE_44K;
++	case 48000:
++		return MT8163_AFE_RATE_48K;
++	case 88200:
++		return MT8163_AFE_RATE_88K;
++	case 96000:
++		return MT8163_AFE_RATE_96K;
++	case 176400:
++		return MT8163_AFE_RATE_176K;
++	case 192000:
++		return MT8163_AFE_RATE_192K;
++	case 260000:
++		return MT8163_AFE_RATE_260K;
++	default:
++		return -EINVAL;
++	}
++}
++
++static const struct snd_pcm_hardware mt8163_afe_hardware = {
++	.info = SNDRV_PCM_INFO_MMAP |
++		SNDRV_PCM_INFO_INTERLEAVED |
++		SNDRV_PCM_INFO_MMAP_VALID,
++	.formats = SNDRV_PCM_FMTBIT_S16_LE |
++		   SNDRV_PCM_FMTBIT_S24_LE |
++		   SNDRV_PCM_FMTBIT_S32_LE,
++	.period_bytes_min = 256,
++	.period_bytes_max = 4 * 48 * 1024,
++	.periods_min = 2,
++	.periods_max = 256,
++	.buffer_bytes_max = 8 * 48 * 1024,
++	.fifo_size = 0,
++};
++
++static int mt8163_memif_fs(struct snd_pcm_substream *substream,
++			   unsigned int rate)
++{
++	return mt8163_general_rate_transform(rate);
++}
++
++static int mt8163_irq_fs(struct snd_pcm_substream *substream, unsigned int rate)
++{
++	return mt8163_general_rate_transform(rate);
++}
++
++#define MT8163_DAI_MEMIF_DL(_name) {			\
++	.name = #_name,					\
++	.id = MT8163_AFE_MEMIF_##_name,			\
++	.playback = {					\
++		.stream_name = #_name,			\
++		.channels_min = 1,			\
++		.channels_max = 2,			\
++		.rates = MTK_PCM_RATES,			\
++		.formats = MTK_PCM_FORMATS		\
++	},						\
++	.ops = &mtk_afe_fe_ops,				\
++}
++
++#define MT8163_DAI_MEMIF_UL(_name) {			\
++	.name = #_name,					\
++	.id = MT8163_AFE_MEMIF_##_name,			\
++	.capture = {					\
++		.stream_name = #_name,			\
++		.channels_min = 1,			\
++		.channels_max = 2,			\
++		.rates = MTK_PCM_RATES,			\
++		.formats = MTK_PCM_FORMATS		\
++	},						\
++	.ops = &mtk_afe_fe_ops,				\
++}
++
++static struct snd_soc_dai_driver mt8163_memif_dai_driver[] = {
++	MT8163_DAI_MEMIF_DL(DL1),
++	MT8163_DAI_MEMIF_DL(DL2),
++	MT8163_DAI_MEMIF_UL(VUL),
++	MT8163_DAI_MEMIF_UL(AWB),
++};
++
++static const struct snd_kcontrol_new memif_vul_ch1_mix[] = {
++	SOC_DAPM_SINGLE_AUTODISABLE("I2S0_CH1", AFE_CONN5, 8, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("I2S2_CH1", AFE_CONN3, 0, 1, 0),
++};
++
++static const struct snd_kcontrol_new memif_vul_ch2_mix[] = {
++	SOC_DAPM_SINGLE_AUTODISABLE("I2S0_CH2", AFE_CONN5, 13, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("I2S2_CH2", AFE_CONN3, 3, 1, 0),
++};
++
++static const struct snd_kcontrol_new memif_awb_ch1_mix[] = {
++	SOC_DAPM_SINGLE_AUTODISABLE("I2S0_CH1", AFE_CONN2, 16, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH1", AFE_CONN2, 19, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("MRG_CH1", AFE_CONN4, 6, 1, 0),
++};
++
++static const struct snd_kcontrol_new memif_awb_ch2_mix[] = {
++	SOC_DAPM_SINGLE_AUTODISABLE("I2S0_CH2", AFE_CONN2, 22, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH2", AFE_CONN2, 24, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("MRG_CH2", AFE_CONN4, 8, 1, 0),
++};
++
++static const struct snd_soc_dapm_widget mt8163_memif_widgets[] = {
++	SND_SOC_DAPM_MIXER("VUL_CH1", SND_SOC_NOPM, 0, 0,
++			   memif_vul_ch1_mix, ARRAY_SIZE(memif_vul_ch1_mix)),
++	SND_SOC_DAPM_MIXER("VUL_CH2", SND_SOC_NOPM, 0, 0,
++			   memif_vul_ch2_mix, ARRAY_SIZE(memif_vul_ch2_mix)),
++	SND_SOC_DAPM_MIXER("AWB_CH1", SND_SOC_NOPM, 0, 0,
++			   memif_awb_ch1_mix, ARRAY_SIZE(memif_awb_ch1_mix)),
++	SND_SOC_DAPM_MIXER("AWB_CH2", SND_SOC_NOPM, 0, 0,
++			   memif_awb_ch2_mix, ARRAY_SIZE(memif_awb_ch2_mix)),
++};
++
++static const struct snd_soc_dapm_route mt8163_memif_routes[] = {
++	{"AWB", NULL, "AWB_CH1"},
++	{"AWB", NULL, "AWB_CH2"},
++	{"AWB_CH1", "I2S0_CH1", "I2S0"},
++	{"AWB_CH2", "I2S0_CH2", "I2S0"},
++
++	{"VUL", NULL, "VUL_CH1"},
++	{"VUL", NULL, "VUL_CH2"},
++	{"VUL_CH1", "I2S2_CH1", "I2S2"},
++	{"VUL_CH2", "I2S2_CH2", "I2S2"},
++};
++
++static const struct snd_soc_component_driver mt8163_afe_pcm_dai_component = {
++	.name = "mt8163-afe-pcm-dai",
++};
++
++#define AWB_PBUF_SIZE_SHIFT		0
++#define AWB_PBUF_SIZE_MASK		0
++#define VUL_PBUF_SIZE_SHIFT		0
++#define VUL_PBUF_SIZE_MASK		0
++
++#define MT8163_MEMIF_BASE(_id, _en_reg, _fs_reg, _mono_reg, _pbuf_reg)	\
++	[MT8163_AFE_MEMIF_##_id] = {					\
++		.name = #_id,						\
++		.id = MT8163_AFE_MEMIF_##_id,				\
++		.reg_ofs_base = AFE_##_id##_BASE,			\
++		.reg_ofs_cur = AFE_##_id##_CUR,				\
++		.reg_ofs_end = AFE_##_id##_END,				\
++		.fs_reg = _fs_reg,					\
++		.fs_shift = _id##_MODE_SHIFT,				\
++		.fs_maskbit = _id##_MODE_MASK,				\
++		.mono_reg = _mono_reg,					\
++		.mono_shift = _id##_DATA_SHIFT,				\
++		.enable_reg = _en_reg,					\
++		.enable_shift = _id##_ON_SHIFT,				\
++		.hd_reg = _pbuf_reg,					\
++		.hd_align_reg = _pbuf_reg,				\
++		.hd_shift = _id##_HD_SHIFT,				\
++		.hd_align_mshift = _id##_HD_ALIGN_SHIFT,		\
++		.agent_disable_reg = -1,				\
++		.agent_disable_shift = -1,				\
++		.msb_reg = AFE_MEMIF_MSB,				\
++		.msb_shift = _id##_MSB_SHIFT,				\
++		.pbuf_reg = _pbuf_reg,					\
++		.pbuf_mask = _id##_PBUF_SIZE_MASK,			\
++		.pbuf_shift = _id##_PBUF_SIZE_SHIFT,			\
++	}
++
++#define MT8163_MEMIF(_id, _fs_reg, _mono_reg, _pbuf_reg)	\
++	MT8163_MEMIF_BASE(_id, AFE_DAC_CON0, _fs_reg, _mono_reg, _pbuf_reg)
++
++static const struct mtk_base_memif_data memif_data[MT8163_AFE_MEMIF_NUM] = {
++	MT8163_MEMIF(DL1, AFE_DAC_CON1, AFE_DAC_CON1, AFE_MEMIF_PBUF_SIZE),
++	MT8163_MEMIF(DL2, AFE_DAC_CON1, AFE_DAC_CON1, AFE_MEMIF_PBUF_SIZE),
++	MT8163_MEMIF(VUL, AFE_DAC_CON1, AFE_DAC_CON1, AFE_MEMIF_PBUF_SIZE),
++	MT8163_MEMIF(AWB, AFE_DAC_CON1, AFE_DAC_CON1, AFE_MEMIF_PBUF_SIZE),
++};
++
++#define MT8163_AFE_IRQ(_id, _cnt_reg, _cnt_shift, _fs_reg, _fs_shift,	\
++		       _en_shift, _clr_shift)				\
++	[MT8163_AFE_##_id] = {						\
++		.id = MT8163_AFE_##_id,					\
++		.irq_cnt_reg = _cnt_reg,				\
++		.irq_cnt_shift = _cnt_shift,				\
++		.irq_cnt_maskbit = (_cnt_reg < 0 ? -1 : 0x3ffff),	\
++		.irq_fs_reg = _fs_reg,					\
++		.irq_fs_shift = _fs_shift,				\
++		.irq_fs_maskbit = (_fs_reg < 0 ? -1 : 0xf),		\
++		.irq_en_reg = AFE_IRQ_MCU_CON,				\
++		.irq_en_shift = _en_shift,				\
++		.irq_clr_reg = AFE_IRQ_MCU_CLR,				\
++		.irq_clr_shift = _clr_shift,				\
++	}
++
++static const struct mtk_base_irq_data irq_data[MT8163_AFE_IRQ_NUM] = {
++	MT8163_AFE_IRQ(IRQ1_MCU, AFE_IRQ_MCU_CNT1, 0, AFE_IRQ_MCU_CON, 4, 0, 0),
++	MT8163_AFE_IRQ(IRQ2_MCU, AFE_IRQ_MCU_CNT2, 0, AFE_IRQ_MCU_CON, 8, 1, 1),
++	MT8163_AFE_IRQ(IRQ_DL2_MCU, AFE_IRQ_MCU_CNT1, 20, AFE_IRQ_MCU_CON, 16, 2, 2),
++	MT8163_AFE_IRQ(IRQ5_MCU, AFE_IRQ_MCU_CNT5, 0, -1, -1, 12, 4),
++	MT8163_AFE_IRQ(IRQ7_MCU, AFE_IRQ_MCU_CNT7, 0, AFE_IRQ_MCU_CON, 24, 14, 6),
++};
++
++static const int memif_irq_usage[MT8163_AFE_MEMIF_NUM] = {
++	[MT8163_AFE_MEMIF_DL1] = MT8163_AFE_IRQ1_MCU,
++	[MT8163_AFE_MEMIF_DL2] = MT8163_AFE_IRQ_DL2_MCU,
++	[MT8163_AFE_MEMIF_VUL] = MT8163_AFE_IRQ2_MCU,
++	[MT8163_AFE_MEMIF_AWB] = MT8163_AFE_IRQ7_MCU,
++};
++
++static const struct regmap_config mt8163_afe_regmap_config = {
++	.reg_bits = 32,
++	.reg_stride = 4,
++	.val_bits = 32,
++	.max_register = AFE_MAXLENGTH,
++	.cache_type = REGCACHE_NONE,
++};
++
++static irqreturn_t mt8163_afe_irq_handler(int irq_id, void *dev)
++{
++	struct mtk_base_afe *afe = dev;
++	struct mtk_base_afe_irq *irq;
++	unsigned int status = 0;
++	unsigned int status_mcu;
++	unsigned int mcu_en = AFE_IRQ_MCU_STATUS_BITS;
++	int ret, i;
++
++	ret = regmap_read(afe->regmap, AFE_IRQ_MCU_EN, &mcu_en);
++	if (ret) {
++		status_mcu = AFE_IRQ_MCU_STATUS_BITS;
++		goto clear_irq;
++	}
++
++	ret = regmap_read(afe->regmap, AFE_IRQ_MCU_STATUS, &status);
++	if (ret) {
++		status_mcu = AFE_IRQ_MCU_STATUS_BITS;
++		goto clear_irq;
++	}
++
++	status_mcu = status & mcu_en & AFE_IRQ_MCU_STATUS_BITS;
++	if (!status_mcu)
++		return IRQ_NONE;
++
++	for (i = 0; i < MT8163_AFE_MEMIF_NUM; i++) {
++		struct mtk_base_afe_memif *memif = &afe->memif[i];
++
++		if (!memif->substream || memif->irq_usage < 0)
++			continue;
++
++		irq = &afe->irqs[memif->irq_usage];
++		if (status_mcu & BIT(irq->irq_data->irq_clr_shift))
++			snd_pcm_period_elapsed(memif->substream);
++	}
++
++clear_irq:
++	regmap_write(afe->regmap, AFE_IRQ_MCU_CLR, status_mcu);
++	return IRQ_HANDLED;
++}
++
++static int mt8163_afe_runtime_suspend(struct device *dev)
++{
++	struct mtk_base_afe *afe = dev_get_drvdata(dev);
++
++	regmap_clear_bits(afe->regmap, AFE_DAC_CON0, AFE_ON);
++	mt8163_afe_disable_clock(afe);
++	return 0;
++}
++
++static int mt8163_afe_runtime_resume(struct device *dev)
++{
++	struct mtk_base_afe *afe = dev_get_drvdata(dev);
++	int ret;
++
++	ret = mt8163_afe_enable_clock(afe);
++	if (ret)
++		return ret;
++
++	regmap_set_bits(afe->regmap, AUDIO_TOP_CON0, APB3_SEL);
++	regmap_update_bits(afe->regmap, AFE_IRQ_MCU_EN,
++			   AFE_IRQ_MCU_STATUS_BITS, AFE_IRQ_MCU_STATUS_BITS);
++	regmap_set_bits(afe->regmap, AFE_DAC_CON0, AFE_ON);
++
++	return 0;
++}
++
++static int mt8163_dai_memif_register(struct mtk_base_afe *afe)
++{
++	struct mtk_base_afe_dai *dai;
++
++	dai = devm_kzalloc(afe->dev, sizeof(*dai), GFP_KERNEL);
++	if (!dai)
++		return -ENOMEM;
++
++	list_add(&dai->list, &afe->sub_dais);
++
++	dai->dai_drivers = mt8163_memif_dai_driver;
++	dai->num_dai_drivers = ARRAY_SIZE(mt8163_memif_dai_driver);
++	dai->dapm_widgets = mt8163_memif_widgets;
++	dai->num_dapm_widgets = ARRAY_SIZE(mt8163_memif_widgets);
++	dai->dapm_routes = mt8163_memif_routes;
++	dai->num_dapm_routes = ARRAY_SIZE(mt8163_memif_routes);
++	return 0;
++}
++
++typedef int (*dai_register_cb)(struct mtk_base_afe *);
++static const dai_register_cb dai_register_cbs[] = {
++	mt8163_dai_i2s_register,
++	mt8163_dai_memif_register,
++};
++
++static int mt8163_afe_pcm_dev_probe(struct platform_device *pdev)
++{
++	struct mtk_base_afe *afe;
++	struct mt8163_afe_private *afe_priv;
++	struct device *dev = &pdev->dev;
++	int i, irq_id, ret;
++
++	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
++	if (ret)
++		return ret;
++
++	afe = devm_kzalloc(dev, sizeof(*afe), GFP_KERNEL);
++	if (!afe)
++		return -ENOMEM;
++	platform_set_drvdata(pdev, afe);
++
++	afe->platform_priv = devm_kzalloc(dev, sizeof(*afe_priv), GFP_KERNEL);
++	if (!afe->platform_priv)
++		return -ENOMEM;
++
++	afe_priv = afe->platform_priv;
++	afe->dev = dev;
++
++	ret = of_reserved_mem_device_init(dev);
++	if (ret)
++		afe->preallocate_buffers = true;
++
++	ret = mt8163_init_clock(afe);
++	if (ret)
++		return ret;
++
++	afe->regmap = syscon_node_to_regmap(dev->parent->of_node);
++	if (IS_ERR(afe->regmap))
++		return PTR_ERR(afe->regmap);
++
++	ret = regmap_attach_dev(dev, afe->regmap, &mt8163_afe_regmap_config);
++	if (ret)
++		return ret;
++
++	afe->memif_size = MT8163_AFE_MEMIF_NUM;
++	afe->memif = devm_kcalloc(dev, afe->memif_size, sizeof(*afe->memif),
++				  GFP_KERNEL);
++	if (!afe->memif)
++		return -ENOMEM;
++
++	for (i = 0; i < afe->memif_size; i++) {
++		afe->memif[i].data = &memif_data[i];
++		afe->memif[i].irq_usage = memif_irq_usage[i];
++		afe->memif[i].const_irq = 1;
++	}
++
++	mutex_init(&afe->irq_alloc_lock);
++
++	afe->irqs_size = MT8163_AFE_IRQ_NUM;
++	afe->irqs = devm_kcalloc(dev, afe->irqs_size, sizeof(*afe->irqs),
++				 GFP_KERNEL);
++	if (!afe->irqs)
++		return -ENOMEM;
++
++	for (i = 0; i < afe->irqs_size; i++)
++		afe->irqs[i].irq_data = &irq_data[i];
++
++	irq_id = platform_get_irq(pdev, 0);
++	if (irq_id < 0)
++		return irq_id;
++
++	ret = devm_request_irq(dev, irq_id, mt8163_afe_irq_handler,
++			       IRQF_TRIGGER_NONE, "asys-isr", afe);
++	if (ret)
++		return ret;
++
++	INIT_LIST_HEAD(&afe->sub_dais);
++
++	for (i = 0; i < ARRAY_SIZE(dai_register_cbs); i++) {
++		ret = dai_register_cbs[i](afe);
++		if (ret)
++			return ret;
++	}
++
++	ret = mtk_afe_combine_sub_dai(afe);
++	if (ret)
++		return ret;
++
++	afe->mtk_afe_hardware = &mt8163_afe_hardware;
++	afe->memif_fs = mt8163_memif_fs;
++	afe->irq_fs = mt8163_irq_fs;
++
++	afe->reg_back_up_list = mt8163_afe_backup_list;
++	afe->reg_back_up_list_num = ARRAY_SIZE(mt8163_afe_backup_list);
++
++	afe->runtime_resume = mt8163_afe_runtime_resume;
++	afe->runtime_suspend = mt8163_afe_runtime_suspend;
++
++	pm_runtime_enable(dev);
++	if (!pm_runtime_enabled(dev)) {
++		ret = mt8163_afe_runtime_resume(dev);
++		if (ret)
++			goto err_pm_disable;
++	}
++
++	ret = devm_snd_soc_register_component(dev, &mtk_afe_pcm_platform,
++					      NULL, 0);
++	if (ret)
++		goto err_pm_disable;
++
++	ret = devm_snd_soc_register_component(dev, &mt8163_afe_pcm_dai_component,
++					      afe->dai_drivers,
++					      afe->num_dai_drivers);
++	if (ret)
++		goto err_pm_disable;
++
++	return 0;
++
++err_pm_disable:
++	pm_runtime_disable(dev);
++	return ret;
++}
++
++static void mt8163_afe_pcm_dev_remove(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++
++	pm_runtime_disable(dev);
++	if (!pm_runtime_status_suspended(dev))
++		mt8163_afe_runtime_suspend(dev);
++}
++
++static const struct of_device_id mt8163_afe_pcm_dt_match[] = {
++	{ .compatible = "mediatek,mt8163-afe-pcm" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, mt8163_afe_pcm_dt_match);
++
++static const struct dev_pm_ops mt8163_afe_pm_ops = {
++	RUNTIME_PM_OPS(mt8163_afe_runtime_suspend,
++		       mt8163_afe_runtime_resume, NULL)
++};
++
++static struct platform_driver mt8163_afe_pcm_driver = {
++	.driver = {
++		.name = "mt8163-afe-pcm",
++		.of_match_table = mt8163_afe_pcm_dt_match,
++		.pm = pm_ptr(&mt8163_afe_pm_ops),
++	},
++	.probe = mt8163_afe_pcm_dev_probe,
++	.remove = mt8163_afe_pcm_dev_remove,
++};
++
++module_platform_driver(mt8163_afe_pcm_driver);
++
++MODULE_DESCRIPTION("MediaTek ALSA SoC AFE platform driver for MT8163");
++MODULE_AUTHOR("Ben Grisdale <bengris32@protonmail.ch>");
++MODULE_LICENSE("GPL");
+diff --git a/sound/soc/mediatek/mt8163/mt8163-afe-regs.h b/sound/soc/mediatek/mt8163/mt8163-afe-regs.h
+--- /dev/null
++++ b/sound/soc/mediatek/mt8163/mt8163-afe-regs.h
+@@ -0,0 +1,281 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * MediaTek MT8163 AFE register definitions.
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ */
++
++#ifndef _MT8163_AFE_REGS_H
++#define _MT8163_AFE_REGS_H
++
++#define AUDIO_TOP_CON0			0x0000
++#define AUDIO_TOP_CON1			0x0004
++#define AUDIO_TOP_CON2			0x0008
++#define AUDIO_TOP_CON3			0x000c
++#define AFE_DAC_CON0			0x0010
++#define AFE_DAC_CON1			0x0014
++#define AFE_I2S_CON			0x0018
++#define AFE_DAIBT_CON0			0x001c
++#define AFE_CONN0			0x0020
++#define AFE_CONN1			0x0024
++#define AFE_CONN2			0x0028
++#define AFE_CONN3			0x002c
++#define AFE_CONN4			0x0030
++#define AFE_I2S_CON1			0x0034
++#define AFE_I2S_CON2			0x0038
++#define AFE_MRGIF_CON			0x003c
++#define AFE_DL1_BASE			0x0040
++#define AFE_DL1_CUR			0x0044
++#define AFE_DL1_END			0x0048
++#define AFE_I2S_CON3			0x004c
++#define AFE_DL2_BASE			0x0050
++#define AFE_DL2_CUR			0x0054
++#define AFE_DL2_END			0x0058
++#define AFE_CONN5			0x005c
++#define AFE_CONN_24BIT			0x006c
++#define AFE_AWB_BASE			0x0070
++#define AFE_AWB_END			0x0078
++#define AFE_AWB_CUR			0x007c
++#define AFE_VUL_BASE			0x0080
++#define AFE_VUL_END			0x0088
++#define AFE_VUL_CUR			0x008c
++#define AFE_DAI_BASE			0x0090
++#define AFE_DAI_END			0x0098
++#define AFE_DAI_CUR			0x009c
++#define AFE_CONN6			0x00bc
++#define AFE_MEMIF_MSB			0x00cc
++#define AFE_ADDA_DL_SRC2_CON0		0x0108
++#define AFE_ADDA_DL_SRC2_CON1		0x010c
++#define AFE_ADDA_UL_SRC_CON0		0x0114
++#define AFE_ADDA_UL_SRC_CON1		0x0118
++#define AFE_ADDA_TOP_CON0		0x0120
++#define AFE_ADDA_UL_DL_CON0		0x0124
++#define AFE_ADDA_NEWIF_CFG0		0x0138
++#define AFE_ADDA_NEWIF_CFG1		0x013c
++#define AFE_SIDETONE_CON0		0x01e0
++#define AFE_SIDETONE_COEFF		0x01e4
++#define AFE_SIDETONE_CON1		0x01e8
++#define AFE_SIDETONE_GAIN		0x01ec
++#define AFE_SGEN_CON0			0x01f0
++#define AFE_TOP_CON0			0x0200
++#define AFE_ADDA_PREDIS_CON0		0x0260
++#define AFE_ADDA_PREDIS_CON1		0x0264
++#define AFE_MOD_DAI_BASE		0x0330
++#define AFE_MOD_DAI_END			0x0338
++#define AFE_MOD_DAI_CUR			0x033c
++#define AFE_DL1_D2_BASE			0x0340
++#define AFE_DL1_D2_CUR			0x0344
++#define AFE_DL1_D2_END			0x0348
++#define AFE_VUL_D2_BASE			0x0350
++#define AFE_VUL_D2_END			0x0358
++#define AFE_VUL_D2_CUR			0x035c
++#define AFE_IRQ_MCU_CON			0x03a0
++#define AFE_IRQ_MCU_STATUS		0x03a4
++#define AFE_IRQ_MCU_CLR			0x03a8
++#define AFE_IRQ_MCU_CNT1		0x03ac
++#define AFE_IRQ_MCU_CNT2		0x03b0
++#define AFE_IRQ_MCU_EN			0x03b4
++#define AFE_IRQ_MCU_CNT5		0x03bc
++#define AFE_MEMIF_MAXLEN		0x03d4
++#define AFE_MEMIF_PBUF_SIZE		0x03d8
++#define AFE_IRQ_MCU_CNT7		0x03dc
++#define AFE_APLL1_TUNER_CFG		0x03f0
++#define AFE_APLL2_TUNER_CFG		0x03f4
++#define AFE_GAIN1_CON0			0x0410
++#define AFE_GAIN1_CON1			0x0414
++#define AFE_GAIN1_CON2			0x0418
++#define AFE_GAIN1_CON3			0x041c
++#define AFE_GAIN1_CONN			0x0420
++#define AFE_GAIN1_CUR			0x0424
++#define AFE_GAIN2_CON0			0x0428
++#define AFE_GAIN2_CON1			0x042c
++#define AFE_GAIN2_CON2			0x0430
++#define AFE_GAIN2_CON3			0x0434
++#define AFE_GAIN2_CONN			0x0438
++#define AFE_GAIN2_CUR			0x043c
++#define AFE_GAIN2_CONN2			0x0440
++#define AFE_GAIN2_CONN3			0x0444
++#define AFE_GAIN1_CONN2			0x0448
++#define AFE_GAIN1_CONN3			0x044c
++#define AFE_CONN7			0x0460
++#define AFE_CONN8			0x0464
++#define AFE_CONN9			0x0468
++#define AFE_CONN10			0x046c
++#define FPGA_CFG2			0x04b8
++#define FPGA_CFG3			0x04bc
++#define FPGA_CFG0			0x04c0
++#define FPGA_CFG1			0x04c4
++#define AFE_ASRC_CON0			0x0500
++#define AFE_ASRC_CON1			0x0504
++#define AFE_ASRC_CON2			0x0508
++#define AFE_ASRC_CON3			0x050c
++#define AFE_ASRC_CON4			0x0510
++#define AFE_ASRC_CON5			0x0514
++#define AFE_ASRC_CON6			0x0518
++#define AFE_ASRC_CON7			0x051c
++#define AFE_ASRC_CON8			0x0520
++#define AFE_ASRC_CON9			0x0524
++#define AFE_ASRC_CON10			0x0528
++#define AFE_ASRC_CON11			0x052c
++#define PCM_INTF_CON1			0x0530
++#define PCM_INTF_CON2			0x0538
++#define PCM2_INTF_CON			0x053c
++#define AFE_ASRC_CON13			0x0550
++#define AFE_ASRC_CON14			0x0554
++#define AFE_ASRC_CON15			0x0558
++#define AFE_ASRC_CON16			0x055c
++#define AFE_ASRC_CON17			0x0560
++#define AFE_ASRC_CON18			0x0564
++#define AFE_ASRC_CON19			0x0568
++#define AFE_ASRC_CON20			0x056c
++#define AFE_ASRC_CON21			0x0570
++#define AUDIO_CLK_AUDDIV_0		0x05a0
++#define AUDIO_CLK_AUDDIV_1		0x05a4
++#define AFE_ASRC4_CON0			0x06c0
++#define AFE_ASRC4_CON1			0x06c4
++#define AFE_ASRC4_CON2			0x06c8
++#define AFE_ASRC4_CON3			0x06cc
++#define AFE_ASRC4_CON4			0x06d0
++#define AFE_ASRC4_CON5			0x06d4
++#define AFE_ASRC4_CON6			0x06d8
++#define AFE_ASRC4_CON7			0x06dc
++#define AFE_ASRC4_CON8			0x06e0
++#define AFE_ASRC4_CON9			0x06e4
++#define AFE_ASRC4_CON10			0x06e8
++#define AFE_ASRC4_CON11			0x06ec
++#define AFE_ASRC4_CON12			0x06f0
++#define AFE_ASRC4_CON13			0x06f4
++#define AFE_ASRC4_CON14			0x06f8
++#define AFE_ASRC2_CON0			0x0700
++#define AFE_ASRC2_CON1			0x0704
++#define AFE_ASRC2_CON2			0x0708
++#define AFE_ASRC2_CON3			0x070c
++#define AFE_ASRC2_CON4			0x0710
++#define AFE_ASRC2_CON5			0x0714
++#define AFE_ASRC2_CON6			0x0718
++#define AFE_ASRC2_CON7			0x071c
++#define AFE_ASRC2_CON8			0x0720
++#define AFE_ASRC2_CON9			0x0724
++#define AFE_ASRC2_CON10			0x0728
++#define AFE_ASRC2_CON11			0x072c
++#define AFE_ASRC2_CON12			0x0730
++#define AFE_ASRC2_CON13			0x0734
++#define AFE_ASRC2_CON14			0x0738
++#define AFE_ASRC3_CON0			0x0740
++#define AFE_ASRC3_CON1			0x0744
++#define AFE_ASRC3_CON2			0x0748
++#define AFE_ASRC3_CON3			0x074c
++#define AFE_ASRC3_CON4			0x0750
++#define AFE_ASRC3_CON5			0x0754
++#define AFE_ASRC3_CON6			0x0758
++#define AFE_ASRC3_CON7			0x075c
++#define AFE_ASRC3_CON8			0x0760
++#define AFE_ASRC3_CON9			0x0764
++#define AFE_ASRC3_CON10			0x0768
++#define AFE_ASRC3_CON11			0x076c
++#define AFE_ASRC3_CON12			0x0770
++#define AFE_ASRC3_CON13			0x0774
++#define AFE_ASRC3_CON14			0x0778
++#define AFE_ADDA4_TOP_CON0		0x0780
++#define AFE_ADDA4_UL_SRC_CON0		0x0784
++#define AFE_ADDA4_UL_SRC_CON1		0x0788
++#define AFE_ADDA4_NEWIF_CFG0		0x0798
++#define AFE_ADDA4_NEWIF_CFG1		0x079c
++#define AFE_ADDA4_ULCF_CFG_02_01	0x07a0
++#define AFE_ADDA4_ULCF_CFG_04_03	0x07a4
++#define AFE_ADDA4_ULCF_CFG_06_05	0x07a8
++#define AFE_ADDA4_ULCF_CFG_08_07	0x07ac
++#define AFE_ADDA4_ULCF_CFG_10_09	0x07b0
++#define AFE_ADDA4_ULCF_CFG_12_11	0x07b4
++#define AFE_ADDA4_ULCF_CFG_14_13	0x07b8
++#define AFE_ADDA4_ULCF_CFG_16_15	0x07bc
++#define AFE_ADDA4_ULCF_CFG_18_17	0x07c0
++#define AFE_ADDA4_ULCF_CFG_20_19	0x07c4
++#define AFE_ADDA4_ULCF_CFG_22_21	0x07c8
++#define AFE_ADDA4_ULCF_CFG_24_23	0x07cc
++#define AFE_ADDA4_ULCF_CFG_26_25	0x07d0
++#define AFE_ADDA4_ULCF_CFG_28_27	0x07d4
++#define AFE_ADDA4_ULCF_CFG_30_29	0x07d8
++#define AFE_MAXLENGTH			0x07d8
++
++/* IRQ MCU status bits */
++#define AFE_IRQ_MCU_STATUS_BITS		0xff
++
++/* Control register for I2S Slave/Master */
++#define AFE_I2S_S_I2S_EN_SHIFT		0
++#define AFE_I2S_S_I2S_WLEN		BIT(1)
++#define AFE_I2S_S_I2S_SRC		BIT(2)
++#define AFE_I2S_S_I2S_FMT		BIT(3)
++#define AFE_I2S_S_INV_LRCK		BIT(5)
++#define AFE_I2S_S_INV_PAD_CTRL		BIT(7)
++#define AFE_I2S_S_I2S_HD_EN_SHIFT	12
++#define AFE_I2S_S_I2S_LOOPBACK		BIT(20)
++#define AFE_I2S_S_I2SIN_PAD_SEL		BIT(28)
++#define AFE_I2S_S_BCK_INV		BIT(29)
++#define AFE_I2S_S_BCK_NEG_EG_LATCH	BIT(30)
++#define AFE_I2S_S_PHASE_SHIFT_FIX	BIT(31)
++
++/* Control register for I2S Master only */
++#define AFE_I2S_M_I2S_EN_SHIFT		0
++#define AFE_I2S_M_I2S_EN		BIT(0)
++#define AFE_I2S_M_I2S_WLEN		BIT(1)
++#define AFE_I2S_M_I2S_FMT		BIT(3)
++#define AFE_I2S_M_INV_LRCK		BIT(5)
++#define AFE_I2S_M_I2S_OUT_MODE		GENMASK(11, 8)
++#define AFE_I2S_M_I2S_HD_EN_SHIFT	12
++#define AFE_I2S_M_I2S_LR_SWAP		BIT(31)
++
++/* Internal ADDA DL SRC2 bridge */
++#define AFE_ADDA_DL_SRC2_INPUT_MODE	GENMASK(31, 28)
++#define AFE_ADDA_DL_SRC2_GAIN_MODE	(BIT(25) | BIT(24) | BIT(12) | BIT(11) | BIT(1))
++#define AFE_ADDA_DL_SRC2_ON		BIT(0)
++#define AFE_ADDA_DL_SRC2_COEFF_DEFAULT	0xf74f0000
++#define AFE_ADDA_UL_DL_CON0_ON		BIT(0)
++#define AFE_FPGA_DAC_MUX_MASK		BIT(4)
++
++/* AUDIO_TOP_CON0 fields */
++#define APB3_SEL			BIT(14)
++
++/* AFE_DAC_CON0 fields */
++#define AWB_ON_SHIFT			6
++#define VUL_ON_SHIFT			3
++#define DL2_ON_SHIFT			2
++#define DL1_ON_SHIFT			1
++#define AFE_ON				BIT(0)
++
++/* AFE_DAC_CON1 fields */
++#define VUL_DATA_SHIFT			27
++#define AWB_DATA_SHIFT			24
++#define DL2_DATA_SHIFT			22
++#define DL1_DATA_SHIFT			21
++#define VUL_MODE_SHIFT			16
++#define VUL_MODE_MASK			GENMASK(3, 0)
++#define AWB_MODE_SHIFT			12
++#define AWB_MODE_MASK			GENMASK(3, 0)
++#define I2S_MODE_SHIFT			8
++#define I2S_MODE_MASK			GENMASK(3, 0)
++#define DL2_MODE_SHIFT			4
++#define DL2_MODE_MASK			GENMASK(3, 0)
++#define DL1_MODE_SHIFT			0
++#define DL1_MODE_MASK			GENMASK(3, 0)
++
++/* AFE_MEMIF_PBUF_SIZE fields */
++#define VUL_HD_ALIGN_SHIFT		23
++#define VUL_HD_SHIFT			22
++#define AWB_HD_ALIGN_SHIFT		21
++#define AWB_HD_SHIFT			20
++#define DL2_HD_ALIGN_SHIFT		19
++#define DL2_HD_SHIFT			18
++#define DL1_HD_ALIGN_SHIFT		17
++#define DL1_HD_SHIFT			16
++#define DL2_PBUF_SIZE_SHIFT		2
++#define DL2_PBUF_SIZE_MASK		GENMASK(1, 0)
++#define DL1_PBUF_SIZE_SHIFT		0
++#define DL1_PBUF_SIZE_MASK		GENMASK(1, 0)
++
++/* AFE_MEMIF_MSB fields */
++#define VUL_MSB_SHIFT			6
++#define AWB_MSB_SHIFT			3
++#define DL2_MSB_SHIFT			1
++#define DL1_MSB_SHIFT			0
++
++#endif /* _MT8163_AFE_REGS_H */
+diff --git a/sound/soc/mediatek/mt8163/mt8163-dai-i2s.c b/sound/soc/mediatek/mt8163/mt8163-dai-i2s.c
+--- /dev/null
++++ b/sound/soc/mediatek/mt8163/mt8163-dai-i2s.c
+@@ -0,0 +1,1084 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * MediaTek MT8163 AFE I2S DAI driver.
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ *
++ * based on: sound/soc/mediatek/mt8183/mt8183-dai-i2s.c
++ *	Copyright (c) 2018 MediaTek Inc.
++ *	Author: KaiChieh Chuang <kaichieh.chuang@mediatek.com>
++ */
++
++#include <linux/bitfield.h>
++#include <linux/bitops.h>
++#include <linux/pm_runtime.h>
++#include <linux/regmap.h>
++#include <sound/pcm_params.h>
++
++#include "mt8163-afe-clk.h"
++#include "mt8163-afe-common.h"
++#include "mt8163-afe-regs.h"
++
++enum {
++	I2S_WLEN_16_BIT = 0,
++	I2S_WLEN_32_BIT = 1,
++};
++
++enum {
++	I2S_IN_PAD_CONNSYS = 0,
++	I2S_IN_PAD_IO_MUX = 1,
++};
++
++struct mtk_afe_i2s_priv {
++	int id;
++	int rate;
++	int low_jitter_en;
++	int share_i2s_id;
++	int mclk_id;
++	int mclk_rate;
++	int mclk_apll;
++	bool use_i2s;
++	u32 con_reg;
++	u32 output_fmt_bits;
++};
++
++static unsigned int get_i2s_wlen(snd_pcm_format_t format)
++{
++	return snd_pcm_format_physical_width(format) <= 16 ?
++	       I2S_WLEN_16_BIT : I2S_WLEN_32_BIT;
++}
++
++static int mt8163_adda_dl_src2_rate(unsigned int rate)
++{
++	switch (rate) {
++	case 8000:
++		return 0;
++	case 11025:
++		return 1;
++	case 12000:
++		return 2;
++	case 16000:
++		return 3;
++	case 22050:
++		return 4;
++	case 24000:
++		return 5;
++	case 32000:
++		return 6;
++	case 44100:
++		return 7;
++	case 48000:
++	default:
++		return 8;
++	}
++}
++
++#define MT8163_AFE_I2S0_KCONTROL_NAME "I2S0_HD_Mux"
++#define MT8163_AFE_I2S1_KCONTROL_NAME "I2S1_HD_Mux"
++#define MT8163_AFE_I2S2_KCONTROL_NAME "I2S2_HD_Mux"
++#define MT8163_AFE_I2S3_KCONTROL_NAME "I2S3_HD_Mux"
++
++#define I2S0_HD_EN_W_NAME "I2S0_HD_EN"
++#define I2S1_HD_EN_W_NAME "I2S1_HD_EN"
++#define I2S2_HD_EN_W_NAME "I2S2_HD_EN"
++#define I2S3_HD_EN_W_NAME "I2S3_HD_EN"
++
++#define I2S0_MCLK_EN_W_NAME "I2S0_MCLK_EN"
++#define I2S1_MCLK_EN_W_NAME "I2S1_MCLK_EN"
++#define I2S2_MCLK_EN_W_NAME "I2S2_MCLK_EN"
++#define I2S3_MCLK_EN_W_NAME "I2S3_MCLK_EN"
++
++static int get_i2s_id_by_name(struct mtk_base_afe *afe, const char *name)
++{
++	if (strncmp(name, "I2S0", 4) == 0)
++		return MT8163_AFE_DAI_I2S0;
++	if (strncmp(name, "I2S1", 4) == 0)
++		return MT8163_AFE_DAI_I2S1;
++	if (strncmp(name, "I2S2", 4) == 0)
++		return MT8163_AFE_DAI_I2S2;
++	if (strncmp(name, "I2S3", 4) == 0)
++		return MT8163_AFE_DAI_I2S3;
++
++	dev_warn_once(afe->dev, "Invalid I2S name: %s\n", name);
++	return -EINVAL;
++}
++
++static struct mtk_afe_i2s_priv *get_i2s_priv_by_name(struct mtk_base_afe *afe,
++						     const char *name)
++{
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++	int dai_id = get_i2s_id_by_name(afe, name);
++
++	if (dai_id < 0)
++		return NULL;
++
++	return afe_priv->dai_priv[dai_id];
++}
++
++static const char * const mt8163_i2s_hd_str[] = {
++	"Normal", "Low_Jitter"
++};
++
++static const struct soc_enum mt8163_i2s_enum[] = {
++	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(mt8163_i2s_hd_str), mt8163_i2s_hd_str),
++};
++
++static int mt8163_i2s_hd_get(struct snd_kcontrol *kcontrol,
++			     struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *cmpnt = snd_kcontrol_chip(kcontrol);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mtk_afe_i2s_priv *i2s_priv;
++
++	i2s_priv = get_i2s_priv_by_name(afe, kcontrol->id.name);
++	if (!i2s_priv)
++		return -EINVAL;
++
++	ucontrol->value.integer.value[0] = i2s_priv->low_jitter_en;
++	return 0;
++}
++
++static int mt8163_i2s_hd_set(struct snd_kcontrol *kcontrol,
++			     struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *cmpnt = snd_kcontrol_chip(kcontrol);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mtk_afe_i2s_priv *i2s_priv;
++	struct soc_enum *e = (struct soc_enum *)kcontrol->private_value;
++	int hd_en, change;
++
++	if (ucontrol->value.enumerated.item[0] >= e->items)
++		return -EINVAL;
++
++	hd_en = ucontrol->value.enumerated.item[0];
++	i2s_priv = get_i2s_priv_by_name(afe, kcontrol->id.name);
++	if (!i2s_priv)
++		return -EINVAL;
++
++	change = i2s_priv->low_jitter_en != hd_en;
++	i2s_priv->low_jitter_en = hd_en;
++	return change;
++}
++
++static const struct snd_kcontrol_new mtk_dai_i2s_controls[] = {
++	SOC_ENUM_EXT(MT8163_AFE_I2S0_KCONTROL_NAME, mt8163_i2s_enum[0],
++		     mt8163_i2s_hd_get, mt8163_i2s_hd_set),
++	SOC_ENUM_EXT(MT8163_AFE_I2S1_KCONTROL_NAME, mt8163_i2s_enum[0],
++		     mt8163_i2s_hd_get, mt8163_i2s_hd_set),
++	SOC_ENUM_EXT(MT8163_AFE_I2S2_KCONTROL_NAME, mt8163_i2s_enum[0],
++		     mt8163_i2s_hd_get, mt8163_i2s_hd_set),
++	SOC_ENUM_EXT(MT8163_AFE_I2S3_KCONTROL_NAME, mt8163_i2s_enum[0],
++		     mt8163_i2s_hd_get, mt8163_i2s_hd_set),
++};
++
++static const struct snd_kcontrol_new mtk_i2s3_ch1_mix[] = {
++	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH1", AFE_CONN0, 5, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH1", AFE_CONN0, 7, 1, 0),
++};
++
++static const struct snd_kcontrol_new mtk_i2s3_ch2_mix[] = {
++	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH2", AFE_CONN0, 22, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH2", AFE_CONN0, 24, 1, 0),
++};
++
++static const struct snd_kcontrol_new mtk_i2s1_ch1_mix[] = {
++	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH1", AFE_CONN1, 21, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH1", AFE_CONN1, 23, 1, 0),
++};
++
++static const struct snd_kcontrol_new mtk_i2s1_ch2_mix[] = {
++	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH2", AFE_CONN2, 6, 1, 0),
++	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH2", AFE_CONN2, 8, 1, 0),
++};
++
++enum {
++	SUPPLY_SEQ_APLL,
++	SUPPLY_SEQ_I2S_MCLK_EN,
++	SUPPLY_SEQ_I2S_HD_EN,
++	SUPPLY_SEQ_I2S_EN,
++};
++
++static int mtk_apll_event(struct snd_soc_dapm_widget *w,
++			  struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++
++	switch (event) {
++	case SND_SOC_DAPM_PRE_PMU:
++		if (snd_soc_dapm_widget_name_cmp(w, APLL1_W_NAME) == 0)
++			return mt8163_apll1_enable(afe);
++		return mt8163_apll2_enable(afe);
++	case SND_SOC_DAPM_POST_PMD:
++		if (snd_soc_dapm_widget_name_cmp(w, APLL1_W_NAME) == 0)
++			mt8163_apll1_disable(afe);
++		else
++			mt8163_apll2_disable(afe);
++		break;
++	default:
++		break;
++	}
++
++	return 0;
++}
++
++static int mtk_mclk_en_event(struct snd_soc_dapm_widget *w,
++			     struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mtk_afe_i2s_priv *i2s_priv;
++
++	i2s_priv = get_i2s_priv_by_name(afe, w->name);
++	if (!i2s_priv)
++		return -EINVAL;
++
++	switch (event) {
++	case SND_SOC_DAPM_PRE_PMU:
++		return mt8163_mck_enable(afe, i2s_priv->mclk_id,
++					 i2s_priv->mclk_rate);
++	case SND_SOC_DAPM_POST_PMD:
++		mt8163_mck_disable(afe, i2s_priv->mclk_id);
++		break;
++	default:
++		break;
++	}
++
++	return 0;
++}
++
++/*
++ * On MT8163, external FUNC_I2S1_DO/LRCK/BCK playback requires both the
++ * internal DAC/ADDA bridge (AFE_I2S_CON1 + AFE_ADDA_DL_SRC2_CON0/1 +
++ * AFE_ADDA_UL_DL_CON0 + FPGA_CFG1) and external serializer (AFE_I2S_CON3).
++ * Keep serializers enabled across stream boundaries when continuous_i2s is
++ * requested by the machine driver for FPGA echo-reference clocking.
++ */
++static int mtk_i2s1_en_event(struct snd_soc_dapm_widget *w,
++			     struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++
++	switch (event) {
++	case SND_SOC_DAPM_PRE_PMU:
++		regmap_set_bits(afe->regmap, AFE_ADDA_DL_SRC2_CON0,
++				AFE_ADDA_DL_SRC2_ON);
++		regmap_set_bits(afe->regmap, AFE_I2S_CON1, AFE_I2S_M_I2S_EN);
++		regmap_set_bits(afe->regmap, AFE_ADDA_UL_DL_CON0,
++				AFE_ADDA_UL_DL_CON0_ON);
++		regmap_clear_bits(afe->regmap, FPGA_CFG1,
++				  AFE_FPGA_DAC_MUX_MASK);
++		break;
++	case SND_SOC_DAPM_POST_PMD:
++		if (afe_priv->continuous_i2s)
++			break;
++		regmap_set_bits(afe->regmap, FPGA_CFG1, AFE_FPGA_DAC_MUX_MASK);
++		regmap_clear_bits(afe->regmap, AFE_ADDA_UL_DL_CON0,
++				  AFE_ADDA_UL_DL_CON0_ON);
++		regmap_clear_bits(afe->regmap, AFE_I2S_CON1, AFE_I2S_M_I2S_EN);
++		regmap_clear_bits(afe->regmap, AFE_ADDA_DL_SRC2_CON0,
++				  AFE_ADDA_DL_SRC2_ON);
++		break;
++	default:
++		break;
++	}
++
++	return 0;
++}
++
++static int mtk_i2s3_en_event(struct snd_soc_dapm_widget *w,
++			     struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++
++	switch (event) {
++	case SND_SOC_DAPM_PRE_PMU:
++		regmap_set_bits(afe->regmap, AFE_I2S_CON3, AFE_I2S_M_I2S_EN);
++		break;
++	case SND_SOC_DAPM_POST_PMD:
++		if (!afe_priv->continuous_i2s)
++			regmap_clear_bits(afe->regmap, AFE_I2S_CON3,
++					  AFE_I2S_M_I2S_EN);
++		break;
++	default:
++		break;
++	}
++
++	return 0;
++}
++
++static const struct snd_soc_dapm_widget mtk_dai_i2s_widgets[] = {
++	SND_SOC_DAPM_MIXER("I2S1_CH1", SND_SOC_NOPM, 0, 0,
++			   mtk_i2s1_ch1_mix, ARRAY_SIZE(mtk_i2s1_ch1_mix)),
++	SND_SOC_DAPM_MIXER("I2S1_CH2", SND_SOC_NOPM, 0, 0,
++			   mtk_i2s1_ch2_mix, ARRAY_SIZE(mtk_i2s1_ch2_mix)),
++
++	SND_SOC_DAPM_MIXER("I2S3_CH1", SND_SOC_NOPM, 0, 0,
++			   mtk_i2s3_ch1_mix, ARRAY_SIZE(mtk_i2s3_ch1_mix)),
++	SND_SOC_DAPM_MIXER("I2S3_CH2", SND_SOC_NOPM, 0, 0,
++			   mtk_i2s3_ch2_mix, ARRAY_SIZE(mtk_i2s3_ch2_mix)),
++
++	SND_SOC_DAPM_SUPPLY_S("I2S0_EN", SUPPLY_SEQ_I2S_EN,
++			      AFE_I2S_CON, AFE_I2S_S_I2S_EN_SHIFT, 0,
++			      NULL, 0),
++	SND_SOC_DAPM_SUPPLY_S("I2S1_EN", SUPPLY_SEQ_I2S_EN,
++			      SND_SOC_NOPM, 0, 0,
++			      mtk_i2s1_en_event,
++			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++	SND_SOC_DAPM_SUPPLY_S("I2S2_EN", SUPPLY_SEQ_I2S_EN,
++			      AFE_I2S_CON2, AFE_I2S_S_I2S_EN_SHIFT, 0,
++			      NULL, 0),
++	SND_SOC_DAPM_SUPPLY_S("I2S3_EN", SUPPLY_SEQ_I2S_EN,
++			      SND_SOC_NOPM, 0, 0,
++			      mtk_i2s3_en_event,
++			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++
++	SND_SOC_DAPM_SUPPLY_S(I2S0_HD_EN_W_NAME, SUPPLY_SEQ_I2S_HD_EN,
++			      AFE_I2S_CON, AFE_I2S_S_I2S_HD_EN_SHIFT, 0,
++			      NULL, 0),
++	SND_SOC_DAPM_SUPPLY_S(I2S1_HD_EN_W_NAME, SUPPLY_SEQ_I2S_HD_EN,
++			      AFE_I2S_CON1, AFE_I2S_M_I2S_HD_EN_SHIFT, 0,
++			      NULL, 0),
++	SND_SOC_DAPM_SUPPLY_S(I2S2_HD_EN_W_NAME, SUPPLY_SEQ_I2S_HD_EN,
++			      AFE_I2S_CON2, AFE_I2S_S_I2S_HD_EN_SHIFT, 0,
++			      NULL, 0),
++	SND_SOC_DAPM_SUPPLY_S(I2S3_HD_EN_W_NAME, SUPPLY_SEQ_I2S_HD_EN,
++			      AFE_I2S_CON3, AFE_I2S_M_I2S_HD_EN_SHIFT, 0,
++			      NULL, 0),
++
++	SND_SOC_DAPM_SUPPLY_S(I2S0_MCLK_EN_W_NAME, SUPPLY_SEQ_I2S_MCLK_EN,
++			      SND_SOC_NOPM, 0, 0,
++			      mtk_mclk_en_event,
++			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++	SND_SOC_DAPM_SUPPLY_S(I2S1_MCLK_EN_W_NAME, SUPPLY_SEQ_I2S_MCLK_EN,
++			      SND_SOC_NOPM, 0, 0,
++			      mtk_mclk_en_event,
++			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++	SND_SOC_DAPM_SUPPLY_S(I2S2_MCLK_EN_W_NAME, SUPPLY_SEQ_I2S_MCLK_EN,
++			      SND_SOC_NOPM, 0, 0,
++			      mtk_mclk_en_event,
++			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++	SND_SOC_DAPM_SUPPLY_S(I2S3_MCLK_EN_W_NAME, SUPPLY_SEQ_I2S_MCLK_EN,
++			      SND_SOC_NOPM, 0, 0,
++			      mtk_mclk_en_event,
++			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++
++	SND_SOC_DAPM_SUPPLY_S(APLL1_W_NAME, SUPPLY_SEQ_APLL,
++			      SND_SOC_NOPM, 0, 0,
++			      mtk_apll_event,
++			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++	SND_SOC_DAPM_SUPPLY_S(APLL2_W_NAME, SUPPLY_SEQ_APLL,
++			      SND_SOC_NOPM, 0, 0,
++			      mtk_apll_event,
++			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++};
++
++static int mtk_afe_i2s_share_connect(struct snd_soc_dapm_widget *source,
++				     struct snd_soc_dapm_widget *sink)
++{
++	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(sink->dapm);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mtk_afe_i2s_priv *i2s_priv = get_i2s_priv_by_name(afe, sink->name);
++
++	if (!i2s_priv || i2s_priv->share_i2s_id < 0)
++		return 0;
++
++	return i2s_priv->share_i2s_id == get_i2s_id_by_name(afe, source->name);
++}
++
++static int mtk_afe_i2s_hd_connect(struct snd_soc_dapm_widget *source,
++				  struct snd_soc_dapm_widget *sink)
++{
++	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(sink->dapm);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mtk_afe_i2s_priv *i2s_priv = get_i2s_priv_by_name(afe, sink->name);
++
++	if (!i2s_priv)
++		return 0;
++
++	if (get_i2s_id_by_name(afe, sink->name) ==
++	    get_i2s_id_by_name(afe, source->name))
++		return i2s_priv->low_jitter_en;
++
++	if (i2s_priv->share_i2s_id >= 0 &&
++	    i2s_priv->share_i2s_id == get_i2s_id_by_name(afe, source->name))
++		return i2s_priv->low_jitter_en;
++
++	return 0;
++}
++
++static int mtk_afe_i2s_apll_connect(struct snd_soc_dapm_widget *source,
++				    struct snd_soc_dapm_widget *sink)
++{
++	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(sink->dapm);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mtk_afe_i2s_priv *i2s_priv = get_i2s_priv_by_name(afe, sink->name);
++	int cur_apll, i2s_need_apll;
++
++	if (!i2s_priv)
++		return 0;
++
++	cur_apll = mt8163_get_apll_by_name(source->name);
++	i2s_need_apll = mt8163_get_apll_by_rate(i2s_priv->rate);
++
++	return (i2s_need_apll == cur_apll) ? 1 : 0;
++}
++
++static int mtk_afe_i2s_mclk_connect(struct snd_soc_dapm_widget *source,
++				    struct snd_soc_dapm_widget *sink)
++{
++	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(sink->dapm);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mtk_afe_i2s_priv *i2s_priv = get_i2s_priv_by_name(afe, sink->name);
++
++	if (!i2s_priv)
++		return 0;
++
++	if (get_i2s_id_by_name(afe, sink->name) ==
++	    get_i2s_id_by_name(afe, source->name))
++		return (i2s_priv->mclk_rate > 0) ? 1 : 0;
++
++	if (i2s_priv->share_i2s_id >= 0 &&
++	    i2s_priv->share_i2s_id == get_i2s_id_by_name(afe, source->name))
++		return (i2s_priv->mclk_rate > 0) ? 1 : 0;
++
++	return 0;
++}
++
++static int mtk_afe_mclk_apll_connect(struct snd_soc_dapm_widget *source,
++				     struct snd_soc_dapm_widget *sink)
++{
++	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(sink->dapm);
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
++	struct mtk_afe_i2s_priv *i2s_priv = get_i2s_priv_by_name(afe, sink->name);
++	int cur_apll;
++
++	if (!i2s_priv)
++		return 0;
++
++	cur_apll = mt8163_get_apll_by_name(source->name);
++	return (i2s_priv->mclk_apll == cur_apll) ? 1 : 0;
++}
++
++static const struct snd_soc_dapm_route mtk_dai_i2s_routes[] = {
++	/* i2s0 */
++	{"I2S0", NULL, "I2S0_EN"},
++	{"I2S0", NULL, "I2S1_EN", mtk_afe_i2s_share_connect},
++	{"I2S0", NULL, "I2S2_EN", mtk_afe_i2s_share_connect},
++	{"I2S0", NULL, "I2S3_EN", mtk_afe_i2s_share_connect},
++	{"I2S0_EN", NULL, APLL1_W_NAME, mtk_afe_i2s_apll_connect},
++	{"I2S0_EN", NULL, APLL2_W_NAME, mtk_afe_i2s_apll_connect},
++
++	{"I2S0", NULL, I2S0_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{"I2S0", NULL, I2S1_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{"I2S0", NULL, I2S2_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{"I2S0", NULL, I2S3_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{I2S0_HD_EN_W_NAME, NULL, APLL1_W_NAME, mtk_afe_i2s_apll_connect},
++	{I2S0_HD_EN_W_NAME, NULL, APLL2_W_NAME, mtk_afe_i2s_apll_connect},
++
++	{"I2S0", NULL, I2S0_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{"I2S0", NULL, I2S1_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{"I2S0", NULL, I2S2_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{"I2S0", NULL, I2S3_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{I2S0_MCLK_EN_W_NAME, NULL, APLL1_W_NAME, mtk_afe_mclk_apll_connect},
++	{I2S0_MCLK_EN_W_NAME, NULL, APLL2_W_NAME, mtk_afe_mclk_apll_connect},
++
++	/* i2s1 */
++	{"I2S1_CH1", "DL1_CH1", "DL1"},
++	{"I2S1_CH2", "DL1_CH2", "DL1"},
++	{"I2S1_CH1", "DL2_CH1", "DL2"},
++	{"I2S1_CH2", "DL2_CH2", "DL2"},
++	{"I2S1", NULL, "I2S1_CH1"},
++	{"I2S1", NULL, "I2S1_CH2"},
++
++	{"I2S1", NULL, "I2S0_EN", mtk_afe_i2s_share_connect},
++	{"I2S1", NULL, "I2S1_EN"},
++	{"I2S1", NULL, "I2S2_EN", mtk_afe_i2s_share_connect},
++	{"I2S1", NULL, "I2S3_EN", mtk_afe_i2s_share_connect},
++	{"I2S1_EN", NULL, APLL1_W_NAME, mtk_afe_i2s_apll_connect},
++	{"I2S1_EN", NULL, APLL2_W_NAME, mtk_afe_i2s_apll_connect},
++
++	{"I2S1", NULL, I2S0_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{"I2S1", NULL, I2S1_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{"I2S1", NULL, I2S2_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{"I2S1", NULL, I2S3_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{I2S1_HD_EN_W_NAME, NULL, APLL1_W_NAME, mtk_afe_i2s_apll_connect},
++	{I2S1_HD_EN_W_NAME, NULL, APLL2_W_NAME, mtk_afe_i2s_apll_connect},
++
++	{"I2S1", NULL, I2S0_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{"I2S1", NULL, I2S1_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{"I2S1", NULL, I2S2_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{"I2S1", NULL, I2S3_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{I2S1_MCLK_EN_W_NAME, NULL, APLL1_W_NAME, mtk_afe_mclk_apll_connect},
++	{I2S1_MCLK_EN_W_NAME, NULL, APLL2_W_NAME, mtk_afe_mclk_apll_connect},
++
++	/* i2s2 */
++	{"I2S2", NULL, "I2S0_EN", mtk_afe_i2s_share_connect},
++	{"I2S2", NULL, "I2S1_EN", mtk_afe_i2s_share_connect},
++	{"I2S2", NULL, "I2S2_EN"},
++	{"I2S2", NULL, "I2S3_EN", mtk_afe_i2s_share_connect},
++	{"I2S2_EN", NULL, APLL1_W_NAME, mtk_afe_i2s_apll_connect},
++	{"I2S2_EN", NULL, APLL2_W_NAME, mtk_afe_i2s_apll_connect},
++
++	{"I2S2", NULL, I2S0_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{"I2S2", NULL, I2S1_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{"I2S2", NULL, I2S2_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{"I2S2", NULL, I2S3_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{I2S2_HD_EN_W_NAME, NULL, APLL1_W_NAME, mtk_afe_i2s_apll_connect},
++	{I2S2_HD_EN_W_NAME, NULL, APLL2_W_NAME, mtk_afe_i2s_apll_connect},
++
++	{"I2S2", NULL, I2S0_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{"I2S2", NULL, I2S1_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{"I2S2", NULL, I2S2_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{"I2S2", NULL, I2S3_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{I2S2_MCLK_EN_W_NAME, NULL, APLL1_W_NAME, mtk_afe_mclk_apll_connect},
++	{I2S2_MCLK_EN_W_NAME, NULL, APLL2_W_NAME, mtk_afe_mclk_apll_connect},
++
++	/* i2s3 */
++	{"I2S3_CH1", "DL1_CH1", "DL1"},
++	{"I2S3_CH2", "DL1_CH2", "DL1"},
++	{"I2S3_CH1", "DL2_CH1", "DL2"},
++	{"I2S3_CH2", "DL2_CH2", "DL2"},
++	{"I2S3", NULL, "I2S3_CH1"},
++	{"I2S3", NULL, "I2S3_CH2"},
++
++	{"I2S3", NULL, "I2S0_EN", mtk_afe_i2s_share_connect},
++	{"I2S3", NULL, "I2S1_EN", mtk_afe_i2s_share_connect},
++	{"I2S3", NULL, "I2S2_EN", mtk_afe_i2s_share_connect},
++	{"I2S3", NULL, "I2S3_EN"},
++	{"I2S3_EN", NULL, APLL1_W_NAME, mtk_afe_i2s_apll_connect},
++	{"I2S3_EN", NULL, APLL2_W_NAME, mtk_afe_i2s_apll_connect},
++
++	{"I2S3", NULL, I2S0_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{"I2S3", NULL, I2S1_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{"I2S3", NULL, I2S2_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{"I2S3", NULL, I2S3_HD_EN_W_NAME, mtk_afe_i2s_hd_connect},
++	{I2S3_HD_EN_W_NAME, NULL, APLL1_W_NAME, mtk_afe_i2s_apll_connect},
++	{I2S3_HD_EN_W_NAME, NULL, APLL2_W_NAME, mtk_afe_i2s_apll_connect},
++
++	{"I2S3", NULL, I2S0_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{"I2S3", NULL, I2S1_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{"I2S3", NULL, I2S2_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{"I2S3", NULL, I2S3_MCLK_EN_W_NAME, mtk_afe_i2s_mclk_connect},
++	{I2S3_MCLK_EN_W_NAME, NULL, APLL1_W_NAME, mtk_afe_mclk_apll_connect},
++	{I2S3_MCLK_EN_W_NAME, NULL, APLL2_W_NAME, mtk_afe_mclk_apll_connect},
++};
++
++static int mtk_i2s_adda_bridge_config(struct mtk_base_afe *afe,
++				      unsigned int rate)
++{
++	u32 src2_con0;
++	int ret;
++
++	ret = regmap_write(afe->regmap, AFE_ADDA_PREDIS_CON0, 0);
++	if (ret)
++		return ret;
++	ret = regmap_write(afe->regmap, AFE_ADDA_PREDIS_CON1, 0);
++	if (ret)
++		return ret;
++
++	src2_con0 = FIELD_PREP(AFE_ADDA_DL_SRC2_INPUT_MODE,
++			       mt8163_adda_dl_src2_rate(rate)) |
++		    AFE_ADDA_DL_SRC2_GAIN_MODE;
++	ret = regmap_update_bits(afe->regmap, AFE_ADDA_DL_SRC2_CON0,
++				 (u32)~AFE_ADDA_DL_SRC2_ON, src2_con0);
++	if (ret)
++		return ret;
++
++	return regmap_write(afe->regmap, AFE_ADDA_DL_SRC2_CON1,
++			    AFE_ADDA_DL_SRC2_COEFF_DEFAULT);
++}
++
++static int mtk_i2s_master_config(struct mtk_base_afe *afe,
++				 int i2s_id, struct snd_pcm_hw_params *params)
++{
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++	struct mtk_afe_i2s_priv *i2s_priv = afe_priv->dai_priv[i2s_id];
++	snd_pcm_format_t format = params_format(params);
++	unsigned int i2s_wlen = get_i2s_wlen(format);
++	unsigned int rate = params_rate(params);
++	int rate_val = mt8163_general_rate_transform(rate);
++	int ret;
++	u32 val = 0, mask = 0;
++
++	if (rate_val < 0)
++		return rate_val;
++
++	if (i2s_id == MT8163_AFE_DAI_I2S1) {
++		ret = mtk_i2s_adda_bridge_config(afe, rate);
++		if (ret)
++			return ret;
++	}
++
++	/*
++	 * On MT8163, external I2S_OUT_2 (AFE_I2S_CON3) uses 32-bit slots
++	 * (BCLK = 64 fs) so external codecs and the Echo FPGA loopback see
++	 * consistent 64-fs framing across 16-bit and 24/32-bit streams.
++	 */
++	mask |= AFE_I2S_M_I2S_WLEN;
++	if (i2s_id == MT8163_AFE_DAI_I2S3 && afe_priv->continuous_i2s)
++		val |= FIELD_PREP(AFE_I2S_M_I2S_WLEN, I2S_WLEN_32_BIT);
++	else
++		val |= FIELD_PREP(AFE_I2S_M_I2S_WLEN, i2s_wlen);
++
++	mask |= AFE_I2S_M_I2S_FMT;
++	val |= FIELD_PREP(AFE_I2S_M_I2S_FMT, i2s_priv->use_i2s);
++
++	mask |= AFE_I2S_M_INV_LRCK;
++
++	mask |= AFE_I2S_M_I2S_OUT_MODE;
++	val |= FIELD_PREP(AFE_I2S_M_I2S_OUT_MODE, (u32)rate_val);
++
++	mask |= AFE_I2S_M_I2S_LR_SWAP;
++
++	ret = regmap_update_bits(afe->regmap, i2s_priv->con_reg, mask, val);
++	if (ret)
++		return ret;
++
++	if (i2s_priv->output_fmt_bits) {
++		if (i2s_wlen == I2S_WLEN_32_BIT)
++			ret = regmap_set_bits(afe->regmap, AFE_CONN_24BIT,
++					      i2s_priv->output_fmt_bits);
++		else
++			ret = regmap_clear_bits(afe->regmap, AFE_CONN_24BIT,
++						i2s_priv->output_fmt_bits);
++		if (ret)
++			return ret;
++	}
++
++	i2s_priv->rate = rate;
++	return 0;
++}
++
++static int mtk_i2s_slave_config(struct mtk_base_afe *afe,
++				int i2s_id, struct snd_pcm_hw_params *params)
++{
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++	struct mtk_afe_i2s_priv *i2s_priv = afe_priv->dai_priv[i2s_id];
++	unsigned int rate = params_rate(params);
++	snd_pcm_format_t format = params_format(params);
++	int ret;
++	u32 val = 0, mask = 0;
++
++	mask |= AFE_I2S_S_I2S_WLEN;
++	val |= FIELD_PREP(AFE_I2S_S_I2S_WLEN, get_i2s_wlen(format));
++
++	mask |= AFE_I2S_S_I2S_FMT;
++	val |= FIELD_PREP(AFE_I2S_S_I2S_FMT, i2s_priv->use_i2s);
++
++	mask |= AFE_I2S_S_INV_LRCK;
++	mask |= AFE_I2S_S_INV_PAD_CTRL;
++	mask |= AFE_I2S_S_I2S_LOOPBACK;
++
++	mask |= AFE_I2S_S_I2SIN_PAD_SEL;
++	val |= FIELD_PREP(AFE_I2S_S_I2SIN_PAD_SEL, I2S_IN_PAD_IO_MUX);
++
++	mask |= AFE_I2S_S_BCK_INV;
++	mask |= AFE_I2S_S_BCK_NEG_EG_LATCH;
++	mask |= AFE_I2S_S_PHASE_SHIFT_FIX;
++
++	ret = regmap_update_bits(afe->regmap, i2s_priv->con_reg, mask, val);
++	if (ret)
++		return ret;
++
++	i2s_priv->rate = rate;
++	return 0;
++}
++
++static int mtk_dai_i2s_config(struct mtk_base_afe *afe,
++			      struct snd_pcm_hw_params *params, int i2s_id)
++{
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++	struct mtk_afe_i2s_priv *i2s_priv = afe_priv->dai_priv[i2s_id];
++	int ret;
++
++	if (!i2s_priv)
++		return -EINVAL;
++
++	switch (i2s_id) {
++	case MT8163_AFE_DAI_I2S0:
++	case MT8163_AFE_DAI_I2S2:
++		ret = mtk_i2s_slave_config(afe, i2s_id, params);
++		break;
++	case MT8163_AFE_DAI_I2S1:
++	case MT8163_AFE_DAI_I2S3:
++		ret = mtk_i2s_master_config(afe, i2s_id, params);
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	if (ret)
++		return ret;
++
++	if (i2s_priv->share_i2s_id >= 0)
++		ret = mtk_dai_i2s_config(afe, params, i2s_priv->share_i2s_id);
++
++	return ret;
++}
++
++static int mtk_dai_i2s_hw_params(struct snd_pcm_substream *substream,
++				 struct snd_pcm_hw_params *params,
++				 struct snd_soc_dai *dai)
++{
++	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(dai);
++
++	return mtk_dai_i2s_config(afe, params, dai->id);
++}
++
++static int mtk_dai_i2s_set_sysclk(struct snd_soc_dai *dai,
++				  int clk_id, unsigned int freq, int dir)
++{
++	struct mtk_base_afe *afe = dev_get_drvdata(dai->dev);
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++	struct mtk_afe_i2s_priv *i2s_priv = afe_priv->dai_priv[dai->id];
++	int apll, apll_rate;
++
++	if (!i2s_priv || dir != SND_SOC_CLOCK_OUT)
++		return -EINVAL;
++
++	if (freq == 0) {
++		i2s_priv->mclk_rate = 0;
++		return 0;
++	}
++
++	apll = mt8163_get_apll_by_rate(freq);
++	if (apll < 0)
++		return apll;
++
++	apll_rate = mt8163_get_apll_rate(apll);
++	if (freq > (unsigned int)apll_rate || (apll_rate % freq) != 0)
++		return -EINVAL;
++
++	if (clk_id >= 0 && clk_id < MT8163_MCK_NUM)
++		i2s_priv->mclk_id = clk_id;
++
++	i2s_priv->mclk_rate = freq;
++	i2s_priv->mclk_apll = apll;
++
++	if (i2s_priv->share_i2s_id >= 0) {
++		struct mtk_afe_i2s_priv *share_i2s_priv;
++
++		share_i2s_priv = afe_priv->dai_priv[i2s_priv->share_i2s_id];
++		if (!share_i2s_priv)
++			return -EINVAL;
++
++		share_i2s_priv->mclk_rate = i2s_priv->mclk_rate;
++		share_i2s_priv->mclk_apll = i2s_priv->mclk_apll;
++	}
++
++	return 0;
++}
++
++static int mtk_dai_i2s_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
++{
++	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(dai);
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++	struct mtk_afe_i2s_priv *i2s_priv;
++
++	switch (dai->id) {
++	case MT8163_AFE_DAI_I2S0:
++	case MT8163_AFE_DAI_I2S1:
++	case MT8163_AFE_DAI_I2S2:
++	case MT8163_AFE_DAI_I2S3:
++		break;
++	default:
++		return -EINVAL;
++	}
++	i2s_priv = afe_priv->dai_priv[dai->id];
++
++	switch (fmt & SND_SOC_DAIFMT_FORMAT_MASK) {
++	case SND_SOC_DAIFMT_LEFT_J:
++		i2s_priv->use_i2s = false;
++		break;
++	case SND_SOC_DAIFMT_I2S:
++		i2s_priv->use_i2s = true;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static const struct snd_soc_dai_ops mtk_dai_i2s_ops = {
++	.hw_params = mtk_dai_i2s_hw_params,
++	.set_sysclk = mtk_dai_i2s_set_sysclk,
++	.set_fmt = mtk_dai_i2s_set_fmt,
++};
++
++#define MTK_I2S_RATES (SNDRV_PCM_RATE_8000_48000 | \
++		       SNDRV_PCM_RATE_88200 | \
++		       SNDRV_PCM_RATE_96000 | \
++		       SNDRV_PCM_RATE_176400 | \
++		       SNDRV_PCM_RATE_192000)
++
++#define MTK_I2S_FORMATS (SNDRV_PCM_FMTBIT_S16_LE | \
++			 SNDRV_PCM_FMTBIT_S24_LE | \
++			 SNDRV_PCM_FMTBIT_S32_LE)
++
++static struct snd_soc_dai_driver mtk_dai_i2s_driver[] = {
++	{
++		.name = "I2S0",
++		.id = MT8163_AFE_DAI_I2S0,
++		.capture = {
++			.stream_name = "I2S0",
++			.channels_min = 1,
++			.channels_max = 2,
++			.rates = MTK_I2S_RATES,
++			.formats = MTK_I2S_FORMATS,
++		},
++		.ops = &mtk_dai_i2s_ops,
++	},
++	{
++		.name = "I2S1",
++		.id = MT8163_AFE_DAI_I2S1,
++		.playback = {
++			.stream_name = "I2S1",
++			.channels_min = 1,
++			.channels_max = 2,
++			.rates = MTK_I2S_RATES,
++			.formats = MTK_I2S_FORMATS,
++		},
++		.ops = &mtk_dai_i2s_ops,
++	},
++	{
++		.name = "I2S2",
++		.id = MT8163_AFE_DAI_I2S2,
++		.capture = {
++			.stream_name = "I2S2",
++			.channels_min = 1,
++			.channels_max = 2,
++			.rates = MTK_I2S_RATES,
++			.formats = MTK_I2S_FORMATS,
++		},
++		.ops = &mtk_dai_i2s_ops,
++	},
++	{
++		.name = "I2S3",
++		.id = MT8163_AFE_DAI_I2S3,
++		.playback = {
++			.stream_name = "I2S3",
++			.channels_min = 1,
++			.channels_max = 2,
++			.rates = MTK_I2S_RATES,
++			.formats = MTK_I2S_FORMATS,
++		},
++		.ops = &mtk_dai_i2s_ops,
++	},
++};
++
++enum {
++	DAI_I2S0 = 0,
++	DAI_I2S1,
++	DAI_I2S2,
++	DAI_I2S3,
++	DAI_I2S_NUM,
++};
++
++static const struct mtk_afe_i2s_priv mt8163_i2s_priv[DAI_I2S_NUM] = {
++	[DAI_I2S0] = {
++		.id = MT8163_AFE_DAI_I2S0,
++		.mclk_id = MT8163_I2S0_MCK,
++		.share_i2s_id = -1,
++		.use_i2s = true,
++		.con_reg = AFE_I2S_CON,
++	},
++	[DAI_I2S1] = {
++		.id = MT8163_AFE_DAI_I2S1,
++		.mclk_id = MT8163_I2S1_MCK,
++		.share_i2s_id = -1,
++		.use_i2s = true,
++		.con_reg = AFE_I2S_CON1,
++		.output_fmt_bits = GENMASK(4, 3),
++	},
++	[DAI_I2S2] = {
++		.id = MT8163_AFE_DAI_I2S2,
++		.mclk_id = MT8163_I2S2_MCK,
++		.share_i2s_id = -1,
++		.use_i2s = true,
++		.con_reg = AFE_I2S_CON2,
++	},
++	[DAI_I2S3] = {
++		.id = MT8163_AFE_DAI_I2S3,
++		.mclk_id = MT8163_I2S3_MCK,
++		.share_i2s_id = -1,
++		.use_i2s = true,
++		.con_reg = AFE_I2S_CON3,
++		.output_fmt_bits = GENMASK(1, 0),
++	},
++};
++
++int mt8163_dai_i2s_set_share(struct mtk_base_afe *afe,
++			     const char *main_i2s_name,
++			     const char *secondary_i2s_name)
++{
++	struct mtk_afe_i2s_priv *secondary_i2s_priv;
++	int main_i2s_id;
++
++	secondary_i2s_priv = get_i2s_priv_by_name(afe, secondary_i2s_name);
++	if (!secondary_i2s_priv)
++		return -EINVAL;
++
++	main_i2s_id = get_i2s_id_by_name(afe, main_i2s_name);
++	if (main_i2s_id < 0)
++		return main_i2s_id;
++
++	secondary_i2s_priv->share_i2s_id = main_i2s_id;
++	return 0;
++}
++EXPORT_SYMBOL_GPL(mt8163_dai_i2s_set_share);
++
++/**
++ * mt8163_afe_enable_continuous_i2s() - Keep MCLK and external I2S framing on.
++ * @afe: Pointer to &struct mtk_base_afe
++ * @mck_id: MCLK output index (e.g. MT8163_I2S2_MCK for GPIO6 24.576 MHz)
++ * @mclk_rate: MCLK rate in Hz (e.g. 24576000)
++ * @sample_rate: I2S frame rate in Hz (e.g. 48000)
++ *
++ * Boards like Echo Spot clock their dual ADCs, Lattice FPGA aggregator, and
++ * DAC from GPIO6 (I2S2_MCK = 24.576 MHz) and feed GPIO72..74 (I2S1_DO/LRCK/BCK)
++ * into both the DAC and the FPGA echo-reference loopback inputs. Keeping AFE
++ * runtime PM, APLL, MCLK, and 64-fs I2S serializers enabled ensures capture
++ * works before and across playback transitions without clock dropouts.
++ */
++int mt8163_afe_enable_continuous_i2s(struct mtk_base_afe *afe,
++				     int mck_id, unsigned int mclk_rate,
++				     unsigned int sample_rate)
++{
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++	int apll = mt8163_get_apll_by_rate(mclk_rate);
++	int rate_val = mt8163_general_rate_transform(sample_rate);
++	u32 i2s_con;
++	int ret;
++
++	if (apll < 0 || rate_val < 0)
++		return -EINVAL;
++
++	ret = pm_runtime_resume_and_get(afe->dev);
++	if (ret < 0)
++		return ret;
++
++	if (apll == MT8163_APLL1)
++		ret = mt8163_apll1_enable(afe);
++	else
++		ret = mt8163_apll2_enable(afe);
++	if (ret)
++		goto err_pm;
++
++	ret = mt8163_mck_enable(afe, mck_id, mclk_rate);
++	if (ret)
++		goto err_apll;
++
++	ret = mtk_i2s_adda_bridge_config(afe, sample_rate);
++	if (ret)
++		goto err_mck;
++
++	i2s_con = FIELD_PREP(AFE_I2S_M_I2S_OUT_MODE, (u32)rate_val) |
++		  FIELD_PREP(AFE_I2S_M_I2S_FMT, 1U) |
++		  FIELD_PREP(AFE_I2S_M_I2S_WLEN, (u32)I2S_WLEN_32_BIT);
++
++	regmap_write(afe->regmap, AFE_I2S_CON1, i2s_con);
++	regmap_write(afe->regmap, AFE_I2S_CON3, i2s_con);
++	if (mck_id == MT8163_I2S2_MCK)
++		regmap_write(afe->regmap, AFE_I2S_CON2,
++			     BIT(AFE_I2S_S_I2S_HD_EN_SHIFT) |
++			     FIELD_PREP(AFE_I2S_S_I2S_FMT, 1U) |
++			     FIELD_PREP(AFE_I2S_S_I2S_WLEN,
++					(u32)I2S_WLEN_32_BIT) |
++			     BIT(AFE_I2S_S_I2S_EN_SHIFT));
++	regmap_set_bits(afe->regmap, AFE_ADDA_DL_SRC2_CON0,
++			AFE_ADDA_DL_SRC2_ON);
++	regmap_set_bits(afe->regmap, AFE_I2S_CON1, AFE_I2S_M_I2S_EN);
++	regmap_set_bits(afe->regmap, AFE_ADDA_UL_DL_CON0,
++			AFE_ADDA_UL_DL_CON0_ON);
++	regmap_clear_bits(afe->regmap, FPGA_CFG1, AFE_FPGA_DAC_MUX_MASK);
++	regmap_set_bits(afe->regmap, AFE_I2S_CON3, AFE_I2S_M_I2S_EN);
++
++	afe_priv->continuous_i2s = true;
++	return 0;
++
++err_mck:
++	mt8163_mck_disable(afe, mck_id);
++err_apll:
++	if (apll == MT8163_APLL1)
++		mt8163_apll1_disable(afe);
++	else
++		mt8163_apll2_disable(afe);
++err_pm:
++	pm_runtime_put_sync(afe->dev);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(mt8163_afe_enable_continuous_i2s);
++
++void mt8163_afe_disable_continuous_i2s(struct mtk_base_afe *afe, int mck_id)
++{
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++
++	if (!afe_priv->continuous_i2s)
++		return;
++
++	afe_priv->continuous_i2s = false;
++	if (mck_id == MT8163_I2S2_MCK)
++		regmap_clear_bits(afe->regmap, AFE_I2S_CON2,
++				  BIT(AFE_I2S_S_I2S_HD_EN_SHIFT) |
++				  BIT(AFE_I2S_S_I2S_EN_SHIFT));
++	regmap_clear_bits(afe->regmap, AFE_I2S_CON3, AFE_I2S_M_I2S_EN);
++	regmap_set_bits(afe->regmap, FPGA_CFG1, AFE_FPGA_DAC_MUX_MASK);
++	regmap_clear_bits(afe->regmap, AFE_ADDA_UL_DL_CON0,
++			  AFE_ADDA_UL_DL_CON0_ON);
++	regmap_clear_bits(afe->regmap, AFE_I2S_CON1, AFE_I2S_M_I2S_EN);
++	regmap_clear_bits(afe->regmap, AFE_ADDA_DL_SRC2_CON0,
++			  AFE_ADDA_DL_SRC2_ON);
++
++	mt8163_mck_disable(afe, mck_id);
++	if (afe_priv->apll_ref[MT8163_APLL2] > 0)
++		mt8163_apll2_disable(afe);
++	else if (afe_priv->apll_ref[MT8163_APLL1] > 0)
++		mt8163_apll1_disable(afe);
++	pm_runtime_put_sync(afe->dev);
++}
++EXPORT_SYMBOL_GPL(mt8163_afe_disable_continuous_i2s);
++
++static int mt8163_dai_i2s_set_priv(struct mtk_base_afe *afe)
++{
++	struct mt8163_afe_private *afe_priv = afe->platform_priv;
++	struct mtk_afe_i2s_priv *i2s_priv;
++	int i;
++
++	for (i = 0; i < DAI_I2S_NUM; i++) {
++		i2s_priv = devm_kmemdup(afe->dev, &mt8163_i2s_priv[i],
++					sizeof(*i2s_priv), GFP_KERNEL);
++		if (!i2s_priv)
++			return -ENOMEM;
++
++		afe_priv->dai_priv[mt8163_i2s_priv[i].id] = i2s_priv;
++	}
++
++	return 0;
++}
++
++int mt8163_dai_i2s_register(struct mtk_base_afe *afe)
++{
++	struct mtk_base_afe_dai *dai;
++
++	dai = devm_kzalloc(afe->dev, sizeof(*dai), GFP_KERNEL);
++	if (!dai)
++		return -ENOMEM;
++
++	list_add(&dai->list, &afe->sub_dais);
++
++	dai->dai_drivers = mtk_dai_i2s_driver;
++	dai->num_dai_drivers = ARRAY_SIZE(mtk_dai_i2s_driver);
++	dai->controls = mtk_dai_i2s_controls;
++	dai->num_controls = ARRAY_SIZE(mtk_dai_i2s_controls);
++	dai->dapm_widgets = mtk_dai_i2s_widgets;
++	dai->num_dapm_widgets = ARRAY_SIZE(mtk_dai_i2s_widgets);
++	dai->dapm_routes = mtk_dai_i2s_routes;
++	dai->num_dapm_routes = ARRAY_SIZE(mtk_dai_i2s_routes);
++
++	return mt8163_dai_i2s_set_priv(afe);
++}

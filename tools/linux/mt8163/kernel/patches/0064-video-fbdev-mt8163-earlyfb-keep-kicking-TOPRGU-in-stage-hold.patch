@@ -1,0 +1,41 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 64/64] video: fbdev: mt8163_lk_earlyfb: keep kicking TOPRGU in stage "hold"
+
+On the Echo Show boards the first-boot trial lives in the boot slot. When
+its init cannot put the original image back it holds: it stays up, shows
+the reason and waits for the owner, because a reset would only start the
+same trial image again. If mtk_wdt never probed there is no /dev/watchdog
+and no userspace feeder, and the heartbeat's kick limit (100 kicks) would
+then let the bootloader's TOPRGU timer reset the unit after all.
+
+Lift the kick limit while the stage written by the init starts with
+"hold". Stage "reset" still stops the kicks at once, and nothing changes
+for an init that never writes "hold" (the Echo Spot's).
+
+Origin: TECHO5 stage A3 diagnostic work
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/video/fbdev/mt8163_lk_earlyfb.c b/drivers/video/fbdev/mt8163_lk_earlyfb.c
+--- a/drivers/video/fbdev/mt8163_lk_earlyfb.c
++++ b/drivers/video/fbdev/mt8163_lk_earlyfb.c
+@@ -853,9 +853,15 @@
+ 	if (diag_wdt) {
+ 		mode = readl(diag_wdt + DIAG_WDT_MODE);
+ 		len = readl(diag_wdt + DIAG_WDT_LENGTH);
+-		/* The bench init writes stage "reset" when it wants TOPRGU to reset the unit. */
+-		if ((mode & DIAG_WDT_MODE_EN) && diag_kicks < DIAG_WDT_KICK_MAX &&
+-		    strncmp(diag_stage, "reset", 5)) {
++		/*
++		 * The bench init writes stage "reset" when it wants TOPRGU to reset
++		 * the unit, and stage "hold" when the unit must stay up for good
++		 * (a Show whose boot slot could not be put back): the kick limit
++		 * does not apply then, as a reset would only start the same image
++		 * again and no userspace feeder exists if mtk_wdt never probed.
++		 */
++		if ((mode & DIAG_WDT_MODE_EN) && strncmp(diag_stage, "reset", 5) &&
++		    (diag_kicks < DIAG_WDT_KICK_MAX || !strncmp(diag_stage, "hold", 4))) {
+ 			writel(DIAG_WDT_RST_RELOAD, diag_wdt + DIAG_WDT_RST);
+ 			diag_kicks++;
+ 			kick = true;

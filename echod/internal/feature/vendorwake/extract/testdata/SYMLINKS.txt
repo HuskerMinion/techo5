@@ -1,0 +1,3 @@
+./system/bin/linker_abs -> /system/bin/linker
+./system/lib64/libpryon.AMAZON.so -> ../lib/libpryon.so
+./system/lib/libbar.so -> libfoo.so

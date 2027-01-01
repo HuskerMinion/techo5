@@ -1,0 +1,352 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH 72/72] media: i2c: ov02b10: fail closed on the Echo Show mute latch
+
+Amazon's 4.9 cronos kernel never powers the camera before the hardware
+mute latch (Silego, gpio-privacy) state is restored (CONFIG_CAMERA_MULTIMODAL
+ignores the CheckIsAlive ioctl for that reason). The OV02B10 driver powered
+the sensor at probe and for every stream start without looking at the latch.
+
+Fail closed, as the OV9734 driver already does (patch 0057):
+
+- power-on refuses with -EACCES while gating_hw_state() reports GATED, or
+  fails with an error other than -ENODEV; nothing is enabled and the
+  powerdown and reset lines stay asserted.
+- probe does not power the sensor when the latch is engaged: the chip ID
+  check is deferred to the first stream start, and the subdev is registered
+  with runtime PM suspended.
+- a gating state notifier cuts the MIPI output and the rails at once when
+  the latch engages, even with a stream open; the next stream start powers
+  the sensor again once the latch is released.
+- enable_streams returns -EACCES while gated.
+
+Power-on and power-off are serialized by a mutex and made idempotent with a
+powered flag, so runtime PM and the notifier work cannot unbalance the
+regulators or the clock.
+
+Origin: TECHO5 cronos 6.18 camera trial prep (2026-12-12); Amazon Echo Show 5 2nd gen 4.9 kd_sensorlist.c
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/media/i2c/ov02b10.c
++++ b/drivers/media/i2c/ov02b10.c
+@@ -18,9 +18,14 @@
+ #include <linux/minmax.h>
+ #include <linux/mod_devicetable.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/notifier.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/regmap.h>
+ #include <linux/regulator/consumer.h>
++#include <linux/workqueue.h>
++
++#include <misc/gating.h>
+ 
+ #include <media/v4l2-cci.h>
+ #include <media/v4l2-ctrls.h>
+@@ -126,6 +131,14 @@
+ 	struct gpio_desc *powerdown;
+ 	struct gpio_desc *reset;
+ 
++	/* Serializes rail, clock and GPIO transitions (runtime PM and gating) */
++	struct mutex power_lock;
++	struct notifier_block gating_nb;
++	struct work_struct gating_work;
++	bool gating_nb_registered;
++	bool powered;
++	bool identified;
++
+ 	struct {
+ 		struct v4l2_ctrl_handler handler;
+ 		struct v4l2_ctrl *link_freq;
+@@ -418,12 +431,42 @@
+ 	}
+ }
+ 
++static int ov02b10_detect(struct ov02b10 *sensor);
++
++/*
++ * The Echo Show 5 2nd gen has a hardware mute latch (Silego, gpio-privacy).
++ * Amazon's 4.9 kernel never powers the sensor before the latch state is
++ * restored (CONFIG_CAMERA_MULTIMODAL), so the sensor stays off here whenever
++ * the latch is engaged or its state cannot be read (fail closed).
++ */
++static bool ov02b10_is_gated(void)
++{
++	int state = gating_hw_state();
++
++	if (state == GATED)
++		return true;
++
++	return state < 0 && state != -ENODEV;
++}
++
+ static int ov02b10_power_on(struct device *dev)
+ {
+ 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+ 	struct ov02b10 *sensor = to_ov02b10(sd);
+ 	int ret;
+ 
++	mutex_lock(&sensor->power_lock);
++
++	if (ov02b10_is_gated()) {
++		ret = -EACCES;
++		goto out_unlock;
++	}
++
++	if (sensor->powered) {
++		ret = 0;
++		goto out_unlock;
++	}
++
+ 	/*
+ 	 * Power-on sequence matching cronos/kd_camera_hw.c:
+ 	 * 1. Assert active-low powerdown & reset (physical LOW on GPIOs 23/22).
+@@ -438,7 +481,7 @@
+ 	ret = regulator_bulk_enable(ARRAY_SIZE(sensor->supplies),
+ 				    sensor->supplies);
+ 	if (ret)
+-		return ret;
++		goto out_unlock;
+ 	fsleep(3000);
+ 
+ 	ret = clk_prepare_enable(sensor->xvclk);
+@@ -446,22 +489,35 @@
+ 		goto err_disable_regulators;
+ 	fsleep(5000);
+ 
++	/* The latch may have been engaged while the rails came up */
++	if (ov02b10_is_gated()) {
++		ret = -EACCES;
++		goto err_disable_clk;
++	}
++
+ 	gpiod_set_value_cansleep(sensor->powerdown, 0);
+ 	fsleep(5000);
+ 
+ 	gpiod_set_value_cansleep(sensor->reset, 0);
+ 	fsleep(10000);
+-	return 0;
+ 
++	WRITE_ONCE(sensor->powered, true);
++	ret = 0;
++	goto out_unlock;
++
++err_disable_clk:
++	clk_disable_unprepare(sensor->xvclk);
+ err_disable_regulators:
+ 	regulator_bulk_disable(ARRAY_SIZE(sensor->supplies), sensor->supplies);
++out_unlock:
++	mutex_unlock(&sensor->power_lock);
+ 	return ret;
+ }
+ 
+-static int ov02b10_power_off(struct device *dev)
++static void ov02b10_power_off_locked(struct ov02b10 *sensor)
+ {
+-	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+-	struct ov02b10 *sensor = to_ov02b10(sd);
++	if (!sensor->powered)
++		return;
+ 
+ 	gpiod_set_value_cansleep(sensor->reset, 1);
+ 	fsleep(1000);
+@@ -473,9 +529,53 @@
+ 	fsleep(1000);
+ 
+ 	regulator_bulk_disable(ARRAY_SIZE(sensor->supplies), sensor->supplies);
++	WRITE_ONCE(sensor->powered, false);
++}
++
++static int ov02b10_power_off(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct ov02b10 *sensor = to_ov02b10(sd);
++
++	mutex_lock(&sensor->power_lock);
++	ov02b10_power_off_locked(sensor);
++	mutex_unlock(&sensor->power_lock);
+ 	return 0;
+ }
+ 
++/* The latch engaged: stop the sensor and cut its rails at once */
++static void ov02b10_gating_work(struct work_struct *work)
++{
++	struct ov02b10 *sensor = container_of(work, struct ov02b10,
++					      gating_work);
++	int ret = 0;
++
++	if (!ov02b10_is_gated())
++		return;
++
++	mutex_lock(&sensor->power_lock);
++	if (sensor->powered) {
++		/* Best effort: stop the MIPI output before the rails drop */
++		cci_write(sensor->regmap, OV02B10_REG_PAGE_SEL,
++			  OV02B10_PAGE_3, &ret);
++		cci_write(sensor->regmap, OV02B10_REG_MIPI_CTRL,
++			  OV02B10_MIPI_STREAM_OFF, &ret);
++		ov02b10_power_off_locked(sensor);
++	}
++	mutex_unlock(&sensor->power_lock);
++}
++
++static int ov02b10_gating_notifier(struct notifier_block *nb,
++				   unsigned long action, void *data)
++{
++	struct ov02b10 *sensor = container_of(nb, struct ov02b10, gating_nb);
++
++	if (action == GATED)
++		schedule_work(&sensor->gating_work);
++
++	return NOTIFY_OK;
++}
++
+ static int ov02b10_enable_streams(struct v4l2_subdev *sd,
+ 				  struct v4l2_subdev_state *state,
+ 				  u32 pad, u64 streams_mask)
+@@ -483,10 +583,25 @@
+ 	struct ov02b10 *sensor = to_ov02b10(sd);
+ 	int ret = 0;
+ 
++	if (ov02b10_is_gated())
++		return -EACCES;
++
+ 	ret = pm_runtime_resume_and_get(sensor->dev);
+ 	if (ret)
+ 		return ret;
+ 
++	/* A latch event may have cut the rails while runtime PM stayed active */
++	ret = ov02b10_power_on(sensor->dev);
++	if (ret)
++		goto err_pm_put;
++
++	if (!sensor->identified) {
++		ret = ov02b10_detect(sensor);
++		if (ret)
++			goto err_pm_put;
++		sensor->identified = true;
++	}
++
+ 	cci_write(sensor->regmap, OV02B10_REG_PAGE_SEL, OV02B10_PAGE_0, &ret);
+ 	cci_write(sensor->regmap, OV02B10_REG_SOFT_RESET,
+ 		  OV02B10_SOFT_RESET_VAL, &ret);
+@@ -697,6 +812,7 @@
+ 	struct device *dev = &client->dev;
+ 	struct ov02b10 *sensor;
+ 	unsigned long xvclk_rate;
++	bool probe_powered = false;
+ 	unsigned int i;
+ 	int ret;
+ 
+@@ -761,17 +877,35 @@
+ 		return dev_err_probe(dev, PTR_ERR(sensor->reset),
+ 				     "failed to get reset GPIO\n");
+ 
+-	ret = ov02b10_power_on(dev);
++	ret = devm_mutex_init(dev, &sensor->power_lock);
+ 	if (ret)
+-		return dev_err_probe(dev, ret, "failed to power on OV02B10\n");
++		return ret;
++	INIT_WORK(&sensor->gating_work, ov02b10_gating_work);
+ 
+-	pm_runtime_set_active(dev);
+-	pm_runtime_get_noresume(dev);
+-	pm_runtime_enable(dev);
++	if (ov02b10_is_gated()) {
++		ret = -EACCES;
++	} else {
++		ret = ov02b10_power_on(dev);
++		if (ret && ret != -EACCES)
++			return dev_err_probe(dev, ret,
++					     "failed to power on OV02B10\n");
++	}
+ 
+-	ret = ov02b10_detect(sensor);
+-	if (ret)
+-		goto err_pm_off;
++	if (ret == -EACCES) {
++		dev_info(dev, "privacy latch active; deferring sensor ID check\n");
++		pm_runtime_set_suspended(dev);
++		pm_runtime_enable(dev);
++	} else {
++		probe_powered = true;
++		pm_runtime_set_active(dev);
++		pm_runtime_get_noresume(dev);
++		pm_runtime_enable(dev);
++
++		ret = ov02b10_detect(sensor);
++		if (ret)
++			goto err_pm_off;
++		sensor->identified = true;
++	}
+ 
+ 	sensor->sd.internal_ops = &ov02b10_internal_ops;
+ 	sensor->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
+@@ -792,15 +926,31 @@
+ 	if (ret)
+ 		goto err_cleanup_entity;
+ 
++	sensor->gating_nb.notifier_call = ov02b10_gating_notifier;
++	ret = register_gating_state_notifier(&sensor->gating_nb);
++	if (!ret) {
++		sensor->gating_nb_registered = true;
++		/* The latch may have engaged since the power-on above */
++		if (probe_powered && ov02b10_is_gated())
++			schedule_work(&sensor->gating_work);
++	} else if (ret != -ENODEV) {
++		goto err_cleanup_subdev;
++	}
++
+ 	ret = v4l2_async_register_subdev_sensor(&sensor->sd);
+ 	if (ret)
+-		goto err_cleanup_subdev;
++		goto err_unregister_gating;
+ 
+ 	pm_runtime_set_autosuspend_delay(dev, 1000);
+ 	pm_runtime_use_autosuspend(dev);
+-	pm_runtime_put_autosuspend(dev);
++	if (probe_powered)
++		pm_runtime_put_autosuspend(dev);
+ 	return 0;
+ 
++err_unregister_gating:
++	if (sensor->gating_nb_registered)
++		unregister_gating_state_notifier(&sensor->gating_nb);
++	cancel_work_sync(&sensor->gating_work);
+ err_cleanup_subdev:
+ 	v4l2_subdev_cleanup(&sensor->sd);
+ err_cleanup_entity:
+@@ -809,7 +959,8 @@
+ 	v4l2_ctrl_handler_free(&sensor->ctrls.handler);
+ err_pm_off:
+ 	pm_runtime_disable(dev);
+-	pm_runtime_put_noidle(dev);
++	if (probe_powered)
++		pm_runtime_put_noidle(dev);
+ 	ov02b10_power_off(dev);
+ 	pm_runtime_set_suspended(dev);
+ 	return ret;
+@@ -820,16 +971,18 @@
+ 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
+ 	struct ov02b10 *sensor = to_ov02b10(sd);
+ 
++	if (sensor->gating_nb_registered)
++		unregister_gating_state_notifier(&sensor->gating_nb);
++	cancel_work_sync(&sensor->gating_work);
++
+ 	v4l2_async_unregister_subdev(sd);
+ 	v4l2_subdev_cleanup(sd);
+ 	media_entity_cleanup(&sd->entity);
+ 	v4l2_ctrl_handler_free(&sensor->ctrls.handler);
+ 
+ 	pm_runtime_disable(sensor->dev);
+-	if (!pm_runtime_status_suspended(sensor->dev)) {
+-		ov02b10_power_off(sensor->dev);
+-		pm_runtime_set_suspended(sensor->dev);
+-	}
++	ov02b10_power_off(sensor->dev);
++	pm_runtime_set_suspended(sensor->dev);
+ }
+ 
+ static DEFINE_RUNTIME_DEV_PM_OPS(ov02b10_pm_ops, ov02b10_power_off,

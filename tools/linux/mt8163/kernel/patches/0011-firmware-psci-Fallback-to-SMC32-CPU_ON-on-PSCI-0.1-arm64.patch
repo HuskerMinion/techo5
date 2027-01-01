@@ -1,0 +1,57 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 00:00:00 +0000
+Subject: [PATCH 11/15] firmware: psci: Fallback to SMC32 CPU_ON on PSCI 0.1 arm64
+
+Stock Amazon MT8163 firmware ships an older MediaTek BL31 (tee1) that we
+keep untouched. Vendor device trees for rook declare compatible="arm,psci"
+with cpu_on=<0x84000003>, while standard ARM64 PSCI uses 0xc4000003.
+
+Using arm,psci (v0.1) in the rook device tree avoids probing PSCI_VERSION
+or registering PSCI reboot above mtk-wdt. When cpu_on is configured as
+0xc4000003, firmware returns PSCI_RET_NOT_SUPPORTED (-EOPNOTSUPP), and
+both cpuid and entry_point fit in 32-bit SMC32 registers, fall back to
+0x84000003 without mutating psci_0_1_function_ids.
+
+Origin: TECHO5 stage A1 (stock MT8163 BL31 compatibility)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/firmware/psci/psci.c b/drivers/firmware/psci/psci.c
+--- a/drivers/firmware/psci/psci.c
++++ b/drivers/firmware/psci/psci.c
+@@ -222,9 +222,34 @@
+ 	return psci_to_linux_errno(err);
+ }
+ 
++static bool psci_0_1_cpu_on_smc32;
++
+ static int psci_0_1_cpu_on(unsigned long cpuid, unsigned long entry_point)
+ {
+-	return __psci_cpu_on(psci_0_1_function_ids.cpu_on, cpuid, entry_point);
++	u32 fn = psci_0_1_function_ids.cpu_on;
++	int err;
++
++	if (IS_ENABLED(CONFIG_ARM64) && READ_ONCE(psci_0_1_cpu_on_smc32) &&
++	    !upper_32_bits(cpuid) && !upper_32_bits(entry_point))
++		return __psci_cpu_on(PSCI_0_2_FN_CPU_ON, cpuid, entry_point);
++
++	err = __psci_cpu_on(fn, cpuid, entry_point);
++	/*
++	 * Some older MediaTek ARM64 BL31 images (such as stock Amazon MT8163
++	 * tee1) advertise PSCI v0.1 and accept the SMC32 CPU_ON function ID
++	 * (0x84000003) instead of SMC64 (0xc4000003). Try SMC64 first so
++	 * compliant 64-bit firmware is unaffected, and fall back to SMC32
++	 * when firmware returns NOT_SUPPORTED and arguments fit in 32 bits.
++	 */
++	if (IS_ENABLED(CONFIG_ARM64) && err == -EOPNOTSUPP &&
++	    fn == PSCI_0_2_FN64_CPU_ON &&
++	    !upper_32_bits(cpuid) && !upper_32_bits(entry_point)) {
++		pr_info_once("PSCI v0.1 SMC64 CPU_ON unsupported, falling back to SMC32\n");
++		WRITE_ONCE(psci_0_1_cpu_on_smc32, true);
++		err = __psci_cpu_on(PSCI_0_2_FN_CPU_ON, cpuid, entry_point);
++	}
++
++	return err;
+ }
+ 
+ static int psci_0_2_cpu_on(unsigned long cpuid, unsigned long entry_point)

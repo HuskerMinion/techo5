@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR MIT)
+/*
+ * Amazon Echo Dot 4th Gen (brownie) RAM-only RW trial device tree:
+ * includes mt8512-amazon-brownie-rw.dts (ubi0 writable, mtd0..mtd6 read-only)
+ * and removes cpu@1 (plus its cpu-map core1 entry) so Linux enumerates only
+ * CPU0 and /sys/devices/system/cpu/online is guaranteed to be "0".
+ *
+ * Note: on arm64 Linux 6.18, status = "disabled" on a device_type = "cpu" node
+ * does NOT exclude it from of_get_next_cpu_node() / PSCI SMP bring-up; deleting
+ * cpu@1 and core1 ensures single-CPU boot.
+ *
+ * Packed ONLY into boot-brownie-rw-RAM-ONLY.fit and
+ * boot-brownie-flash-rw-RAM-ONLY.fit so t5-ubiattach -DT5_UBI_RW's strict
+ * single-CPU RAM-boot guard (online == "0") passes despite CONFIG_CMDLINE_FORCE=y
+ * and active BL31/PSCI, while normal 2-CPU flash images keep cpu0-1 online.
+ */
+/include/ "mt8512-amazon-brownie-rw.dts"
+
+/delete-node/ &cpu1;
+
+/ {
+	cpus {
+		cpu-map {
+			cluster0 {
+				/delete-node/ core1;
+			};
+		};
+	};
+};

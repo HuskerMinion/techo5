@@ -1,0 +1,698 @@
+// Package camstream serves the device's own camera over RTSP, so a recorder (Frigate, an NVR, go2rtc) can
+// record it like any other camera: rtsp://<device>:8554/camera, with a login. A recorder that adds cameras
+// by ONVIF finds the stream through onvif.go.
+//
+// The device has no video encoder, so the stream is JPEGs, carried as RTP/JPEG (lib/rtpjpeg), which ffmpeg
+// and everything built on it reads. Each picture is encoded once, at most maxFPS a second, and sent to
+// every viewer. On the 2nd gen Show 8 whose kernel has the MT8183's JPEG encoder (hardware/jpegenc), the
+// encoder makes them instead of the cores, at most hwFPS a second (hwStream). RTP goes over the RTSP connection itself (TCP, interleaved): one port to let through, and
+// nothing to lose on Wi-Fi.
+//
+// Off on a new device, and never on without a password: a camera that anybody on the network could watch
+// is not one to leave lying around. Turning it off, saving a new login and closing the lens cover each end
+// every connection; the mute button stops the camera, as it does everywhere. At most maxViewers watch at
+// once.
+package camstream
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"log/slog"
+	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	esphome "github.com/ygelfand/go-esphome-device"
+
+	"github.com/HuskerMinion/techo5/echod/internal/component"
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/security"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/camera"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/jpegenc"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hook"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/rtpjpeg"
+)
+
+func init() {
+	component.Register(component.Network, Get(), component.Order(30))
+}
+
+const (
+	// Port is where the camera is served.
+	Port = "8554"
+
+	// Path is the camera's address on it.
+	Path = "/camera"
+
+	// maxViewers is how many may watch at once, maxPending how many connections may be open that have not
+	// logged in yet, and maxPendingFrom how many of those one address may have.
+	maxViewers     = 2
+	maxPending     = 4
+	maxPendingFrom = 2
+
+	// maxFPS is the most pictures a second the stream sends: enough for a recorder's detection, and a
+	// JPEG encode each on a small CPU.
+	maxFPS = 10
+
+	// hwFPS is the same where the JPEG encoder makes the pictures (hwStream): half the sensor's rate. The
+	// cores are left the half-size picture and its YUYV, so the stream goes at two to three times the
+	// rate it reached with the encode on a core, for about the same CPU; the armv7 daemon reaches about
+	// 10 a second. A picture at quality is about 56 KB of a lit room and 120 KB of a dark one.
+	hwFPS = 15
+
+	// quality is the JPEG quality of the stream: a recorder's picture, not a still.
+	quality = 70
+)
+
+// frame is a camera frame, developed when called.
+type frame func() image.Image
+
+var errFull = errors.New("as many viewers as the stream takes are watching")
+
+// Feature is the switch, the server and the pictures they share.
+type Feature struct {
+	on        *esphome.Switch
+	discovery *esphome.Switch
+	// loginFromHA lets Home Assistant set the login (camera_credentials).
+	loginFromHA *esphome.Switch
+
+	// frames starts the camera and hands its pictures over until release, each still to be developed, so
+	// one skipped costs nothing; replaced in tests.
+	frames func() (<-chan frame, func(), error)
+	// available is whether the device has a camera to stream; replaced in tests.
+	available func() bool
+
+	// Changed fires when somebody starts or stops watching.
+	Changed hook.Hook[struct{}]
+
+	wake   chan struct{}
+	guard  guard
+	nonces nonces
+
+	// startMu keeps one viewer's start or stop of the camera from crossing another's, without holding mu
+	// for the time a camera takes to start.
+	startMu sync.Mutex
+
+	mu      sync.Mutex
+	ln      net.Listener
+	conns   map[net.Conn]struct{}
+	pending int                 // connections that have not logged in
+	waiting map[string]int      // the same, by address
+	since   map[net.Conn]waiter // each connection not logged in yet, and when it came
+	subs    map[chan rtpjpeg.Frame]struct{}
+	stopPic func() // ends the pictures, while anybody watches
+	pages   int    // camera web pages being sent (webpages.go)
+	toHA    int    // Home Assistant's camera entity being sent pictures (HomeAssistantWatching)
+	pageGen uint64 // moves on when open page streams must end: a new login, the lens cover (PageGen)
+}
+
+var (
+	once   sync.Once
+	shared *Feature
+)
+
+// Get is the one.
+func Get() *Feature {
+	once.Do(func() { shared = build() })
+	return shared
+}
+
+func build() *Feature {
+	f := &Feature{
+		on: &esphome.Switch{Base: esphome.Base{
+			ObjectID: "camera_streaming", Name: "Camera streaming", Icon: "mdi:cctv", Category: esphome.CategoryConfig,
+		}},
+		frames:    cameraFrames,
+		available: offered,
+		wake:      make(chan struct{}, 1),
+		conns:     map[net.Conn]struct{}{},
+		waiting:   map[string]int{},
+		since:     map[net.Conn]waiter{},
+		subs:      map[chan rtpjpeg.Frame]struct{}{},
+	}
+	f.discovery = &esphome.Switch{
+		Base: esphome.Base{ObjectID: "camera_discovery", Name: "Camera discovery (ONVIF)", Icon: "mdi:access-point-network",
+			Category: esphome.CategoryConfig},
+		OnCommand: func(on bool) {
+			f.discovery.Set(on)
+			if err := config.Set().CamStream().Discovery(on); err != nil {
+				slog.Error("saving the camera's discovery failed", "err", err)
+			}
+			f.poke()
+		},
+	}
+	f.loginFromHA = &esphome.Switch{
+		Base: esphome.Base{ObjectID: "camera_login_from_ha", Name: "Camera login from Home Assistant", Icon: "mdi:key-chain",
+			Category: esphome.CategoryConfig},
+		OnCommand: func(on bool) {
+			f.loginFromHA.Set(on)
+			if err := config.Set().CamStream().LoginFromHA(on); err != nil {
+				slog.Error("saving camera login from Home Assistant failed", "err", err)
+			}
+		},
+	}
+	f.on.OnCommand = func(on bool) {
+		f.on.Set(on)
+		if err := config.Set().CamStream().On(on); err != nil {
+			slog.Error("saving camera streaming failed", "err", err)
+		}
+		panelCameraSwitch(on)
+		f.poke()
+	}
+	return f
+}
+
+func (f *Feature) Name() string { return "camera streaming" }
+
+// Entities are the switch, the discovery switch and the switch that lets Home Assistant set the login,
+// on a device with a camera only.
+func (f *Feature) Entities() []esphome.Entity {
+	if !f.available() {
+		return nil
+	}
+	return []esphome.Entity{f.on, f.discovery, f.loginFromHA}
+}
+
+// Actions: camera_credentials sets the stream's login from Home Assistant, by the setup page's rules
+// (SetLogin), only with the Camera login from Home Assistant switch on (off by default) and only over a
+// Home Assistant link encrypted with the device's key: a password sent in the clear is not one to trust.
+func (f *Feature) Actions() []*esphome.Action {
+	if !f.available() {
+		return nil
+	}
+	return []*esphome.Action{{
+		Name: "camera_credentials",
+		Args: []esphome.Arg{{Name: "username", Type: esphome.ArgString}, {Name: "password", Type: esphome.ArgString}},
+		Run: func(c esphome.Call) (any, error) {
+			return nil, setCredentials(c.String("username"), c.String("password"))
+		},
+	}}
+}
+
+// setCredentials is camera_credentials, with what it asks of the device to be allowed.
+var setCredentials = func(user, pass string) error {
+	if !config.Get().CamStream.LoginFromHA {
+		slog.Warn("camera streaming: login from Home Assistant refused: its switch is off")
+		return errors.New("camera_credentials: turn on Camera login from Home Assistant first")
+	}
+	if !security.Encrypted() {
+		slog.Warn("camera streaming: login refused while Home Assistant's link has no device key")
+		return errors.New("camera_credentials: the device has no API encryption key; set one first")
+	}
+	user = strings.TrimSpace(user)
+	if err := SetLogin(user, pass); err != nil {
+		return fmt.Errorf("camera_credentials: %w", err)
+	}
+	slog.Info("camera streaming: login set from Home Assistant")
+	return nil
+}
+
+func (f *Feature) Restore(c config.Config) {
+	f.on.Set(c.CamStream.On)
+	panelCameraSwitch(c.CamStream.On)
+	f.discovery.Set(c.CamStream.Discovery)
+	f.loginFromHA.Set(c.CamStream.LoginFromHA)
+}
+
+// poke has the listener looked at again, for a change to the switch.
+func (f *Feature) poke() {
+	select {
+	case f.wake <- struct{}{}:
+	default:
+	}
+	web.Wake() // the ONVIF services are on the web port, and come and go with the stream
+}
+
+// Poke is for the setup page once it has saved a login: whoever logged in with the old one is let go.
+func Poke() {
+	f := Get()
+	f.dropAll()
+	f.endPages()
+	f.poke()
+}
+
+// PageGen is the generation a camera page stream started in; once it moves on, the stream ends: the
+// login it came in with may be gone, or the lens cover closed.
+func PageGen() uint64 {
+	f := Get()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pageGen
+}
+
+func (f *Feature) endPages() {
+	f.mu.Lock()
+	f.pageGen++
+	f.mu.Unlock()
+}
+
+// Offered is whether the device has a camera to stream, for the setup page.
+func Offered() bool { return Get().available() }
+
+// Watching is whether anybody is being sent the camera, over the stream or a camera page, for the screen.
+func Watching() bool { return Get().watching() }
+
+func (f *Feature) watching() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.subs) > 0 || f.pages > 0
+}
+
+// wanted is whether the camera is to be served: on, with a password, on a device with a camera.
+func (f *Feature) wanted() bool {
+	c := config.Get().CamStream
+	return c.On && c.Pass != "" && f.available()
+}
+
+// Run keeps the port open while the camera is to be served, and shut while it is not.
+func (f *Feature) Run(ctx context.Context) error {
+	var stopDiscovery context.CancelFunc
+	defer func() {
+		if stopDiscovery != nil {
+			stopDiscovery()
+		}
+	}()
+	defer f.close()
+	defer onCover(func() { f.dropAll(); f.endPages() })()
+	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
+	for {
+		switch want := f.wanted(); {
+		case want && f.listener() == nil:
+			ln, err := net.Listen("tcp", ":"+Port)
+			if err != nil {
+				slog.Error("camera streaming: the port could not be opened", "err", err)
+			} else {
+				f.mu.Lock()
+				f.ln = ln
+				f.mu.Unlock()
+				slog.Info("camera streaming: on", "port", Port)
+				go f.serve(ln)
+			}
+		case !want && f.listener() != nil:
+			f.close()
+			slog.Info("camera streaming: off")
+		}
+		// WS-Discovery while the stream is served and its own switch is on.
+		switch discover := f.listener() != nil && config.Get().CamStream.Discovery; {
+		case discover && stopDiscovery == nil:
+			dctx, cancel := context.WithCancel(ctx)
+			stopDiscovery = cancel
+			go f.discover(dctx)
+			slog.Info("camera streaming: answering discovery")
+		case !discover && stopDiscovery != nil:
+			stopDiscovery()
+			stopDiscovery = nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-f.wake:
+		case <-tick.C:
+		}
+	}
+}
+
+func (f *Feature) listener() net.Listener {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ln
+}
+
+// close shuts the port and every connection made through it.
+func (f *Feature) close() {
+	f.mu.Lock()
+	ln := f.ln
+	f.ln = nil
+	f.mu.Unlock()
+	if ln != nil {
+		_ = ln.Close()
+	}
+	f.dropAll()
+}
+
+// dropAll ends every connection; each session lets its pictures go as it ends.
+func (f *Feature) dropAll() {
+	f.mu.Lock()
+	conns := make([]net.Conn, 0, len(f.conns))
+	for c := range f.conns {
+		conns = append(conns, c)
+	}
+	f.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+}
+
+// away is web.AwayConn; a test sets its own, since nothing here can dial from a tailnet address.
+var away = web.AwayConn
+
+// serve takes connections until the listener is closed.
+func (f *Feature) serve(ln net.Listener) {
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		// Never one from away, over the tailnet: RTSP has its own listener, outside the web server's gate.
+		if away(conn.RemoteAddr().String(), conn.LocalAddr().String()) || !f.admit(ln, conn, hostOf(conn.RemoteAddr())) {
+			_ = conn.Close()
+			continue
+		}
+		go f.session(conn)
+	}
+}
+
+// waiter is a connection that has not logged in yet: where from, and since when.
+type waiter struct {
+	from string
+	at   time.Time
+}
+
+// admit counts a new connection as one that has not logged in, unless its address has as many waiting
+// as it may, its address is locked out, or the listener it came in on has been shut since. With every
+// place taken, the connection that has waited longest is let go for it: a recorder logs in at once, so
+// what has waited longest is what never meant to.
+func (f *Feature) admit(ln net.Listener, conn net.Conn, from string) bool {
+	if f.guard.refused(from) {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ln != ln || f.waiting[from] >= maxPendingFrom {
+		return false
+	}
+	if f.pending >= maxPending {
+		var oldest net.Conn
+		var at time.Time
+		for c, w := range f.since {
+			if oldest == nil || w.at.Before(at) {
+				oldest, at = c, w.at
+			}
+		}
+		if oldest == nil {
+			return false
+		}
+		f.unwait(oldest)
+		_ = oldest.Close()
+	}
+	f.pending++
+	f.waiting[from]++
+	f.since[conn] = waiter{from: from, at: time.Now()}
+	f.conns[conn] = struct{}{}
+	return true
+}
+
+// loggedIn moves a connection from waiting to logged in.
+func (f *Feature) loggedIn(conn net.Conn) {
+	f.mu.Lock()
+	f.unwait(conn)
+	f.mu.Unlock()
+}
+
+// gone forgets a connection.
+func (f *Feature) gone(conn net.Conn) {
+	f.mu.Lock()
+	delete(f.conns, conn)
+	f.unwait(conn)
+	f.mu.Unlock()
+}
+
+// unwait takes a connection off the waiting, once, if it is on it; f.mu is held.
+func (f *Feature) unwait(conn net.Conn) {
+	w, ok := f.since[conn]
+	if !ok {
+		return
+	}
+	delete(f.since, conn)
+	f.pending--
+	if f.waiting[w.from]--; f.waiting[w.from] <= 0 {
+		delete(f.waiting, w.from)
+	}
+}
+
+// subscribe hands a viewer the pictures, starting the camera for the first one.
+func (f *Feature) subscribe() (<-chan rtpjpeg.Frame, func(), error) {
+	f.startMu.Lock()
+	defer f.startMu.Unlock()
+	f.mu.Lock()
+	n := len(f.subs)
+	f.mu.Unlock()
+	if n >= maxViewers {
+		return nil, nil, errFull
+	}
+	if n == 0 {
+		frames, release, err := f.frames()
+		if err != nil {
+			return nil, nil, err
+		}
+		stop := make(chan struct{})
+		var once sync.Once
+		f.mu.Lock()
+		f.stopPic = func() { once.Do(func() { close(stop); release() }) }
+		f.mu.Unlock()
+		go f.pump(frames, stop)
+	}
+	ch := make(chan rtpjpeg.Frame, 1)
+	f.mu.Lock()
+	f.subs[ch] = struct{}{}
+	f.mu.Unlock()
+	f.Changed.Emit(struct{}{})
+	return ch, func() { f.unsubscribe(ch) }, nil
+}
+
+// unsubscribe lets a viewer go, and the camera with the last one.
+func (f *Feature) unsubscribe(ch chan rtpjpeg.Frame) {
+	f.startMu.Lock()
+	defer f.startMu.Unlock()
+	f.mu.Lock()
+	if _, ok := f.subs[ch]; !ok {
+		f.mu.Unlock()
+		return
+	}
+	delete(f.subs, ch)
+	close(ch)
+	var stop func()
+	if len(f.subs) == 0 {
+		stop, f.stopPic = f.stopPic, nil
+	}
+	f.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	f.Changed.Emit(struct{}{})
+}
+
+// pump encodes the camera's pictures, at most maxFPS a second, and hands each to every viewer, the newest
+// only to one that is behind. When the camera stops by itself, every viewer is let go. A frame that
+// comes too soon is kept and sent when its time comes, so the last one always goes out: when the
+// sensor stops for the mute, its last frame is the black one, and none follows it.
+func (f *Feature) pump(frames <-chan frame, stop <-chan struct{}) {
+	interval := time.Second / time.Duration(streamFPS())
+	if layout.OnAndroid() {
+		interval = time.Second / 15 // Android already encoded the frame; the daemon only packetizes it.
+	}
+	var last time.Time
+	var held frame
+	var due <-chan time.Time
+	for {
+		var develop frame
+		select {
+		case <-stop:
+			return
+		case <-due:
+			select {
+			case <-stop: // both ready: stopping wins
+				return
+			default:
+			}
+			develop, held, due = held, nil, nil
+		case next, ok := <-frames:
+			if !ok {
+				f.mu.Lock()
+				subs := make([]chan rtpjpeg.Frame, 0, len(f.subs))
+				for ch := range f.subs {
+					subs = append(subs, ch)
+				}
+				f.mu.Unlock()
+				for _, ch := range subs {
+					f.unsubscribe(ch)
+				}
+				return
+			}
+			if wait := interval - time.Since(last); wait > 0 {
+				held = next // the newest waiting one
+				if due == nil {
+					due = time.After(wait)
+				}
+				continue
+			}
+			develop, held, due = next, nil, nil
+		}
+		last = time.Now()
+		img := develop()
+		if img == nil {
+			continue
+		}
+		var b []byte
+		var err error
+		if raw, ok := img.(interface{ RawJPEG() []byte }); ok {
+			b = raw.RawJPEG()
+		} else {
+			b, err = encode(eighths(img))
+		}
+		if err != nil {
+			continue
+		}
+		pic, err := rtpjpeg.Parse(b)
+		if err != nil {
+			slog.Warn("camera streaming: a picture that cannot be sent", "err", err)
+			continue
+		}
+		f.mu.Lock()
+		for ch := range f.subs {
+			select {
+			case <-ch: // behind: the older picture goes
+			default:
+			}
+			ch <- pic
+		}
+		f.mu.Unlock()
+	}
+}
+
+// offered is a camera whose Android or Linux capture path is available.
+func offered() bool { return camera.Available() }
+
+// cameraFrames starts the camera and hands its pictures over, the newest only.
+func cameraFrames() (<-chan frame, func(), error) {
+	release, err := camera.Get().Acquire()
+	if err != nil {
+		return nil, nil, err
+	}
+	out := make(chan frame, 1)
+	stop := camera.Get().Frames.Listen(func(fr *camera.Frame) {
+		next := func() image.Image {
+			if raw, ok := any(fr).(interface{ RawJPEG() []byte }); ok && len(raw.RawJPEG()) > 0 {
+				return panelJPEGImage{frame: fr, jpeg: raw.RawJPEG()}
+			}
+			if img := fr.Image(); img != nil {
+				return img
+			}
+			return nil // a typed nil would not compare as nil
+		}
+		// The stream is slower than the sensor: skip, never queue, but keep the newest (the black
+		// frame of a sensor that stopped is the last one; see camera.ListenLatest).
+		for {
+			select {
+			case out <- next:
+				return
+			default:
+			}
+			select {
+			case <-out:
+			default:
+			}
+		}
+	})
+	return out, func() { stop(); release() }, nil
+}
+
+// panelJPEGImage lets RTP/JPEG send Android's already encoded preview frame. Its
+// image methods decode only when another consumer actually needs pixels.
+type panelJPEGImage struct {
+	frame *camera.Frame
+	jpeg  []byte
+}
+
+func (p panelJPEGImage) RawJPEG() []byte         { return p.jpeg }
+func (p panelJPEGImage) ColorModel() color.Model { return color.RGBAModel }
+func (p panelJPEGImage) Bounds() image.Rectangle {
+	if img := p.frame.Image(); img != nil {
+		return img.Bounds()
+	}
+	return image.Rectangle{}
+}
+func (p panelJPEGImage) At(x, y int) color.Color {
+	if img := p.frame.Image(); img != nil {
+		return img.At(x, y)
+	}
+	return color.Black
+}
+
+// hwStream is whether the stream's JPEGs are made by a JPEG encoder: the 2nd gen Show 8's or the 1st gen
+// Show 5's, on their mainline kernels, with the encoder there (mtk-jpeg-enc). No other board looks for it.
+var hwStream = (layout.AthenaMainline() || layout.CheckersMainline()) && jpegenc.Available()
+
+// hwFaster is whether the stream goes at hwFPS with the encoder. The 1st gen Show 5 stays at maxFPS: there
+// the encoder is to save the cores' time, and every picture more is one more to develop.
+var hwFaster = !layout.CheckersMainline()
+
+// streamFPS is the most pictures a second the stream sends, and says it sends (ONVIF).
+func streamFPS() int {
+	if hwStream && hwFaster {
+		return hwFPS
+	}
+	return maxFPS
+}
+
+// hwFailed is when the encoder last failed a picture, so a failing encoder is logged now and then, not
+// for every picture.
+var hwFailed atomic.Int64
+
+// encode is a picture as the stream's JPEG: by the JPEG encoder where hwStream, else, or if it fails
+// the picture, on a core.
+func encode(img image.Image) ([]byte, error) {
+	if rgba, ok := img.(*image.RGBA); ok && hwStream && jpegenc.Fits(rgba.Bounds()) {
+		b, err := jpegenc.Encode(rgba, quality)
+		if err == nil {
+			return b, nil
+		}
+		// Refused while jpegenc backs off after a failure: that failure was logged.
+		if now := time.Now().UnixNano(); !errors.Is(err, jpegenc.ErrBackingOff) && now-hwFailed.Load() > int64(time.Minute) {
+			hwFailed.Store(now)
+			slog.Warn("camera streaming: hardware jpeg failed, encoding on a core", "err", err)
+		}
+	}
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, img, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+// eighths is a picture cropped to a size RTP/JPEG can say: a multiple of 8 across and down.
+func eighths(img image.Image) image.Image {
+	b := img.Bounds()
+	w, h := b.Dx()&^7, b.Dy()&^7
+	if w == b.Dx() && h == b.Dy() {
+		return img
+	}
+	if sub, ok := img.(interface {
+		SubImage(image.Rectangle) image.Image
+	}); ok {
+		return sub.SubImage(image.Rect(b.Min.X, b.Min.Y, b.Min.X+w, b.Min.Y+h))
+	}
+	return img
+}
+
+// hostOf is an address without its port.
+func hostOf(a net.Addr) string {
+	if a == nil {
+		return ""
+	}
+	h, _, err := net.SplitHostPort(a.String())
+	if err != nil {
+		return a.String()
+	}
+	return h
+}

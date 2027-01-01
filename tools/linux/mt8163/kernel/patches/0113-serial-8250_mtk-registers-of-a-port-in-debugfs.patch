@@ -1,0 +1,156 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 113/118] serial: 8250_mtk: registers of a port in debugfs
+
+One read-only file per port, /sys/kernel/debug/mtk8250-<device>, with the
+port's registers on one line: IER, LCR, MCR, LSR, MSR, EFR/XON1/XOFF1 (with
+LCR = 0xbf), the MediaTek registers from 0x20 to 0x60, 0x98/0xa0/0xa8 and
+0xb0..0xb8, and the driver's own view (IER and MCR shadows, mctrl, status,
+hw_stopped, byte and error counts). RBR and IIR are not read, so no
+character is taken and no pending interrupt is cleared.
+
+Why: on the Echo Spot (MT8163) the Bluetooth chip on UART1 answers one
+command and no more. LSR says whether the second command left the
+transmitter, MSR and MCR say where CTS and RTS stand, and EFR says which
+flow control the port really runs: this driver writes hardware flow control
+to offset 0x98, and Amazon's driver for the MT8163 has EFR at 0x08 (LCR =
+0xbf) and no register at 0x98.
+
+Only built with CONFIG_DEBUG_FS, which the release configuration does not
+have.
+
+Origin: TECHO5 stage A1 first boot, try 7 log (2026-12-11)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/tty/serial/8250/8250_mtk.c b/drivers/tty/serial/8250/8250_mtk.c
+--- a/drivers/tty/serial/8250/8250_mtk.c
++++ b/drivers/tty/serial/8250/8250_mtk.c
+@@ -6,6 +6,7 @@
+  * Author: Matthias Brugger <matthias.bgg@gmail.com>
+  */
+ #include <linux/clk.h>
++#include <linux/debugfs.h>
+ #include <linux/io.h>
+ #include <linux/module.h>
+ #include <linux/of_irq.h>
+@@ -13,6 +14,7 @@
+ #include <linux/pinctrl/consumer.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
++#include <linux/seq_file.h>
+ #include <linux/serial_8250.h>
+ #include <linux/serial_reg.h>
+ #include <linux/console.h>
+@@ -76,6 +78,9 @@
+ 	enum dma_rx_status	rx_status;
+ #endif
+ 	int			rx_wakeup_irq;
++#ifdef CONFIG_DEBUG_FS
++	struct dentry		*regs_file;
++#endif
+ };
+ 
+ /* flow control mode */
+@@ -515,6 +520,74 @@
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_DEBUG_FS
++/*
++ * Diagnostic kernels only (CONFIG_DEBUG_FS): the port's registers on one line.
++ * Nothing is taken from the receiver and no pending interrupt is cleared (RBR
++ * and IIR are not read). EFR, XON1 and XOFF1 need LCR = 0xbf for a moment, so a
++ * character on the wire at that instant can be damaged: read it when idle.
++ * Offsets above 0x60 are read to see what this UART has there (mainline writes
++ * its hardware flow control to 0x98; Amazon's MT8163 driver has EFR at 0x08
++ * with LCR = 0xbf and nothing at 0x98).
++ */
++static int mtk8250_regs_show(struct seq_file *s, void *unused)
++{
++	static const struct {
++		u8 idx;
++		const char *name;
++	} regs[] = {
++		{ 0x08, "autobaud_en" }, { MTK_UART_HIGHS, "highs" },
++		{ MTK_UART_SAMPLE_COUNT, "sample_count" },
++		{ MTK_UART_SAMPLE_POINT, "sample_point" },
++		{ MTK_UART_RATE_FIX, "rate_fix" }, { 0x0f, "guard" },
++		{ MTK_UART_ESCAPE_DAT, "escape_dat" },
++		{ MTK_UART_ESCAPE_EN, "escape_en" }, { 0x12, "sleep_en" },
++		{ 0x13, "dma_en" }, { 0x14, "rxtri_ad" }, { 0x15, "fracdiv_l" },
++		{ 0x16, "fracdiv_m" }, { 0x17, "fcr_rd" }, { 0x18, "active_en" },
++		{ MTK_UART_EFR, "x98" }, { MTK_UART_XON1, "xa0" },
++		{ MTK_UART_XOFF1, "xa8" }, { 0x2c, "rx_sel" },
++		{ 0x2d, "sleep_req" }, { 0x2e, "sleep_ack" },
++	};
++	struct mtk8250_data *data = s->private;
++	struct uart_8250_port *up = serial8250_get_port(data->line);
++	struct uart_port *port = &up->port;
++	unsigned int ier, lcr, mcr, lsr, msr, efr, xon1, xoff1, x98b;
++	unsigned int v[ARRAY_SIZE(regs)];
++	unsigned long flags;
++	int i;
++
++	pm_runtime_get_sync(port->dev);
++	uart_port_lock_irqsave(port, &flags);
++	ier = serial_in(up, UART_IER);
++	lcr = serial_in(up, UART_LCR);
++	mcr = serial_in(up, UART_MCR);
++	lsr = serial_lsr_in(up);
++	msr = serial8250_modem_status(up);
++	for (i = 0; i < ARRAY_SIZE(regs); i++)
++		v[i] = serial_in(up, regs[i].idx);
++	serial_out(up, UART_LCR, UART_LCR_CONF_MODE_B);
++	efr = serial_in(up, UART_EFR);
++	xon1 = serial_in(up, UART_XON1);
++	xoff1 = serial_in(up, UART_XOFF1);
++	x98b = serial_in(up, MTK_UART_EFR);
++	serial_out(up, UART_LCR, lcr);
++	uart_port_unlock_irqrestore(port, flags);
++	pm_runtime_put(port->dev);
++
++	seq_printf(s, "ier=%02x lcr=%02x mcr=%02x lsr=%02x msr=%02x efr=%02x xon1=%02x xoff1=%02x x98_lcrbf=%02x",
++		   ier, lcr, mcr, lsr, msr, efr, xon1, xoff1, x98b);
++	for (i = 0; i < ARRAY_SIZE(regs); i++)
++		seq_printf(s, " %s=%02x", regs[i].name, v[i]);
++	seq_printf(s, " sw_ier=%02x sw_mcr=%02x mctrl=%04x status=%02x hw_stopped=%d tx=%u rx=%u fe=%u oe=%u brk=%u\n",
++		   up->ier, up->mcr, port->mctrl, (unsigned int)port->status,
++		   port->hw_stopped,
++		   port->icount.tx, port->icount.rx, port->icount.frame,
++		   port->icount.overrun, port->icount.brk);
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(mtk8250_regs);
++#endif
++
+ static int mtk8250_probe(struct platform_device *pdev)
+ {
+ 	struct uart_8250_port uart = {};
+@@ -581,6 +654,16 @@
+ 
+ 	data->rx_wakeup_irq = platform_get_irq_optional(pdev, 1);
+ 
++#ifdef CONFIG_DEBUG_FS
++	{
++		char name[48];
++
++		snprintf(name, sizeof(name), "mtk8250-%s", dev_name(&pdev->dev));
++		data->regs_file = debugfs_create_file(name, 0400, NULL, data,
++						      &mtk8250_regs_fops);
++	}
++#endif
++
+ 	pm_runtime_set_active(&pdev->dev);
+ 	pm_runtime_enable(&pdev->dev);
+ 
+@@ -591,6 +674,9 @@
+ {
+ 	struct mtk8250_data *data = platform_get_drvdata(pdev);
+ 
++#ifdef CONFIG_DEBUG_FS
++	debugfs_remove(data->regs_file);
++#endif
+ 	pm_runtime_get_sync(&pdev->dev);
+ 
+ 	serial8250_unregister_port(data->line);

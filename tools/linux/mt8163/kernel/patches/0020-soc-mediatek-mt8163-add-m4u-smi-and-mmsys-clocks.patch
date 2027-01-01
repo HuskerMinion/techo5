@@ -1,0 +1,515 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Mon, 1 Sep 2025 00:36:03 +0100
+Subject: [PATCH 20/22] soc: mediatek: mt8163: add m4u, smi, and mmsys clocks
+
+Add MediaTek MT8163 support to the M4U IOMMU, SMI common/LARB memory
+arbiter, and MMSYS clock/routing/reset drivers:
+- drivers/iommu/mtk_iommu.c: add M4U_MT8163 and "mediatek,mt8163-m4u"
+  (generation-2 M4U without HAS_BCLK, linear LARB 0..3 mapping).
+- drivers/memory/mtk-smi.c: add "mediatek,mt8163-smi-larb" (reusing
+  MT8173 LARB ops) and "mediatek,mt8163-smi-common" initialization table.
+- include/dt-bindings/{clock,reset}/mediatek,mt8163-mmsys.h,
+  drivers/clk/mediatek/clk-mt8163-mmsys.c, and
+  drivers/soc/mediatek/{mt8163-mmsys.h,mtk-mmsys.c}: add MT8163 MMSYS
+  clock gates, resets, and routing table without coupling to DRM so builds
+  with CONFIG_DRM_MEDIATEK disabled succeed cleanly.
+
+Origin: bengris32/linux-mtk mt8163/7.0 (patches 0035, 0037, 0067, 0068)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A5 / A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/Documentation/devicetree/bindings/arm/mediatek/mediatek,mmsys.yaml b/Documentation/devicetree/bindings/arm/mediatek/mediatek,mmsys.yaml
+--- a/Documentation/devicetree/bindings/arm/mediatek/mediatek,mmsys.yaml
++++ b/Documentation/devicetree/bindings/arm/mediatek/mediatek,mmsys.yaml
+@@ -27,6 +27,7 @@
+               - mediatek,mt6779-mmsys
+               - mediatek,mt6795-mmsys
+               - mediatek,mt6797-mmsys
++              - mediatek,mt8163-mmsys
+               - mediatek,mt8167-mmsys
+               - mediatek,mt8173-mmsys
+               - mediatek,mt8183-mmsys
+diff --git a/include/dt-bindings/clock/mediatek,mt8163-mmsys.h b/include/dt-bindings/clock/mediatek,mt8163-mmsys.h
+new file mode 100644
+--- /dev/null
++++ b/include/dt-bindings/clock/mediatek,mt8163-mmsys.h
+@@ -0,0 +1,55 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++
++#ifndef _DT_BINDINGS_CLOCK_MT8163_MMSYS_H
++#define _DT_BINDINGS_CLOCK_MT8163_MMSYS_H
++
++#define CLK_MM_SMI_COMMON		0
++#define CLK_MM_SMI_LARB0		1
++#define CLK_MM_CAM_MDP			2
++#define CLK_MM_MDP_RDMA			3
++#define CLK_MM_MDP_RSZ0			4
++#define CLK_MM_MDP_RSZ1			5
++#define CLK_MM_MDP_TDSHP		6
++#define CLK_MM_MDP_WDMA			7
++#define CLK_MM_MDP_WROT			8
++#define CLK_MM_FAKE_ENG			9
++#define CLK_MM_DISP_OVL0		10
++#define CLK_MM_DISP_OVL1		11
++#define CLK_MM_DISP_RDMA0		12
++#define CLK_MM_DISP_RDMA1		13
++#define CLK_MM_DISP_WDMA0		14
++#define CLK_MM_DISP_COLOR		15
++#define CLK_MM_DISP_CCORR		16
++#define CLK_MM_DISP_AAL			17
++#define CLK_MM_DISP_GAMMA		18
++#define CLK_MM_DISP_DITHER		19
++#define CLK_MM_DISP_UFOE		20
++#define CLK_MM_LARB4_AXI_ASIF_MM	21
++#define CLK_MM_LARB4_AXI_ASIF_MJC	22
++#define CLK_MM_DISP_WDMA1		23
++#define CLK_MM_UFOD_RDMA0_L0		24
++#define CLK_MM_UFOD_RDMA0_L1		25
++#define CLK_MM_UFOD_RDMA0_L2		26
++#define CLK_MM_UFOD_RDMA0_L3		27
++#define CLK_MM_UFOD_RDMA1_L0		28
++#define CLK_MM_UFOD_RDMA1_L1		29
++#define CLK_MM_UFOD_RDMA1_L2		30
++#define CLK_MM_UFOD_RDMA1_L3		31
++#define CLK_MM_DISP_PWM_MM		32
++#define CLK_MM_DISP_PWM_26M		33
++#define CLK_MM_DSI_ENGINE		34
++#define CLK_MM_DSI_DIGITAL		35
++#define CLK_MM_DPI0_PIXEL		36
++#define CLK_MM_DPI0_ENGINE		37
++#define CLK_MM_LVDS_PIXEL		38
++#define CLK_MM_LVDS_CTS			39
++#define CLK_MM_DPI1_PIXEL		40
++#define CLK_MM_DPI1_ENGINE		41
++#define CLK_MM_HDMI_PIXEL		42
++#define CLK_MM_HDMI_SPDIF		43
++#define CLK_MM_HDMI_ADSP		44
++#define CLK_MM_HDMI_PLLCK		45
++#define CLK_MM_DISP_DSC_ENGINE		46
++#define CLK_MM_DISP_DSC_MEM		47
++
++#endif /* _DT_BINDINGS_CLOCK_MT8163_MMSYS_H */
+diff --git a/include/dt-bindings/reset/mediatek,mt8163-mmsys.h b/include/dt-bindings/reset/mediatek,mt8163-mmsys.h
+new file mode 100644
+--- /dev/null
++++ b/include/dt-bindings/reset/mediatek,mt8163-mmsys.h
+@@ -0,0 +1,41 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++
++#ifndef _DT_BINDINGS_RESET_MEDIATEK_MT8163_MMSYS_H
++#define _DT_BINDINGS_RESET_MEDIATEK_MT8163_MMSYS_H
++
++#define MT8163_MMSYS_RST_SMI_COMMON	0
++#define MT8163_MMSYS_RST_SMI_LARB0	1
++#define MT8163_MMSYS_RST_CAM_MDP	2
++#define MT8163_MMSYS_RST_MDP_RDMA	3
++#define MT8163_MMSYS_RST_MDP_RSZ0	4
++#define MT8163_MMSYS_RST_MDP_RSZ1	5
++#define MT8163_MMSYS_RST_MDP_TDSHP	6
++#define MT8163_MMSYS_RST_MDP_WDMA	7
++#define MT8163_MMSYS_RST_MDP_WROT	8
++#define MT8163_MMSYS_RST_FAKE_ENG	9
++#define MT8163_MMSYS_RST_MUTEX		10
++#define MT8163_MMSYS_RST_DISP_OVL0	11
++#define MT8163_MMSYS_RST_DISP_OVL1	12
++#define MT8163_MMSYS_RST_DISP_RDMA0	13
++#define MT8163_MMSYS_RST_DISP_RDMA1	14
++#define MT8163_MMSYS_RST_DISP_WDMA0	15
++#define MT8163_MMSYS_RST_DISP_COLOR	16
++#define MT8163_MMSYS_RST_DISP_CCORR	17
++#define MT8163_MMSYS_RST_DISP_AAL	18
++#define MT8163_MMSYS_RST_DISP_GAMMA	19
++#define MT8163_MMSYS_RST_DISP_DITHER	20
++#define MT8163_MMSYS_RST_DISP_UFOE	21
++#define MT8163_MMSYS_RST_DISP_PWM	22
++#define MT8163_MMSYS_RST_DSI		23
++#define MT8163_MMSYS_RST_DPI0		24
++#define MT8163_MMSYS_RST_SMI_COMMON_GLB	25
++#define MT8163_MMSYS_RST_SMI_LARB0_GLB	26
++#define MT8163_MMSYS_RST_AXI_ASF	27
++#define MT8163_MMSYS_RST_DISP_WDMA1	28
++#define MT8163_MMSYS_RST_UFOD_RDMA0	29
++#define MT8163_MMSYS_RST_UFOD_RDMA1	30
++#define MT8163_MMSYS_RST_DPI1		31
++#define MT8163_MMSYS_RST_LVDS		32
++#define MT8163_MMSYS_RST_LCM		33
++
++#endif /* _DT_BINDINGS_RESET_MEDIATEK_MT8163_MMSYS_H */
+diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
+--- a/drivers/clk/mediatek/Kconfig
++++ b/drivers/clk/mediatek/Kconfig
+@@ -495,6 +495,16 @@
+ 	  (SENINF), Pass-1 raw capture ISP, SMI LARB2 local arbiter,
+ 	  and JPEG encoder blocks.
+ 
++config COMMON_CLK_MT8163_MMSYS
++	tristate "Clock driver for MediaTek MT8163 mmsys"
++	depends on COMMON_CLK_MT8163
++	default COMMON_CLK_MT8163
++	help
++	  This driver supports the MediaTek MT8163 multimedia subsystem
++	  (mmsys) clock gates used by SMI common, SMI LARB0, MDP, and
++	  display pipeline blocks. Say Y here to enable MT8163 multimedia
++	  and camera IOMMU/SMI clock gating support.
++
+ config COMMON_CLK_MT8167
+ 	tristate "Clock driver for MediaTek MT8167"
+ 	depends on (ARCH_MEDIATEK && ARM64) || COMPILE_TEST
+diff --git a/drivers/clk/mediatek/Makefile b/drivers/clk/mediatek/Makefile
+--- a/drivers/clk/mediatek/Makefile
++++ b/drivers/clk/mediatek/Makefile
+@@ -75,6 +75,7 @@
+ obj-$(CONFIG_COMMON_CLK_MT8135) += clk-mt8135-apmixedsys.o clk-mt8135.o
+ obj-$(CONFIG_COMMON_CLK_MT8163) += clk-mt8163-apmixedsys.o clk-mt8163-infracfg.o clk-mt8163-topckgen.o
+ obj-$(CONFIG_COMMON_CLK_MT8163_IMGSYS) += clk-mt8163-img.o
++obj-$(CONFIG_COMMON_CLK_MT8163_MMSYS) += clk-mt8163-mmsys.o
+ obj-$(CONFIG_COMMON_CLK_MT8167) += clk-mt8167-apmixedsys.o clk-mt8167.o
+ obj-$(CONFIG_COMMON_CLK_MT8167_AUDSYS) += clk-mt8167-aud.o
+ obj-$(CONFIG_COMMON_CLK_MT8167_IMGSYS) += clk-mt8167-img.o
+diff --git a/drivers/clk/mediatek/clk-mt8163-mmsys.c b/drivers/clk/mediatek/clk-mt8163-mmsys.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/clk/mediatek/clk-mt8163-mmsys.c
+@@ -0,0 +1,111 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (c) 2025 Ben Grisdale <bengris32@protonmail.ch>
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++
++#include "clk-gate.h"
++#include "clk-mtk.h"
++
++#include <dt-bindings/clock/mediatek,mt8163-mmsys.h>
++
++static const struct mtk_gate_regs mm0_cg_regs = {
++	.set_ofs = 0x0104,
++	.clr_ofs = 0x0108,
++	.sta_ofs = 0x0100,
++};
++
++static const struct mtk_gate_regs mm1_cg_regs = {
++	.set_ofs = 0x0114,
++	.clr_ofs = 0x0118,
++	.sta_ofs = 0x0110,
++};
++
++#define GATE_MM0(_id, _name, _parent, _shift)	\
++	GATE_MTK(_id, _name, _parent, &mm0_cg_regs, _shift, &mtk_clk_gate_ops_setclr)
++
++#define GATE_MM1(_id, _name, _parent, _shift)	\
++	GATE_MTK(_id, _name, _parent, &mm1_cg_regs, _shift, &mtk_clk_gate_ops_setclr)
++
++static const struct mtk_gate mm_clks[] = {
++	/* MM0 */
++	GATE_MM0(CLK_MM_SMI_COMMON, "mm_smi_common", "mm_sel", 0),
++	GATE_MM0(CLK_MM_SMI_LARB0, "mm_smi_larb0", "mm_sel", 1),
++	GATE_MM0(CLK_MM_CAM_MDP, "mm_cam_mdp", "mm_sel", 2),
++	GATE_MM0(CLK_MM_MDP_RDMA, "mm_mdp_rdma", "mm_sel", 3),
++	GATE_MM0(CLK_MM_MDP_RSZ0, "mm_mdp_rsz0", "mm_sel", 4),
++	GATE_MM0(CLK_MM_MDP_RSZ1, "mm_mdp_rsz1", "mm_sel", 5),
++	GATE_MM0(CLK_MM_MDP_TDSHP, "mm_mdp_tdshp", "mm_sel", 6),
++	GATE_MM0(CLK_MM_MDP_WDMA, "mm_mdp_wdma", "mm_sel", 7),
++	GATE_MM0(CLK_MM_MDP_WROT, "mm_mdp_wrot", "mm_sel", 8),
++	GATE_MM0(CLK_MM_FAKE_ENG, "mm_fake_eng", "mm_sel", 9),
++	GATE_MM0(CLK_MM_DISP_OVL0, "mm_disp_ovl0", "mm_sel", 10),
++	GATE_MM0(CLK_MM_DISP_OVL1, "mm_disp_ovl1", "mm_sel", 11),
++	GATE_MM0(CLK_MM_DISP_RDMA0, "mm_disp_rdma0", "mm_sel", 12),
++	GATE_MM0(CLK_MM_DISP_RDMA1, "mm_disp_rdma1", "mm_sel", 13),
++	GATE_MM0(CLK_MM_DISP_WDMA0, "mm_disp_wdma0", "rtc_sel", 14),
++	GATE_MM0(CLK_MM_DISP_COLOR, "mm_disp_color", "mm_sel", 15),
++	GATE_MM0(CLK_MM_DISP_CCORR, "mm_disp_ccorr", "mm_sel", 16),
++	GATE_MM0(CLK_MM_DISP_AAL, "mm_disp_aal", "mm_sel", 17),
++	GATE_MM0(CLK_MM_DISP_GAMMA, "mm_disp_gamma", "mm_sel", 18),
++	GATE_MM0(CLK_MM_DISP_DITHER, "mm_disp_dither", "mm_sel", 19),
++	GATE_MM0(CLK_MM_DISP_UFOE, "mm_disp_ufoe", "mm_sel", 20),
++	GATE_MM0(CLK_MM_LARB4_AXI_ASIF_MM, "mm_larb4_mm", "mm_sel", 21),
++	GATE_MM0(CLK_MM_LARB4_AXI_ASIF_MJC, "mm_larb4_mjc", "mm_sel", 22),
++	GATE_MM0(CLK_MM_DISP_WDMA1, "mm_disp_wdma1", "mm_sel", 23),
++	GATE_MM0(CLK_MM_UFOD_RDMA0_L0, "mm_ufodrdma0_l0", "mm_sel", 24),
++	GATE_MM0(CLK_MM_UFOD_RDMA0_L1, "mm_ufodrdma0_l1", "mm_sel", 25),
++	GATE_MM0(CLK_MM_UFOD_RDMA0_L2, "mm_ufodrdma0_l2", "mm_sel", 26),
++	GATE_MM0(CLK_MM_UFOD_RDMA0_L3, "mm_ufodrdma0_l3", "mm_sel", 27),
++	GATE_MM0(CLK_MM_UFOD_RDMA1_L0, "mm_ufodrdma1_l0", "mm_sel", 28),
++	GATE_MM0(CLK_MM_UFOD_RDMA1_L1, "mm_ufodrdma1_l1", "mm_sel", 29),
++	GATE_MM0(CLK_MM_UFOD_RDMA1_L2, "mm_ufodrdma1_l2", "mm_sel", 30),
++	GATE_MM0(CLK_MM_UFOD_RDMA1_L3, "mm_ufodrdma1_l3", "mm_sel", 31),
++
++	/* MM1 */
++	GATE_MM1(CLK_MM_DISP_PWM_MM, "mm_disp_pwm0mm", "mm_sel", 0),
++	GATE_MM1(CLK_MM_DISP_PWM_26M, "mm_disp_pwm026m", "clk26m", 1),
++	GATE_MM1(CLK_MM_DSI_ENGINE, "mm_dsi0_engine", "mm_sel", 2),
++	GATE_MM1(CLK_MM_DSI_DIGITAL, "mm_dsi0_digital", "dsi0_lntc_dsick", 3),
++	GATE_MM1(CLK_MM_DPI0_PIXEL, "mm_dpi_pixel", "mm_sel", 4),
++	GATE_MM1(CLK_MM_DPI0_ENGINE, "mm_dpi_engine", "dpi0_sel", 5),
++	GATE_MM1(CLK_MM_LVDS_PIXEL, "mm_lvds_pixel", "dpi0_sel", 6),
++	GATE_MM1(CLK_MM_LVDS_CTS, "mm_lvds_cts", "lvdstx_dig_cts", 7),
++	GATE_MM1(CLK_MM_DPI1_PIXEL, "mm_dpi1_pixel", "mm_sel", 8),
++	GATE_MM1(CLK_MM_DPI1_ENGINE, "mm_dpi1_engine", "dpi1_sel", 9),
++	GATE_MM1(CLK_MM_HDMI_PIXEL, "mm_hdmi_pixel", "dpi1_sel", 10),
++	GATE_MM1(CLK_MM_HDMI_SPDIF, "mm_hdmi_spdif", "apll2_div1", 11),
++	GATE_MM1(CLK_MM_HDMI_ADSP, "mm_hdmi_audio", "apll2_div0", 12),
++	GATE_MM1(CLK_MM_HDMI_PLLCK, "mm_hdmi_pllck", "hdmi_sel", 13),
++	GATE_MM1(CLK_MM_DISP_DSC_ENGINE, "mm_disp_dsc_eng", "mm_sel", 14),
++	GATE_MM1(CLK_MM_DISP_DSC_MEM, "mm_disp_dsc_mem", "mm_sel", 15),
++};
++
++static const struct mtk_clk_desc mm_desc = {
++	.clks = mm_clks,
++	.num_clks = ARRAY_SIZE(mm_clks),
++};
++
++static const struct platform_device_id clk_mt8163_mm_id_table[] = {
++	{ .name = "clk-mt8163-mm", .driver_data = (kernel_ulong_t)&mm_desc },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(platform, clk_mt8163_mm_id_table);
++
++static struct platform_driver clk_mt8163_mm_drv = {
++	.probe = mtk_clk_pdev_probe,
++	.remove = mtk_clk_pdev_remove,
++	.driver = {
++		.name = "clk-mt8163-mmsys",
++	},
++	.id_table = clk_mt8163_mm_id_table,
++};
++module_platform_driver(clk_mt8163_mm_drv);
++
++MODULE_AUTHOR("Ben Grisdale <bengris32@protonmail.ch>");
++MODULE_DESCRIPTION("MediaTek MT8163 mmsys clocks driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/iommu/mtk_iommu.c b/drivers/iommu/mtk_iommu.c
+--- a/drivers/iommu/mtk_iommu.c
++++ b/drivers/iommu/mtk_iommu.c
+@@ -167,6 +167,7 @@
+ 	M4U_MT2712,
+ 	M4U_MT6779,
+ 	M4U_MT6795,
++	M4U_MT8163,
+ 	M4U_MT8167,
+ 	M4U_MT8173,
+ 	M4U_MT8183,
+@@ -1585,6 +1586,18 @@
+ 			    {0, 14, 16}, {0, 13, 18, 17}},
+ };
+ 
++static const struct mtk_iommu_plat_data mt8163_data = {
++	.m4u_plat       = M4U_MT8163,
++	.flags          = RESET_AXI | HAS_LEGACY_IVRP_PADDR | MTK_IOMMU_TYPE_MM |
++			  TF_PORT_TO_ADDR_MT8173,
++	.inv_sel_reg    = REG_MMU_INV_SEL_GEN1,
++	.banks_num      = 1,
++	.banks_enable   = {true},
++	.iova_region    = single_domain,
++	.iova_region_nr = ARRAY_SIZE(single_domain),
++	.larbid_remap   = {{0}, {1}, {2}, {3}}, /* Linear mapping. */
++};
++
+ static const struct mtk_iommu_plat_data mt8167_data = {
+ 	.m4u_plat     = M4U_MT8167,
+ 	.flags        = RESET_AXI | HAS_LEGACY_IVRP_PADDR | MTK_IOMMU_TYPE_MM,
+@@ -1802,6 +1815,7 @@
+ 	{ .compatible = "mediatek,mt6779-m4u", .data = &mt6779_data},
+ 	{ .compatible = "mediatek,mt6795-m4u", .data = &mt6795_data},
+ 	{ .compatible = "mediatek,mt6893-iommu-mm", .data = &mt6893_data},
++	{ .compatible = "mediatek,mt8163-m4u", .data = &mt8163_data},
+ 	{ .compatible = "mediatek,mt8167-m4u", .data = &mt8167_data},
+ 	{ .compatible = "mediatek,mt8173-m4u", .data = &mt8173_data},
+ 	{ .compatible = "mediatek,mt8183-m4u", .data = &mt8183_data},
+diff --git a/drivers/memory/mtk-smi.c b/drivers/memory/mtk-smi.c
+--- a/drivers/memory/mtk-smi.c
++++ b/drivers/memory/mtk-smi.c
+@@ -551,6 +551,7 @@
+ 	{.compatible = "mediatek,mt6779-smi-larb", .data = &mtk_smi_larb_mt6779},
+ 	{.compatible = "mediatek,mt6795-smi-larb", .data = &mtk_smi_larb_mt8173},
+ 	{.compatible = "mediatek,mt6893-smi-larb", .data = &mtk_smi_larb_mt6893},
++	{.compatible = "mediatek,mt8163-smi-larb", .data = &mtk_smi_larb_mt8173},
+ 	{.compatible = "mediatek,mt8167-smi-larb", .data = &mtk_smi_larb_mt8167},
+ 	{.compatible = "mediatek,mt8173-smi-larb", .data = &mtk_smi_larb_mt8173},
+ 	{.compatible = "mediatek,mt8183-smi-larb", .data = &mtk_smi_larb_mt8183},
+@@ -743,6 +744,12 @@
+ 	{SMI_READ_FIFO_TH, 0x191f},
+ };
+ 
++static const struct mtk_smi_reg_pair mtk_smi_common_mt8163_init[SMI_COMMON_INIT_REGS_NR] = {
++	{SMI_L1_ARB, 0x1b},
++	{SMI_M4U_TH, 0xf7e19085},
++	{SMI_READ_FIFO_TH, 0x1d1f},
++};
++
+ static const struct mtk_smi_reg_pair mtk_smi_common_mt8195_init[SMI_COMMON_INIT_REGS_NR] = {
+ 	{SMI_L1LEN, 0xb},
+ 	{SMI_M4U_TH, 0xe100e10},
+@@ -780,6 +787,11 @@
+ 		    F_MMU1_LARB(5) | F_MMU1_LARB(7),
+ };
+ 
++static const struct mtk_smi_common_plat mtk_smi_common_mt8163 = {
++	.type     = MTK_SMI_GEN2,
++	.init     = mtk_smi_common_mt8163_init,
++};
++
+ static const struct mtk_smi_common_plat mtk_smi_common_mt8183 = {
+ 	.type     = MTK_SMI_GEN2,
+ 	.has_gals = true,
+@@ -843,6 +855,7 @@
+ 	{.compatible = "mediatek,mt6779-smi-common", .data = &mtk_smi_common_mt6779},
+ 	{.compatible = "mediatek,mt6795-smi-common", .data = &mtk_smi_common_mt6795},
+ 	{.compatible = "mediatek,mt6893-smi-common", .data = &mtk_smi_common_mt6893},
++	{.compatible = "mediatek,mt8163-smi-common", .data = &mtk_smi_common_mt8163},
+ 	{.compatible = "mediatek,mt8167-smi-common", .data = &mtk_smi_common_gen2},
+ 	{.compatible = "mediatek,mt8173-smi-common", .data = &mtk_smi_common_gen2},
+ 	{.compatible = "mediatek,mt8183-smi-common", .data = &mtk_smi_common_mt8183},
+diff --git a/drivers/soc/mediatek/mt8163-mmsys.h b/drivers/soc/mediatek/mt8163-mmsys.h
+new file mode 100644
+--- /dev/null
++++ b/drivers/soc/mediatek/mt8163-mmsys.h
+@@ -0,0 +1,106 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++
++#ifndef __SOC_MEDIATEK_MT8163_MMSYS_H
++#define __SOC_MEDIATEK_MT8163_MMSYS_H
++
++#include <linux/soc/mediatek/mtk-mmsys.h>
++#include <dt-bindings/reset/mediatek,mt8163-mmsys.h>
++
++#define MT8163_DISP_REG_CONFIG_DISP_OVL0_MOUT_EN	0x030
++#define MT8163_DISP_REG_CONFIG_DISP_DITHER_MOUT_EN	0x038
++#define MT8163_DISP_REG_CONFIG_DISP_UFOE_MOUT_EN	0x03c
++#define MT8163_DISP_REG_CONFIG_DISP_COLOR0_SEL_IN	0x058
++#define MT8163_DISP_REG_CONFIG_DISP_UFOE_SEL_IN		0x060
++#define MT8163_DISP_REG_CONFIG_DISP_DSI0_SEL_IN		0x064
++#define MT8163_DISP_REG_CONFIG_DISP_RDMA0_SOUT_SEL_IN	0x06c
++
++#define MT8163_OVL0_MOUT_EN_MASK			GENMASK(1, 0)
++
++#define MT8163_DITHER_MOUT_EN_RDMA0			0x1
++#define MT8163_DITHER_MOUT_EN_MASK			GENMASK(2, 0)
++
++#define MT8163_UFOE_MOUT_EN_MASK			GENMASK(3, 0)
++
++#define MT8163_RDMA0_SOUT_MASK				GENMASK(2, 0)
++
++#define MT8163_UFOE_SEL_IN_MASK				BIT(0)
++
++#define MT8163_DSI0_SEL_IN_MASK				GENMASK(1, 0)
++
++static const u8 mmsys_mt8163_rst_tb[] = {
++	/* MMSYS_SW0_RST_B */
++	[MT8163_MMSYS_RST_SMI_COMMON]		= MMSYS_RST_NR(0, 0),
++	[MT8163_MMSYS_RST_SMI_LARB0]		= MMSYS_RST_NR(0, 1),
++	[MT8163_MMSYS_RST_CAM_MDP]		= MMSYS_RST_NR(0, 2),
++	[MT8163_MMSYS_RST_MDP_RDMA]		= MMSYS_RST_NR(0, 3),
++	[MT8163_MMSYS_RST_MDP_RSZ0]		= MMSYS_RST_NR(0, 4),
++	[MT8163_MMSYS_RST_MDP_RSZ1]		= MMSYS_RST_NR(0, 5),
++	[MT8163_MMSYS_RST_MDP_TDSHP]		= MMSYS_RST_NR(0, 6),
++	[MT8163_MMSYS_RST_MDP_WDMA]		= MMSYS_RST_NR(0, 7),
++	[MT8163_MMSYS_RST_MDP_WROT]		= MMSYS_RST_NR(0, 8),
++	[MT8163_MMSYS_RST_FAKE_ENG]		= MMSYS_RST_NR(0, 9),
++	[MT8163_MMSYS_RST_MUTEX]		= MMSYS_RST_NR(0, 10),
++	[MT8163_MMSYS_RST_DISP_OVL0]		= MMSYS_RST_NR(0, 12),
++	[MT8163_MMSYS_RST_DISP_OVL1]		= MMSYS_RST_NR(0, 13),
++	[MT8163_MMSYS_RST_DISP_RDMA0]		= MMSYS_RST_NR(0, 14),
++	[MT8163_MMSYS_RST_DISP_RDMA1]		= MMSYS_RST_NR(0, 15),
++	[MT8163_MMSYS_RST_DISP_WDMA0]		= MMSYS_RST_NR(0, 16),
++	[MT8163_MMSYS_RST_DISP_COLOR]		= MMSYS_RST_NR(0, 17),
++	[MT8163_MMSYS_RST_DISP_CCORR]		= MMSYS_RST_NR(0, 18),
++	[MT8163_MMSYS_RST_DISP_AAL]		= MMSYS_RST_NR(0, 19),
++	[MT8163_MMSYS_RST_DISP_GAMMA]		= MMSYS_RST_NR(0, 20),
++	[MT8163_MMSYS_RST_DISP_DITHER]		= MMSYS_RST_NR(0, 21),
++	[MT8163_MMSYS_RST_DISP_UFOE]		= MMSYS_RST_NR(0, 22),
++	[MT8163_MMSYS_RST_DISP_PWM]		= MMSYS_RST_NR(0, 23),
++	[MT8163_MMSYS_RST_DSI]			= MMSYS_RST_NR(0, 24),
++	[MT8163_MMSYS_RST_DPI0]			= MMSYS_RST_NR(0, 25),
++	[MT8163_MMSYS_RST_SMI_COMMON_GLB]	= MMSYS_RST_NR(0, 26),
++	[MT8163_MMSYS_RST_SMI_LARB0_GLB]	= MMSYS_RST_NR(0, 27),
++	[MT8163_MMSYS_RST_AXI_ASF]		= MMSYS_RST_NR(0, 28),
++	[MT8163_MMSYS_RST_DISP_WDMA1]		= MMSYS_RST_NR(0, 29),
++	[MT8163_MMSYS_RST_UFOD_RDMA0]		= MMSYS_RST_NR(0, 30),
++	[MT8163_MMSYS_RST_UFOD_RDMA1]		= MMSYS_RST_NR(0, 31),
++
++	/* MMSYS_SW1_RST_B */
++	[MT8163_MMSYS_RST_DPI1]			= MMSYS_RST_NR(1, 0),
++	[MT8163_MMSYS_RST_LVDS]			= MMSYS_RST_NR(1, 1),
++
++	/* MMSYS_LCM_RST_B */
++	[MT8163_MMSYS_RST_LCM]			= MMSYS_RST_NR(2, 0),
++};
++
++/*
++ * Minimal routing table with one route implemented:
++ * OVL0 -> COLOR0 -> CCORR -> AAL -> GAMMA -> DITHER -> RDMA0 -> UFOE -> DSI0
++ *
++ * MT8163 has other routes for driving external displays that are not
++ * implemented here.
++ */
++static const struct mtk_mmsys_routes mt8163_mmsys_routing_table[] = {
++	MMSYS_ROUTE(OVL0, COLOR0,
++		    MT8163_DISP_REG_CONFIG_DISP_OVL0_MOUT_EN, MT8163_OVL0_MOUT_EN_MASK,
++		    OVL0_MOUT_EN_COLOR0),
++	MMSYS_ROUTE(OVL0, COLOR0,
++		    MT8163_DISP_REG_CONFIG_DISP_COLOR0_SEL_IN, COLOR0_SEL_IN_OVL0,
++		    COLOR0_SEL_IN_OVL0),
++
++	MMSYS_ROUTE(DITHER0, RDMA0,
++		    MT8163_DISP_REG_CONFIG_DISP_DITHER_MOUT_EN, MT8163_DITHER_MOUT_EN_MASK,
++		    MT8163_DITHER_MOUT_EN_RDMA0),
++
++	MMSYS_ROUTE(RDMA0, UFOE,
++		    MT8163_DISP_REG_CONFIG_DISP_RDMA0_SOUT_SEL_IN, MT8163_RDMA0_SOUT_MASK,
++		    0 /* Single output to DISP_UFOE */),
++	MMSYS_ROUTE(RDMA0, UFOE,
++		    MT8163_DISP_REG_CONFIG_DISP_UFOE_SEL_IN, MT8163_UFOE_SEL_IN_MASK,
++		    0 /* Input from DISP_RDMA0 */),
++
++	MMSYS_ROUTE(UFOE, DSI0,
++		    MT8163_DISP_REG_CONFIG_DISP_UFOE_MOUT_EN, MT8163_UFOE_MOUT_EN_MASK,
++		    UFOE_MOUT_EN_DSI0),
++	MMSYS_ROUTE(UFOE, DSI0,
++		    MT8163_DISP_REG_CONFIG_DISP_DSI0_SEL_IN, MT8163_DSI0_SEL_IN_MASK,
++		    0 /* Input from DISP_UFOE */),
++};
++
++#endif /* __SOC_MEDIATEK_MT8163_MMSYS_H */
+diff --git a/drivers/soc/mediatek/mtk-mmsys.c b/drivers/soc/mediatek/mtk-mmsys.c
+--- a/drivers/soc/mediatek/mtk-mmsys.c
++++ b/drivers/soc/mediatek/mtk-mmsys.c
+@@ -14,6 +14,7 @@
+ #include <linux/soc/mediatek/mtk-mmsys.h>
+ 
+ #include "mtk-mmsys.h"
++#include "mt8163-mmsys.h"
+ #include "mt8167-mmsys.h"
+ #include "mt8173-mmsys.h"
+ #include "mt8183-mmsys.h"
+@@ -53,6 +54,15 @@
+ 	.clk_driver = "clk-mt6797-mm",
+ };
+ 
++static const struct mtk_mmsys_driver_data mt8163_mmsys_driver_data = {
++	.clk_driver = "clk-mt8163-mm",
++	.routes = mt8163_mmsys_routing_table,
++	.num_routes = ARRAY_SIZE(mt8163_mmsys_routing_table),
++	.sw0_rst_offset = MT8183_MMSYS_SW0_RST_B,
++	.rst_tb = mmsys_mt8163_rst_tb,
++	.num_resets = ARRAY_SIZE(mmsys_mt8163_rst_tb),
++};
++
+ static const struct mtk_mmsys_driver_data mt8167_mmsys_driver_data = {
+ 	.clk_driver = "clk-mt8167-mm",
+ 	.routes = mt8167_mmsys_routing_table,
+@@ -461,6 +471,7 @@
+ 	{ .compatible = "mediatek,mt6779-mmsys", .data = &mt6779_mmsys_driver_data },
+ 	{ .compatible = "mediatek,mt6795-mmsys", .data = &mt6795_mmsys_driver_data },
+ 	{ .compatible = "mediatek,mt6797-mmsys", .data = &mt6797_mmsys_driver_data },
++	{ .compatible = "mediatek,mt8163-mmsys", .data = &mt8163_mmsys_driver_data },
+ 	{ .compatible = "mediatek,mt8167-mmsys", .data = &mt8167_mmsys_driver_data },
+ 	{ .compatible = "mediatek,mt8173-mmsys", .data = &mt8173_mmsys_driver_data },
+ 	{ .compatible = "mediatek,mt8183-mmsys", .data = &mt8183_mmsys_driver_data },

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR MIT)
+/*
+ * Amazon Echo Dot 4th Gen (brownie) with the ubi0 NAND partition writable
+ * (both Cortex-A53 cores enabled). Packed into boot-brownie-flash-prod.fit
+ * and boot-brownie-techo5.fit, where t5-ubiattach -DT5_UBI_PROD enforces and
+ * self-tests the kernel TECHO5 UBI volume-table lock (patch 0010).
+ * mtd0..mtd6 stay read-only.
+ */
+/include/ "mt8512-amazon-brownie.dts"
+
+&ubi0_part {
+	/delete-property/ read-only;
+};

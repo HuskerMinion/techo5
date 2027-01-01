@@ -1,0 +1,3 @@
+# The Echo Spot's RTC reads the same on 6.18 as on 4.9 (desk Spot 2026-12-20: 4.9 wrote it after NTP, and
+# 6.18's rtc-mt6397 with patch 0100's 1968 year base set the clock to the right UTC second at the next boot),
+# so 6.18 writes it after NTP too (ntp-event.sh, techo5-lib.sh t5_ntp, echod feature/timezone).

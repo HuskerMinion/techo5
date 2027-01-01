@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Device tree for Amazon Echo Show 5 (1st gen, "checkers", DVT).
+ */
+
+/dts-v1/;
+#include "mt8163-amazon-checkers.dtsi"
+
+/ {
+	model = "Amazon Echo Show 5 (1st gen, DVT)";
+	compatible = "amazon,checkers", "amzn,checkers", "mediatek,mt8163";
+	chassis-type = "embedded";
+
+	/* Stock Amazon LK checks /version before booting the DTB. */
+	version = "dvt";
+};
+
+/* TMP103 board thermistors are depopulated on DVT and PVT (checkers_dvt.dts). */
+&i2c2 {
+	/delete-node/ tmp103@71;
+	/delete-node/ tmp103@72;
+	/delete-node/ tmp103@73;
+};
+
+&thermal_zones {
+	/delete-node/ board0-thermal;
+	/delete-node/ board1-thermal;
+	/delete-node/ board2-thermal;
+};

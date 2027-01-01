@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mmc: pwrseq_simple: honor power-off-delay-us while reset is
+ asserted in pre_power_on
+
+On warm reboots (or fastboot reboot) where the SDIO combo chip was left
+powered with firmware running in SRAM, mmc_start_host() invokes
+mmc_power_up() directly without a preceding mmc_power_off().
+mmc_pwrseq_simple_pre_power_on() asserts reset-gpios, but mmc_power_up()
+only waits 10 ms before mmc_pwrseq_simple_post_power_on() releases it,
+which is too short to discharge and cold-reset an MT7663S combo chip.
+
+Honor power-off-delay-us in mmc_pwrseq_simple_pre_power_on() after
+asserting reset-gpios so the chip always receives a full hardware reset
+pulse on both cold and warm boots.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/drivers/mmc/core/pwrseq_simple.c b/drivers/mmc/core/pwrseq_simple.c
+index 4b47e6c3b..170f922d7 100644
+--- a/drivers/mmc/core/pwrseq_simple.c
++++ b/drivers/mmc/core/pwrseq_simple.c
+@@ -74,6 +74,10 @@ static void mmc_pwrseq_simple_pre_power_on(struct mmc_host *host)
+ 		reset_control_assert(pwrseq->reset_ctrl);
+ 	} else
+ 		mmc_pwrseq_simple_set_gpios_value(pwrseq, 1);
++
++	if (pwrseq->power_off_delay_us)
++		usleep_range(pwrseq->power_off_delay_us,
++			     2 * pwrseq->power_off_delay_us);
+ }
+ 
+ static void mmc_pwrseq_simple_post_power_on(struct mmc_host *host)

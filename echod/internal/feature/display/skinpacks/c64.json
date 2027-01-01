@@ -1,0 +1,16 @@
+{
+  "skin": 1,
+  "id": "c64",
+  "name": "Commodore 64",
+  "colors": {
+    "ground": "#3e3196",
+    "accent": "#ffffff",
+    "text": "#d8d3f4",
+    "dim": "#c7c1eb",
+    "rules": "#7a6ccf"
+  },
+  "font": "c64",
+  "clock": {
+    "backdrop": "c64"
+  }
+}

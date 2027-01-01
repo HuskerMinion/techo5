@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Device tree for Amazon Echo Show 5 (1st gen, "checkers", HVT).
+ */
+
+/dts-v1/;
+#include "mt8163-amazon-checkers.dtsi"
+
+/ {
+	model = "Amazon Echo Show 5 (1st gen, HVT)";
+	compatible = "amazon,checkers", "amzn,checkers", "mediatek,mt8163";
+	chassis-type = "embedded";
+
+	/* Stock Amazon LK checks /version before booting the DTB. */
+	version = "hvt";
+};
+
+/* Proto and HVT use the older iCE40 FPGA bitstream (old_fpga_bdid). */
+&fpga_audio {
+	firmware-name = "i2s_to_spi_4ch_v193.bin";
+};
+
+/* HVT omits cam-pwr-en-gpios and uses active-high camera lens cover switch. */
+&ov9734 {
+	/delete-property/ cam-pwr-en-gpios;
+};
+
+&camera_pins_default {
+	pins_ctrl {
+		pinmux = <MT8163_PIN_23_EINT1__FUNC_GPIO23>;
+	};
+};
+
+&gpio_keys {
+	switch-camera-lens-cover {
+		gpios = <&pio 142 GPIO_ACTIVE_HIGH>;
+	};
+};

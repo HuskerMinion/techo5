@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Device tree for Amazon Echo Show 5 (1st gen, "checkers", EVT).
+ */
+
+/dts-v1/;
+#include "mt8163-amazon-checkers.dtsi"
+
+/ {
+	model = "Amazon Echo Show 5 (1st gen, EVT)";
+	compatible = "amazon,checkers", "amzn,checkers", "mediatek,mt8163";
+	chassis-type = "embedded";
+
+	/* Stock Amazon LK checks /version before booting the DTB. */
+	version = "evt";
+};

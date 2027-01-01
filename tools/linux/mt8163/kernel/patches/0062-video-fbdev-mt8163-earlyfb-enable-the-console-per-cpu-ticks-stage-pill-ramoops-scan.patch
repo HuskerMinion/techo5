@@ -1,0 +1,235 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 62/64] video: fbdev: mt8163_lk_earlyfb: enable the console, per-CPU ticks, stage pill, ramoops scan
+
+Try 4 showed the heartbeat pills but an empty text window. Cause, from
+kernel/printk/printk.c register_console(): console=ttyS0 on the command line
+sets preferred_console, so try_enable_default_console() is skipped, and
+try_enable_preferred_console() finds no console_cmdline entry named
+"mt8163fb" (it returns -ENOENT unless the console is already CON_ENABLED).
+Our console was therefore registered but never enabled, and printk never
+called its write(). Set CON_ENABLED in the console flags.
+
+Also:
+- per-CPU 1 Hz timers (cpuhp online callback, pinned) each paint "n:tt" in a
+  row at y = 24, so a frozen CPU shows as a stopped counter;
+- an "S:" pill shows the stage name the bench init writes to
+  /sys/module/mt8163_lk_earlyfb/parameters/stage;
+- the watchdog pill gains a driver-bound letter (B: mtk_wdt bound, u: device
+  without driver, n: no device) and the TOPRGU kick limit counts kicks
+  instead of boot seconds; stage "reset*" stops the kicks;
+- the ramoops window (0x44410000, 0xe0000) is scanned at early_initcall,
+  before the ramoops driver, and the count of non-zero words and "DBGC"
+  console-zone signatures is logged, to tell whether LK or the previous
+  kernel left data there.
+
+Origin: TECHO5 stage A1 diagnostic work
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/video/fbdev/mt8163_lk_earlyfb.c b/drivers/video/fbdev/mt8163_lk_earlyfb.c
+--- a/drivers/video/fbdev/mt8163_lk_earlyfb.c
++++ b/drivers/video/fbdev/mt8163_lk_earlyfb.c
+@@ -21,9 +21,13 @@
+ #include <linux/ioport.h>
+ #include <linux/kernel.h>
+ #include <linux/memblock.h>
++#include <linux/cpuhotplug.h>
+ #include <linux/mm.h>
++#include <linux/moduleparam.h>
++#include <linux/percpu.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
++#include <linux/of_platform.h>
+ #include <linux/timer.h>
+ #include <linux/timekeeping.h>
+ #include <linux/bits.h>
+@@ -203,7 +207,7 @@
+ static void diag_draw_pill2(const struct diag_surf *s, unsigned int idx,
+ 			    const char *label, u32 bg)
+ {
+-	diag_draw_pill_at(s, 104U + idx * 70U, 44U, label, bg);
++	diag_draw_pill_at(s, 102U + idx * 69U, 44U, label, bg);
+ }
+ 
+ static void diag_redraw_console(const struct diag_surf *s)
+@@ -296,7 +300,7 @@
+ static struct console mt8163_lk_bootcon = {
+ 	.name	= "mt8163fb",
+ 	.write	= diag_bootcon_write,
+-	.flags	= CON_PRINTBUFFER | CON_ANYTIME,
++	.flags	= CON_ENABLED | CON_PRINTBUFFER | CON_ANYTIME,
+ 	.index	= -1,
+ };
+ 
+@@ -656,6 +660,38 @@
+ 	early_iounmap(s.p, DIAG_STRIP_CHUNK_LINES * MT8163_LK_FB_STRIDE);
+ }
+ 
++/*
++ * Report what the ramoops window (0x44410000, 0xe0000) holds at entry, before
++ * the ramoops driver (postcore) touches it: tells whether LK or the previous
++ * kernel left data (non-zero words, "DBGC" console-zone signatures).
++ */
++static void __init diag_scan_ramoops(void)
++{
++	const phys_addr_t base = 0x44410000, size = 0xe0000;
++	u32 nz = 0, dbgc = 0, first = 0;
++	void __iomem *v = ioremap_wc(base, size);
++	u32 off;
++
++	if (!v) {
++		pr_warn("mt8163_earlyfb: ramoops window not mappable\n");
++		return;
++	}
++	for (off = 0; off < size; off += 4) {
++		u32 w = readl_relaxed(v + off);
++
++		if (!w)
++			continue;
++		if (!nz)
++			first = off;
++		nz++;
++		if (w == 0x43474244U)	/* "DBGC" */
++			dbgc++;
++	}
++	iounmap(v);
++	pr_info("mt8163_earlyfb: ramoops window at entry: %u non-zero words, first at +%#x, %u DBGC\n",
++		nz, first, dbgc);
++}
++
+ static int __init mt8163_earlyfb_init_mm(void)
+ {
+ 	struct diag_surf s = { .y_base = 0, .lines = MT8163_LK_FB_HEIGHT };
+@@ -684,6 +720,7 @@
+ 	pr_info("mt8163_earlyfb: LK scanout %pa (vram=%u fps=%u lcm=%s dtb=%s)\n",
+ 		&diag_fb_phys, diag_fb_vram, diag_fb_fps, diag_lcm_name, diag_dtb_ver);
+ 	register_console(&mt8163_lk_bootcon);
++	diag_scan_ramoops();
+ 	return 0;
+ }
+ early_initcall(mt8163_earlyfb_init_mm);
+@@ -720,11 +757,49 @@
+ #define DIAG_WDT_RST		0x08
+ #define DIAG_WDT_RST_RELOAD	0x1971U
+ #define DIAG_WDT_MODE_EN	BIT(0)
+-/* Keep TOPRGU fed for this many seconds so a filmed stall can be read. */
+-#define DIAG_WDT_KICK_MAX_S	100U
++/* Keep TOPRGU fed for this many kicks so a filmed stall can be read. */
++#define DIAG_WDT_KICK_MAX	100U	/* kicks (about one per second), not uptime */
+ 
+ static struct timer_list diag_hb_timer;
++/* Stage label written by the bench init: echo <name> > /sys/module/mt8163_lk_earlyfb/parameters/stage */
++static char diag_stage[8] = "kernel";
++module_param_string(stage, diag_stage, sizeof(diag_stage), 0200);
++static DEFINE_PER_CPU(struct timer_list, diag_cpu_timer);
++static DEFINE_PER_CPU(unsigned int, diag_cpu_ticks);
++
++/* Per-CPU marker row (y = 24): "n:tt", n = CPU, tt = seconds ticked on that CPU mod 100. */
++static void diag_cpu_fn(struct timer_list *t)
++{
++	struct diag_surf s = { .y_base = 0, .lines = MT8163_LK_FB_HEIGHT };
++	unsigned int cpu = smp_processor_id();
++	unsigned int n = this_cpu_inc_return(diag_cpu_ticks);
++	unsigned long flags;
++	char label[8];
++
++	s.p = READ_ONCE(diag_fb_va);
++	if (s.p && cpu < 4U) {
++		snprintf(label, sizeof(label), "%u:%02u", cpu, n % 100U);
++		spin_lock_irqsave(&diag_lock, flags);
++		diag_fill_rect(&s, 152U + cpu * 44U, 24U, 40U, 16U, COL_BG_OUTER);
++		diag_draw_str(&s, 154U + cpu * 44U, 24U, label, COL_FG_SUB, COL_BG_OUTER);
++		wmb();
++		spin_unlock_irqrestore(&diag_lock, flags);
++	}
++	mod_timer(t, jiffies + HZ);
++}
++
++static int diag_cpu_online(unsigned int cpu)
++{
++	struct timer_list *t = this_cpu_ptr(&diag_cpu_timer);
++
++	timer_setup(t, diag_cpu_fn, TIMER_PINNED);
++	mod_timer(t, jiffies + HZ);
++	return 0;
++}
++
+ static void __iomem *diag_wdt;
++static struct device_node *diag_wdt_np;
++static unsigned int diag_kicks;
+ 
+ static void diag_hb_fn(struct timer_list *t)
+ {
+@@ -733,15 +808,27 @@
+ 	u32 mode = 0, len = 0;
+ 	bool kick = false;
+ 	char label[12];
+-
++	char drv = 'n';	/* n: no platform device, u: device but no driver bound, B: mtk_wdt bound */
+ 	unsigned long flags;
+ 
++	if (diag_wdt_np) {
++		struct platform_device *pdev = of_find_device_by_node(diag_wdt_np);
++
++		if (pdev) {
++			drv = pdev->dev.driver ? 'B' : 'u';
++			put_device(&pdev->dev);
++		}
++	}
++
+ 	s.p = READ_ONCE(diag_fb_va);
+ 	if (diag_wdt) {
+ 		mode = readl(diag_wdt + DIAG_WDT_MODE);
+ 		len = readl(diag_wdt + DIAG_WDT_LENGTH);
+-		if ((mode & DIAG_WDT_MODE_EN) && up < DIAG_WDT_KICK_MAX_S) {
++		/* The bench init writes stage "reset" when it wants TOPRGU to reset the unit. */
++		if ((mode & DIAG_WDT_MODE_EN) && diag_kicks < DIAG_WDT_KICK_MAX &&
++		    strncmp(diag_stage, "reset", 5)) {
+ 			writel(DIAG_WDT_RST_RELOAD, diag_wdt + DIAG_WDT_RST);
++			diag_kicks++;
+ 			kick = true;
+ 		}
+ 	}
+@@ -751,20 +838,22 @@
+ 		snprintf(label, sizeof(label), "H:%04llu", up % 10000);
+ 		diag_draw_pill2(&s, 0U, label,
+ 				(up & 1) ? COL_PILL_FB0 : COL_PILL_MM);
+-		snprintf(label, sizeof(label), "W%c%02u%c",
++		snprintf(label, sizeof(label), "W%c%02u%c%c",
+ 			 (mode & DIAG_WDT_MODE_EN) ? 'E' : '-',
+-			 (len & 0xffffU) >> 11, kick ? 'K' : '-');
++			 (len & 0xffffU) >> 11, kick ? 'K' : '-', drv);
+ 		diag_draw_pill2(&s, 1U, label,
+ 				(mode & DIAG_WDT_MODE_EN) ? COL_PILL_SMP_WARN : COL_PILL_IDLE);
+ 		diag_draw_pill2(&s, 2U, system_state >= SYSTEM_RUNNING ? "R:INIT" : "R:----",
+ 				system_state >= SYSTEM_RUNNING ? COL_PILL_SMP_OK : COL_PILL_IDLE);
++		snprintf(label, sizeof(label), "S:%.6s", diag_stage);
++		diag_draw_pill2(&s, 3U, label, COL_PILL_MM);
+ 		wmb();
+ 		spin_unlock_irqrestore(&diag_lock, flags);
+ 	}
+ 
+ 	if (up == 1 || up % 10 == 0)
+-		pr_info("mt8163_earlyfb: hb %llus cpus=%u wdt mode=%#x len=%#x kick=%d\n",
+-			up, num_online_cpus(), mode, len, kick);
++		pr_info("mt8163_earlyfb: hb %llus cpus=%u wdt mode=%#x len=%#x kicks=%u mtk_wdt=%c stage=%s\n",
++			up, num_online_cpus(), mode, len, diag_kicks, drv, diag_stage);
+ 	mod_timer(&diag_hb_timer, jiffies + HZ);
+ }
+ 
+@@ -781,12 +870,13 @@
+ 	np = of_find_compatible_node(NULL, NULL, DIAG_WDT_BASE_COMPAT);
+ 	if (np) {
+ 		diag_wdt = of_iomap(np, 0);
+-		of_node_put(np);
++		diag_wdt_np = np;	/* kept: used to see whether mtk_wdt bound */
+ 	}
+ 	if (!diag_wdt)
+ 		pr_warn("mt8163_earlyfb: TOPRGU not mapped, no watchdog status or kick\n");
+ 	timer_setup(&diag_hb_timer, diag_hb_fn, 0);
+ 	diag_hb_fn(&diag_hb_timer);
++	cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "mt8163_earlyfb:hb", diag_cpu_online, NULL);
+ 	return 0;
+ }
+ subsys_initcall(mt8163_earlyfb_start_heartbeat);

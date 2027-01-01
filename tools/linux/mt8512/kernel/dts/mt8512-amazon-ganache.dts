@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR MIT)
+/* Amazon Echo Dot 4th Gen with clock (ganache). See mt8512-amazon-brownie.dts. */
+/include/ "mt8512-amazon-brownie.dts"
+/include/ "mt8512-amazon-ganache.dtsi"

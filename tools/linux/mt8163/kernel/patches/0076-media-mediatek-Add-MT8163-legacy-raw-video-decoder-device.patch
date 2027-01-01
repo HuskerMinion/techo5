@@ -1,0 +1,1444 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 00:00:00 +0000
+Subject: [PATCH 76/76] media: mediatek: Add MT8163 legacy raw video decoder device (/dev/Vcodec)
+
+Port the thin kernel half of Amazon's 4.9 MT8163 videocodec driver to 6.18 as
+drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.c, so that
+each unit's own vendor userspace (libvcodec and friends, copied from the unit
+at run time, never shipped) can drive the decoder. It is not a V4L2 driver.
+All decoding is done by that userspace; the driver provides:
+
+- a misc device /dev/Vcodec with the 4.9 ioctl numbers and the 32-bit
+  userspace structure layouts (VAL_HW_LOCK_T, VAL_ISR_T, VAL_POWER_T,
+  VAL_MEMORY_T) and the 4.9 return conventions (255 for success, 4 for a
+  lock taken after a timed-out wait, -2 for an interrupt wait timeout);
+  64-bit callers get -ENOTTY;
+- the hardware lock with the owner (mm and handle value) tracked and the lock
+  released when the file that took it is closed;
+- the decode-done interrupt (SPI 212), enabled only while the lock is held,
+  and WAITISR with the caller's timeout;
+- runtime PM: the VDEC power domain, the vdecsys clock, and SMI LARB1 and the
+  IOMMU through the device links the M4U driver creates for its consumers;
+- DMA buffers from the DMA API behind the M4U IOMMU (LARB1 ports), mapped
+  by mmap at an offset equal to the device address the ioctl returns, with
+  the buffer kept alive for as long as it is mapped;
+- mmap of the decoder register window (0x16020000, 0x9000 bytes), filled in
+  by a fault handler only while the caller holds the hardware lock and zapped
+  when the lock is released, so no register access survives power-off (it
+  gets SIGBUS). The vendor libraries also map the vdecsys page read/write and
+  write 1 to +0x00 and +0x18 on every frame, and read bit 4 of +0x00: by
+  default that mapping is a RAM shadow page (+0x00 reads 1), so userspace
+  never reaches the real clock gate registers, and the kernel writes the +0x18
+  value itself at every lock. Parameter gcon_mode=live maps the real page
+  writable instead, through the same lock-gated fault lifecycle, for testing.
+  The SMI LARB1 registers, which the 4.9 driver exposed inside the same
+  0x29000 window, are not mapped, and neither are the encoder, 0x07fff000 and
+  0x10000000 windows of the 4.9 driver;
+- quota (64 MiB per buffer, 128 MiB and 512 buffers) is charged at ALLOC and
+  given back only when the memory is really freed, mappings included;
+- WAITISR belongs to one lock cycle (a generation counter): a wait that
+  outlives its lock never consumes or clears the next owner's decode-done
+  event, and release wakes it;
+- the owner's mm is pinned (mmgrab) and a lock whose owner exited or exec'd
+  is taken over by the next LOCKHW; a lock released because its owner is
+  going away stops the decoder (HW break, VLD soft reset) and powers down
+  synchronously before any buffer is freed;
+- buffers can only be freed or mapped by the process (tgid) that allocated
+  them; the interrupt handler touches only the decoder block.
+
+Dropped: all encoder paths (VENC, VENC_LT, their IRQs and L2C handling),
+the secure-video build option, the debug and DVFS hooks, the CPU loading and
+OPP limit helpers behind VCODEC_GET_CPU_LOADING_INFO and
+VCODEC_SET_CPU_OPP_LIMIT (they only return zeros or do nothing, as in 4.9),
+and the m4u/ION and kernel virtual address hand-out of the buffer ioctls.
+
+The full ioctl table and the open questions are in NOTES-CRONOS-VDEC-KERNEL.md.
+
+Origin: Amazon Echo Show 5 2nd gen 4.9 drivers/misc/mediatek/videocodec/mt8163/videocodec_kernel_driver.c
+Credit: MediaTek Inc. (Legis Lu), vendor driver
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/Documentation/devicetree/bindings/media/mediatek,mt8163-vcodec-legacy.yaml b/Documentation/devicetree/bindings/media/mediatek,mt8163-vcodec-legacy.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/media/mediatek,mt8163-vcodec-legacy.yaml
+@@ -0,0 +1,87 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/media/mediatek,mt8163-vcodec-legacy.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: MediaTek MT8163 legacy raw video decoder device (/dev/Vcodec)
++
++maintainers:
++  - HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
++
++description: |
++  The MediaTek MT8163 video decoder core, driven by the vendor userspace
++  through a raw character device (/dev/Vcodec) with the interface of the
++  vendor 4.9 kernel driver. The decoder masters memory through the M4U IOMMU
++  on SMI LARB1.
++
++properties:
++  compatible:
++    const: mediatek,mt8163-vcodec-legacy
++
++  reg:
++    maxItems: 1
++    description: Decoder core registers (0x16020000).
++
++  interrupts:
++    maxItems: 1
++
++  clocks:
++    items:
++      - description: vdecsys decoder core clock gate
++
++  clock-names:
++    items:
++      - const: vdec
++
++  mediatek,vdecsys:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: |
++      The vdecsys node (0x16000000). The driver writes one register of it
++      after every power-up and, only in its gcon_mode=live test mode, lets
++      userspace map the page.
++
++  iommus:
++    minItems: 1
++    maxItems: 7
++    description: M4U IOMMU ports of the decoder on SMI LARB1.
++
++  power-domains:
++    maxItems: 1
++
++required:
++  - compatible
++  - reg
++  - interrupts
++  - clocks
++  - clock-names
++  - mediatek,vdecsys
++  - iommus
++  - power-domains
++
++additionalProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/clock/mediatek,mt8163-vdecsys.h>
++    #include <dt-bindings/interrupt-controller/arm-gic.h>
++    #include <dt-bindings/memory/mt8163-larb-port.h>
++    #include <dt-bindings/power/mediatek,mt8163-power-controller.h>
++
++    vcodec@16020000 {
++        compatible = "mediatek,mt8163-vcodec-legacy";
++        reg = <0x16020000 0x10000>;
++        interrupts = <GIC_SPI 212 IRQ_TYPE_LEVEL_LOW>;
++        clocks = <&vdecsys CLK_VDEC_CKEN>;
++        clock-names = "vdec";
++        mediatek,vdecsys = <&vdecsys>;
++        iommus = <&iommu M4U_PORT_HW_VDEC_MC_EXT>,
++                 <&iommu M4U_PORT_HW_VDEC_PP_EXT>,
++                 <&iommu M4U_PORT_HW_VDEC_VLD_EXT>,
++                 <&iommu M4U_PORT_HW_VDEC_AVC_MV_EXT>,
++                 <&iommu M4U_PORT_HW_VDEC_PRED_RD_EXT>,
++                 <&iommu M4U_PORT_HW_VDEC_PRED_WR_EXT>,
++                 <&iommu M4U_PORT_HW_VDEC_PPWRAP_EXT>;
++        power-domains = <&spm MT8163_POWER_DOMAIN_VDEC>;
++    };
++...
+diff --git a/drivers/media/platform/mediatek/Kconfig b/drivers/media/platform/mediatek/Kconfig
+--- a/drivers/media/platform/mediatek/Kconfig
++++ b/drivers/media/platform/mediatek/Kconfig
+@@ -6,5 +6,6 @@
+ source "drivers/media/platform/mediatek/jpeg/Kconfig"
+ source "drivers/media/platform/mediatek/mdp/Kconfig"
+ source "drivers/media/platform/mediatek/vcodec/Kconfig"
++source "drivers/media/platform/mediatek/vcodec-legacy/Kconfig"
+ source "drivers/media/platform/mediatek/vpu/Kconfig"
+ source "drivers/media/platform/mediatek/mdp3/Kconfig"
+diff --git a/drivers/media/platform/mediatek/Makefile b/drivers/media/platform/mediatek/Makefile
+--- a/drivers/media/platform/mediatek/Makefile
++++ b/drivers/media/platform/mediatek/Makefile
+@@ -3,5 +3,6 @@
+ obj-y += jpeg/
+ obj-y += mdp/
+ obj-y += vcodec/
++obj-y += vcodec-legacy/
+ obj-y += vpu/
+ obj-y += mdp3/
+diff --git a/drivers/media/platform/mediatek/vcodec-legacy/Kconfig b/drivers/media/platform/mediatek/vcodec-legacy/Kconfig
+new file mode 100644
+--- /dev/null
++++ b/drivers/media/platform/mediatek/vcodec-legacy/Kconfig
+@@ -0,0 +1,19 @@
++# SPDX-License-Identifier: GPL-2.0-only
++config VIDEO_MEDIATEK_MT8163_VCODEC_LEGACY
++	tristate "MediaTek MT8163 legacy raw video codec device (/dev/Vcodec)"
++	depends on ARCH_MEDIATEK || COMPILE_TEST
++	depends on OF && MMU && (COMPAT || COMPILE_TEST)
++	depends on COMMON_CLK && PM
++	help
++	  Raw /dev/Vcodec character device of the MediaTek MT8163 video
++	  decoder, with the ioctl and mmap interface of the vendor 4.9
++	  kernel driver, so that the unit's own vendor userspace can drive
++	  the decoder. It does only power and clocks, the hardware lock, the
++	  decode-done interrupt wait, mapping of the decoder registers and
++	  IOMMU-backed DMA buffers. All decoding runs in userspace. It is not
++	  a V4L2 driver and has no encoder support.
++
++	  Only 32-bit userspace (compat) callers are served.
++
++	  To compile this driver as a module, choose M here: the module
++	  will be called mtk-vcodec-legacy.
+diff --git a/drivers/media/platform/mediatek/vcodec-legacy/Makefile b/drivers/media/platform/mediatek/vcodec-legacy/Makefile
+new file mode 100644
+--- /dev/null
++++ b/drivers/media/platform/mediatek/vcodec-legacy/Makefile
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_VIDEO_MEDIATEK_MT8163_VCODEC_LEGACY) += mtk-vcodec-legacy.o
+diff --git a/drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.c b/drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.c
+@@ -0,0 +1,1235 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * MediaTek MT8163 legacy raw video codec device (/dev/Vcodec), decoder subset.
++ *
++ * Port of the thin kernel half of Amazon's 4.9 MT8163 videocodec driver
++ * (drivers/misc/mediatek/videocodec/mt8163/videocodec_kernel_driver.c,
++ * Copyright (C) 2015 MediaTek Inc., Legis Lu) to Linux 6.18. It keeps the
++ * userspace ABI of that driver (ioctl numbers, the structure layouts a 32-bit
++ * ARM userspace passes, mmap offsets and the return value conventions) so the
++ * vendor userspace libraries on the unit can drive the decoder unchanged.
++ * All decoding is done by that userspace; this driver only provides power and
++ * clocks, a hardware lock with an owner, the decode-done interrupt wait, mmap
++ * of the decoder register windows and IOMMU-backed DMA buffers.
++ *
++ * Ported ioctls (numbers as in the 4.9 header, magic 'M'):
++ *   0x0b WAITISR  0x0d LOCKHW  0x33 UNLOCKHW  0x22 ALLOC_NON_CACHE_BUFFER
++ *   0x23 FREE_NON_CACHE_BUFFER  0x27 INC_PWR_USER  0x28 DEC_PWR_USER
++ *   0x15..0x18 ENC/DEC_EMI_USER counters  0x20 INITHWLOCK  0x21 DEINITHWLOCK
++ *   0x24 SET_THREAD_ID  0x29 GET_CPU_LOADING_INFO  0x30 GET_CORE_LOADING
++ *   0x31 GET_CORE_NUMBER  0x32 SET_CPU_OPP_LIMIT  0x34 MB
++ * Encoder locks and waits get -EOPNOTSUPP. Commands of the driver's magic
++ * that the 4.9 driver did not handle (SYSRAM, PMEM flush and clean, MFV_*)
++ * are ignored with the same success value; other numbers get -ENOTTY.
++ *
++ * Only 32-bit userspace is served: structure layouts are the 32-bit ARM ones.
++ */
++
++#include <linux/bitops.h>
++#include <linux/clk.h>
++#include <linux/compat.h>
++#include <linux/dma-mapping.h>
++#include <linux/err.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/ioctl.h>
++#include <linux/iopoll.h>
++#include <linux/kref.h>
++#include <linux/list.h>
++#include <linux/miscdevice.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/platform_device.h>
++#include <linux/pm_runtime.h>
++#include <linux/sched.h>
++#include <linux/sched/mm.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/spinlock.h>
++#include <linux/uaccess.h>
++#include <linux/wait.h>
++
++#define VC_NAME			"Vcodec"
++
++/* ioctl numbers: identical to the 4.9 videocodec_kernel_driver.h */
++#define VC_IOC_MAGIC		'M'
++#define VCODEC_WAITISR		_IOW(VC_IOC_MAGIC, 0x0b, unsigned int)
++#define VCODEC_LOCKHW		_IOW(VC_IOC_MAGIC, 0x0d, unsigned int)
++#define VCODEC_INC_ENC_EMI_USER	_IOW(VC_IOC_MAGIC, 0x15, unsigned int)
++#define VCODEC_DEC_ENC_EMI_USER	_IOW(VC_IOC_MAGIC, 0x16, unsigned int)
++#define VCODEC_INC_DEC_EMI_USER	_IOW(VC_IOC_MAGIC, 0x17, unsigned int)
++#define VCODEC_DEC_DEC_EMI_USER	_IOW(VC_IOC_MAGIC, 0x18, unsigned int)
++#define VCODEC_INITHWLOCK	_IOW(VC_IOC_MAGIC, 0x20, unsigned int)
++#define VCODEC_DEINITHWLOCK	_IOW(VC_IOC_MAGIC, 0x21, unsigned int)
++#define VCODEC_ALLOC_NON_CACHE_BUFFER _IOW(VC_IOC_MAGIC, 0x22, unsigned int)
++#define VCODEC_FREE_NON_CACHE_BUFFER _IOW(VC_IOC_MAGIC, 0x23, unsigned int)
++#define VCODEC_SET_THREAD_ID	_IOW(VC_IOC_MAGIC, 0x24, unsigned int)
++#define VCODEC_INC_PWR_USER	_IOW(VC_IOC_MAGIC, 0x27, unsigned int)
++#define VCODEC_DEC_PWR_USER	_IOW(VC_IOC_MAGIC, 0x28, unsigned int)
++#define VCODEC_GET_CPU_LOADING_INFO _IOW(VC_IOC_MAGIC, 0x29, unsigned int)
++#define VCODEC_GET_CORE_LOADING	_IOW(VC_IOC_MAGIC, 0x30, unsigned int)
++#define VCODEC_GET_CORE_NUMBER	_IOW(VC_IOC_MAGIC, 0x31, unsigned int)
++#define VCODEC_SET_CPU_OPP_LIMIT _IOW(VC_IOC_MAGIC, 0x32, unsigned int)
++#define VCODEC_UNLOCKHW		_IOW(VC_IOC_MAGIC, 0x33, unsigned int)
++#define VCODEC_MB		_IOW(VC_IOC_MAGIC, 0x34, unsigned int)
++
++/*
++ * The 4.9 handler leaves its switch with "return 0xFF" on every success, so a
++ * successful ioctl returns 255. Keep that. A lock taken after the previous
++ * wait timed out returns 4 (VAL_RESULT_INVALID_ISR); a WAITISR timeout
++ * returns -2.
++ */
++#define VC_RET_OK		0xFF
++#define VC_RET_LOCK_RECOVERED	4
++#define VC_RET_ISR_TIMEOUT	(-2)
++
++/* VAL_DRIVER_TYPE_T values (ordinals in val_types_public.h) */
++enum vc_driver_type {
++	VC_TYPE_NONE = 0,
++	VC_TYPE_H264_ENC = 5,
++	VC_TYPE_MP4_DEC = 2,
++	VC_TYPE_MP4_DEC_ALT = 8,	/* the number the vendor library passes (4.9 header: VC1_SP) */
++	VC_TYPE_H264_DEC = 6,
++	VC_TYPE_MP1_MP2_DEC = 10,
++	VC_TYPE_VP8_DEC = 21,
++	VC_TYPE_VP9_DEC = 23,
++	VC_TYPE_VP8_ENC = 24,
++	VC_TYPE_VC1_ADV_DEC = 25,
++	VC_TYPE_VC1_DEC = 26,
++	VC_TYPE_JPEG_ENC = 27,
++	VC_TYPE_HEVC_ENC = 28,
++	VC_TYPE_HEVC_DEC = 29,
++};
++
++/* Decoder register offsets (from the VDEC core base) used by the ISR */
++#define VDEC_MISC_INT_STATUS	0x0a4	/* MISC + 41 * 4 */
++#define VDEC_INT_DONE		BIT(16)	/* decode done */
++#define VDEC_INT_ACK_MASK	0x11	/* set both, then clear 0x10 */
++#define VDEC_INT_ACK_CLR	0x10
++
++/*
++ * Register windows userspace may map. The 4.9 driver allowed physical
++ * 0x16000000, length up to 0x29000 (vdecsys at 0x16000000, SMI LARB1 at
++ * 0x16010000, decoder at 0x16020000..0x16029000). The LARB1 registers
++ * configure the IOMMU ports of the decoder and are never mapped here; the
++ * gap is left unmapped and faults with SIGBUS.
++ */
++#define VC_GCON_LEN		SZ_4K
++#define VC_VDEC_MAP_LEN		0x9000
++#define VC_ENVELOPE_LEN		0x29000
++
++/* DMA buffer limits */
++#define VC_BUF_MAX		SZ_64M
++#define VC_BUFS_TOTAL_MAX	SZ_128M
++#define VC_BUFS_COUNT_MAX	512
++
++/* decoder stop sequence (the libraries' HW break and VLD soft reset), offsets from the core base */
++#define VDEC_MISC_BREAK		0x100	/* bit 0: request a break */
++#define VDEC_MISC_BREAK_STATUS	0x104	/* (v & 0x11) == 0x11 once stopped */
++#define VDEC_VLD_SOFT_RESET	0x1108	/* VLD + 0x108: 1 then 0 */
++#define VC_STOP_TIMEOUT_US	20000
++
++#define VC_LOCK_WAIT_STEP	HZ	/* 4.9 waits for the lock in 1 s steps */
++
++/*
++ * VAL_MEMORY_T. The two 32-bit layouts a userspace might use are not known
++ * until the vendor libraries are looked at. mem_layout=0 is the layout of
++ * the 4.9 header (u4MemSign first, unions widened to 64 bits, 96 bytes);
++ * mem_layout=1 is the layout the 4.9 compat code decodes (COMPAT_VAL_MEMORY,
++ * 48 bytes, no u4MemSign).
++ */
++struct vc_mem_hdr {
++	__u32 mem_sign;		/*  0 */
++	__u32 mem_type;		/*  4 */
++	__u64 mem_size;		/*  8 */
++	__u64 mem_va;		/* 16 */
++	__u64 mem_pa;		/* 24 */
++	__u32 alignment;	/* 32 */
++	__u32 pad0;		/* 36 */
++	__u64 align_va;		/* 40 */
++	__u64 align_pa;		/* 48 */
++	__u32 mem_codec;	/* 56 */
++	__u32 ion_share_fd;	/* 60 */
++	__u64 ion_handle;	/* 64 */
++	__u64 reserved;		/* 72 */
++	__u64 reserved_size;	/* 80 */
++	__u32 ion_dev_fd;	/* 88 */
++	__u32 pad1;		/* 92 */
++};
++
++struct vc_mem_compat {
++	__u32 mem_type;		/*  0 */
++	__u32 mem_size;		/*  4 */
++	__u32 mem_va;		/*  8 */
++	__u32 mem_pa;		/* 12 */
++	__u32 alignment;	/* 16 */
++	__u32 align_va;		/* 20 */
++	__u32 align_pa;		/* 24 */
++	__u32 mem_codec;	/* 28 */
++	__u32 ion_share_fd;	/* 32 */
++	__u32 ion_handle;	/* 36 */
++	__u32 reserved;		/* 40 */
++	__u32 reserved_size;	/* 44 */
++};
++
++/* VAL_HW_LOCK_T, 32 bytes */
++struct vc_hw_lock {
++	__u32 handle;
++	__u32 handle_size;
++	__u32 lock;
++	__u32 timeout_ms;
++	__u32 reserved;
++	__u32 reserved_size;
++	__u32 driver_type;
++	__u8 secure_inst;
++	__u8 pad[3];
++};
++
++/* VAL_POWER_T, 24 bytes */
++struct vc_power {
++	__u32 handle;
++	__u32 handle_size;
++	__u32 driver_type;
++	__u8 enable;
++	__u8 pad[3];
++	__u32 reserved;
++	__u32 reserved_size;
++};
++
++/* VAL_ISR_T, 96 bytes */
++struct vc_isr {
++	__u32 handle;
++	__u32 handle_size;
++	__u32 driver_type;
++	__u32 isr_function;
++	__u32 reserved;
++	__u32 reserved_size;
++	__u32 timeout_ms;
++	__u32 irq_status_num;
++	__u32 irq_status[16];
++};
++
++/* VAL_VCODEC_CPU_LOADING_INFO_T, 32 bytes */
++struct vc_cpu_loading {
++	__u64 cpu_idle_time;
++	__u64 thread_cpu_time;
++	__u64 sched_clock;
++	__u32 inst_count;
++	__u32 pad;
++};
++
++/* VAL_VCODEC_CORE_LOADING_T */
++struct vc_core_loading {
++	__s32 cpu_id;
++	__s32 loading;
++};
++
++/* VAL_VCODEC_CPU_OPP_LIMIT_T */
++struct vc_cpu_opp_limit {
++	__s32 limited_freq;
++	__s32 limited_cpu;
++	__s32 enable;
++};
++
++static_assert(sizeof(struct vc_mem_hdr) == 96);
++static_assert(sizeof(struct vc_mem_compat) == 48);
++static_assert(sizeof(struct vc_hw_lock) == 32);
++static_assert(sizeof(struct vc_power) == 24);
++static_assert(sizeof(struct vc_isr) == 96);
++static_assert(sizeof(struct vc_cpu_loading) == 32);
++
++static int mem_layout;
++module_param(mem_layout, int, 0444);
++MODULE_PARM_DESC(mem_layout, "32-bit VAL_MEMORY_T layout: 0 = 4.9 header (96 bytes), 1 = 4.9 compat (48 bytes)");
++
++/*
++ * The vendor libraries map the vdecsys page (0x16000000, 0x100 bytes)
++ * read/write at init and, on every frame, write 1 to +0x00 (also
++ * read-modify-write) and +0x18 and read bit 4 of +0x00 (HW break status).
++ * They never touch +0x04, +0x08 or +0x0c. +0x00 and +0x04 are the decoder
++ * clock gate set and clear registers, so the real page is not handed out by
++ * default: "shadow" maps a RAM page whose first word reads 1, and the kernel
++ * itself writes the +0x18 value at every lock. "live" maps the real page
++ * writable, but only through the register fault lifecycle (served while the
++ * faulting process holds the lock, zapped on unlock), for an A/B test.
++ */
++static char *gcon_mode = "shadow";
++module_param(gcon_mode, charp, 0444);
++MODULE_PARM_DESC(gcon_mode, "vdecsys page for userspace: shadow (default, RAM page) or live (real page, lock-gated)");
++
++#define VC_GCON_SYS_REG18	0x18	/* written with 1 after every power-up */
++
++struct vc_dev;
++
++struct vc_buf {
++	struct kref ref;
++	struct list_head node;
++	struct vc_dev *vc;
++	struct file *owner;
++	pid_t owner_tgid;
++	void *cpu;
++	dma_addr_t iova;
++	size_t size;
++	u32 id;
++};
++
++struct vc_dev {
++	struct device *dev;
++	struct miscdevice misc;
++	void __iomem *base;
++	struct clk *clk;
++	int irq;
++
++	phys_addr_t vdec_phys;
++	resource_size_t vdec_len;
++	phys_addr_t gcon_phys;
++
++	/* hardware lock; hw_mutex protects the owner fields and the PM refs */
++	void __iomem *gcon;		/* vdecsys, kernel only */
++	struct page *shadow;		/* RAM stand-in for the vdecsys page */
++	bool gcon_live;
++	struct mutex hw_mutex;
++	bool locked;
++	struct file *owner_file;
++	struct mm_struct *owner_mm;
++	struct address_space *owner_mapping;
++	u32 owner_handle;
++	u32 owner_type;
++	wait_queue_head_t lock_wq;
++
++	/* decode-done event */
++	spinlock_t isr_lock;
++	bool isr_done;
++	u32 lock_gen;		/* bumped at every lock, under isr_lock */
++	wait_queue_head_t isr_wq;
++
++	/* DMA buffers */
++	struct mutex buf_mutex;
++	struct list_head bufs;
++	u32 next_buf_id;
++	spinlock_t quota_lock;	/* charged until the memory is really freed */
++	size_t buf_total;
++	unsigned int buf_count;
++
++	struct mutex emi_mutex;
++	unsigned int dec_emi;
++	unsigned int enc_emi;
++};
++
++static bool vc_is_dec_type(u32 t)
++{
++	switch (t) {
++	case VC_TYPE_MP4_DEC:
++	case VC_TYPE_MP4_DEC_ALT:
++	case VC_TYPE_HEVC_DEC:
++	case VC_TYPE_H264_DEC:
++	case VC_TYPE_MP1_MP2_DEC:
++	case VC_TYPE_VC1_DEC:
++	case VC_TYPE_VC1_ADV_DEC:
++	case VC_TYPE_VP9_DEC:
++	case VC_TYPE_VP8_DEC:
++		return true;
++	default:
++		return false;
++	}
++}
++
++static bool vc_is_enc_type(u32 t)
++{
++	return t == VC_TYPE_H264_ENC || t == VC_TYPE_HEVC_ENC ||
++	       t == VC_TYPE_VP8_ENC || t == VC_TYPE_JPEG_ENC;
++}
++
++static struct vc_dev *to_vc(struct file *file)
++{
++	return container_of(file->private_data, struct vc_dev, misc);
++}
++
++/* ---------------------------------------------------------------- IRQ */
++
++static irqreturn_t vc_irq(int irq, void *data)
++{
++	struct vc_dev *vc = data;
++	u32 st;
++
++	/*
++	 * 4.9 dec_isr() also read the vdecsys status word and bailed out when
++	 * its bit 4 was set. Not done here: the handler only touches the
++	 * decoder block, which is powered while the lock is held (the line is
++	 * enabled only then), and no userspace-writable page can gate it.
++	 */
++	st = readl(vc->base + VDEC_MISC_INT_STATUS);
++	if (!(st & VDEC_INT_DONE))
++		return IRQ_NONE;
++
++	/* clear interrupt */
++	writel(st | VDEC_INT_ACK_MASK, vc->base + VDEC_MISC_INT_STATUS);
++	writel(readl(vc->base + VDEC_MISC_INT_STATUS) & ~VDEC_INT_ACK_CLR,
++	       vc->base + VDEC_MISC_INT_STATUS);
++
++	spin_lock(&vc->isr_lock);
++	vc->isr_done = true;
++	spin_unlock(&vc->isr_lock);
++	wake_up_interruptible(&vc->isr_wq);
++
++	return IRQ_HANDLED;
++}
++
++/* ---------------------------------------------------------- HW lock */
++
++/*
++ * Stop a decode that is in flight: the libraries' HW break (request, wait for
++ * the stopped status) and then the VLD soft reset. Needs the clock on.
++ */
++static void vc_hw_stop(struct vc_dev *vc)
++{
++	u32 v;
++
++	writel(readl(vc->base + VDEC_MISC_BREAK) | 1, vc->base + VDEC_MISC_BREAK);
++	if (readl_poll_timeout(vc->base + VDEC_MISC_BREAK_STATUS, v,
++			       (v & 0x11) == 0x11, 100, VC_STOP_TIMEOUT_US))
++		dev_warn(vc->dev, "decoder did not acknowledge the break\n");
++	writel(1, vc->base + VDEC_VLD_SOFT_RESET);
++	writel(0, vc->base + VDEC_VLD_SOFT_RESET);
++	writel(readl(vc->base + VDEC_MISC_BREAK) & ~1, vc->base + VDEC_MISC_BREAK);
++}
++
++/*
++ * hw_mutex held. forced: the owner is going away with the lock held (file
++ * closed, process gone, unbind), so the decoder may still be running and
++ * must be stopped, and powered down synchronously, before anything it could
++ * DMA into is freed.
++ */
++static void vc_release_hw_locked(struct vc_dev *vc, bool forced)
++{
++	struct mm_struct *mm;
++
++	if (!vc->locked)
++		return;
++
++	/*
++	 * Take the register mappings away before the power goes: the next
++	 * access faults and is only served again while the lock is held.
++	 */
++	unmap_mapping_range(vc->owner_mapping, vc->gcon_phys, VC_ENVELOPE_LEN, 1);
++	disable_irq(vc->irq);
++	if (forced) {
++		vc_hw_stop(vc);
++		pm_runtime_put_sync(vc->dev);
++	} else {
++		pm_runtime_put(vc->dev);
++	}
++
++	mm = vc->owner_mm;
++	vc->owner_file = NULL;
++	vc->owner_mapping = NULL;
++	vc->owner_mm = NULL;
++	vc->owner_handle = 0;
++	vc->owner_type = VC_TYPE_NONE;
++	WRITE_ONCE(vc->locked, false);
++	mmdrop(mm);
++	wake_up_interruptible(&vc->lock_wq);
++	wake_up_interruptible(&vc->isr_wq);	/* a waiter of this cycle must not sleep on */
++}
++
++static bool vc_is_owner(struct vc_dev *vc, u32 handle)
++{
++	return vc->locked && vc->owner_mm == current->mm &&
++	       vc->owner_handle == handle;
++}
++
++static long vc_lockhw(struct vc_dev *vc, struct file *file,
++		      struct vc_hw_lock __user *uarg)
++{
++	struct vc_hw_lock lk;
++	bool waited_out = false;
++	int ret;
++
++	if (copy_from_user(&lk, uarg, sizeof(lk)))
++		return -EFAULT;
++
++	if (vc_is_enc_type(lk.driver_type))
++		return -EOPNOTSUPP;
++	if (!vc_is_dec_type(lk.driver_type)) {
++		dev_info_ratelimited(vc->dev, "LOCKHW: unsupported driver type %u\n",
++				     lk.driver_type);
++		return -EFAULT;		/* 4.9: "Unknown instance" */
++	}
++	/* 4.9 translated the handle address to a physical one and failed
++	 * with -EFAULT if the page was not there
++	 */
++	if (!lk.handle || !access_ok(compat_ptr(lk.handle), 1))
++		return -EFAULT;
++
++	for (;;) {
++		long r;
++
++		mutex_lock(&vc->hw_mutex);
++		if (!vc->locked) {
++			ret = pm_runtime_resume_and_get(vc->dev);
++			if (ret) {
++				mutex_unlock(&vc->hw_mutex);
++				return ret;
++			}
++			if (!vc->gcon_live) {
++				/* 4.9 userspace wrote vdecsys +0x18 itself */
++				writel(1, vc->gcon + VC_GCON_SYS_REG18);
++				*(u32 *)page_address(vc->shadow) = 1;
++			}
++			vc->owner_file = file;
++			vc->owner_mapping = file->f_mapping;
++			mmgrab(current->mm);
++			vc->owner_mm = current->mm;
++			vc->owner_handle = lk.handle;
++			vc->owner_type = lk.driver_type;
++			spin_lock_irq(&vc->isr_lock);
++			vc->isr_done = false;
++			vc->lock_gen++;
++			spin_unlock_irq(&vc->isr_lock);
++			WRITE_ONCE(vc->locked, true);
++			enable_irq(vc->irq);
++			mutex_unlock(&vc->hw_mutex);
++			break;
++		}
++		if (vc->owner_mm && !atomic_read(&vc->owner_mm->mm_users)) {
++			/* the owner exited or exec'd with the lock held */
++			vc_release_hw_locked(vc, true);
++			mutex_unlock(&vc->hw_mutex);
++			continue;
++		}
++		if (vc_is_owner(vc, lk.handle)) {
++			/* 4.9 waited for ever here; fail instead */
++			mutex_unlock(&vc->hw_mutex);
++			return -EDEADLK;
++		}
++		mutex_unlock(&vc->hw_mutex);
++
++		/* 4.9 never stole the lock; it waited in 1 s steps */
++		r = wait_event_interruptible_timeout(vc->lock_wq,
++						     !READ_ONCE(vc->locked),
++						     VC_LOCK_WAIT_STEP);
++		if (r < 0)
++			return -ERESTARTSYS;
++		if (r == 0)
++			waited_out = true;
++	}
++
++	return waited_out ? VC_RET_LOCK_RECOVERED : VC_RET_OK;
++}
++
++static long vc_unlockhw(struct vc_dev *vc, struct vc_hw_lock __user *uarg)
++{
++	struct vc_hw_lock lk;
++
++	if (copy_from_user(&lk, uarg, sizeof(lk)))
++		return -EFAULT;
++
++	if (vc_is_enc_type(lk.driver_type))
++		return -EOPNOTSUPP;
++	if (!vc_is_dec_type(lk.driver_type) || !lk.handle)
++		return -EFAULT;
++
++	mutex_lock(&vc->hw_mutex);
++	if (!vc_is_owner(vc, lk.handle)) {
++		mutex_unlock(&vc->hw_mutex);
++		return -EFAULT;		/* 4.9: not the owner */
++	}
++	vc_release_hw_locked(vc, false);
++	mutex_unlock(&vc->hw_mutex);
++
++	return VC_RET_OK;
++}
++
++static long vc_waitisr(struct vc_dev *vc, struct vc_isr __user *uarg)
++{
++	struct vc_isr isr;
++	bool owner;
++	u32 gen;
++	long r;
++
++	if (copy_from_user(&isr, uarg, sizeof(isr)))
++		return -EFAULT;
++
++	if (vc_is_enc_type(isr.driver_type))
++		return -EOPNOTSUPP;
++	if (!vc_is_dec_type(isr.driver_type) || !isr.handle)
++		return -EFAULT;
++
++	mutex_lock(&vc->hw_mutex);
++	owner = vc_is_owner(vc, isr.handle);
++	spin_lock_irq(&vc->isr_lock);
++	gen = vc->lock_gen;		/* the lock cycle this wait belongs to */
++	spin_unlock_irq(&vc->isr_lock);
++	mutex_unlock(&vc->hw_mutex);
++	if (!owner)
++		return -EFAULT;		/* 4.9: "DO NOT have HWLock" */
++
++	r = wait_event_interruptible_timeout(vc->isr_wq,
++					     READ_ONCE(vc->isr_done) ||
++					     READ_ONCE(vc->lock_gen) != gen ||
++					     !READ_ONCE(vc->locked),
++					     msecs_to_jiffies(isr.timeout_ms));
++
++	spin_lock_irq(&vc->isr_lock);
++	if (vc->lock_gen != gen || !vc->locked) {
++		/* the lock was released (or taken by someone else) meanwhile:
++		 * this wait is stale and must not consume or clear the event
++		 * of the current owner
++		 */
++		spin_unlock_irq(&vc->isr_lock);
++		return -EFAULT;
++	}
++	/* the 4.9 wait clears the flag on every return */
++	vc->isr_done = false;
++	spin_unlock_irq(&vc->isr_lock);
++
++	if (r == 0)
++		return VC_RET_ISR_TIMEOUT;
++	if (r < 0)
++		return -ERESTARTSYS;
++	return VC_RET_OK;
++}
++
++/* -------------------------------------------------------- DMA buffers */
++
++static void vc_quota_uncharge(struct vc_dev *vc, size_t size)
++{
++	spin_lock(&vc->quota_lock);
++	vc->buf_total -= size;
++	vc->buf_count--;
++	spin_unlock(&vc->quota_lock);
++}
++
++static void vc_buf_free(struct kref *ref)
++{
++	struct vc_buf *b = container_of(ref, struct vc_buf, ref);
++
++	dma_free_coherent(b->vc->dev, b->size, b->cpu, b->iova);
++	vc_quota_uncharge(b->vc, b->size);
++	kfree(b);
++}
++
++static void vc_buf_put(struct vc_buf *b)
++{
++	kref_put(&b->ref, vc_buf_free);
++}
++
++/* buf_mutex held; drops the allocation reference */
++static void vc_buf_drop_locked(struct vc_dev *vc, struct vc_buf *b)
++{
++	list_del_init(&b->node);
++	vc_buf_put(b);
++}
++
++static struct vc_buf *vc_buf_find_get(struct vc_dev *vc, dma_addr_t iova)
++{
++	struct vc_buf *b, *found = NULL;
++
++	mutex_lock(&vc->buf_mutex);
++	list_for_each_entry(b, &vc->bufs, node) {
++		if (b->iova == iova && b->owner_tgid == task_tgid_nr(current)) {
++			kref_get(&b->ref);
++			found = b;
++			break;
++		}
++	}
++	mutex_unlock(&vc->buf_mutex);
++
++	return found;
++}
++
++static int vc_mem_get(void __user *uarg, void *buf, size_t *size, u64 *pa)
++{
++	if (mem_layout == 0) {
++		struct vc_mem_hdr *m = buf;
++
++		if (copy_from_user(m, uarg, sizeof(*m)))
++			return -EFAULT;
++		*size = (u32)m->mem_size;
++		*pa = (u32)m->mem_pa;
++	} else {
++		struct vc_mem_compat *m = buf;
++
++		if (copy_from_user(m, uarg, sizeof(*m)))
++			return -EFAULT;
++		*size = m->mem_size;
++		*pa = m->mem_pa;
++	}
++	return 0;
++}
++
++static int vc_mem_put(void __user *uarg, void *buf, u32 pa, u32 id)
++{
++	if (mem_layout == 0) {
++		struct vc_mem_hdr *m = buf;
++
++		m->mem_pa = pa;
++		m->align_pa = pa;
++		m->reserved_size = id;
++		return copy_to_user(uarg, m, sizeof(*m)) ? -EFAULT : 0;
++	} else {
++		struct vc_mem_compat *m = buf;
++
++		m->mem_pa = pa;
++		m->align_pa = pa;
++		m->reserved_size = id;
++		return copy_to_user(uarg, m, sizeof(*m)) ? -EFAULT : 0;
++	}
++}
++
++static long vc_alloc(struct vc_dev *vc, struct file *file, void __user *uarg)
++{
++	union {
++		struct vc_mem_hdr h;
++		struct vc_mem_compat c;
++	} mem;
++	struct vc_buf *b;
++	size_t size;
++	u64 pa;
++	int ret;
++
++	ret = vc_mem_get(uarg, &mem, &size, &pa);
++	if (ret)
++		return ret;
++	if (!size || size > VC_BUF_MAX)
++		return -EINVAL;
++	size = PAGE_ALIGN(size);
++
++	/* charge the quota now; it is given back when the memory is freed */
++	spin_lock(&vc->quota_lock);
++	if (vc->buf_count >= VC_BUFS_COUNT_MAX ||
++	    vc->buf_total + size > VC_BUFS_TOTAL_MAX) {
++		spin_unlock(&vc->quota_lock);
++		return -ENOMEM;
++	}
++	vc->buf_total += size;
++	vc->buf_count++;
++	spin_unlock(&vc->quota_lock);
++
++	b = kzalloc(sizeof(*b), GFP_KERNEL);
++	if (!b) {
++		vc_quota_uncharge(vc, size);
++		return -ENOMEM;
++	}
++
++	b->vc = vc;
++	b->owner = file;
++	b->owner_tgid = task_tgid_nr(current);
++	b->size = size;
++	INIT_LIST_HEAD(&b->node);
++	kref_init(&b->ref);
++	b->cpu = dma_alloc_coherent(vc->dev, size, &b->iova, GFP_KERNEL);
++	if (!b->cpu) {
++		kfree(b);
++		vc_quota_uncharge(vc, size);
++		return -ENOMEM;
++	}
++	/* the buffer is addressed by a 32-bit device address in the ABI */
++	if (upper_32_bits(b->iova)) {
++		vc_buf_put(b);
++		return -ENOMEM;
++	}
++
++	/*
++	 * Neither a kernel address nor a physical one leaves the kernel: the
++	 * device address goes in the "physical address" field (it is also the
++	 * mmap offset) and an opaque buffer id in the reserved field. Copy it
++	 * out before the buffer is published, so a failure drops it only once.
++	 */
++	mutex_lock(&vc->buf_mutex);
++	b->id = ++vc->next_buf_id;
++	mutex_unlock(&vc->buf_mutex);
++	ret = vc_mem_put(uarg, &mem, (u32)b->iova, b->id);
++	if (ret) {
++		vc_buf_put(b);
++		return ret;
++	}
++
++	mutex_lock(&vc->buf_mutex);
++	list_add_tail(&b->node, &vc->bufs);
++	mutex_unlock(&vc->buf_mutex);
++
++	return VC_RET_OK;
++}
++
++static long vc_free(struct vc_dev *vc, void __user *uarg)
++{
++	union {
++		struct vc_mem_hdr h;
++		struct vc_mem_compat c;
++	} mem;
++	struct vc_buf *b;
++	size_t size;
++	u64 pa;
++	int ret;
++
++	ret = vc_mem_get(uarg, &mem, &size, &pa);
++	if (ret)
++		return ret;
++
++	mutex_lock(&vc->buf_mutex);
++	list_for_each_entry(b, &vc->bufs, node) {
++		if (b->iova == pa && b->owner_tgid == task_tgid_nr(current)) {
++			vc_buf_drop_locked(vc, b);
++			mutex_unlock(&vc->buf_mutex);
++			ret = vc_mem_put(uarg, &mem, 0, 0);
++			return ret ? ret : VC_RET_OK;
++		}
++	}
++	mutex_unlock(&vc->buf_mutex);
++
++	return -EINVAL;
++}
++
++/* ------------------------------------------------------------- ioctl */
++
++static long vc_counter_ioctl(struct mutex *lock, unsigned int *counter,
++			     bool inc, unsigned int __user *uarg)
++{
++	unsigned int v;
++
++	mutex_lock(lock);
++	if (inc)
++		(*counter)++;
++	else if (*counter)
++		(*counter)--;
++	v = *counter;
++	mutex_unlock(lock);
++
++	return put_user(v, uarg) ? -EFAULT : VC_RET_OK;
++}
++
++static long vc_compat_ioctl(struct file *file, unsigned int cmd,
++			    unsigned long arg)
++{
++	struct vc_dev *vc = to_vc(file);
++	void __user *uarg = compat_ptr(arg);
++
++	switch (cmd) {
++	case VCODEC_LOCKHW:
++		return vc_lockhw(vc, file, uarg);
++	case VCODEC_UNLOCKHW:
++		return vc_unlockhw(vc, uarg);
++	case VCODEC_WAITISR:
++		return vc_waitisr(vc, uarg);
++	case VCODEC_ALLOC_NON_CACHE_BUFFER:
++		return vc_alloc(vc, file, uarg);
++	case VCODEC_FREE_NON_CACHE_BUFFER:
++		return vc_free(vc, uarg);
++	case VCODEC_INC_DEC_EMI_USER:
++		return vc_counter_ioctl(&vc->emi_mutex, &vc->dec_emi, true, uarg);
++	case VCODEC_DEC_DEC_EMI_USER:
++		return vc_counter_ioctl(&vc->emi_mutex, &vc->dec_emi, false, uarg);
++	case VCODEC_INC_ENC_EMI_USER:
++		return vc_counter_ioctl(&vc->emi_mutex, &vc->enc_emi, true, uarg);
++	case VCODEC_DEC_ENC_EMI_USER:
++		return vc_counter_ioctl(&vc->emi_mutex, &vc->enc_emi, false, uarg);
++	case VCODEC_INC_PWR_USER:
++	case VCODEC_DEC_PWR_USER: {
++		/* 4.9 only read the structure; its L2C code is encoder-only */
++		struct vc_power pw;
++
++		if (copy_from_user(&pw, uarg, sizeof(pw)))
++			return -EFAULT;
++		return VC_RET_OK;
++	}
++	case VCODEC_INITHWLOCK:
++	case VCODEC_DEINITHWLOCK:
++	case VCODEC_SET_THREAD_ID:
++		return VC_RET_OK;	/* empty in 4.9 */
++	case VCODEC_GET_CPU_LOADING_INFO: {
++		struct vc_cpu_loading l = {};
++
++		/* 4.9 returned zeros: its fill-in code was compiled out */
++		return copy_to_user(uarg, &l, sizeof(l)) ? -EFAULT : VC_RET_OK;
++	}
++	case VCODEC_GET_CORE_LOADING: {
++		struct vc_core_loading l;
++
++		if (copy_from_user(&l, uarg, sizeof(l)))
++			return -EFAULT;
++		if (l.cpu_id < 0 || l.cpu_id >= num_possible_cpus())
++			return -EFAULT;
++		/* 4.9 did not fill Loading in either */
++		return copy_to_user(uarg, &l, sizeof(l)) ? -EFAULT : VC_RET_OK;
++	}
++	case VCODEC_GET_CORE_NUMBER: {
++		int n = nr_cpu_ids;
++
++		return copy_to_user(uarg, &n, sizeof(n)) ? -EFAULT : VC_RET_OK;
++	}
++	case VCODEC_SET_CPU_OPP_LIMIT: {
++		struct vc_cpu_opp_limit o;
++
++		if (copy_from_user(&o, uarg, sizeof(o)))
++			return -EFAULT;
++		return VC_RET_OK;	/* no-op in 4.9 */
++	}
++	case VCODEC_MB:
++		mb();
++		return VC_RET_OK;
++	default:
++		/*
++		 * The 4.9 switch ended in "default: log; break;" and then
++		 * "return 0xFF", so every command of the driver's magic that
++		 * it did not handle (MFV_* 0x00-0x0a, PMEM flush and clean
++		 * 0x10/0x11, SYSRAM 0x13/0x14/0x25/0x26) came back as a
++		 * success without doing anything. Do the same for them.
++		 */
++		if (_IOC_TYPE(cmd) == VC_IOC_MAGIC)
++			return VC_RET_OK;
++		return -ENOTTY;
++	}
++}
++
++static long vc_native_ioctl(struct file *file, unsigned int cmd,
++			    unsigned long arg)
++{
++	/* structure layouts are the 32-bit ones */
++	return -ENOTTY;
++}
++
++/* -------------------------------------------------------------- mmap */
++
++static void vc_vma_open(struct vm_area_struct *vma)
++{
++	struct vc_buf *b = vma->vm_private_data;
++
++	kref_get(&b->ref);
++}
++
++static void vc_vma_close(struct vm_area_struct *vma)
++{
++	vc_buf_put(vma->vm_private_data);
++}
++
++static const struct vm_operations_struct vc_buf_vm_ops = {
++	.open = vc_vma_open,
++	.close = vc_vma_close,
++};
++
++static int vc_mmap_buf(struct vc_dev *vc, struct vm_area_struct *vma,
++		       struct vc_buf *b)
++{
++	unsigned long len = vma->vm_end - vma->vm_start;
++	int ret;
++
++	if (len > b->size) {
++		vc_buf_put(b);
++		return -EINVAL;
++	}
++	/* dma_mmap_coherent() wants the offset inside the buffer */
++	vma->vm_pgoff = 0;
++	ret = dma_mmap_coherent(vc->dev, vma, b->cpu, b->iova, len);
++	if (ret) {
++		vc_buf_put(b);
++		return ret;
++	}
++	vm_flags_set(vma, VM_DONTEXPAND);
++	/* the reference from vc_buf_find_get() now belongs to the mapping */
++	vma->vm_private_data = b;
++	vma->vm_ops = &vc_buf_vm_ops;
++	return 0;
++}
++
++static bool vc_overlaps(u64 start, u64 len, u64 w_start, u64 w_len)
++{
++	return start < w_start + w_len && start + len > w_start;
++}
++
++/*
++ * Register mappings are filled in on demand, and only while the hardware
++ * lock is held by the faulting process: vc_release_hw_locked() zaps them
++ * before the clocks and the power domain go away, so a stale access gets
++ * SIGBUS instead of hanging the bus. The real vdecsys page (clock gates) is
++ * only served in gcon_mode=live, through the same lifecycle.
++ */
++static vm_fault_t vc_reg_fault(struct vm_fault *vmf)
++{
++	struct vm_area_struct *vma = vmf->vma;
++	struct vc_dev *vc = to_vc(vma->vm_file);
++	u64 phys = ((u64)vma->vm_pgoff << PAGE_SHIFT) +
++		   (vmf->address - vma->vm_start);
++	vm_fault_t ret = VM_FAULT_SIGBUS;
++
++	if (!vc_overlaps(phys, PAGE_SIZE, vc->vdec_phys, VC_VDEC_MAP_LEN) &&
++	    !(vc->gcon_live && vc_overlaps(phys, PAGE_SIZE, vc->gcon_phys, VC_GCON_LEN)))
++		return VM_FAULT_SIGBUS;
++
++	mutex_lock(&vc->hw_mutex);
++	if (vc->locked && vc->owner_mm == vma->vm_mm)
++		ret = vmf_insert_pfn_prot(vma, vmf->address, phys >> PAGE_SHIFT,
++					  vma->vm_page_prot);
++	mutex_unlock(&vc->hw_mutex);
++
++	return ret;
++}
++
++static const struct vm_operations_struct vc_reg_vm_ops = {
++	.fault = vc_reg_fault,
++};
++
++static int vc_mmap(struct file *file, struct vm_area_struct *vma)
++{
++	struct vc_dev *vc = to_vc(file);
++	unsigned long len = vma->vm_end - vma->vm_start;
++	u64 off = (u64)vma->vm_pgoff << PAGE_SHIFT;
++	struct vc_buf *b;
++
++	if (!(vma->vm_flags & VM_SHARED))
++		return -EINVAL;
++
++	/* a DMA buffer: the offset is its device address, the length fits it */
++	b = vc_buf_find_get(vc, off);
++	if (b)
++		return vc_mmap_buf(vc, vma, b);
++
++	/* the vdecsys page: one page at its address, nothing else */
++	if (off == vc->gcon_phys && len && len <= PAGE_SIZE && !vc->gcon_live) {
++		/* RAM shadow: keeps the real clock gates out of userspace */
++		vm_flags_set(vma, VM_DONTEXPAND | VM_DONTDUMP);
++		vma->vm_pgoff = 0;	/* keep it out of the register zap range */
++		return vm_insert_page(vma, vma->vm_start, vc->shadow);
++	}
++
++	/* otherwise only the decoder register window (and live vdecsys) */
++	if (!len || off + len < off)
++		return -EINVAL;
++	if (!(off >= vc->vdec_phys && off + len <= vc->vdec_phys + VC_VDEC_MAP_LEN) &&
++	    !(vc->gcon_live && off == vc->gcon_phys && len <= PAGE_SIZE))
++		return -EINVAL;
++
++	/* a mapping that is not writable can never become so */
++	if (!(vma->vm_flags & VM_WRITE))
++		vm_flags_clear(vma, VM_MAYWRITE);
++	vm_flags_set(vma, VM_IO | VM_PFNMAP | VM_DONTEXPAND | VM_DONTDUMP);
++	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
++	vma->vm_ops = &vc_reg_vm_ops;
++	return 0;
++}
++
++/* ------------------------------------------------------- open/release */
++
++static int vc_open(struct inode *inode, struct file *file)
++{
++	return 0;	/* file->private_data is the misc device */
++}
++
++static int vc_release(struct inode *inode, struct file *file)
++{
++	struct vc_dev *vc = to_vc(file);
++	struct vc_buf *b, *tmp;
++
++	mutex_lock(&vc->hw_mutex);
++	if (vc->locked && vc->owner_file == file)
++		vc_release_hw_locked(vc, true);
++	mutex_unlock(&vc->hw_mutex);
++
++	mutex_lock(&vc->buf_mutex);
++	list_for_each_entry_safe(b, tmp, &vc->bufs, node)
++		if (b->owner == file)
++			vc_buf_drop_locked(vc, b);
++	mutex_unlock(&vc->buf_mutex);
++
++	return 0;
++}
++
++static const struct file_operations vc_fops = {
++	.owner = THIS_MODULE,
++	.open = vc_open,
++	.release = vc_release,
++	.unlocked_ioctl = vc_native_ioctl,
++	.compat_ioctl = vc_compat_ioctl,
++	.mmap = vc_mmap,
++};
++
++/* --------------------------------------------------------------- PM */
++
++static int vc_runtime_suspend(struct device *dev)
++{
++	struct vc_dev *vc = dev_get_drvdata(dev);
++
++	clk_disable_unprepare(vc->clk);
++	return 0;
++}
++
++static int vc_runtime_resume(struct device *dev)
++{
++	struct vc_dev *vc = dev_get_drvdata(dev);
++
++	return clk_prepare_enable(vc->clk);
++}
++
++static int vc_suspend(struct device *dev)
++{
++	struct vc_dev *vc = dev_get_drvdata(dev);
++	bool busy;
++
++	/* 4.9 refused to suspend while the decoder was in use */
++	if (!mutex_trylock(&vc->hw_mutex))
++		return -EBUSY;
++	busy = vc->locked;
++	mutex_unlock(&vc->hw_mutex);
++	if (busy) {
++		dev_err(dev, "decoder in use, refusing to suspend\n");
++		return -EBUSY;
++	}
++	return pm_runtime_force_suspend(dev);
++}
++
++static int vc_resume(struct device *dev)
++{
++	return pm_runtime_force_resume(dev);
++}
++
++static const struct dev_pm_ops vc_pm_ops = {
++	SYSTEM_SLEEP_PM_OPS(vc_suspend, vc_resume)
++	RUNTIME_PM_OPS(vc_runtime_suspend, vc_runtime_resume, NULL)
++};
++
++/* ------------------------------------------------------------ probe */
++
++static void vc_free_shadow(void *page)
++{
++	__free_page(page);
++}
++
++static int vc_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct device_node *np = dev->of_node;
++	struct device_node *sys;
++	struct resource *res, gres;
++	struct vc_dev *vc;
++	int ret;
++
++	vc = devm_kzalloc(dev, sizeof(*vc), GFP_KERNEL);
++	if (!vc)
++		return -ENOMEM;
++	vc->dev = dev;
++	mutex_init(&vc->hw_mutex);
++	mutex_init(&vc->buf_mutex);
++	mutex_init(&vc->emi_mutex);
++	spin_lock_init(&vc->isr_lock);
++	spin_lock_init(&vc->quota_lock);
++	init_waitqueue_head(&vc->lock_wq);
++	init_waitqueue_head(&vc->isr_wq);
++	INIT_LIST_HEAD(&vc->bufs);
++	platform_set_drvdata(pdev, vc);
++
++	if (mem_layout != 0 && mem_layout != 1)
++		return dev_err_probe(dev, -EINVAL, "mem_layout must be 0 or 1\n");
++	if (!gcon_mode || (strcmp(gcon_mode, "shadow") && strcmp(gcon_mode, "live")))
++		return dev_err_probe(dev, -EINVAL, "gcon_mode must be shadow or live\n");
++	vc->gcon_live = !strcmp(gcon_mode, "live");
++
++	vc->base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
++	if (IS_ERR(vc->base))
++		return PTR_ERR(vc->base);
++	vc->vdec_phys = res->start;
++	vc->vdec_len = resource_size(res);
++	if (vc->vdec_len < VC_VDEC_MAP_LEN || !PAGE_ALIGNED(vc->vdec_phys))
++		return dev_err_probe(dev, -EINVAL, "bad decoder register range\n");
++
++	sys = of_parse_phandle(np, "mediatek,vdecsys", 0);
++	if (!sys)
++		return dev_err_probe(dev, -EINVAL, "no mediatek,vdecsys\n");
++	ret = of_address_to_resource(sys, 0, &gres);
++	of_node_put(sys);
++	if (ret)
++		return ret;
++	vc->gcon_phys = gres.start;
++	/* the windows must sit where the 4.9 envelope puts them */
++	if (vc->vdec_phys != vc->gcon_phys + 0x20000 ||
++	    !PAGE_ALIGNED(vc->gcon_phys))
++		return dev_err_probe(dev, -EINVAL, "unexpected register layout\n");
++
++	/* kernel-only view of vdecsys (no region request: the clock driver owns it) */
++	vc->gcon = devm_ioremap(dev, vc->gcon_phys, VC_GCON_LEN);
++	if (!vc->gcon)
++		return -ENOMEM;
++	vc->shadow = alloc_page(GFP_KERNEL | __GFP_ZERO);
++	if (!vc->shadow)
++		return -ENOMEM;
++	ret = devm_add_action_or_reset(dev, vc_free_shadow, vc->shadow);
++	if (ret)
++		return ret;
++	*(u32 *)page_address(vc->shadow) = 1;	/* bit 0 set, bit 4 (HW break) clear */
++
++	vc->clk = devm_clk_get(dev, "vdec");
++	if (IS_ERR(vc->clk))
++		return dev_err_probe(dev, PTR_ERR(vc->clk), "vdec clock\n");
++
++	vc->irq = platform_get_irq(pdev, 0);
++	if (vc->irq < 0)
++		return vc->irq;
++
++	/* the decoder masters the bus through the IOMMU, 32-bit addresses */
++	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
++	if (ret)
++		return ret;
++
++	/* enabled only while the hardware lock is held */
++	ret = devm_request_irq(dev, vc->irq, vc_irq, IRQF_NO_AUTOEN,
++			       dev_name(dev), vc);
++	if (ret)
++		return dev_err_probe(dev, ret, "decoder interrupt\n");
++
++	ret = devm_pm_runtime_enable(dev);
++	if (ret)
++		return ret;
++
++	vc->misc.minor = MISC_DYNAMIC_MINOR;
++	vc->misc.name = VC_NAME;
++	vc->misc.mode = 0600;
++	vc->misc.fops = &vc_fops;
++	vc->misc.parent = dev;
++	ret = misc_register(&vc->misc);
++	if (ret)
++		return dev_err_probe(dev, ret, "misc_register\n");
++
++	dev_info(dev, "/dev/%s: decoder only, 32-bit userspace, mem_layout %d, gcon %s\n",
++		 VC_NAME, mem_layout, gcon_mode);
++	return 0;
++}
++
++static void vc_remove(struct platform_device *pdev)
++{
++	struct vc_dev *vc = platform_get_drvdata(pdev);
++	struct vc_buf *b, *tmp;
++
++	misc_deregister(&vc->misc);
++
++	mutex_lock(&vc->hw_mutex);
++	vc_release_hw_locked(vc, true);
++	mutex_unlock(&vc->hw_mutex);
++
++	mutex_lock(&vc->buf_mutex);
++	list_for_each_entry_safe(b, tmp, &vc->bufs, node)
++		vc_buf_drop_locked(vc, b);
++	mutex_unlock(&vc->buf_mutex);
++}
++
++static const struct of_device_id vc_of_match[] = {
++	{ .compatible = "mediatek,mt8163-vcodec-legacy" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, vc_of_match);
++
++static struct platform_driver vc_driver = {
++	.probe = vc_probe,
++	.remove = vc_remove,
++	.driver = {
++		.name = "mtk-vcodec-legacy",
++		.of_match_table = vc_of_match,
++		.suppress_bind_attrs = true,
++		.pm = pm_ptr(&vc_pm_ops),
++	},
++};
++module_platform_driver(vc_driver);
++
++MODULE_DESCRIPTION("MediaTek MT8163 legacy raw video decoder device (/dev/Vcodec)");
++MODULE_LICENSE("GPL");

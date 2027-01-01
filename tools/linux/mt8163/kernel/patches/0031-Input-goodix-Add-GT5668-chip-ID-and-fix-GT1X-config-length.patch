@@ -1,0 +1,57 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 31/32] Input: goodix - add GT5668 chip ID and fix GT1X config length
+
+Echo Spot ("rook") touch controllers bind via "goodix,gt5688" in DT and
+report ASCII product ID "5668" (GT5668, sibling of GT5663/GT5688 in the
+GT1X family) at GOODIX_REG_ID (0x8140). Because "5668" was missing from
+goodix_chip_ids[], goodix_get_chip_data() fell back to gt9x_chip_data
+(config register 0x8047 and 8-bit checksum instead of 0x8050 and 16-bit
+big-endian checksum), reading zeroes for resolution, contact count, and
+IRQ trigger polarity.
+
+In addition, gt1x_chip_data set .config_len to GOODIX_CONFIG_GT9X_LENGTH
+(240) instead of the 239-byte GT1X register span (0x8050..0x813E: 236
+even config bytes, 2-byte big-endian checksum at 0x813C..0x813D, and
+1-byte config_fresh flag at 0x813E). With config_len = 240, raw_cfg_len
+(len - 3 = 237) was odd, causing goodix_calc_cfg_checksum_16() to
+include byte 237 in its sum and write the checksum and config_fresh
+flag one byte past their registers on resume.
+
+Add "5668" to goodix_chip_ids[] and define GOODIX_CONFIG_GT1X_LENGTH
+(239) for gt1x_chip_data.
+
+Origin: TECHO5 stage A2 (GT5668/GT5688 chip ID and 239-byte GT1X config)
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+ drivers/input/touchscreen/goodix.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/input/touchscreen/goodix.c b/drivers/input/touchscreen/goodix.c
+--- a/drivers/input/touchscreen/goodix.c
++++ b/drivers/input/touchscreen/goodix.c
+@@ -38,6 +38,7 @@
+ #define GOODIX_CONFIG_MIN_LENGTH	186
+ #define GOODIX_CONFIG_911_LENGTH	186
+ #define GOODIX_CONFIG_967_LENGTH	228
++#define GOODIX_CONFIG_GT1X_LENGTH	239
+ #define GOODIX_CONFIG_GT9X_LENGTH	240
+ 
+ #define GOODIX_BUFFER_STATUS_READY	BIT(7)
+@@ -69,7 +70,7 @@ static void goodix_calc_cfg_checksum_16(struct goodix_ts_data *ts);
+ 
+ static const struct goodix_chip_data gt1x_chip_data = {
+ 	.config_addr		= GOODIX_GT1X_REG_CONFIG_DATA,
+-	.config_len		= GOODIX_CONFIG_GT9X_LENGTH,
++	.config_len		= GOODIX_CONFIG_GT1X_LENGTH,
+ 	.check_config		= goodix_check_cfg_16,
+ 	.calc_config_checksum	= goodix_calc_cfg_checksum_16,
+ };
+@@ -99,6 +100,7 @@ static const struct goodix_chip_id goodix_chip_ids[] = {
+ 	{ .id = "1151", .data = &gt1x_chip_data },
+ 	{ .id = "1158", .data = &gt1x_chip_data },
+ 	{ .id = "5663", .data = &gt1x_chip_data },
++	{ .id = "5668", .data = &gt1x_chip_data },
+ 	{ .id = "5688", .data = &gt1x_chip_data },
+ 	{ .id = "917S", .data = &gt1x_chip_data },
+ 	{ .id = "9286", .data = &gt1x_chip_data },

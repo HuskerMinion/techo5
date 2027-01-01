@@ -1,0 +1,2189 @@
+From: TECHO5 contributors <28571744+HuskerMinion@users.noreply.github.com>
+Subject: [PATCH 3/5] wifi: mt7668: fix compiler warnings and bugs for -Werror on arm and arm64
+SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
+
+Fix all warnings surfaced by GCC 15 and Linux 6.18 KBUILD_CFLAGS
+(-Wmissing-prototypes, -Wcast-function-type, -Wstringop-overread,
+-Wrestrict, -Wimplicit-fallthrough, -Wmisleading-indentation,
+-Wempty-body, -Waddress, -Wenum-conversion, -Wunused-but-set-parameter)
+so the module builds cleanly with -Werror enabled on both 32-bit arm
+and 64-bit arm64:
+
+- mgmt/rsn.c: fix an 802.11w AP SA Query timer callback signature mismatch
+  where rsnApStartSaQueryTimer (3 parameters) was cast to
+  PFN_MGMT_TIMEOUT_FUNC (2 parameters); add a 2-argument
+  rsnApSaQueryTimeout wrapper and declare rsnApStopSaQuery /
+  rsnApSaQueryRequest in include/mgmt/rsn.h.
+- mgmt/p2p_role_fsm.c: pass BSS_TYPE_P2P_DEVICE instead of
+  OP_MODE_P2P_DEVICE to scanReportBss2Cfg80211().
+- include/nic_cmd_event.h: convert WIFI_EVENT_T::aucBuffer[0] to a C99
+  flexible array member so strncmp() on event payloads does not trip
+  -Wstringop-overread.
+- common/wlan_lib.c: bound wlanCfgSetChip's kalStrnCpy() by sizeof(aucValue)
+  rather than CHIP_CONFIG_RESP_SIZE (destination is already zeroed).
+- os/linux/gl_wext_priv.c: copy pcCommand to a temporary buffer before
+  formatting an unsupported-command error back into pcCommand.
+- os/linux/gl_wext.c: remove unreferenced by-value MAP_CHANNEL_ID_TO_KHZ().
+- include/debug.h, os/linux/include/gl_kal.h, include/nic/hal.h: use
+  do {} while (0) for disabled ASSERT and wake-lock macros, and remove the
+  empty else statement in HAL_PORT_WR.
+- nic/nic.c, os/linux/gl_cfg80211.c: fix misleading indentation after
+  unbraced if statements, remove redundant non-NULL array-element address
+  checks, and add explicit enum casts for TDLS operations.
+- common/wlan_oid.c, common/wlan_lib.c, mgmt/rlm_domain.c, mgmt/scan.c,
+  mgmt/p2p_func.c: replace fallthrough comments with explicit fallthrough;
+  attributes.
+- Include own headers in gl_hook_api.c, p2p_dev_state.c, and
+  p2p_role_state.c; declare cross-unit helpers in gl_os.h, gl_cfg80211.h,
+  and hal.h; mark file-local helpers static.
+
+---
+--- a/chips/mt7668.c
++++ b/chips/mt7668.c
+@@ -87,7 +87,7 @@
+ ********************************************************************************
+ */
+ 
+-VOID
++static VOID
+ mt7668ConstructFirmwarePrio(P_GLUE_INFO_T prGlueInfo, PPUINT_8 apucNameTable,
+ PPUINT_8 apucName, PUINT_8 pucNameIdx, UINT_8 ucMaxNameIdx)
+ {
+--- a/common/wlan_lib.c
++++ b/common/wlan_lib.c
+@@ -1253,7 +1253,7 @@
+ 	return rStatus;
+ }				/* end of wlanSendCommandMthread() */
+ 
+-VOID wlanTxCmdDoneCb(IN P_ADAPTER_T prAdapter, IN P_CMD_INFO_T prCmdInfo)
++static VOID wlanTxCmdDoneCb(IN P_ADAPTER_T prAdapter, IN P_CMD_INFO_T prCmdInfo)
+ {
+ 
+ 	KAL_SPIN_LOCK_DECLARATION();
+@@ -1437,7 +1437,7 @@
+ * \retval none
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID wlanClearTxOidCommand(IN P_ADAPTER_T prAdapter)
++static VOID wlanClearTxOidCommand(IN P_ADAPTER_T prAdapter)
+ {
+ 	QUE_T rTempCmdQue;
+ 	P_QUE_T prTempCmdQue = &rTempCmdQue;
+@@ -2414,7 +2414,7 @@
+ }
+ 
+ #if CFG_ENABLE_FW_DOWNLOAD
+-VOID wlanImageSectionGetFwInfo(IN P_ADAPTER_T prAdapter,
++static VOID wlanImageSectionGetFwInfo(IN P_ADAPTER_T prAdapter,
+ 			       IN PVOID pvFwImageMapFile, IN UINT_32 u4FwImageFileLength,
+ 			       IN UINT_8 ucTotSecNum, IN UINT_8 ucCurSecNum, IN ENUM_IMG_DL_IDX_T eDlIdx,
+ 			       OUT PUINT_32 pu4StartOffset, OUT PUINT_32 pu4Addr, OUT PUINT_32 pu4Len,
+@@ -2531,7 +2531,7 @@
+ 	}
+ }
+ #endif
+-VOID wlanImageSectionGetPatchInfo(IN P_ADAPTER_T prAdapter,
++static VOID wlanImageSectionGetPatchInfo(IN P_ADAPTER_T prAdapter,
+ 				  IN PVOID pvFwImageMapFile, IN UINT_32 u4FwImageFileLength,
+ 				  IN UINT_8 ucTotSecNum, IN UINT_8 ucCurSecNum, IN ENUM_IMG_DL_IDX_T eDlIdx,
+ 				  OUT PUINT_32 pu4StartOffset, OUT PUINT_32 pu4Addr, OUT PUINT_32 pu4Len,
+@@ -2567,7 +2567,7 @@
+ 	kalMemCopy(&prAdapter->rVerInfo.rPatchHeader, prPatchFormat, sizeof(PATCH_FORMAT_T));
+ }
+ 
+-VOID wlanImageSectionGetInfo(IN P_ADAPTER_T prAdapter,
++static VOID wlanImageSectionGetInfo(IN P_ADAPTER_T prAdapter,
+ 			     IN PVOID pvFwImageMapFile, IN UINT_32 u4FwImageFileLength,
+ 			     IN UINT_8 ucTotSecNum, IN UINT_8 ucCurSecNum, IN ENUM_IMG_DL_IDX_T eDlIdx,
+ 			     OUT PUINT_32 pu4StartOffset, OUT PUINT_32 pu4Addr, OUT PUINT_32 pu4Len,
+@@ -2798,7 +2798,7 @@
+ *         WLAN_STATUS_FAILURE
+ */
+ /*----------------------------------------------------------------------------*/
+-WLAN_STATUS wlanPatchRecvSemaResp(IN P_ADAPTER_T prAdapter, IN UINT_8 ucCmdSeqNum, OUT PUINT_8 pucPatchStatus)
++static WLAN_STATUS wlanPatchRecvSemaResp(IN P_ADAPTER_T prAdapter, IN UINT_8 ucCmdSeqNum, OUT PUINT_8 pucPatchStatus)
+ {
+ 	UINT_8 aucBuffer[sizeof(INIT_HIF_RX_HEADER_T) + sizeof(INIT_EVENT_CMD_RESULT)];
+ 	P_INIT_HIF_RX_HEADER_T prInitHifRxHeader;
+@@ -2857,7 +2857,7 @@
+ * @return (none)
+ */
+ /*----------------------------------------------------------------------------*/
+-WLAN_STATUS wlanPatchSendSemaControl(IN P_ADAPTER_T prAdapter, OUT PUINT_8 pucSeqNum)
++static WLAN_STATUS wlanPatchSendSemaControl(IN P_ADAPTER_T prAdapter, OUT PUINT_8 pucSeqNum)
+ {
+ 	P_CMD_INFO_T prCmdInfo;
+ 	P_INIT_HIF_TX_HEADER_T prInitHifTxHeader;
+@@ -2909,7 +2909,7 @@
+ 	return u4Status;
+ }
+ 
+-BOOLEAN wlanPatchIsDownloaded(IN P_ADAPTER_T prAdapter)
++static BOOLEAN wlanPatchIsDownloaded(IN P_ADAPTER_T prAdapter)
+ {
+ 	UINT_8 ucSeqNum, ucPatchStatus;
+ 	WLAN_STATUS rStatus;
+@@ -2951,7 +2951,7 @@
+ 
+ }
+ 
+-WLAN_STATUS wlanPatchSendComplete(IN P_ADAPTER_T prAdapter)
++static WLAN_STATUS wlanPatchSendComplete(IN P_ADAPTER_T prAdapter)
+ {
+ 	P_CMD_INFO_T prCmdInfo;
+ 	P_INIT_HIF_TX_HEADER_T prInitHifTxHeader;
+@@ -5206,7 +5206,7 @@
+ #endif
+ 
+ #if CFG_SUPPORT_NVRAM_5G
+-WLAN_STATUS wlanLoadManufactureData_5G(IN P_ADAPTER_T prAdapter, IN P_REG_INFO_T prRegInfo)
++static WLAN_STATUS wlanLoadManufactureData_5G(IN P_ADAPTER_T prAdapter, IN P_REG_INFO_T prRegInfo)
+ {
+ 
+ 	P_BANDEDGE_5G_T pr5GBandEdge;
+@@ -6251,7 +6251,7 @@
+ 	}
+ }
+ 
+-VOID wlanDumpAllBssStatistics(IN P_ADAPTER_T prAdapter)
++static VOID wlanDumpAllBssStatistics(IN P_ADAPTER_T prAdapter)
+ {
+ 	P_BSS_INFO_T prBssInfo;
+ 	/* ENUM_WMM_ACI_T eAci; */
+@@ -6605,7 +6605,7 @@
+ 	return WLAN_STATUS_SUCCESS;
+ }
+ 
+-VOID wlanSetNicResourceParameters(IN P_ADAPTER_T prAdapter)
++static VOID wlanSetNicResourceParameters(IN P_ADAPTER_T prAdapter)
+ {
+ 	UINT_8 string[128], idx;
+ 	UINT_32 u4share;
+@@ -7325,7 +7325,7 @@
+ 
+ 		rChipConfigInfo.ucType = CHIP_CONFIG_TYPE_WO_RESPONSE;
+ 		rChipConfigInfo.u2MsgSize = kalStrnLen(aucValue, WLAN_CFG_VALUE_LEN_MAX);
+-		kalStrnCpy(rChipConfigInfo.aucCmd, aucValue, CHIP_CONFIG_RESP_SIZE);
++		kalStrnCpy(rChipConfigInfo.aucCmd, aucValue, sizeof(aucValue));
+ 
+ 		rStatus = kalIoctl(prGlueInfo,
+ 				   wlanoidSetChipConfig,
+@@ -7548,7 +7548,7 @@
+ 
+ }
+ 
+-VOID wlanCfgRecordValue(IN P_ADAPTER_T prAdapter, const PCHAR pucKey, UINT_32 u4Value)
++static VOID wlanCfgRecordValue(IN P_ADAPTER_T prAdapter, const PCHAR pucKey, UINT_32 u4Value)
+ {
+ 	P_WLAN_CFG_ENTRY_T prWlanCfgEntry;
+ 	UINT_8 aucBuf[WLAN_CFG_VALUE_LEN_MAX];
+@@ -7772,7 +7772,7 @@
+ 	UINT_32 maxSize;
+ };
+ 
+-INT_32 wlanCfgFindNextToken(struct WLAN_CFG_PARSE_STATE_S *state)
++static INT_32 wlanCfgFindNextToken(struct WLAN_CFG_PARSE_STATE_S *state)
+ {
+ 	CHAR *x = state->ptr;
+ 	CHAR *s;
+@@ -7877,6 +7877,7 @@
+ 					x++;
+ 					continue;
+ 				}
++				fallthrough;
+ 			case '\n':
+ 				/* \ <lf> -> line continuation */
+ 				x++;
+@@ -7985,7 +7986,7 @@
+ }
+ #endif
+ 
+-WLAN_STATUS
++static WLAN_STATUS
+ wlanCfgParseAddEntry(IN P_ADAPTER_T prAdapter,
+ 		     PUINT_8 pucKeyHead, PUINT_8 pucKeyTail, PUINT_8 pucValueHead, PUINT_8 pucValueTail)
+ {
+@@ -8039,7 +8040,7 @@
+ 
+ #if CFG_SUPPORT_EASY_DEBUG
+ 
+-INT_8 atoi(UCHAR ch)
++static INT_8 atoi(UCHAR ch)
+ {
+ 	if (ch >= 'a' && ch <= 'f')
+ 		return ch - 87;
+@@ -8051,7 +8052,7 @@
+ 	return 0;
+ }
+ 
+-WLAN_STATUS wlanCfgParseToFW(PCHAR *args, PCHAR args_size, UCHAR nargs, PCHAR buffer, UCHAR times)
++static WLAN_STATUS wlanCfgParseToFW(PCHAR *args, PCHAR args_size, UCHAR nargs, PCHAR buffer, UCHAR times)
+ {
+ 	PUCHAR data = NULL;
+ 	char ch;
+@@ -8898,7 +8899,7 @@
+ }
+ 
+ #if CFG_ENABLE_PER_STA_STATISTICS
+-VOID wlanTxLifetimeUpdateStaStats(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo)
++static VOID wlanTxLifetimeUpdateStaStats(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo)
+ {
+ 	P_STA_RECORD_T prStaRec;
+ 	UINT_32 u4DeltaTime;
+@@ -8921,7 +8922,7 @@
+ }
+ #endif
+ 
+-BOOLEAN wlanTxLifetimeIsProfilingEnabled(IN P_ADAPTER_T prAdapter)
++static BOOLEAN wlanTxLifetimeIsProfilingEnabled(IN P_ADAPTER_T prAdapter)
+ {
+ 	BOOLEAN fgEnabled = FALSE;
+ #if CFG_SUPPORT_WFD
+@@ -8936,7 +8937,7 @@
+ 	return fgEnabled;
+ }
+ 
+-BOOLEAN wlanTxLifetimeIsTargetMsdu(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo)
++static BOOLEAN wlanTxLifetimeIsTargetMsdu(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo)
+ {
+ 	BOOLEAN fgResult = TRUE;
+ 
+@@ -8967,7 +8968,7 @@
+ 	return fgResult;
+ }
+ 
+-VOID wlanTxLifetimeTagPacket(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo, IN ENUM_TX_PROFILING_TAG_T eTag)
++static VOID wlanTxLifetimeTagPacket(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo, IN ENUM_TX_PROFILING_TAG_T eTag)
+ {
+ 	P_PKT_PROFILE_T prPktProfile = &prMsduInfo->rPktProfile;
+ 
+@@ -9812,7 +9813,7 @@
+ }
+ 
+ #if ((CFG_SISO_SW_DEVELOP == 1) || (CFG_SUPPORT_ANT_SELECT == 1))
+-UINT_8
++static UINT_8
+ wlanAntPathFavorSelect(
+ 	enum ENUM_WF_PATH_FAVOR_T eWfPathFavor
+ 	)
+--- a/common/wlan_oid.c
++++ b/common/wlan_oid.c
+@@ -7626,10 +7626,10 @@
+ 		break;
+ 	case ParamDeviceStateD1:
+ 		DBGLOG(REQ, INFO, "Set Power State: D1\n");
+-		/* no break here */
++		fallthrough;
+ 	case ParamDeviceStateD2:
+ 		DBGLOG(REQ, INFO, "Set Power State: D2\n");
+-		/* no break here */
++		fallthrough;
+ 	case ParamDeviceStateD3:
+ 		DBGLOG(REQ, INFO, "Set Power State: D3\n");
+ 		fgRetValue = nicpmSetAcpiPowerD3(prAdapter);
+@@ -11386,7 +11386,7 @@
+ #define PARAM_CHANNEL           "CHANNEL"
+ #define PARAM_RTT               "RTT"
+ 
+-WLAN_STATUS
++static WLAN_STATUS
+ batchSetCmd(IN P_ADAPTER_T prAdapter, IN PVOID pvSetBuffer, IN UINT_32 u4SetBufferLen, OUT PUINT_32 pu4WritenLen)
+ {
+ 	P_CHANNEL_INFO_T prRfChannelInfo;
+@@ -11581,7 +11581,7 @@
+ 	return rStatus;
+ }
+ 
+-WLAN_STATUS
++static WLAN_STATUS
+ batchGetCmd(IN P_ADAPTER_T prAdapter,
+ 	    OUT PVOID pvQueryBuffer, IN UINT_32 u4QueryBufferLen, OUT PUINT_32 pu4QueryInfoLen)
+ {
+@@ -12962,7 +12962,7 @@
+ #endif
+ #endif /* CFG_SUPPORT_802_11V_BSS_TRANSITION_MGT */
+ 
+-WLAN_STATUS
++static __maybe_unused WLAN_STATUS
+ wlanSuspendLinkDown(IN P_GLUE_INFO_T prGlueInfo)
+ {
+ 	UINT_32 u4BufLen;
+--- a/common/wlan_p2p.c
++++ b/common/wlan_p2p.c
+@@ -493,7 +493,7 @@
+ * \return WLAN_STATUS_INVALID_LENGTH
+ */
+ /*----------------------------------------------------------------------------*/
+-WLAN_STATUS
++static __maybe_unused WLAN_STATUS
+ wlanoidSetP2pNetworkAddress(IN P_ADAPTER_T prAdapter,
+ 			    IN PVOID pvSetBuffer, IN UINT_32 u4SetBufferLen, OUT PUINT_32 pu4SetInfoLen)
+ {
+--- a/include/debug.h
++++ b/include/debug.h
+@@ -320,8 +320,8 @@
+ 	}
+ #endif /* WINDOWS_CE */
+ #else
+-#define ASSERT(_exp)
+-#define ASSERT_REPORT(_exp, _fmt)
++#define ASSERT(_exp) do {} while (0)
++#define ASSERT_REPORT(_exp, _fmt) do {} while (0)
+ #endif /* BUILD_QA_DBG */
+ /* LOG function for print to buffer */
+ /* If buffer pointer is NULL, redirect to normal DBGLOG */
+--- a/include/mgmt/rsn.h
++++ b/include/mgmt/rsn.h
+@@ -266,6 +266,10 @@
+ 
+ void rsnApStartSaQuery(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec);
+ 
++void rsnApStopSaQuery(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec);
++
++void rsnApSaQueryRequest(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRfb);
++
+ void rsnApSaQueryAction(IN P_ADAPTER_T prAdapter, IN P_SW_RFB_T prSwRfb);
+ 
+ #endif /* CFG_SUPPORT_802_11W */
+--- a/include/nic/hal.h
++++ b/include/nic/hal.h
+@@ -193,8 +193,6 @@
+ 			DBGLOG(HAL, ERROR, "HAL_PORT_WR access fail! 0x%lx\n", \
+ 				(UINT_32) (_u4Port)); \
+ 		} \
+-		else \
+-			; /*fgResult = TRUE;*/ \
+ 	} else { \
+ 		DBGLOG(HAL, WARN, "ignore HAL_PORT_WR access! 0x%lx\n", \
+ 			(UINT_32) (_u4Port)); \
+@@ -1070,4 +1068,5 @@
+ VOID halTxResourceResetHwTQCounter(IN P_ADAPTER_T prAdapter);
+ 
+ VOID halWpdmaSetup(P_GLUE_INFO_T prGlueInfo, BOOLEAN enable);
++BOOLEAN halTxReleaseResource(IN P_ADAPTER_T prAdapter, IN PUINT_16 au2TxRlsCnt);
+ #endif /* _HAL_H */
+--- a/include/nic_cmd_event.h
++++ b/include/nic_cmd_event.h
+@@ -987,7 +987,7 @@
+ 	UINT_8 aucReserved2[2];
+ 	UINT_8 ucS2DIndex;
+ 
+-	UINT_8 aucBuffer[0];
++	UINT_8 aucBuffer[];
+ } WIFI_EVENT_T, *P_WIFI_EVENT_T;
+ 
+ /* CMD_ID_TEST_CTRL */
+--- a/mgmt/aaa_fsm.c
++++ b/mgmt/aaa_fsm.c
+@@ -211,7 +211,7 @@
+ 
+ #if CFG_SUPPORT_AAA
+ 
+-VOID aaaFsmRunEventTxReqTimeOut(IN P_ADAPTER_T prAdapter, IN ULONG plParamPtr)
++static VOID aaaFsmRunEventTxReqTimeOut(IN P_ADAPTER_T prAdapter, IN ULONG plParamPtr)
+ {
+ 	P_STA_RECORD_T prStaRec = (P_STA_RECORD_T) plParamPtr;
+ 	P_BSS_INFO_T prBssInfo;
+--- a/mgmt/assoc.c
++++ b/mgmt/assoc.c
+@@ -418,7 +418,7 @@
+ * @return (none)
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID
++static VOID
+ assocComposeReAssocReqFrameHeaderAndFF(IN P_ADAPTER_T prAdapter,
+ 				       IN P_STA_RECORD_T prStaRec,
+ 				       IN PUINT_8 pucBuffer, IN UINT_8 aucMACAddress[], IN OUT PUINT_16 pu2PayloadLen)
+--- a/mgmt/bss.c
++++ b/mgmt/bss.c
+@@ -199,7 +199,7 @@
+ * @retval   VOID
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID bssDetermineStaRecPhyTypeSet(IN P_ADAPTER_T prAdapter, IN P_BSS_DESC_T prBssDesc, OUT P_STA_RECORD_T prStaRec)
++static VOID bssDetermineStaRecPhyTypeSet(IN P_ADAPTER_T prAdapter, IN P_BSS_DESC_T prBssDesc, OUT P_STA_RECORD_T prStaRec)
+ {
+ 	P_WIFI_VAR_T prWifiVar = &prAdapter->rWifiVar;
+ 	UINT_8 ucHtOption = FEATURE_ENABLED;
+@@ -2370,12 +2370,12 @@
+ 
+ #endif /* CFG_SUPPORT_AAA */
+ 
+-VOID bssCreateStaRecFromAuth(IN P_ADAPTER_T prAdapter)
++static __maybe_unused VOID bssCreateStaRecFromAuth(IN P_ADAPTER_T prAdapter)
+ {
+ 
+ }
+ 
+-VOID bssUpdateStaRecFromAssocReq(IN P_ADAPTER_T prAdapter)
++static __maybe_unused VOID bssUpdateStaRecFromAssocReq(IN P_ADAPTER_T prAdapter)
+ {
+ 
+ }
+--- a/mgmt/cnm_mem.c
++++ b/mgmt/cnm_mem.c
+@@ -1218,7 +1218,7 @@
+ 		DBGLOG(MEM, WARN, "%s: CMD_ID_REMOVE_STA_RECORD result 0x%08x\n", __func__, rStatus);
+ }
+ 
+-PUINT_8 cnmStaRecGetTypeString(ENUM_STA_TYPE_T eStaType)
++static PUINT_8 cnmStaRecGetTypeString(ENUM_STA_TYPE_T eStaType)
+ {
+ 	PUINT_8 pucTypeString = NULL;
+ 
+@@ -1232,7 +1232,7 @@
+ 	return pucTypeString;
+ }
+ 
+-PUINT_8 cnmStaRecGetRoleString(ENUM_STA_TYPE_T eStaType)
++static PUINT_8 cnmStaRecGetRoleString(ENUM_STA_TYPE_T eStaType)
+ {
+ 	PUINT_8 pucRoleString = NULL;
+ 
+--- a/mgmt/hem_mbox.c
++++ b/mgmt/hem_mbox.c
+@@ -341,7 +341,7 @@
+ * \return none
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID mboxInitMsgMap(VOID)
++static VOID mboxInitMsgMap(VOID)
+ {
+ 	UINT_32 i, idx;
+ 	MSG_HNDL_ENTRY_T rTempEntry;
+--- a/mgmt/p2p_dev_state.c
++++ b/mgmt/p2p_dev_state.c
+@@ -50,6 +50,7 @@
+  *
+  *****************************************************************************/
+ #include "precomp.h"
++#include "p2p_dev_state.h"
+ 
+ BOOLEAN
+ p2pDevStateInit_IDLE(IN P_ADAPTER_T prAdapter,
+--- a/mgmt/p2p_func.c
++++ b/mgmt/p2p_func.c
+@@ -214,7 +214,7 @@
+ 
+ 				prScanReqV2->ucChannelListNum = prScanReqInfo->ucNumChannelList;
+ 			}
+-			/* fallthrough */
++			fallthrough;
+ 		case SCAN_CHANNEL_FULL:
+ 			/* fallthrough */
+ 		case SCAN_CHANNEL_2G4:
+@@ -499,7 +499,7 @@
+ 	} while (FALSE);
+ }				/* end of p2pUpdateBssInfoForJOIN() */
+ 
+-WLAN_STATUS
++static __maybe_unused WLAN_STATUS
+ p2pFunMgmtFrameTxDone(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo, IN ENUM_TX_RESULT_CODE_T rTxDoneStatus)
+ {
+ 	BOOLEAN fgIsSuccess = FALSE;
+@@ -912,7 +912,7 @@
+ 			switch (eOpMode) {
+ 			case OP_MODE_INFRASTRUCTURE:
+ 				DBGLOG(P2P, TRACE, "p2pFuncSwitchOPMode: Switch to Client.\n");
+-				/* fall through */
++				fallthrough;
+ 			case OP_MODE_ACCESS_POINT:
+ 				/* Change interface address. */
+ 				if (eOpMode == OP_MODE_ACCESS_POINT) {
+@@ -2518,7 +2518,7 @@
+ 				prNetdevice = prGlueP2pInfo->prDevHandler;
+ 			else
+ 				prNetdevice = prGlueP2pInfo->aprRoleHandler;
+-			if (prNetdevice && prNetdevice->name) {
++			if (prNetdevice) {
+ 				DBGLOG(P2P, WARN,
+ 					"[%s] unregistered p2p action packet filter 0x%x\n",
+ 					prNetdevice->name,
+@@ -4126,7 +4126,7 @@
+ 	}			/* ucOuiType */
+ }
+ 
+-WLAN_STATUS
++static WLAN_STATUS
+ p2pFuncGenerateBeaconProbeRsp(IN P_ADAPTER_T prAdapter,
+ 			      IN P_BSS_INFO_T prBssInfo, IN P_MSDU_INFO_T prMsduInfo, IN BOOLEAN fgIsProbeRsp)
+ {
+@@ -4157,7 +4157,7 @@
+ 	return rWlanStatus;
+ }				/* p2pFuncGenerateBeaconProbeRsp */
+ 
+-WLAN_STATUS
++static __maybe_unused WLAN_STATUS
+ p2pFuncComposeBeaconProbeRspTemplate(IN P_ADAPTER_T prAdapter,
+ 				     IN P_BSS_INFO_T prP2pBssInfo,
+ 				     IN PUINT_8 pucBcnBuffer,
+@@ -4309,7 +4309,7 @@
+ #endif
+ }				/* wfdFuncGenerateWfdIEForAssocRsp */
+ 
+-VOID
++static VOID
+ p2pFuncComposeNoaAttribute(IN P_ADAPTER_T prAdapter,
+ 			   IN UINT_8 ucBssIndex, OUT PUINT_8 aucNoaAttrArray, OUT PUINT_32 pu4Len)
+ {
+--- a/mgmt/p2p_ie.c
++++ b/mgmt/p2p_ie.c
+@@ -146,7 +146,7 @@
+ 
+ }				/* p2pGenerate_IEForAssocReq */
+ 
+-UINT_32
++static __maybe_unused UINT_32
+ wfdFuncAppendAttriDevInfo(IN P_ADAPTER_T prAdapter,
+ 			  IN BOOLEAN fgIsAssocFrame, IN PUINT_16 pu2Offset, IN PUINT_8 pucBuf, IN UINT_16 u2BufSize)
+ {
+--- a/mgmt/p2p_role_fsm.c
++++ b/mgmt/p2p_role_fsm.c
+@@ -1785,7 +1785,7 @@
+ 			 */
+ 			if (prJoinInfo->prTargetBssDesc)
+ 				scanReportBss2Cfg80211(prAdapter,
+-						       OP_MODE_P2P_DEVICE, prJoinInfo->prTargetBssDesc);
++						       BSS_TYPE_P2P_DEVICE, prJoinInfo->prTargetBssDesc);
+ #if CFG_WPS_DISCONNECT || (KERNEL_VERSION(4, 4, 0) <= CFG80211_VERSION_CODE)
+ 			kalP2PGCIndicateConnectionStatus(prAdapter->prGlueInfo,
+ 							prP2pRoleFsmInfo->ucRoleIndex,
+--- a/mgmt/p2p_role_state.c
++++ b/mgmt/p2p_role_state.c
+@@ -50,6 +50,7 @@
+  *
+  *****************************************************************************/
+ #include "precomp.h"
++#include "p2p_role_state.h"
+ 
+ VOID
+ p2pRoleStateInit_IDLE(IN P_ADAPTER_T prAdapter, IN P_P2P_ROLE_FSM_INFO_T prP2pRoleFsmInfo, IN P_BSS_INFO_T prP2pBssInfo)
+--- a/mgmt/rlm.c
++++ b/mgmt/rlm.c
+@@ -4235,7 +4235,7 @@
+ * \return none
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID rlmSendNotifyChannelWidthFrame(P_ADAPTER_T prAdapter, P_STA_RECORD_T prStaRec, UINT_8 ucChannelWidth)
++static VOID rlmSendNotifyChannelWidthFrame(P_ADAPTER_T prAdapter, P_STA_RECORD_T prStaRec, UINT_8 ucChannelWidth)
+ {
+ 	P_MSDU_INFO_T prMsduInfo;
+ 	P_ACTION_NOTIFY_CHANNEL_WIDTH_FRAME prTxFrame;
+--- a/mgmt/rlm_domain.c
++++ b/mgmt/rlm_domain.c
+@@ -825,7 +825,7 @@
+ * \return none
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID
++static VOID
+ rlmDomainGetChnlList_V2(P_ADAPTER_T prAdapter,
+ 		     ENUM_BAND_T eSpecificBand, BOOLEAN fgNoDfs,
+ 		     UINT_8 ucMaxChannelNum, PUINT_8 pucNumOfChannel, P_RF_CHANNEL_INFO_T paucChannelList)
+@@ -979,7 +979,7 @@
+ 	}
+ }
+ 
+-VOID rlmDomainSendDomainInfoCmd_V2(P_ADAPTER_T prAdapter, BOOLEAN fgIsOid)
++static VOID rlmDomainSendDomainInfoCmd_V2(P_ADAPTER_T prAdapter, BOOLEAN fgIsOid)
+ {
+ #if (CFG_SUPPORT_SINGLE_SKU == 1)
+ 	u8 max_channel_count = 0;
+@@ -1208,7 +1208,7 @@
+ *         FALSE Illegal channel for current regulatory domain
+ */
+ /*----------------------------------------------------------------------------*/
+-BOOLEAN rlmDomainIsLegalChannel_V2(P_ADAPTER_T prAdapter, ENUM_BAND_T eBand, UINT_8 ucChannel)
++static BOOLEAN rlmDomainIsLegalChannel_V2(P_ADAPTER_T prAdapter, ENUM_BAND_T eBand, UINT_8 ucChannel)
+ {
+ #if (CFG_SUPPORT_SINGLE_SKU == 1)
+ 	UINT_8 idx, start_idx, end_idx;
+@@ -1509,7 +1509,7 @@
+  * This function coverts country code from alphabet chars to u32,
+  * the caller need to pass country code chars and do size check
+  */
+-UINT_32 rlmDomainAlpha2ToU32(PCHAR pcAlpha2, UINT_8 ucAlpha2Size)
++static UINT_32 rlmDomainAlpha2ToU32(PCHAR pcAlpha2, UINT_8 ucAlpha2Size)
+ {
+ 	UINT_8 ucIdx;
+ 	UINT_32 u4CountryCode = 0;
+@@ -1541,7 +1541,7 @@
+ */
+ /*----------------------------------------------------------------------------*/
+ 
+-BOOL rlmDomainTxPwrLimitGetCountryRange(
++static BOOL rlmDomainTxPwrLimitGetCountryRange(
+ 	UINT_32 u4CountryCode, PUINT_8 pucBuf, UINT_32 u4BufLen,
+ 	PUINT_32 pu4CountryStart, PUINT_32 pu4CountryEnd)
+ {
+@@ -1595,7 +1595,7 @@
+ 	return TRUE;
+ }
+ 
+-BOOL rlmDomainTxPwrLimitSearchSection(const char *pSectionName,
++static BOOL rlmDomainTxPwrLimitSearchSection(const char *pSectionName,
+ 	PINT_8 pucBuf, PUINT_32 pu4Pos, UINT_32 u4BufEnd)
+ {
+ 	UINT_32 u4TmpPos = *pu4Pos;
+@@ -1625,7 +1625,7 @@
+ 	return TRUE;
+ }
+ 
+-BOOL rlmDomainTxPwrLimitSectionEnd(PUINT_8 pucBuf,
++static BOOL rlmDomainTxPwrLimitSectionEnd(PUINT_8 pucBuf,
+ 	const char *pSectionName, PUINT_32 pu4Pos, UINT_32 u4BufEnd)
+ {
+ 	UINT_32 u4TmpPos = *pu4Pos;
+@@ -1666,7 +1666,7 @@
+ 	return TRUE;
+ }
+ 
+-INT_8 rlmDomainTxPwrLimitGetChIdx(
++static INT_8 rlmDomainTxPwrLimitGetChIdx(
+ 	struct TX_PWR_LIMIT_DATA *pTxPwrLimit, UINT_8 ucChannel)
+ {
+ 	INT_8 cIdx = 0;
+@@ -1681,7 +1681,7 @@
+ 	return -1;
+ }
+ 
+-BOOL rlmDomainTxPwrLimitLoadChannelSetting(
++static BOOL rlmDomainTxPwrLimitLoadChannelSetting(
+ 	PUINT_8 pucBuf, PUINT_32 pu4Pos, UINT_32 u4BufEnd,
+ 	struct TX_PWR_LIMIT_DATA *pTxPwrLimit, UINT_8 ucSectionIdx)
+ {
+@@ -1804,7 +1804,7 @@
+ 	return TRUE;
+ }
+ 
+-VOID rlmDomainTxPwrLimitRemoveComments(
++static VOID rlmDomainTxPwrLimitRemoveComments(
+ 	PUINT_8 pucBuf, UINT_32 u4BufLen)
+ {
+ 	UINT_32 u4TmpPos = 0;
+@@ -1828,7 +1828,7 @@
+ 	}
+ }
+ 
+-BOOL rlmDomainTxPwrLimitLoad(
++static BOOL rlmDomainTxPwrLimitLoad(
+ 	P_ADAPTER_T prAdapter, PUINT_8 pucBuf, UINT_32 u4BufLen,
+ 	UINT_32 u4CountryCode, struct TX_PWR_LIMIT_DATA *pTxPwrLimit)
+ {
+@@ -1877,7 +1877,7 @@
+ 	return TRUE;
+ }
+ 
+-VOID rlmDomainTxPwrLimitSetChValues(
++static VOID rlmDomainTxPwrLimitSetChValues(
+ 	P_CMD_CHANNEL_POWER_LIMIT_V2 pCmd, struct CHANNEL_TX_PWR_LIMIT *pChTxPwrLimit)
+ {
+ 	UINT_8 section = 0, e = 0;
+@@ -1931,7 +1931,7 @@
+ 				pChTxPwrLimit->rTxPwrLimitValue[section][e]);
+ }
+ 
+-VOID rlmDomainTxPwrLimitSetValues(
++static VOID rlmDomainTxPwrLimitSetValues(
+ 	P_CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT_V2_T pSetCmd,
+ 	struct TX_PWR_LIMIT_DATA *pTxPwrLimit)
+ {
+@@ -1957,7 +1957,7 @@
+ 	}
+ }
+ 
+-BOOL rlmDomainTxPwrLimitLoadFromFile(P_ADAPTER_T prAdapter,
++static BOOL rlmDomainTxPwrLimitLoadFromFile(P_ADAPTER_T prAdapter,
+ 	UINT_32 u4CountryCode, struct TX_PWR_LIMIT_DATA *pTxPwrLimit)
+ {
+ 	PUINT_8 pucConfigBuf;
+@@ -2012,7 +2012,7 @@
+ 	return bRet;
+ }
+ 
+-BOOLEAN rlmDomainGetTxPwrLimit(u32 country_code,
++static BOOLEAN rlmDomainGetTxPwrLimit(u32 country_code,
+ 							  P_GLUE_INFO_T prGlueInfo,
+ 							  P_CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT_V2_T pSetCmd_2g,
+ 							  P_CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT_V2_T pSetCmd_5g
+@@ -2252,7 +2252,7 @@
+ * @return (none)
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID rlmDomainBuildCmdByDefaultTable(P_CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT_T prCmd, UINT_16 u2DefaultTableIndex)
++static VOID rlmDomainBuildCmdByDefaultTable(P_CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT_T prCmd, UINT_16 u2DefaultTableIndex)
+ {
+ 	UINT_8 i, k;
+ 	P_COUNTRY_POWER_LIMIT_TABLE_DEFAULT prPwrLimitSubBand;
+@@ -2379,7 +2379,7 @@
+ * @return (none)
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID rlmDomainBuildCmdByConfigTable(P_ADAPTER_T prAdapter, P_CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT_T prCmd)
++static VOID rlmDomainBuildCmdByConfigTable(P_ADAPTER_T prAdapter, P_CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT_T prCmd)
+ {
+ 	UINT_8 i, k;
+ 	UINT_16 u2CountryCodeTable = COUNTRY_CODE_NULL;
+@@ -2487,7 +2487,7 @@
+ * @return (none)
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID rlmDomainSendPwrLimitCmd_V2(P_ADAPTER_T prAdapter)
++static VOID rlmDomainSendPwrLimitCmd_V2(P_ADAPTER_T prAdapter)
+ {
+ #if (CFG_SUPPORT_SINGLE_SKU == 1)
+ 	WLAN_STATUS rStatus;
+@@ -2800,7 +2800,7 @@
+ }
+ 
+ 
+-void rlmDomainResetActiveChannel(void)
++static void rlmDomainResetActiveChannel(void)
+ {
+ 	g_mtk_regd_control.n_channel_active_2g = 0;
+ 	g_mtk_regd_control.n_channel_active_5g = 0;
+@@ -2891,7 +2891,7 @@
+ 	return g_mtk_regd_control.dfs_region;
+ }
+ 
+-void rlmDomainSetTempCountryCode(char *alpha2, u8 size_of_alpha2)
++static void rlmDomainSetTempCountryCode(char *alpha2, u8 size_of_alpha2)
+ {
+ 	u8 idx, max;
+ 	u8 buf_size;
+@@ -2976,7 +2976,7 @@
+  * @ buf: string buffer to put the transformed string
+  * @ buf_size: size of the buf
+  **/
+-void rlmDomainChannelFlagString(u32 flags, char *buf, size_t buf_size)
++static void rlmDomainChannelFlagString(u32 flags, char *buf, size_t buf_size)
+ {
+ 	INT_32 buf_written = 0;
+ 
+@@ -3329,6 +3329,7 @@
+ 					ch_idx_offset = 1;
+ 					ASSERT((ch_idx + ch_idx_offset) < end_idx);
+ 					pAdj20Chnl = (rlmDomainGetActiveChannels() + ch_idx + ch_idx_offset);
++					fallthrough;
+ 				case 2:
+ 					/* Check if 3 20MHz only. */
+ 					ch_idx_offset++;
+@@ -3338,6 +3339,7 @@
+ 					ch_idx_offset = -1;
+ 					ASSERT((ch_idx + ch_idx_offset) < end_idx);
+ 					pAdj20Chnl = (rlmDomainGetActiveChannels() + ch_idx + ch_idx_offset);
++					fallthrough;
+ 				case 3:
+ 					ch_idx_offset--;
+ 					/* Check if 2 only 20MHz */
+--- a/mgmt/rlm_obss.c
++++ b/mgmt/rlm_obss.c
+@@ -137,7 +137,7 @@
+ * \return none
+ */
+ /*----------------------------------------------------------------------------*/
+-BOOLEAN rlmObssUpdateChnlLists(P_ADAPTER_T prAdapter, P_SW_RFB_T prSwRfb)
++static __maybe_unused BOOLEAN rlmObssUpdateChnlLists(P_ADAPTER_T prAdapter, P_SW_RFB_T prSwRfb)
+ {
+ 	return TRUE;
+ }
+--- a/mgmt/rsn.c
++++ b/mgmt/rsn.c
+@@ -1706,7 +1706,7 @@
+ * \return (none)
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID rsnGenMicErrorEvent(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgFlags)
++static VOID rsnGenMicErrorEvent(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgFlags)
+ {
+ 	P_PARAM_AUTH_EVENT_T prAuthEvent;
+ 
+@@ -2724,7 +2724,7 @@
+ *      Called by: AAA module, Handle by Sa Query timeout
+ */
+ /*----------------------------------------------------------------------------*/
+-UINT_8 rsnApCheckSaQueryTimeout(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec)
++static UINT_8 rsnApCheckSaQueryTimeout(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec)
+ {
+ 	P_BSS_INFO_T prBssInfo;
+ 	UINT_32 now;
+@@ -2773,7 +2773,7 @@
+ *      Called by: AAA module, Handle TX SAQ request
+ */
+ /*----------------------------------------------------------------------------*/
+-void rsnApStartSaQueryTimer(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec, IN ULONG ulParamPtr)
++static void rsnApStartSaQueryTimer(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec, IN ULONG ulParamPtr)
+ {
+ 	P_BSS_INFO_T prBssInfo;
+ 	P_MSDU_INFO_T prMsduInfo;
+@@ -2861,6 +2861,11 @@
+ *      Called by: AAA module, Handle Tx action frame request
+ */
+ /*----------------------------------------------------------------------------*/
++static VOID rsnApSaQueryTimeout(IN P_ADAPTER_T prAdapter, IN ULONG ulParamPtr)
++{
++	rsnApStartSaQueryTimer(prAdapter, (P_STA_RECORD_T) ulParamPtr, 0);
++}
++
+ void rsnApStartSaQuery(IN P_ADAPTER_T prAdapter, IN P_STA_RECORD_T prStaRec)
+ {
+ 	ASSERT(prStaRec);
+@@ -2870,7 +2875,7 @@
+ 	if (prStaRec) {
+ 		cnmTimerStopTimer(prAdapter, &prStaRec->rPmfCfg.rSAQueryTimer);
+ 		cnmTimerInitTimer(prAdapter, &prStaRec->rPmfCfg.rSAQueryTimer,
+-			(PFN_MGMT_TIMEOUT_FUNC)rsnApStartSaQueryTimer, (ULONG) prStaRec);
++			rsnApSaQueryTimeout, (ULONG) prStaRec);
+ 	}
+ 
+ 	if (prStaRec->rPmfCfg.u4SAQueryCount == 0)
+--- a/mgmt/saa_fsm.c
++++ b/mgmt/saa_fsm.c
+@@ -290,7 +290,7 @@
+ 		}
+ 	}
+ 
+-void saaSendAuthSeq3(IN P_ADAPTER_T prAdapter,
++static void saaSendAuthSeq3(IN P_ADAPTER_T prAdapter,
+ 		IN P_STA_RECORD_T prStaRec)
+ {
+ 	UINT_32 rStatus = WLAN_STATUS_FAILURE;
+--- a/mgmt/scan.c
++++ b/mgmt/scan.c
+@@ -195,7 +195,7 @@
+ 	prScanInfo->fgNloScanning = FALSE;
+ }				/* end of scnInit() */
+ 
+-VOID scnFreeAllPendingScanRquests(IN P_ADAPTER_T prAdapter)
++static VOID scnFreeAllPendingScanRquests(IN P_ADAPTER_T prAdapter)
+ {
+ 	P_SCAN_INFO_T prScanInfo;
+ 	P_MSG_HDR_T prMsgHdr;
+@@ -677,11 +677,11 @@
+ 	switch (eBSSType) {
+ 	case BSS_TYPE_P2P_DEVICE:
+ 		fgCheckSsid = FALSE;
+-		/* fall through */
++		fallthrough;
+ 	case BSS_TYPE_INFRASTRUCTURE:
+ #if CFG_SUPPORT_ROAMING_SKIP_ONE_AP
+ 		scanSearchBssDescOfRoamSsid(prAdapter);
+-		/* fall through */
++		fallthrough;
+ #endif
+ 	case BSS_TYPE_BOW_DEVICE:
+ 		prBssDesc = scanSearchBssDescByBssidAndSsid(prAdapter, aucBSSID, fgCheckSsid, prSsid);
+@@ -753,7 +753,7 @@
+ * @return (none)
+ */
+ /*----------------------------------------------------------------------------*/
+-BOOLEAN scanByPassRemoveBssDesc(IN P_ADAPTER_T prAdapter, IN P_BSS_DESC_T prBssDesc)
++static BOOLEAN scanByPassRemoveBssDesc(IN P_ADAPTER_T prAdapter, IN P_BSS_DESC_T prBssDesc)
+ {
+ 	P_SCAN_INFO_T prScanInfo;
+ 	P_SCAN_PARAM_T prScanParam;
+@@ -1875,7 +1875,7 @@
+ 
+ }				/* end of scanAddScanResult() */
+ 
+-BOOLEAN scanCheckBssIsLegal(IN P_ADAPTER_T prAdapter, P_BSS_DESC_T prBssDesc)
++static BOOLEAN scanCheckBssIsLegal(IN P_ADAPTER_T prAdapter, P_BSS_DESC_T prBssDesc)
+ {
+ 	BOOLEAN fgAddToScanResult = FALSE;
+ 	ENUM_BAND_T eBand;
+--- a/mgmt/swcr.c
++++ b/mgmt/swcr.c
+@@ -208,7 +208,7 @@
+ ********************************************************************************
+ */
+ 
+-void dumpQueue(P_ADAPTER_T prAdapter)
++static void dumpQueue(P_ADAPTER_T prAdapter)
+ {
+ 
+ 	P_TX_CTRL_T prTxCtrl;
+@@ -264,7 +264,7 @@
+ 
+ }
+ 
+-void dumpSTA(P_ADAPTER_T prAdapter, P_STA_RECORD_T prStaRec)
++static void dumpSTA(P_ADAPTER_T prAdapter, P_STA_RECORD_T prStaRec)
+ {
+ 	UINT_8 ucWTEntry;
+ 	UINT_32 i;
+@@ -328,7 +328,7 @@
+ 
+ }
+ 
+-VOID dumpBss(P_ADAPTER_T prAdapter, P_BSS_INFO_T prBssInfo)
++static VOID dumpBss(P_ADAPTER_T prAdapter, P_BSS_INFO_T prBssInfo)
+ {
+ 
+ 	DBGLOG(SW4, INFO, "SSID %s\n", prBssInfo->aucSSID);
+@@ -731,7 +731,7 @@
+ 
+ #if TEST_PS
+ 
+-VOID
++static VOID
+ testPsSendQoSNullFrame(IN P_ADAPTER_T prAdapter,
+ 		       IN P_STA_RECORD_T prStaRec,
+ 		       IN UINT_8 ucUP,
+@@ -784,7 +784,7 @@
+ 
+ }
+ 
+-VOID testPsSetupBss(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBssIndex)
++static VOID testPsSetupBss(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBssIndex)
+ {
+ 	P_BSS_INFO_T prBssInfo;
+ 	UINT_8 _aucZeroMacAddr[] = NULL_MAC_ADDR;
+--- a/mgmt/tkip_mic.c
++++ b/mgmt/tkip_mic.c
+@@ -223,7 +223,7 @@
+ * \return (none)
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID tkipMicB(IN OUT PUINT_32 pu4L, IN OUT PUINT_32 pu4R)
++static VOID tkipMicB(IN OUT PUINT_32 pu4L, IN OUT PUINT_32 pu4R)
+ {
+ 	ASSERT(pu4L);
+ 	ASSERT(pu4R);
+@@ -253,7 +253,7 @@
+ * \return (none)
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID
++static VOID
+ tkipMicGen(IN PUCHAR pucMickey,
+ 	   IN PUCHAR pucData,
+ 	   IN UINT_32 u4DataLen, IN PUCHAR pucSa, IN PUCHAR pucDa, IN UCHAR ucPriority, OUT PUCHAR pucMic)
+@@ -346,7 +346,7 @@
+ * \retval NONE
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID
++static __maybe_unused VOID
+ tkipMicEncapsulate(IN PUINT_8 pucDa,
+ 		   IN PUINT_8 pucSa,
+ 		   IN UINT_8 ucPriority,
+--- a/nic/nic.c
++++ b/nic/nic.c
+@@ -588,7 +588,7 @@
+ 	/* 4 <0> Initial value */
+ }
+ 
+-VOID nicHifInit(IN P_ADAPTER_T prAdapter)
++static VOID nicHifInit(IN P_ADAPTER_T prAdapter)
+ {
+ 
+ 	ASSERT(prAdapter);
+@@ -694,7 +694,7 @@
+ * @return (none)
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID nicProcessFwOwnBackInterrupt(IN P_ADAPTER_T prAdapter)
++static __maybe_unused VOID nicProcessFwOwnBackInterrupt(IN P_ADAPTER_T prAdapter)
+ {
+ 
+ }				/* end of nicProcessFwOwnBackInterrupt() */
+@@ -760,9 +760,9 @@
+ 		if (prCmdInfo->ucCmdSeqNum == ucSeqNum)
+ 			break;
+ 
+-			QUEUE_INSERT_TAIL(prCmdQue, prQueueEntry);
++		QUEUE_INSERT_TAIL(prCmdQue, prQueueEntry);
+ 
+-			prCmdInfo = NULL;
++		prCmdInfo = NULL;
+ 
+ 		QUEUE_REMOVE_HEAD(prTempCmdQue, prQueueEntry, P_QUE_ENTRY_T);
+ 	}
+@@ -808,9 +808,9 @@
+ 		if ((prMsduInfo->ucPID == ucPID) && (prMsduInfo->ucWlanIndex == ucWlanIndex))
+ 			break;
+ 
+-			QUEUE_INSERT_TAIL(prTxingQue, prQueueEntry);
++		QUEUE_INSERT_TAIL(prTxingQue, prQueueEntry);
+ 
+-			prMsduInfo = NULL;
++		prMsduInfo = NULL;
+ 
+ 		QUEUE_REMOVE_HEAD(prTempQue, prQueueEntry, P_QUE_ENTRY_T);
+ 	}
+@@ -2176,7 +2176,7 @@
+ *         WLAN_STATUS_FAILURE
+ */
+ /*----------------------------------------------------------------------------*/
+-WLAN_STATUS nicSetAutoTxPowerControl(IN P_ADAPTER_T prAdapter, IN P_CMD_TX_PWR_T prTxPwrParam)
++static __maybe_unused WLAN_STATUS nicSetAutoTxPowerControl(IN P_ADAPTER_T prAdapter, IN P_CMD_TX_PWR_T prTxPwrParam)
+ {
+ 	DEBUGFUNC("nicUpdateTxPower");
+ 
+@@ -3574,7 +3574,7 @@
+ }
+ 
+ #if 1
+-UINT_8 nicGetChipHwVer(VOID)
++static UINT_8 nicGetChipHwVer(VOID)
+ {
+ 	return g_eco_info.ucHwVer;
+ }
+@@ -3584,7 +3584,7 @@
+ 	return g_eco_info.ucRomVer;
+ }
+ 
+-UINT_8 nicGetChipFactoryVer(VOID)
++static UINT_8 nicGetChipFactoryVer(VOID)
+ {
+ 	return g_eco_info.ucFactoryVer;
+ }
+--- a/nic/nic_rx.c
++++ b/nic/nic_rx.c
+@@ -1252,7 +1252,7 @@
+ }
+ 
+ #if CFG_SUPPORT_SNIFFER
+-VOID nicRxFillRadiotapMCS(IN OUT P_MONITOR_RADIOTAP_T prMonitorRadiotap, IN P_HW_MAC_RX_STS_GROUP_3_T prRxStatusGroup3)
++static VOID nicRxFillRadiotapMCS(IN OUT P_MONITOR_RADIOTAP_T prMonitorRadiotap, IN P_HW_MAC_RX_STS_GROUP_3_T prRxStatusGroup3)
+ {
+ 	UINT_8 ucFrMode;
+ 	UINT_8 ucShortGI;
+@@ -1279,7 +1279,7 @@
+ 	prMonitorRadiotap->ucMcsMcs = ((prRxStatusGroup3)->u4RxVector[0] & RX_VT_RX_RATE_MASK);
+ }
+ 
+-VOID nicRxFillRadiotapVHT(IN OUT P_MONITOR_RADIOTAP_T prMonitorRadiotap, IN P_HW_MAC_RX_STS_GROUP_3_T prRxStatusGroup3)
++static VOID nicRxFillRadiotapVHT(IN OUT P_MONITOR_RADIOTAP_T prMonitorRadiotap, IN P_HW_MAC_RX_STS_GROUP_3_T prRxStatusGroup3)
+ {
+ 	UINT_8 ucSTBC;
+ 	UINT_8 ucTxopPsNotAllow;
+--- a/nic/nic_tx.c
++++ b/nic/nic_tx.c
+@@ -1008,7 +1008,7 @@
+ 
+ #endif
+ 
+-VOID nicTxComposeDescAppend(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo,
++static VOID nicTxComposeDescAppend(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo,
+ 	OUT PUINT_8 prTxDescBuffer)
+ {
+ 	P_HW_MAC_TX_DESC_APPEND_T prHwTxDescAppend;
+@@ -1031,7 +1031,7 @@
+ * @retval VOID
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID
++static VOID
+ nicTxComposeDesc(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo,
+ 	IN UINT_32 u4TxDescLength, IN BOOLEAN fgIsTemplate, OUT PUINT_8 prTxDescBuffer)
+ {
+@@ -1332,7 +1332,7 @@
+ 		*pucTxDescLength = ucTxDescAndPaddingLength;
+ }
+ 
+-BOOLEAN nicTxIsTXDTemplateAllowed(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo, IN P_STA_RECORD_T prStaRec)
++static BOOLEAN nicTxIsTXDTemplateAllowed(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo, IN P_STA_RECORD_T prStaRec)
+ {
+ 	if (prMsduInfo->fgIsTXDTemplateValid) {
+ 		if (prMsduInfo->fgIs802_1x)
+@@ -1474,7 +1474,7 @@
+ 	nicTxFillDesc(prAdapter, prMsduInfo, pucOutputBuf, NULL);
+ }
+ 
+-VOID
++static __maybe_unused VOID
+ nicTxCopyDesc(IN P_ADAPTER_T prAdapter, IN PUINT_8 pucTarTxDesc, IN PUINT_8 pucSrcTxDesc, OUT PUINT_8 pucTxDescLength)
+ {
+ 	UINT_8 ucTxDescLength;
+@@ -2486,7 +2486,7 @@
+ 
+ #endif
+ 
+-BOOLEAN nicTxProcessMngPacket(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo)
++static BOOLEAN nicTxProcessMngPacket(IN P_ADAPTER_T prAdapter, IN P_MSDU_INFO_T prMsduInfo)
+ {
+ #if 0
+ 	UINT_16 u2RateCode;
+--- a/nic/nic_umac.c
++++ b/nic/nic_umac.c
+@@ -173,7 +173,7 @@
+ */
+ /*----------------------------------------------------------------------------*/
+ 
+-OUT BOOLEAN halUmacWrapSourcePortSanityCheck(IN BOOLEAN fgPsePleFlag, IN UINT_8 ucPageGroupID)
++static OUT BOOLEAN halUmacWrapSourcePortSanityCheck(IN BOOLEAN fgPsePleFlag, IN UINT_8 ucPageGroupID)
+ {
+ 
+ 	if (fgPsePleFlag == UMAC_PSE_CFG_POOL_INDEX) {
+@@ -199,7 +199,7 @@
+ */
+ /*----------------------------------------------------------------------------*/
+ 
+-OUT UINT_16 halUmacWrapRsvPgCnt(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgPsePleFlag, IN UINT_8 ucPageGroupID)
++static OUT UINT_16 halUmacWrapRsvPgCnt(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgPsePleFlag, IN UINT_8 ucPageGroupID)
+ {
+ 	UINT_32 u4RegAddr = 0;
+ 	UINT_32 u4Value = 0;
+@@ -229,7 +229,7 @@
+ */
+ /*----------------------------------------------------------------------------*/
+ 
+-OUT UINT_16 halUmacWrapSrcPgCnt(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgPsePleFlag, IN UINT_8 ucPageGroupID)
++static OUT UINT_16 halUmacWrapSrcPgCnt(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgPsePleFlag, IN UINT_8 ucPageGroupID)
+ {
+ 	UINT_32 u4RegAddr = 0;
+ 	UINT_32 u4Value = 0;
+@@ -258,7 +258,7 @@
+ */
+ /*----------------------------------------------------------------------------*/
+ 
+-OUT UINT_16 halUmacPbufCtrlTotalPageNum(IN P_ADAPTER_T prAdapter, IN UINT_16 fgPsePleFlag)
++static OUT UINT_16 halUmacPbufCtrlTotalPageNum(IN P_ADAPTER_T prAdapter, IN UINT_16 fgPsePleFlag)
+ {
+ 	UINT_32 u4Value = 0;
+ 
+@@ -278,7 +278,7 @@
+ */
+ /*----------------------------------------------------------------------------*/
+ 
+-OUT UINT_16 halUmacWrapFrePageCnt(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgPsePleFlag)
++static OUT UINT_16 halUmacWrapFrePageCnt(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgPsePleFlag)
+ {
+ 	UINT_32 u4Value = 0;
+ 
+@@ -297,7 +297,7 @@
+ */
+ /*----------------------------------------------------------------------------*/
+ 
+-OUT UINT_16 halUmacWrapFfaCnt(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgPsePleFlag)
++static OUT UINT_16 halUmacWrapFfaCnt(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgPsePleFlag)
+ {
+ 	UINT_32 u4Value = 0;
+ 
+--- a/nic/que_mgt.c
++++ b/nic/que_mgt.c
+@@ -787,7 +787,7 @@
+ * \return The flushed packets (in a list of SW_RFBs)
+ */
+ /*----------------------------------------------------------------------------*/
+-P_SW_RFB_T qmFlushStaRxQueue(IN P_ADAPTER_T prAdapter, IN UINT_32 u4StaRecIdx, IN UINT_32 u4Tid)
++static P_SW_RFB_T qmFlushStaRxQueue(IN P_ADAPTER_T prAdapter, IN UINT_32 u4StaRecIdx, IN UINT_32 u4Tid)
+ {
+ 	/* UINT_32 i; */
+ 	P_SW_RFB_T prSwRfbListHead = NULL;
+@@ -1285,13 +1285,13 @@
+ #endif
+ }
+ 
+-P_STA_RECORD_T qmDetermineStaToBeDequeued(IN P_ADAPTER_T prAdapter, IN UINT_32 u4StartStaRecIndex)
++static __maybe_unused P_STA_RECORD_T qmDetermineStaToBeDequeued(IN P_ADAPTER_T prAdapter, IN UINT_32 u4StartStaRecIndex)
+ {
+ 
+ 	return NULL;
+ }
+ 
+-P_QUE_T qmDequeueStaTxPackets(IN P_ADAPTER_T prAdapter)
++static __maybe_unused P_QUE_T qmDequeueStaTxPackets(IN P_ADAPTER_T prAdapter)
+ {
+ 
+ 	return NULL;
+@@ -2065,7 +2065,7 @@
+ #endif
+ }
+ 
+-VOID qmAllocateResidualTcResource(IN P_ADAPTER_T prAdapter, IN PINT_32 ai4TcResDemand,
++static VOID qmAllocateResidualTcResource(IN P_ADAPTER_T prAdapter, IN PINT_32 ai4TcResDemand,
+ 	IN PUINT_32 pu4ResidualResource, IN PUINT_32 pu4ShareCount)
+ {
+ 	P_QUE_MGT_T prQM = &prAdapter->rQM;
+@@ -4575,7 +4575,7 @@
+ #endif
+ }
+ 
+-VOID mqmParseAssocReqWmmIe(IN P_ADAPTER_T prAdapter, IN PUINT_8 pucIE, IN P_STA_RECORD_T prStaRec)
++static VOID mqmParseAssocReqWmmIe(IN P_ADAPTER_T prAdapter, IN PUINT_8 pucIE, IN P_STA_RECORD_T prStaRec)
+ {
+ 	P_IE_WMM_INFO_T prIeWmmInfo;
+ 	UINT_8 ucQosInfo;
+@@ -4695,7 +4695,7 @@
+ 	}
+ }
+ 
+-VOID mqmParseAssocRspWmmIe(IN PUINT_8 pucIE, IN P_STA_RECORD_T prStaRec)
++static VOID mqmParseAssocRspWmmIe(IN PUINT_8 pucIE, IN P_STA_RECORD_T prStaRec)
+ {
+ 	UINT_8 aucWfaOui[] = VENDOR_OUI_WFA;
+ 
+@@ -4847,7 +4847,7 @@
+ 	}
+ }
+ 
+-BOOLEAN mqmUpdateEdcaParameters(IN P_BSS_INFO_T prBssInfo, IN PUINT_8 pucIE, IN BOOLEAN fgForceOverride)
++static BOOLEAN mqmUpdateEdcaParameters(IN P_BSS_INFO_T prBssInfo, IN PUINT_8 pucIE, IN BOOLEAN fgForceOverride)
+ {
+ 	P_AC_QUE_PARMS_T prAcQueParams;
+ 	P_IE_WMM_PARAM_T prIeWmmParam;
+@@ -5535,7 +5535,7 @@
+ 
+ #endif
+ 
+-BOOLEAN isProbeResponse(IN P_MSDU_INFO_T prMgmtTxMsdu)
++static BOOLEAN isProbeResponse(IN P_MSDU_INFO_T prMgmtTxMsdu)
+ {
+ 	P_WLAN_MAC_HEADER_T prWlanHdr = (P_WLAN_MAC_HEADER_T) NULL;
+ 
+--- a/os/linux/gl_cfg80211.c
++++ b/os/linux/gl_cfg80211.c
+@@ -1191,9 +1191,9 @@
+ 		 */
+ 		if (fgNewAuthParam)
+ 			DBGLOG(REQ, WARN, "auth param update\n");
+-			rStatus = kalIoctl(prGlueInfo, wlanoidSetConnect,
+-				(void *)&rNewSsid, sizeof(PARAM_CONNECT_T),
+-				FALSE, FALSE, TRUE, &u4BufLen);
++		rStatus = kalIoctl(prGlueInfo, wlanoidSetConnect,
++			(void *)&rNewSsid, sizeof(PARAM_CONNECT_T),
++			FALSE, FALSE, TRUE, &u4BufLen);
+ 
+ 		if (rStatus != WLAN_STATUS_SUCCESS) {
+ 			DBGLOG(REQ, WARN, "set SSID:%x\n", rStatus);
+@@ -3141,7 +3141,7 @@
+ 
+ 	prSchedScanRequest->u4SsidNum = request->n_match_sets;
+ 	for (i = 0; i < request->n_match_sets; i++) {
+-		if (request->match_sets == NULL || &(request->match_sets[i]) == NULL) {
++		if (request->match_sets == NULL) {
+ 			prSchedScanRequest->arSsid[i].u4SsidLen = 0;
+ 		} else {
+ 			COPY_SSID(prSchedScanRequest->arSsid[i].aucSsid,
+@@ -4295,7 +4295,7 @@
+ 	kalMemZero(&rCmdOper, sizeof(rCmdOper));
+ 	kalMemCopy(rCmdOper.aucPeerMac, peer, 6);
+ 
+-	rCmdOper.oper = oper;
++	rCmdOper.oper = (ENUM_TDLS_LINK_OPER) oper;
+ 
+ 	kalIoctl(prGlueInfo, TdlsexLinkOper, &rCmdOper, sizeof(TDLS_CMD_LINK_OPER_T), FALSE, FALSE, FALSE,
+ 		 /* FALSE,    //6628 -> 6630  fgIsP2pOid-> x */
+@@ -4317,7 +4317,7 @@
+ 	kalMemZero(&rCmdOper, sizeof(rCmdOper));
+ 	kalMemCopy(rCmdOper.aucPeerMac, peer, 6);
+ 
+-	rCmdOper.oper = oper;
++	rCmdOper.oper = (ENUM_TDLS_LINK_OPER) oper;
+ 
+ 	kalIoctl(prGlueInfo, TdlsexLinkOper, &rCmdOper, sizeof(TDLS_CMD_LINK_OPER_T), FALSE, FALSE, FALSE,
+ 		 /* FALSE,    //6628 -> 6630  fgIsP2pOid-> x */
+@@ -4375,7 +4375,7 @@
+ #if (CFG_SUPPORT_SINGLE_SKU == 1)
+ 
+ #if (CFG_BUILT_IN_DRIVER == 0)
+-bool is_world_regdom(char *alpha2)
++static __maybe_unused bool is_world_regdom(char *alpha2)
+ {
+ 	if (!alpha2)
+ 		return false;
+@@ -4384,7 +4384,7 @@
+ }
+ #endif
+ 
+-enum regd_state regd_state_machine(IN struct regulatory_request *pRequest)
++static enum regd_state regd_state_machine(IN struct regulatory_request *pRequest)
+ {
+ 	switch (pRequest->initiator) {
+ 	case NL80211_REGDOM_SET_BY_USER:
+@@ -4413,7 +4413,7 @@
+ }
+ 
+ 
+-void
++static void
+ mtk_apply_custom_regulatory(IN struct wiphy *pWiphy,
+ 							IN const struct ieee80211_regdomain *pRegdom)
+ {
+--- a/os/linux/gl_hook_api.c
++++ b/os/linux/gl_hook_api.c
+@@ -68,6 +68,7 @@
+ #include "gl_cfg80211.h"
+ #include "gl_ate_agent.h"
+ #include "gl_qa_agent.h"
++#include "gl_hook_api.h"
+ #if KERNEL_VERSION(3, 8, 0) <= CFG80211_VERSION_CODE
+ #include <uapi/linux/nl80211.h>
+ #endif
+@@ -3464,7 +3465,7 @@
+ 	return i4Status;
+ }
+ 
+-INT_32 TxBfBssInfoUpdate(struct net_device *prNetDev, UINT_8 ucOwnMacIdx, UINT_8 ucBssIdx, UINT_8 ucBssId[MAC_ADDR_LEN])
++static __maybe_unused INT_32 TxBfBssInfoUpdate(struct net_device *prNetDev, UINT_8 ucOwnMacIdx, UINT_8 ucBssIdx, UINT_8 ucBssId[MAC_ADDR_LEN])
+ {
+ 	INT_32 i4Status = 0;
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+--- a/os/linux/gl_init.c
++++ b/os/linux/gl_init.c
+@@ -188,14 +188,14 @@
+ #define PROBE_CHIP_RESET_LIMIT     3
+ #endif
+ 
+-int CFG80211_Suspend(struct wiphy *wiphy, struct cfg80211_wowlan *wow)
++static __maybe_unused int CFG80211_Suspend(struct wiphy *wiphy, struct cfg80211_wowlan *wow)
+ {
+ 	DBGLOG(INIT, INFO, "CFG80211 suspend CB\n");
+ 
+ 	return 0;
+ }
+ 
+-int CFG80211_Resume(struct wiphy *wiphy)
++static int CFG80211_Resume(struct wiphy *wiphy)
+ {
+ 	DBGLOG(INIT, INFO, "CFG80211 resume CB\n");
+ 
+@@ -849,7 +849,7 @@
+ }				/* end of wlanDoIOCTL() */
+ 
+ #if KERNEL_VERSION(5, 15, 0) <= CFG80211_VERSION_CODE
+-int wlanDoPrivIOCTL(struct net_device *prDev, struct ifreq *prIfReq,
++static int wlanDoPrivIOCTL(struct net_device *prDev, struct ifreq *prIfReq,
+ 		void __user *prData, int i4Cmd)
+ {
+ 	if (prData == NULL) {
+@@ -1006,7 +1006,7 @@
+ *           None
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID wlanSchedScanStoppedWorkQueue(struct work_struct *work)
++static VOID wlanSchedScanStoppedWorkQueue(struct work_struct *work)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	struct net_device *prDev = gPrDev;
+@@ -1030,7 +1030,7 @@
+ 
+ #if CFG_SUPPORT_CFG80211_AUTH
+ #if CFG_WDEV_LOCK_THREAD_SUPPORT
+-VOID wlanSchedWDevLockWorkQueue(struct work_struct *work)
++static VOID wlanSchedWDevLockWorkQueue(struct work_struct *work)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	struct net_device *prDev = gPrDev;
+@@ -1436,7 +1436,7 @@
+ 	.ndo_stop = wlanMonStop,
+ };
+ 
+-void wlanMonWorkHandler(struct work_struct *work)
++static void wlanMonWorkHandler(struct work_struct *work)
+ {
+ 	P_GLUE_INFO_T prGlueInfo;
+ 
+@@ -1765,7 +1765,7 @@
+ 	return gprWdev;
+ }
+ 
+-VOID wlanWakeLockInit(P_GLUE_INFO_T prGlueInfo)
++static VOID wlanWakeLockInit(P_GLUE_INFO_T prGlueInfo)
+ {
+ #ifdef CONFIG_ANDROID
+ 	KAL_WAKE_LOCK_INIT(NULL, &prGlueInfo->rIntrWakeLock, "WLAN interrupt");
+@@ -1773,7 +1773,7 @@
+ #endif
+ }
+ 
+-VOID wlanWakeLockUninit(P_GLUE_INFO_T prGlueInfo)
++static VOID wlanWakeLockUninit(P_GLUE_INFO_T prGlueInfo)
+ {
+ #if defined(CONFIG_ANDROID) && (CFG_ENABLE_WAKE_LOCK)
+ 	if (KAL_WAKE_LOCK_ACTIVE(NULL, &prGlueInfo->rIntrWakeLock))
+@@ -2160,7 +2160,7 @@
+ * \retval VOID
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID wlanGetParseConfig(P_ADAPTER_T prAdapter)
++static __maybe_unused VOID wlanGetParseConfig(P_ADAPTER_T prAdapter)
+ {
+ 	PUINT_8 pucConfigBuf;
+ 	UINT_32 u4ConfigReadLen;
+@@ -2369,7 +2369,7 @@
+ * \retval WLAN_STATUS_FAILURE Failed
+ */
+ /*----------------------------------------------------------------------------*/
+-WLAN_STATUS wlanDownloadBufferBin(P_ADAPTER_T prAdapter)
++static WLAN_STATUS wlanDownloadBufferBin(P_ADAPTER_T prAdapter)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ #if (CFG_FW_Report_Efuse_Address)
+@@ -2502,7 +2502,7 @@
+ * \retval negative value Failed
+ */
+ /*----------------------------------------------------------------------------*/
+-INT_32 wlanProbe(PVOID pvData, PVOID pvDriverData)
++static INT_32 wlanProbe(PVOID pvData, PVOID pvDriverData)
+ {
+ 	struct wireless_dev *prWdev = NULL;
+ 	P_WLANDEV_INFO_T prWlandevInfo = NULL;
+--- a/os/linux/gl_kal.c
++++ b/os/linux/gl_kal.c
+@@ -1923,7 +1923,7 @@
+ * \note
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID kalQueryRegistryMacAddr(IN P_GLUE_INFO_T prGlueInfo, OUT PUINT_8 paucMacAddr)
++static __maybe_unused VOID kalQueryRegistryMacAddr(IN P_GLUE_INFO_T prGlueInfo, OUT PUINT_8 paucMacAddr)
+ {
+ 	UINT_8 aucZeroMac[MAC_ADDR_LEN] = { 0, 0, 0, 0, 0, 0 }
+ 
+@@ -1962,7 +1962,7 @@
+ }
+ #endif
+ 
+-BOOLEAN
++static BOOLEAN
+ kalIPv4FrameClassifier(IN P_GLUE_INFO_T prGlueInfo,
+ 		       IN P_NATIVE_PACKET prPacket, IN PUINT_8 pucIpHdr, OUT P_TX_PACKET_INFO prTxPktInfo)
+ {
+@@ -2729,7 +2729,7 @@
+ 	}
+ }
+ 
+-UINT_32 kalProcessTxPacket(P_GLUE_INFO_T prGlueInfo, struct sk_buff *prSkb)
++static UINT_32 kalProcessTxPacket(P_GLUE_INFO_T prGlueInfo, struct sk_buff *prSkb)
+ {
+ 	UINT_32 u4Status = WLAN_STATUS_SUCCESS;
+ 
+@@ -2763,7 +2763,7 @@
+ * \retval none
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID kalProcessTxReq(P_GLUE_INFO_T prGlueInfo, PBOOLEAN pfgNeedHwAccess)
++static VOID kalProcessTxReq(P_GLUE_INFO_T prGlueInfo, PBOOLEAN pfgNeedHwAccess)
+ {
+ 	P_QUE_T prCmdQue = NULL;
+ 	P_QUE_T prTxQueue = NULL;
+@@ -4294,7 +4294,7 @@
+ 	return kernel_read(file, data, size, &pos);
+ }
+ 
+-UINT_32 kalFileWrite(struct file *file, unsigned long long offset, unsigned char *data, unsigned int size)
++static UINT_32 kalFileWrite(struct file *file, unsigned long long offset, unsigned char *data, unsigned int size)
+ {
+ 	loff_t pos = offset;
+ 
+@@ -4920,7 +4920,7 @@
+ }
+ #endif /* IS_ENABLED(CONFIG_IPV6) */
+ 
+-VOID
++static VOID
+ kalSetNetAddress(IN P_GLUE_INFO_T prGlueInfo,
+ 		 IN UINT_8 ucBssIdx,
+ 		 IN PUINT_8 pucIPv4Addr, IN UINT_32 u4NumIPv4Addr, IN PUINT_8 pucIPv6Addr, IN UINT_32 u4NumIPv6Addr)
+@@ -5408,7 +5408,7 @@
+ 	prGlueInfo->prAdapter->rWowCtrl.ucReason = INVALID_WOW_WAKE_UP_REASON;
+ }
+ 
+-VOID kalWowCmdEventSetCb(IN P_ADAPTER_T prAdapter, IN P_CMD_INFO_T prCmdInfo, IN PUINT_8 pucEventBuf, IN UINT_32 u4EventBufLen)
++static VOID kalWowCmdEventSetCb(IN P_ADAPTER_T prAdapter, IN P_CMD_INFO_T prCmdInfo, IN PUINT_8 pucEventBuf, IN UINT_32 u4EventBufLen)
+ {
+ 	ASSERT(prAdapter);
+ 	ASSERT(prCmdInfo);
+--- a/os/linux/gl_p2p.c
++++ b/os/linux/gl_p2p.c
+@@ -520,7 +520,7 @@
+ *           FALSE
+ */
+ /*----------------------------------------------------------------------------*/
+-BOOLEAN p2PAllocInfo(IN P_GLUE_INFO_T prGlueInfo, IN UINT_8 ucIdex)
++static BOOLEAN p2PAllocInfo(IN P_GLUE_INFO_T prGlueInfo, IN UINT_8 ucIdex)
+ {
+ 	P_ADAPTER_T prAdapter = NULL;
+ 	P_WIFI_VAR_T prWifiVar = NULL;
+--- a/os/linux/gl_p2p_cfg80211.c
++++ b/os/linux/gl_p2p_cfg80211.c
+@@ -124,7 +124,7 @@
+ ********************************************************************************
+ */
+ 
+-BOOLEAN
++static BOOLEAN
+ mtk_p2p_cfg80211func_channel_sco_switch(IN enum nl80211_channel_type channel_type,
+ 					   IN P_ENUM_CHNL_EXT_T prChnlSco)
+ {
+@@ -159,7 +159,7 @@
+ 	return fgIsValid;
+ }
+ 
+-BOOLEAN
++static BOOLEAN
+ mtk_p2p_cfg80211func_channel_format_switch(IN struct cfg80211_chan_def *channel_def,
+ 					   IN struct ieee80211_channel *channel,
+ 					   IN P_RF_CHANNEL_INFO_T prRfChnlInfo)
+--- a/os/linux/gl_wext.c
++++ b/os/linux/gl_wext.c
+@@ -262,161 +262,6 @@
+ ********************************************************************************
+ */
+ 
+-void MAP_CHANNEL_ID_TO_KHZ(UINT_32 ch, UINT_32 khz)
+-{
+-	switch (ch) {
+-	case 1:
+-		khz = 2412000;
+-		break;
+-	case 2:
+-		khz = 2417000;
+-		break;
+-	case 3:
+-		khz = 2422000;
+-		break;
+-	case 4:
+-		khz = 2427000;
+-		break;
+-	case 5:
+-		khz = 2432000;
+-		break;
+-	case 6:
+-		khz = 2437000;
+-		break;
+-	case 7:
+-		khz = 2442000;
+-		break;
+-	case 8:
+-		khz = 2447000;
+-		break;
+-	case 9:
+-		khz = 2452000;
+-		break;
+-	case 10:
+-		khz = 2457000;
+-		break;
+-	case 11:
+-		khz = 2462000;
+-		break;
+-	case 12:
+-		khz = 2467000;
+-		break;
+-	case 13:
+-		khz = 2472000;
+-		break;
+-	case 14:
+-		khz = 2484000;
+-		break;
+-	case 36:   /* UNII */
+-		khz = 5180000;
+-		break;
+-	case 40:   /* UNII */
+-		khz = 5200000;
+-		break;
+-	case 44:
+-		khz = 5220000;
+-		break;
+-	case 48:
+-		khz = 5240000;
+-		break;
+-	case 52:
+-		khz = 5260000;
+-		break;
+-	case 56:
+-		khz = 5280000;
+-		break;
+-	case 60:
+-		khz = 5300000;
+-		break;
+-	case 64:
+-		khz = 5320000;
+-		break;
+-	case 149:
+-		khz = 5745000;
+-		break;
+-	case 153:
+-		khz = 5765000;
+-		break;
+-	case 157:
+-		khz = 5785000;
+-		break;
+-	case 161:   /* UNII */
+-		khz = 5805000;
+-		break;
+-	case 165:   /* UNII */
+-		khz = 5825000;
+-		break;
+-	case 100:   /* HiperLAN2 */
+-		khz = 5500000;
+-		break;
+-	case 104:   /* HiperLAN2 */
+-		khz = 5520000;
+-		break;
+-	case 108:   /* HiperLAN2 */
+-		khz = 5540000;
+-		break;
+-	case 112:   /* HiperLAN2 */
+-		khz = 5560000;
+-		break;
+-	case 116:   /* HiperLAN2 */
+-		khz = 5580000;
+-		break;
+-	case 120:   /* HiperLAN2 */
+-		khz = 5600000;
+-		break;
+-	case 124:   /* HiperLAN2 */
+-		khz = 5620000;
+-		break;
+-	case 128:   /* HiperLAN2 */
+-		khz = 5640000;
+-		break;
+-	case 132:   /* HiperLAN2 */
+-		khz = 5660000;
+-		break;
+-	case 136:   /* HiperLAN2 */
+-		khz = 5680000;
+-		break;
+-	case 140:   /* HiperLAN2 */
+-		khz = 5700000;
+-		break;
+-	case 34:   /* Japan MMAC */
+-		khz = 5170000;
+-		break;
+-	case 38:  /* Japan MMAC */
+-		khz = 5190000;
+-		break;
+-	case 42:   /* Japan MMAC */
+-		khz = 5210000;
+-		break;
+-	case 46:   /* Japan MMAC */
+-		khz = 5230000;
+-		break;
+-	case 184:   /* Japan */
+-		khz = 4920000;
+-		break;
+-	case 188:   /* Japan */
+-		khz = 4940000;
+-		break;
+-	case 192:   /* Japan */
+-		khz = 4960000;
+-		break;
+-	case 196:   /* Japan */
+-		khz = 4980000;
+-		break;
+-	case 208:   /* Japan, means J08 */
+-		khz = 5040000;
+-		break;
+-	case 212:   /* Japan, means J12 */
+-		khz = 5060000;
+-		break;
+-	case 216:   /* Japan, means J16 */
+-		khz = 5080000;
+-		break;
+-	default:
+-		khz = 2412000;
+-		break;
+-	}
+-}
+ 
+ /*----------------------------------------------------------------------------*/
+ /*!
+@@ -3258,7 +3103,7 @@
+ *
+ */
+ /*----------------------------------------------------------------------------*/
+-int wext_get_priv(IN struct net_device *prNetDev, OUT struct iw_point *prData)
++static int wext_get_priv(IN struct net_device *prNetDev, OUT struct iw_point *prData)
+ {
+ 	UINT_16 u2BufferSize = prData->length;
+ 
+--- a/os/linux/gl_wext_priv.c
++++ b/os/linux/gl_wext_priv.c
+@@ -506,7 +506,7 @@
+ 
+ EVENT_BATCH_RESULT_T g_rEventBatchResult[CFG_BATCH_MAX_MSCAN];
+ 
+-UINT_32 batchChannelNum2Freq(UINT_32 u4ChannelNum)
++static UINT_32 batchChannelNum2Freq(UINT_32 u4ChannelNum)
+ {
+ 	UINT_32 u4ChannelInMHz;
+ 
+@@ -532,7 +532,7 @@
+ #define TMP_TEXT_LEN_L 60
+ static UCHAR text1[TMP_TEXT_LEN_S], text2[TMP_TEXT_LEN_L], text3[TMP_TEXT_LEN_L];	/* A safe len */
+ 
+-WLAN_STATUS
++static WLAN_STATUS
+ batchConvertResult(IN P_EVENT_BATCH_RESULT_T prEventBatchResult,
+ 		   OUT PVOID pvBuffer, IN UINT_32 u4MaxBufferLen, OUT PUINT_32 pu4RetLen)
+ {
+@@ -649,7 +649,7 @@
+ }
+ #endif
+ 
+-void
++static void
+ parseNoiseHistogramReport(INT_32 *i4BytesWritten, CHAR *pcCommand,
+ 		int *i4TotalLen, IN struct CMD_NOISE_HISTOGRAM_REPORT *cmd)
+ {
+@@ -2591,7 +2591,7 @@
+ };
+ #endif /* CFG_ANDROID_AOSP_PRIV_CMD */
+ 
+-int priv_driver_get_dbg_level(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static __maybe_unused int priv_driver_get_dbg_level(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	INT_32 i4BytesWritten = 0;
+@@ -3234,7 +3234,7 @@
+ 		return prWtblTxConfig->fgLDPC;
+ }
+ 
+-INT_32 priv_driver_rate_to_string(IN char *pcCommand, IN int i4TotalLen, UINT_8 TxRx,
++static INT_32 priv_driver_rate_to_string(IN char *pcCommand, IN int i4TotalLen, UINT_8 TxRx,
+ 	P_PARAM_HW_WLAN_INFO_T prHwWlanInfo)
+ {
+ 	UINT_8 i, txmode, rate, stbc;
+@@ -4130,7 +4130,7 @@
+ 
+ }				/* priv_driver_get_mcr */
+ 
+-int priv_driver_set_mcr(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_mcr(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+@@ -4337,7 +4337,7 @@
+ }				/* priv_driver_get_test_result */
+ 
+ #if CFG_SUPPORT_LAST_SEC_MCS_INFO
+-INT_32 priv_driver_last_sec_mcs_info(IN P_ADAPTER_T prAdapter, IN char *pcCommand, IN int i4TotalLen,
++static INT_32 priv_driver_last_sec_mcs_info(IN P_ADAPTER_T prAdapter, IN char *pcCommand, IN int i4TotalLen,
+ 	P_PARAM_HW_WLAN_INFO_T prHwWlanInfo, struct PARAM_TX_MCS_INFO *prTxMcsInfo)
+ {
+ 	UINT_8 i, j, txmode, rate, stbc;
+@@ -4515,7 +4515,7 @@
+ }
+ #endif
+ 
+-INT_32 priv_driver_tx_rate_info(IN char *pcCommand, IN int i4TotalLen, BOOLEAN fgDumpAll,
++static INT_32 priv_driver_tx_rate_info(IN char *pcCommand, IN int i4TotalLen, BOOLEAN fgDumpAll,
+ 	P_PARAM_HW_WLAN_INFO_T prHwWlanInfo, P_PARAM_GET_STA_STATISTICS prQueryStaStatistics)
+ {
+ 	UINT_8 i, txmode, rate, stbc;
+@@ -4626,7 +4626,7 @@
+ 	return i4BytesWritten;
+ }
+ 
+-INT_32 priv_driver_last_rx_rssi(P_ADAPTER_T prAdapter, IN char *pcCommand, IN int i4TotalLen,
++static INT_32 priv_driver_last_rx_rssi(P_ADAPTER_T prAdapter, IN char *pcCommand, IN int i4TotalLen,
+ 	IN UINT_8 ucWlanIdx, UINT_8 ucFrameType)
+ {
+ 	INT_32 i4RSSI0 = 0, i4RSSI1 = 0, i4RSSI2 = 0, i4RSSI3;
+@@ -4746,7 +4746,7 @@
+ }				/* priv_driver_get_sw_ctrl */
+ #endif
+ 
+-INT_32 priv_driver_rx_rate_info(P_ADAPTER_T prAdapter, IN char *pcCommand, IN int i4TotalLen,
++static INT_32 priv_driver_rx_rate_info(P_ADAPTER_T prAdapter, IN char *pcCommand, IN int i4TotalLen,
+ 	IN UINT_8 ucWlanIdx)
+ {
+ 	UINT_32 txmode, rate, frmode, sgi, nsts, ldpc, stbc, groupid, mu;
+@@ -4825,7 +4825,7 @@
+ 	return i4BytesWritten;
+ }
+ 
+-INT_32 priv_driver_tx_vector_info(IN char *pcCommand, IN int i4TotalLen,
++static INT_32 priv_driver_tx_vector_info(IN char *pcCommand, IN int i4TotalLen,
+ 	IN P_TX_VECTOR_BBP_LATCH_T prTxV)
+ {
+ 	UINT_8 rate, txmode, frmode, sgi, ldpc, nsts, stbc, txpwr;
+@@ -6999,7 +6999,7 @@
+ 
+ }				/* priv_driver_get_drv_mcr */
+ 
+-int priv_driver_set_drv_mcr(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_drv_mcr(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+@@ -7097,7 +7097,7 @@
+ }				/* priv_driver_get_sw_ctrl */
+ 
+ 
+-int priv_driver_set_sw_ctrl(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_sw_ctrl(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+@@ -7149,7 +7149,7 @@
+ 
+ 
+ 
+-int priv_driver_set_fixed_rate(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_fixed_rate(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+@@ -8600,7 +8600,7 @@
+ 
+ #endif
+ 
+-int priv_driver_set_audio_tos(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_audio_tos(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	P_ADAPTER_T prAdapter = NULL;
+@@ -8631,7 +8631,7 @@
+ 
+ 	return i4BytesWritten;
+ }
+-int priv_driver_get_audio_tos(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_get_audio_tos(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	P_ADAPTER_T prAdapter = NULL;
+@@ -8707,7 +8707,7 @@
+ 
+ }				/* priv_driver_set_cfg  */
+ 
+-int priv_driver_get_cfg(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_get_cfg(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	P_ADAPTER_T prAdapter = NULL;
+@@ -8740,7 +8740,7 @@
+ 
+ }				/* priv_driver_get_cfg  */
+ 
+-int priv_driver_set_chip_config(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_chip_config(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -8824,7 +8824,7 @@
+ 
+ }				/* priv_driver_set_chip_config  */
+ 
+-void
++static void
+ priv_driver_get_chip_config_16(PUINT_8 pucStartAddr, UINT_32 u4Length, UINT_32 u4Line, int i4TotalLen,
+ 				INT_32 i4BytesWritten, char *pcCommand)
+ {
+@@ -8857,7 +8857,7 @@
+ }
+ 
+ 
+-void
++static void
+ priv_driver_get_chip_config_4(PUINT_32 pu4StartAddr, UINT_32 u4Length, UINT_32 u4Line, int i4TotalLen,
+ 			      INT_32 i4BytesWritten, char *pcCommand)
+ {
+@@ -8878,7 +8878,7 @@
+ 	}			/* u4Length */
+ }
+ 
+-int priv_driver_get_chip_config(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_get_chip_config(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -8980,7 +8980,7 @@
+ 
+ 
+ 
+-int priv_driver_set_ap_start(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_ap_start(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 
+ 	PARAM_CUSTOM_P2P_SET_STRUCT_T rSetP2P;
+@@ -9018,7 +9018,7 @@
+ 	return 0;
+ }
+ 
+-int priv_driver_get_linkspeed(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_get_linkspeed(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+@@ -9047,7 +9047,7 @@
+ 
+ }				/* priv_driver_get_linkspeed */
+ 
+-int priv_driver_set_band(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_band(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_ADAPTER_T prAdapter = NULL;
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -9090,7 +9090,7 @@
+ 	return 0;
+ }
+ 
+-int priv_driver_set_txpower(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_txpower(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+@@ -9202,7 +9202,7 @@
+ 	return 0;
+ }
+ 
+-int priv_driver_set_country(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_country(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -9258,7 +9258,7 @@
+ 	return 0;
+ }
+ 
+-int priv_driver_get_country(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_get_country(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -9289,7 +9289,7 @@
+ 	return	i4BytesWritten;
+ }
+ 
+-int priv_driver_get_channels(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_get_channels(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	UINT_32 i4BytesWritten = 0;
+ 	INT_32 i4Argc = 0;
+@@ -9375,7 +9375,7 @@
+ 	return i4BytesWritten;
+ }
+ 
+-int priv_driver_get_ap_channels(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_get_ap_channels(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	UINT_32 i4BytesWritten = 0;
+ 	INT_32 i4Argc = 0;
+@@ -9500,7 +9500,7 @@
+ }
+ 
+ #if (CFG_SUPPORT_DFS_MASTER == 1)
+-int priv_driver_show_dfs_state(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_show_dfs_state(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	INT_32 i4Argc = 0;
+ 	PCHAR apcArgv[WLAN_CFG_ARGV_MAX];
+@@ -9520,7 +9520,7 @@
+ 	return	i4BytesWritten;
+ }
+ 
+-int priv_driver_show_dfs_radar_param(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_show_dfs_radar_param(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	INT_32 i4Argc = 0;
+@@ -9597,7 +9597,7 @@
+ 	return	i4BytesWritten;
+ }
+ 
+-int priv_driver_show_dfs_help(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_show_dfs_help(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	INT_32 i4Argc = 0;
+ 	PCHAR apcArgv[WLAN_CFG_ARGV_MAX];
+@@ -9641,7 +9641,7 @@
+ 	return	i4BytesWritten;
+ }
+ 
+-int priv_driver_show_dfs_cac_time(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_show_dfs_cac_time(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	INT_32 i4Argc = 0;
+ 	PCHAR apcArgv[WLAN_CFG_ARGV_MAX];
+@@ -9665,7 +9665,7 @@
+ 	return	i4BytesWritten;
+ }
+ 
+-int priv_driver_set_rdd_report(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_rdd_report(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	INT_32 i4Argc = 0;
+ 	PCHAR apcArgv[WLAN_CFG_ARGV_MAX] = { 0 };
+@@ -9687,7 +9687,7 @@
+ 	return 0;
+ }
+ 
+-int priv_driver_clean_dfs_radar_param(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_clean_dfs_radar_param(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+        INT_32 i4Argc = 0;
+        PCHAR apcArgv[WLAN_CFG_ARGV_MAX];
+@@ -9740,7 +9740,7 @@
+ }
+ #endif
+ 
+-int priv_driver_set_radar_detect_mode(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_radar_detect_mode(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	INT_32 i4Argc = 0;
+ 	PCHAR apcArgv[WLAN_CFG_ARGV_MAX] = { 0 };
+@@ -9783,7 +9783,7 @@
+ 
+ #endif
+ #ifdef CFG_SUPPORT_ADJUST_MCC_STAY_TIME
+-int priv_driver_set_mcc_time(IN struct net_device *prNetDev,
++static int priv_driver_set_mcc_time(IN struct net_device *prNetDev,
+ 					IN char *pcCommand, IN int i4TotalLen)
+ {
+ 
+@@ -9835,7 +9835,7 @@
+ 	return i4BytesWritten;
+ }
+ #endif
+-int priv_driver_set_miracast(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_miracast(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 
+ 	P_ADAPTER_T prAdapter = NULL;
+@@ -10584,7 +10584,7 @@
+ 	return 0;
+ }
+ 
+-int priv_driver_set_suspend_mode(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_suspend_mode(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	INT_32 i4Argc = 0;
+@@ -10632,7 +10632,7 @@
+ }
+ 
+ #if CFG_SUPPORT_SNIFFER
+-int priv_driver_set_monitor(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_monitor(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	P_ADAPTER_T prAdapter = NULL;
+@@ -10912,7 +10912,7 @@
+ }
+ 
+ #if CFG_SUPPORT_DBDC
+-int priv_driver_set_dbdc(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_dbdc(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+@@ -11021,7 +11021,7 @@
+ 	return halDumpHifStatus(prGlueInfo->prAdapter, pcCommand, i4TotalLen);
+ }
+ 
+-int priv_driver_set_p2p_ps(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++static int priv_driver_set_p2p_ps(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+ 	WLAN_STATUS rStatus = WLAN_STATUS_SUCCESS;
+@@ -13226,9 +13226,13 @@
+ 	rStatus = kalIoctl(prGlueInfo, wlanoidAdvCtrl, cmd, sizeof(*cmd), TRUE, TRUE, TRUE, &u4BufLen);
+ 
+ 	if (rStatus == WLAN_STATUS_NOT_SUPPORTED) {
++		CHAR aucCmd[64];
++
++		kalStrnCpy(aucCmd, pcCommand, sizeof(aucCmd));
++		aucCmd[sizeof(aucCmd) - 1] = '\0';
+ 		i4BytesWritten += snprintf(pcCommand + i4BytesWritten, i4TotalLen - i4BytesWritten,
+ 				"\nThis fw version does not support priv command: %s\n",
+-				pcCommand);
++				aucCmd);
+ 	} else if ((rStatus != WLAN_STATUS_SUCCESS)
+ 		&& (rStatus != WLAN_STATUS_PENDING)) {
+ 		i4BytesWritten += snprintf(pcCommand + i4BytesWritten, i4TotalLen - i4BytesWritten,
+--- a/os/linux/hif/sdio/hal_api.c
++++ b/os/linux/hif/sdio/hal_api.c
+@@ -635,7 +635,7 @@
+ * @return FALSE     no available resource to release
+ */
+ /*----------------------------------------------------------------------------*/
+-BOOLEAN halTxCalculateResource(IN P_ADAPTER_T prAdapter, IN PUINT_16 au2TxRlsCnt, OUT PUINT_16 au2FreeTcResource)
++static __maybe_unused BOOLEAN halTxCalculateResource(IN P_ADAPTER_T prAdapter, IN PUINT_16 au2TxRlsCnt, OUT PUINT_16 au2FreeTcResource)
+ {
+ 	P_TX_TCQ_STATUS_T prTcqStatus;
+ 	BOOLEAN bStatus = FALSE;
+@@ -878,7 +878,7 @@
+ 	return u4Status;
+ }
+ 
+-VOID halTxInterruptSanityCheck(IN P_ADAPTER_T prAdapter, IN PUINT_16 au2TxRlsCnt)
++static VOID halTxInterruptSanityCheck(IN P_ADAPTER_T prAdapter, IN PUINT_16 au2TxRlsCnt)
+ {
+ 	UINT_8 ucIdx;
+ 	BOOLEAN fgError = FALSE;
+@@ -1860,7 +1860,7 @@
+ *           FALSE
+ */
+ /*----------------------------------------------------------------------------*/
+-VOID halPrintFirmwareAssertInfo(IN P_ADAPTER_T prAdapter)
++static VOID halPrintFirmwareAssertInfo(IN P_ADAPTER_T prAdapter)
+ {
+ 	UINT_32 u4MailBox0, u4MailBox1;
+ 	UINT_32 line = 0;
+@@ -1977,7 +1977,7 @@
+ * @return True if reschedule otherwise False
+ */
+ /*----------------------------------------------------------------------------*/
+-BOOLEAN halDeAggRxPktProc(P_ADAPTER_T prAdapter, P_SDIO_RX_COALESCING_BUF_T prRxBuf)
++static BOOLEAN halDeAggRxPktProc(P_ADAPTER_T prAdapter, P_SDIO_RX_COALESCING_BUF_T prRxBuf)
+ {
+ 	P_GL_HIF_INFO_T prHifInfo;
+ 	P_RX_CTRL_T prRxCtrl;
+--- a/os/linux/hif/sdio/sdio.c
++++ b/os/linux/hif/sdio/sdio.c
+@@ -501,7 +501,7 @@
+ }
+ 
+ #if (CFG_SDIO_ASYNC_IRQ_AUTO_ENABLE == 1)
+-int mtk_sdio_async_irq_enable(struct sdio_func *func)
++static int mtk_sdio_async_irq_enable(struct sdio_func *func)
+ {
+ #define SDIO_CCCR_IRQ_EXT	0x16
+ #define SDIO_IRQ_EXT_SAI	BIT(0)
+@@ -841,7 +841,7 @@
+ #endif
+ }				/* end of glBusreeIrq() */
+ 
+-BOOLEAN glIsReadClearReg(UINT_32 u4Address)
++static BOOLEAN glIsReadClearReg(UINT_32 u4Address)
+ {
+ 	switch (u4Address) {
+ 	case MCR_WHISR:
+--- a/os/linux/include/gl_cfg80211.h
++++ b/os/linux/include/gl_cfg80211.h
+@@ -282,6 +282,8 @@
+ /*#error "Please ENABLE kernel config (CONFIG_NL80211_TESTMODE) to support Wi-Fi Direct"*/
+ #endif
+ 
++int mtk_cfg80211_testmode_get_scan_done(IN struct wiphy *wiphy, IN void *data, IN int len, IN P_GLUE_INFO_T prGlueInfo);
++
+ int
+ mtk_cfg80211_sched_scan_start(IN struct wiphy *wiphy,
+ 			      IN struct net_device *ndev, IN struct cfg80211_sched_scan_request *request);
+--- a/os/linux/include/gl_kal.h
++++ b/os/linux/include/gl_kal.h
+@@ -568,12 +568,12 @@
+ 	wake_lock_active(_prWakeLock)
+ 
+ #else
+-#define KAL_WAKE_LOCK_INIT(_prAdapter, _prWakeLock, _pcName)
+-#define KAL_WAKE_LOCK_DESTROY(_prAdapter, _prWakeLock)
+-#define KAL_WAKE_LOCK(_prAdapter, _prWakeLock)
+-#define KAL_WAKE_LOCK_TIMEOUT(_prAdapter, _prWakeLock, _u4Timeout)
+-#define KAL_WAKE_UNLOCK(_prAdapter, _prWakeLock)
+-#define KAL_WAKE_LOCK_ACTIVE(_prAdapter, _prWakeLock)
++#define KAL_WAKE_LOCK_INIT(_prAdapter, _prWakeLock, _pcName) do {} while (0)
++#define KAL_WAKE_LOCK_DESTROY(_prAdapter, _prWakeLock) do {} while (0)
++#define KAL_WAKE_LOCK(_prAdapter, _prWakeLock) do {} while (0)
++#define KAL_WAKE_LOCK_TIMEOUT(_prAdapter, _prWakeLock, _u4Timeout) do {} while (0)
++#define KAL_WAKE_UNLOCK(_prAdapter, _prWakeLock) do {} while (0)
++#define KAL_WAKE_LOCK_ACTIVE(_prAdapter, _prWakeLock) (0)
+ #endif
+ 
+ /*----------------------------------------------------------------------------*/
+--- a/os/linux/include/gl_os.h
++++ b/os/linux/include/gl_os.h
+@@ -1071,5 +1071,8 @@
+ VOID wlanUpdateChannelTable(P_GLUE_INFO_T prGlueInfo);
+ 
+ int set_p2p_mode_handler(struct net_device *netdev, PARAM_CUSTOM_P2P_SET_STRUCT_T p2pmode);
++int wlanDoIOCTL(struct net_device *prDev, struct ifreq *prIfReq, int i4Cmd);
++struct net_device_stats *wlanGetStats(IN struct net_device *prDev);
++VOID wlanRemove(VOID);
+ 
+ #endif /* _GL_OS_H */

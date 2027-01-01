@@ -1,0 +1,149 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sun, 14 Dec 2025 17:21:03 +0000
+Subject: [PATCH 27/29] drm/mediatek: Add MT8163 MMSYS display path and gamma support
+
+Wire the MT8163 primary display pipeline (OVL0 -> COLOR0 -> CCORR ->
+AAL0 -> GAMMA -> DITHER0 -> RDMA0 -> UFOE -> DSI0 + PWM0) and MT8163
+component match entries into mtk_drm_drv, and add MT8163 support to
+mtk_disp_gamma (where DISP_GAMMA has neither embedded dithering nor a
+GAMMA_LUT_TYPE bit).
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (0068, 0079, 0088)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/gpu/drm/mediatek/mtk_disp_gamma.c b/drivers/gpu/drm/mediatek/mtk_disp_gamma.c
+--- a/drivers/gpu/drm/mediatek/mtk_disp_gamma.c
++++ b/drivers/gpu/drm/mediatek/mtk_disp_gamma.c
+@@ -44,6 +44,7 @@
+ 
+ struct mtk_disp_gamma_data {
+ 	bool has_dither;
++	bool has_type;
+ 	bool lut_diff;
+ 	u16 lut_bank_size;
+ 	u16 lut_size;
+@@ -189,7 +190,7 @@
+ 
+ 	cfg_val = readl(gamma->regs + DISP_GAMMA_CFG);
+ 
+-	if (!gamma->data->has_dither) {
++	if (gamma->data->has_type) {
+ 		/* Descending or Rising LUT */
+ 		if (mtk_gamma_lut_is_descending(lut, gamma->data->lut_size - 1))
+ 			cfg_val |= FIELD_PREP(GAMMA_LUT_TYPE, 1);
+@@ -293,6 +294,14 @@
+ 	component_del(&pdev->dev, &mtk_disp_gamma_component_ops);
+ }
+ 
++static const struct mtk_disp_gamma_data mt8163_gamma_driver_data = {
++	.has_dither = false,
++	.has_type = false,
++	.lut_bank_size = 512,
++	.lut_bits = 10,
++	.lut_size = 512,
++};
++
+ static const struct mtk_disp_gamma_data mt8173_gamma_driver_data = {
+ 	.has_dither = true,
+ 	.lut_bank_size = 512,
+@@ -301,6 +310,7 @@
+ };
+ 
+ static const struct mtk_disp_gamma_data mt8183_gamma_driver_data = {
++	.has_type = true,
+ 	.lut_bank_size = 512,
+ 	.lut_bits = 10,
+ 	.lut_diff = true,
+@@ -308,6 +318,7 @@
+ };
+ 
+ static const struct mtk_disp_gamma_data mt8195_gamma_driver_data = {
++	.has_type = true,
+ 	.lut_bank_size = 256,
+ 	.lut_bits = 12,
+ 	.lut_diff = true,
+@@ -315,6 +326,8 @@
+ };
+ 
+ static const struct of_device_id mtk_disp_gamma_driver_dt_match[] = {
++	{ .compatible = "mediatek,mt8163-disp-gamma",
++	  .data = &mt8163_gamma_driver_data},
+ 	{ .compatible = "mediatek,mt8173-disp-gamma",
+ 	  .data = &mt8173_gamma_driver_data},
+ 	{ .compatible = "mediatek,mt8183-disp-gamma",
+diff --git a/drivers/gpu/drm/mediatek/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c
++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+@@ -110,6 +110,19 @@
+ 	DDP_COMPONENT_PWM2,
+ };
+ 
++static const unsigned int mt8163_mtk_ddp_main[] = {
++	DDP_COMPONENT_OVL0,
++	DDP_COMPONENT_COLOR0,
++	DDP_COMPONENT_CCORR,
++	DDP_COMPONENT_AAL0,
++	DDP_COMPONENT_GAMMA,
++	DDP_COMPONENT_DITHER0,
++	DDP_COMPONENT_RDMA0,
++	DDP_COMPONENT_UFOE,
++	DDP_COMPONENT_DSI0,
++	DDP_COMPONENT_PWM0,
++};
++
+ static unsigned int mt8167_mtk_ddp_main[] = {
+ 	DDP_COMPONENT_OVL0,
+ 	DDP_COMPONENT_COLOR0,
+@@ -258,6 +271,12 @@
+ 	.mmsys_dev_num = 1,
+ };
+ 
++static const struct mtk_mmsys_driver_data mt8163_mmsys_driver_data = {
++	.main_path = mt8163_mtk_ddp_main,
++	.main_len = ARRAY_SIZE(mt8163_mtk_ddp_main),
++	.mmsys_dev_num = 1,
++};
++
+ static const struct mtk_mmsys_driver_data mt8167_mmsys_driver_data = {
+ 	.main_path = mt8167_mtk_ddp_main,
+ 	.main_len = ARRAY_SIZE(mt8167_mtk_ddp_main),
+@@ -337,6 +356,8 @@
+ 	  .data = &mt7623_mmsys_driver_data},
+ 	{ .compatible = "mediatek,mt2712-mmsys",
+ 	  .data = &mt2712_mmsys_driver_data},
++	{ .compatible = "mediatek,mt8163-mmsys",
++	  .data = &mt8163_mmsys_driver_data},
+ 	{ .compatible = "mediatek,mt8167-mmsys",
+ 	  .data = &mt8167_mmsys_driver_data},
+ 	{ .compatible = "mediatek,mt8173-mmsys",
+@@ -740,6 +761,8 @@
+ 	  .data = (void *)MTK_DISP_DITHER },
+ 	{ .compatible = "mediatek,mt8195-disp-dsc",
+ 	  .data = (void *)MTK_DISP_DSC },
++	{ .compatible = "mediatek,mt8163-disp-gamma",
++	  .data = (void *)MTK_DISP_GAMMA, },
+ 	{ .compatible = "mediatek,mt8167-disp-gamma",
+ 	  .data = (void *)MTK_DISP_GAMMA, },
+ 	{ .compatible = "mediatek,mt8173-disp-gamma",
+@@ -753,6 +776,8 @@
+ 	{ .compatible = "mediatek,mt2701-disp-mutex",
+ 	  .data = (void *)MTK_DISP_MUTEX },
+ 	{ .compatible = "mediatek,mt2712-disp-mutex",
++	  .data = (void *)MTK_DISP_MUTEX },
++	{ .compatible = "mediatek,mt8163-disp-mutex",
+ 	  .data = (void *)MTK_DISP_MUTEX },
+ 	{ .compatible = "mediatek,mt8167-disp-mutex",
+ 	  .data = (void *)MTK_DISP_MUTEX },
+@@ -792,6 +817,8 @@
+ 	  .data = (void *)MTK_DISP_POSTMASK },
+ 	{ .compatible = "mediatek,mt2701-disp-pwm",
+ 	  .data = (void *)MTK_DISP_BLS },
++	{ .compatible = "mediatek,mt8163-disp-pwm",
++	  .data = (void *)MTK_DISP_PWM },
+ 	{ .compatible = "mediatek,mt8167-disp-pwm",
+ 	  .data = (void *)MTK_DISP_PWM },
+ 	{ .compatible = "mediatek,mt8173-disp-pwm",

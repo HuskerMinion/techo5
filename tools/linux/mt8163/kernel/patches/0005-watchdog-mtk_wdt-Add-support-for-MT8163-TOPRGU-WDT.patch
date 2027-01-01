@@ -1,0 +1,122 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sat, 30 Aug 2025 17:42:45 +0100
+Subject: [PATCH 05/15] watchdog: mtk_wdt: Add support for MT8163 TOPRGU/WDT
+
+Add the reset binding header and compatible data for the Top Reset
+Generation Unit (TOPRGU) watchdog and reset controller on MT8163.
+
+Also ensure mtk_wdt_init() arms TOPRGU and sets WDOG_HW_RUNNING at probe
+when nowayout is enabled even if the bootloader left WDT_MODE_EN clear,
+so watchdog.open_timeout covers pre-/init hangs unconditionally on bench
+trial images while leaving normal nowayout=0 behavior unchanged.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (b12c02140a1d, d9acbd42d074)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A1)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+---
+
+diff --git a/include/dt-bindings/reset/mediatek,mt8163-wdt.h b/include/dt-bindings/reset/mediatek,mt8163-wdt.h
+new file mode 100644
+--- /dev/null
++++ b/include/dt-bindings/reset/mediatek,mt8163-wdt.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR BSD-2-Clause) */
++
++#ifndef _DT_BINDINGS_RESET_CONTROLLER_MT8163
++#define _DT_BINDINGS_RESET_CONTROLLER_MT8163
++
++/* TOPRGU resets */
++#define MT8163_TOPRGU_INFRA_RST		0
++#define MT8163_TOPRGU_MM_RST		1
++#define MT8163_TOPRGU_MFG_RST		2
++#define MT8163_TOPRGU_VENC_RST		3
++#define MT8163_TOPRGU_VDEC_RST		4
++#define MT8163_TOPRGU_IMG_RST		5
++#define MT8163_TOPRGU_DDRPHY_RST	6
++#define MT8163_TOPRGU_MD_RST		7
++#define MT8163_TOPRGU_INFRA_AO_RST	8
++#define MT8163_TOPRGU_CONN_RST		9
++#define MT8163_TOPRGU_APMIXED_RST	10
++#define MT8163_TOPRGU_PWRAP_SPICTL_RST	11
++#define MT8163_TOPRGU_CONN_MCU_RST	12
++#define MT8163_TOPRGU_MJC_RST		13
++#define MT8163_TOPRGU_MDLITE_RST	14
++#define MT8163_TOPRGU_RST_NUM		15
++
++#endif  /* _DT_BINDINGS_RESET_CONTROLLER_MT8163 */
+diff --git a/drivers/watchdog/mtk_wdt.c b/drivers/watchdog/mtk_wdt.c
+--- a/drivers/watchdog/mtk_wdt.c
++++ b/drivers/watchdog/mtk_wdt.c
+@@ -13,6 +13,7 @@
+ #include <dt-bindings/reset/mediatek,mt6735-wdt.h>
+ #include <dt-bindings/reset/mediatek,mt6795-resets.h>
+ #include <dt-bindings/reset/mt7986-resets.h>
++#include <dt-bindings/reset/mediatek,mt8163-wdt.h>
+ #include <dt-bindings/reset/mt8183-resets.h>
+ #include <dt-bindings/reset/mt8186-resets.h>
+ #include <dt-bindings/reset/mt8188-resets.h>
+@@ -105,6 +106,10 @@
+ 	.has_swsysrst_en = true,
+ };
+ 
++static const struct mtk_wdt_data mt8163_data = {
++	.toprgu_sw_rst_num = MT8163_TOPRGU_RST_NUM,
++};
++
+ static const struct mtk_wdt_data mt8183_data = {
+ 	.toprgu_sw_rst_num = MT8183_TOPRGU_SW_RST_NUM,
+ };
+@@ -285,6 +290,8 @@
+ 	return 0;
+ }
+ 
++static int mtk_wdt_start(struct watchdog_device *wdt_dev);
++
+ static void mtk_wdt_init(struct watchdog_device *wdt_dev)
+ {
+ 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
+@@ -295,6 +302,9 @@
+ 	if (readl(wdt_base + WDT_MODE) & WDT_MODE_EN) {
+ 		set_bit(WDOG_HW_RUNNING, &wdt_dev->status);
+ 		mtk_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
++	} else if (nowayout) {
++		if (!mtk_wdt_start(wdt_dev))
++			set_bit(WDOG_HW_RUNNING, &wdt_dev->status);
+ 	}
+ }
+ 
+@@ -440,6 +450,12 @@
+ 
+ 	watchdog_set_drvdata(&mtk_wdt->wdt_dev, mtk_wdt);
+ 
++	mtk_wdt->disable_wdt_extrst =
++		of_property_read_bool(dev->of_node, "mediatek,disable-extrst");
++
++	mtk_wdt->reset_by_toprgu =
++		of_property_read_bool(dev->of_node, "mediatek,reset-by-toprgu");
++
+ 	mtk_wdt_init(&mtk_wdt->wdt_dev);
+ 
+ 	watchdog_stop_on_reboot(&mtk_wdt->wdt_dev);
+@@ -460,12 +476,6 @@
+ 		mtk_wdt->has_swsysrst_en = wdt_data->has_swsysrst_en;
+ 	}
+ 
+-	mtk_wdt->disable_wdt_extrst =
+-		of_property_read_bool(dev->of_node, "mediatek,disable-extrst");
+-
+-	mtk_wdt->reset_by_toprgu =
+-		of_property_read_bool(dev->of_node, "mediatek,reset-by-toprgu");
+-
+ 	return 0;
+ }
+ 
+@@ -498,6 +508,7 @@
+ 	{ .compatible = "mediatek,mt6795-wdt", .data = &mt6795_data },
+ 	{ .compatible = "mediatek,mt7986-wdt", .data = &mt7986_data },
+ 	{ .compatible = "mediatek,mt7988-wdt", .data = &mt7988_data },
++	{ .compatible = "mediatek,mt8163-wdt", .data = &mt8163_data },
+ 	{ .compatible = "mediatek,mt8183-wdt", .data = &mt8183_data },
+ 	{ .compatible = "mediatek,mt8186-wdt", .data = &mt8186_data },
+ 	{ .compatible = "mediatek,mt8188-wdt", .data = &mt8188_data },

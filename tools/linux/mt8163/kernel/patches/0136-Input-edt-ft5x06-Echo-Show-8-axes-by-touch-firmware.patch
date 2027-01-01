@@ -1,0 +1,80 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] Input: edt-ft5x06: Echo Show 8 axes by touch firmware
+
+On the first crown with TECHO5 on 6.18 a swipe from left to right was read
+as a swipe up: the controller reports the panel turned a quarter, and
+Amazon's 4.9 driver (FT5526, fts_report_value) turns it back. It has two
+cases:
+
+- vendor 0x43 with firmware 0x05: x = x_max - x
+- all others: x and y change places, then x = x_max - x
+
+The device tree describes the second one. Read both registers once at probe
+and take the first one where Amazon's driver does, only where the device
+tree asks for it with amzn,axes-by-firmware.
+
+The test unit has vendor 0x43 and firmware 0x71, the second case. No unit
+with firmware 0x05 was seen; that case is from Amazon's source only.
+Not run on a unit yet.
+
+Origin: TECHO5 crown 6.18 full system trial, round 4 (2026-12-25)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/input/touchscreen/edt-ft5x06.c
++++ b/drivers/input/touchscreen/edt-ft5x06.c
+@@ -1136,6 +1136,46 @@ static void edt_ft5x06_disable_regulator
+ 	regulator_disable(data->iovcc);
+ }
+ 
++/*
++ * The Echo Show 8 (crown) has touch controllers of two kinds, and only the
++ * firmware tells them apart. Most report the panel turned a quarter, which the
++ * device tree describes. Vendor 0x43 with firmware 0x05 reports the panel's own
++ * axes with x mirrored. Amazon's driver makes the same choice at each touch.
++ *
++ * Runs after touchscreen_parse_properties(), so the input device already has
++ * the panel's ranges, which are the same for both kinds.
++ */
++static void edt_ft5x06_ts_axes_by_firmware(struct device *dev,
++					   struct edt_ft5x06_ts_data *tsdata)
++{
++	struct touchscreen_properties *prop = &tsdata->prop;
++	unsigned int vendor, firmware;
++	int error;
++
++	if (!device_property_read_bool(dev, "amzn,axes-by-firmware"))
++		return;
++
++	error = regmap_read(tsdata->regmap, 0xA8, &vendor);
++	if (!error)
++		error = regmap_read(tsdata->regmap, 0xA6, &firmware);
++	if (error) {
++		dev_warn(dev, "touch firmware not read (%d), axes as in the device tree\n",
++			 error);
++		return;
++	}
++
++	if (vendor == 0x43 && firmware == 0x05) {
++		prop->max_x = input_abs_get_max(tsdata->input, ABS_MT_POSITION_X);
++		prop->max_y = input_abs_get_max(tsdata->input, ABS_MT_POSITION_Y);
++		prop->invert_x = true;
++		prop->invert_y = false;
++		prop->swap_x_y = false;
++	}
++
++	dev_info(dev, "touch vendor 0x%02x firmware 0x%02x: axes %s\n",
++		 vendor, firmware, prop->swap_x_y ? "turned" : "mirrored");
++}
++
+ static int edt_ft5x06_ts_probe(struct i2c_client *client)
+ {
+ 	const struct i2c_device_id *id = i2c_client_get_device_id(client);
+@@ -1323,6 +1363,7 @@ static int edt_ft5x06_ts_probe(struct i2
+ 			     0, tsdata->num_y * 64 - 1, 0, 0);
+ 
+ 	touchscreen_parse_properties(input, true, &tsdata->prop);
++	edt_ft5x06_ts_axes_by_firmware(&client->dev, tsdata);
+ 
+ 	error = input_mt_init_slots(input, tsdata->max_support_points,
+ 				    INPUT_MT_DIRECT);

@@ -1,0 +1,176 @@
+// Package setup applies the device changes echod wants in place on every boot.
+//
+// Only idempotent, atomic actions belong here. Idempotent because this runs on every start,
+// including a restart, and must not care whether the last one got there first; atomic because a
+// step that failed half way through would leave the device in a state nothing else expects.
+//
+// A property write and a stop request both qualify: init either accepts the message or does not.
+// Anything that has to read state, edit a file, or take more than one step to be true does not
+// belong here — that is provisioning's job, where it can be checked and rolled back.
+package setup
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/android/prop"
+	"github.com/HuskerMinion/techo5/echod/internal/component"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/ownca"
+)
+
+// Action is one change and why echod wants it.
+type Action struct {
+	Name   string
+	Reason string
+	Do     func() error
+}
+
+// stop asks init to stop a vendor service.
+func stop(service, reason string) Action {
+	return Action{
+		Name:   "stop " + service,
+		Reason: reason,
+		Do:     func() error { return prop.Stop(service) },
+	}
+}
+
+// Actions is applied in order: the device's own first (setup_dot.go, setup_cronos.go), then what
+// every device needs, then the resolver where Go's has to be pointed somewhere (resolver.go). Nothing
+// here is allowed to fail a boot.
+var Actions = append(append(append([]Action{}, deviceActions...), common...), resolver...)
+
+var common = []Action{
+	{
+		Name:   "size the runtime to the cores that are present",
+		Reason: "the kernel hotplugs them, so Go sees however many were online when it started",
+		// GOMAXPROCS is read once at start-up. Pinning cores against the governor is the answer we
+		// rejected; counting them and telling the runtime is the one that works.
+		Do: procs,
+	},
+}
+
+// roots are where crypto/x509 finds the root certificates, applied by ApplyRoots rather than with the
+// rest: crypto/x509 reads them once, at the first certificate checked, and keeps them for the life of
+// the process, so a setting made after anything has connected is never read.
+var roots = []Action{
+	{
+		Name:   "point the verifier at the platform's root certificates",
+		Reason: "crypto/x509 reads the Android store only in a GOOS=android build, and this one is linux",
+		// SSL_CERT_DIR replaces the directories crypto/x509 scans, never the files it reads, so a device
+		// carrying /etc/ssl/certs/ca-certificates.crt keeps every root it already had.
+		Do: android(func() error { return os.Setenv("SSL_CERT_DIR", certDirs) }),
+	},
+	{
+		Name:   "add the owner's certificate authority to the roots",
+		Reason: "one saved on the setup page is trusted beside the public ones, and only from its own folder",
+		// After the step above, which it adds to rather than replaces.
+		Do: ownca.Trust,
+	},
+}
+
+// ApplyRoots applies roots. boot.Run calls it after first run's wipe and before the components are
+// restored or started: restoring one can already reach out (the Immich album's name, for one), and the
+// first certificate checked fixes the roots for good.
+func ApplyRoots() { apply("root certificates", roots) }
+
+// android limits an action to an Android userspace. The Linux image has a resolv.conf from DHCP and
+// Alpine's root certificates where Go looks for them, so the same actions there would only take
+// working defaults away.
+func android(do func() error) func() error {
+	return func() error {
+		if !layout.OnAndroid() {
+			return nil
+		}
+		return do()
+	}
+}
+
+// certDirs are the directories a GOOS=android build would have scanned: the platform's roots, and any
+// the user added.
+const certDirs = "/system/etc/security/cacerts:/data/misc/keychain/certs-added"
+
+// Late is applied once Android reports the boot finished, for the services init starts from that
+// and no earlier. A stop sent before then is undone by the start that follows it. It is the
+// device's own: see setup_dot.go and setup_cronos.go.
+var Late = deviceLate
+
+// How long ApplyLate waits for the boot to finish, and how often it looks. Nothing is waiting on
+// these stops, so the interval is loose.
+const (
+	bootProp = "sys.boot_completed"
+	bootWait = 3 * time.Minute
+	bootPoll = 5 * time.Second
+)
+
+// Apply runs every action, reporting what failed. A failure is logged and passed over: none of this
+// is worth refusing to start over.
+func Apply() { apply("boot setup", Actions) }
+
+// Setup is the platform prep as a component, so it takes its turn in the same ordered list as
+// everything else. First: what follows expects the resolver to work and the runtime to be the right
+// size, and the vendor services it stops are the ones that fight over the hardware.
+type Setup struct{}
+
+func init() { component.Register(component.Hardware, Setup{}, component.Order(1)) }
+
+func (Setup) Name() string { return "platform setup" }
+
+func (Setup) Start(context.Context) error {
+	Apply()
+	return nil
+}
+
+// Run finishes the job once Android says the boot completed, then returns. The stops that wait for
+// that are undone by the start that would otherwise follow them.
+func (Setup) Run(ctx context.Context) error {
+	ApplyLate(ctx)
+	return nil
+}
+
+// ApplyLate waits for the boot to finish and then applies Late. It is meant to be run in its own
+// goroutine, and returns without applying anything if the boot never completes.
+func ApplyLate(ctx context.Context) {
+	if !bootCompleted(ctx) {
+		return
+	}
+	apply("late setup", Late)
+}
+
+func apply(what string, actions []Action) {
+	var failed int
+	for _, a := range actions {
+		if err := a.Do(); err != nil {
+			slog.Error(what+" failed", "action", a.Name, "reason", a.Reason, "err", err)
+			failed++
+		}
+	}
+	slog.Info(what+" applied", "actions", len(actions), "failed", failed)
+}
+
+// bootCompleted reports whether the boot finished before bootWait ran out. Off Android there is no
+// framework to wait for: the supervisor started the daemon when the device was ready.
+func bootCompleted(ctx context.Context) bool {
+	if !layout.OnAndroid() {
+		return true
+	}
+	tick := time.NewTicker(bootPoll)
+	defer tick.Stop()
+	giveUp := time.After(bootWait)
+
+	for {
+		if v, err := prop.Get(bootProp); err == nil && v == "1" {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-giveUp:
+			slog.Warn("gave up waiting for the boot to finish", "after", bootWait, "skipped", len(Late))
+			return false
+		case <-tick.C:
+		}
+	}
+}

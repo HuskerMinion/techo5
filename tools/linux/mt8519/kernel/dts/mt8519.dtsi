@@ -1,0 +1,491 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Derived from echo64 (b0bs0n) (GPL-2.0), ported to Linux 6.18. */
+/*
+ * MediaTek MT8519 SoC (4x Cortex-A55) device tree description.
+ *
+ * Standalone-dtc friendly: interrupt specifiers are written as literals using
+ * the GIC binding constants:
+ *   cell 0: GIC_SPI = 0, GIC_PPI = 1
+ *   cell 1: SPI/PPI number
+ *   cell 2: IRQ_TYPE_LEVEL_HIGH = 4 (IRQ_TYPE_EDGE_RISING = 1)
+ *
+ * SPIs are level-high straight into the GIC (no mt6577-sysirq polarity inverter).
+ *
+ * Clock specifiers are raw indices into the topckgen/infracfg_ao/imp_iic_wrap
+ * clock providers. Node order inside soc is kept as-is: dtc numbers phandles
+ * in tree order, and the board DTBs are compared against known-good builds.
+ */
+
+/ {
+	compatible = "mediatek,mt8519";
+	interrupt-parent = <&gic>;
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/*
+		 * MPIDR Aff1 = core number (0x000/0x100/0x200/0x300), matching
+		 * hardware topology; unit addresses follow reg.
+		 *
+		 * cpu-idle-states and cpu-release-addr (unused with PSCI) are
+		 * omitted; DVFS is provided by the cpufreq-hw performance domain.
+		 */
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x000>;
+			enable-method = "psci";
+			capacity-dmips-mhz = <1024>;
+			#cooling-cells = <2>;
+			performance-domains = <&performance 0>;
+		};
+
+		cpu1: cpu@100 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x100>;
+			enable-method = "psci";
+			capacity-dmips-mhz = <1024>;
+			#cooling-cells = <2>;
+			performance-domains = <&performance 0>;
+		};
+
+		cpu2: cpu@200 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x200>;
+			enable-method = "psci";
+			capacity-dmips-mhz = <1024>;
+			#cooling-cells = <2>;
+			performance-domains = <&performance 0>;
+		};
+
+		cpu3: cpu@300 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x300>;
+			enable-method = "psci";
+			capacity-dmips-mhz = <1024>;
+			#cooling-cells = <2>;
+			performance-domains = <&performance 0>;
+		};
+
+		cpu-map {
+			cluster0 {
+				core0 {
+					cpu = <&cpu0>;
+				};
+
+				core1 {
+					cpu = <&cpu1>;
+				};
+
+				core2 {
+					cpu = <&cpu2>;
+				};
+
+				core3 {
+					cpu = <&cpu3>;
+				};
+			};
+		};
+	};
+
+	/*
+	 * Stock: compatible = "arm,psci-1.0" only. The 0.2 fallback is valid per
+	 * the binding. An arm64 kernel issues SMC64 function IDs (CPU_ON is
+	 * 0xc4000003); whether BL31 accepts them is still a hardware question.
+	 */
+	psci {
+		compatible = "arm,psci-1.0", "arm,psci-0.2";
+		method = "smc";
+	};
+
+	clk26m: oscillator-26m {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <26000000>;
+		clock-output-names = "clk26m";
+	};
+
+	/* Stock: clk13m (sys_timer source) and clk32k; nothing references them yet. */
+	clk13m: oscillator-13m {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <13000000>;
+		clock-output-names = "clk13m";
+	};
+
+	clk32k: oscillator-32k {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <32768>;
+		clock-output-names = "clk32k";
+	};
+
+	/* Stock: arm,armv8-pmuv3 + arm,cortex-a7-pmu on PPI 7, level-high. */
+	pmu {
+		compatible = "arm,cortex-a55-pmu";
+		interrupts = <1 7 4>;		/* GIC_PPI 7 IRQ_TYPE_LEVEL_HIGH */
+	};
+
+	/*
+	 * PPI order: secure phys (13), non-secure phys (14), virtual (11),
+	 * hyp (10), all level-high, matching stock. The stock tree carries
+	 * clock-frequency = 13 MHz and no arm,no-tick-in-suspend. The binding
+	 * prefers firmware to program CNTFRQ_EL0; keep the stock value until
+	 * CNTFRQ is read back on hardware, then drop it.
+	 */
+	timer: timer {
+		compatible = "arm,armv8-timer";
+		interrupts = <1 13 4>,		/* GIC_PPI 13: secure phys */
+			     <1 14 4>,		/* GIC_PPI 14: non-secure phys */
+			     <1 11 4>,		/* GIC_PPI 11: virtual */
+			     <1 10 4>;		/* GIC_PPI 10: hyp */
+		clock-frequency = <13000000>;
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/* Stock: GICD 0x0c000000+0x40000, GICR 0x0c040000+0x200000, no ITS. */
+		gic: interrupt-controller@c000000 {
+			compatible = "arm,gic-v3";
+			#interrupt-cells = <3>;
+			#address-cells = <0>;
+			interrupt-controller;
+			#redistributor-regions = <1>;
+			reg = <0 0x0c000000 0 0x40000>,	/* GICD */
+			      <0 0x0c040000 0 0x200000>;	/* GICR */
+			interrupts = <1 9 4>;		/* GIC_PPI 9: maintenance */
+		};
+
+		/*
+		 * UART0: baud from clk26m, bus clock is infracfg_ao gate 0x0b.
+		 * No reg-shift/reg-io-width: 8250_mtk sets regshift = 2 and
+		 * UPIO_MEM32 itself (the stock node has neither). No pinctrl in
+		 * the stock tree either; pinmux is inherited.
+		 */
+		uart0: serial@11002000 {
+			compatible = "mediatek,mt8519-uart", "mediatek,mt6577-uart";
+			reg = <0 0x11002000 0 0x1000>;
+			interrupts = <0 103 4>;		/* GIC_SPI 103 (0x67) IRQ_TYPE_LEVEL_HIGH */
+			clocks = <&clk26m>, <&infracfg_ao 0x0b>;
+			clock-names = "baud", "bus";
+			status = "disabled";
+		};
+
+		performance: performance-controller@10bd10 {
+			compatible = "mediatek,cpufreq-hw";
+			reg = <0 0x10bd10 0 0x120>;
+			#performance-domain-cells = <1>;
+		};
+
+		topckgen: syscon@10000000 {
+			compatible = "mediatek,mt8519-topckgen", "syscon";
+			reg = <0 0x10000000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		infracfg_ao: syscon@10001000 {
+			compatible = "mediatek,mt8519-infracfg_ao", "syscon", "simple-mfd";
+			reg = <0 0x10001000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		pericfg: syscon@10003000 {
+			compatible = "mediatek,mt8519-pericfg", "syscon";
+			reg = <0 0x10003000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		pio: pinctrl@10005000 {
+			compatible = "mediatek,mt8519-pinctrl";
+			reg = <0 0x10005000 0 0x1000>,
+			      <0 0x11f30000 0 0x1000>,
+			      <0 0x11f20000 0 0x1000>,
+			      <0 0x11f10000 0 0x1000>,
+			      <0 0x11d40000 0 0x1000>,
+			      <0 0x11d50000 0 0x1000>,
+			      <0 0x11e20000 0 0x1000>,
+			      <0 0x11e30000 0 0x1000>,
+			      <0 0x1000b000 0 0x1000>;
+			reg-names = "gpio_base", "iocfg_tr_base", "iocfg_tm_base", "iocfg_tl_base",
+				    "iocfg_rt_base", "iocfg_rb_base", "iocfg_lt_base", "iocfg_lb_base",
+				    "eint";
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pio 0 0 108>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupts = <0 163 4>;
+		};
+
+		scpsys: syscon@10006000 {
+			compatible = "syscon", "simple-mfd";
+			reg = <0 0x10006000 0 0x1000>;
+			#power-domain-cells = <1>;
+
+			spm: power-controller {
+				compatible = "mediatek,mt8519-power-controller";
+				#address-cells = <1>;
+				#size-cells = <0>;
+				#power-domain-cells = <1>;
+
+				power-domain@7 {
+					reg = <7>;
+					clocks = <&topckgen 0x6e>;
+					clock-names = "ssusbx0";
+					mediatek,infracfg = <&infracfg_ao>;
+					#power-domain-cells = <0>;
+				};
+
+				adsp_ao@4 {
+					reg = <4>;
+					clocks = <&topckgen 0x1b>, <&topckgen 0x22>;
+					clock-names = "adsp_ao0", "adsp_ao1";
+					mediatek,infracfg = <&infracfg_ao>;
+					#address-cells = <1>;
+					#size-cells = <0>;
+					#power-domain-cells = <1>;
+
+					adsp_infra@3 {
+						reg = <3>;
+						clocks = <&topckgen 0x22>;
+						clock-names = "adsp_infra0";
+						mediatek,infracfg = <&infracfg_ao>;
+						#address-cells = <1>;
+						#size-cells = <0>;
+						#power-domain-cells = <1>;
+
+						audio@0 {
+							reg = <0>;
+							mediatek,infracfg = <&infracfg_ao>;
+							#power-domain-cells = <0>;
+						};
+					};
+				};
+			};
+		};
+
+		watchdog: watchdog@10007000 {
+			compatible = "mediatek,mt8519-wdt", "mediatek,mt6589-wdt", "syscon", "simple-mfd";
+			reg = <0 0x10007000 0 0x1000>;
+			interrupts = <0 65 4>;
+			#reset-cells = <1>;
+
+			reboot-mode {
+				compatible = "syscon-reboot-mode";
+				offset = <0x24>;
+				mask = <0x0f>;
+				mode-charger = <0x01>;
+				mode-recovery = <0x02>;
+				mode-bootloader = <0x03>;
+			};
+		};
+
+		apmixedsys: syscon@1000c000 {
+			compatible = "mediatek,mt8519-apmixedsys", "syscon";
+			reg = <0 0x1000c000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		imp_iic_wrap_ao: syscon@1000d000 {
+			compatible = "mediatek,mt8519-imp_iic_wrap_ao", "syscon";
+			reg = <0 0x1000d000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		imp_iic_wrap_peri: syscon@11009000 {
+			compatible = "mediatek,mt8519-imp_iic_wrap_peri", "syscon";
+			reg = <0 0x11009000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		i2c2: i2c@10013100 {
+			compatible = "mediatek,mt8519-i2c";
+			reg = <0 0x10013100 0 0x100>, <0 0x11000280 0 0x80>;
+			interrupts = <0 278 4>;
+			clock-div = <1>;
+			clocks = <&imp_iic_wrap_ao 2>, <&infracfg_ao 0x18>;
+			clock-names = "main", "dma";
+			mediatek,enable-multi-user;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c0: i2c@10019100 {
+			compatible = "mediatek,mt8519-i2c";
+			reg = <0 0x10019100 0 0x100>, <0 0x11000080 0 0x80>;
+			interrupts = <0 200 4>;
+			clock-div = <1>;
+			clocks = <&imp_iic_wrap_ao 0>, <&infracfg_ao 0x18>;
+			clock-names = "main", "dma";
+			mediatek,enable-multi-user;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c1: i2c@1001c100 {
+			compatible = "mediatek,mt8519-i2c";
+			reg = <0 0x1001c100 0 0x100>, <0 0x11000180 0 0x80>;
+			interrupts = <0 192 4>;
+			clock-div = <1>;
+			clocks = <&imp_iic_wrap_ao 1>, <&infracfg_ao 0x18>;
+			clock-names = "main", "dma";
+			mediatek,enable-multi-user;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		pwm: pwm@1001d000 {
+			compatible = "mediatek,mt8519-pwm";
+			reg = <0 0x1001d000 0 0x1000>;
+			interrupts = <0 134 4>;
+			#pwm-cells = <2>;
+			clocks = <&infracfg_ao 0x05>, <&infracfg_ao 0x06>, <&infracfg_ao 0x07>,
+				 <&infracfg_ao 0x08>, <&infracfg_ao 0x09>, <&infracfg_ao 0x20>,
+				 <&infracfg_ao 0x21>, <&infracfg_ao 0x0a>, <&topckgen 0x1a>;
+			clock-names = "pwm1", "pwm2", "pwm3", "pwm4", "pwm5",
+				      "pwm6", "pwm7", "main", "top";
+			status = "disabled";
+		};
+
+		auxadc: adc@11001000 {
+			compatible = "mediatek,mt8519-auxadc", "mediatek,mt8173-auxadc";
+			reg = <0 0x11001000 0 0x1000>;
+			clocks = <&infracfg_ao 0x14>;
+			clock-names = "main";
+			#io-channel-cells = <1>;
+			status = "okay";
+		};
+
+		thermal: thermal@1100b000 {
+			compatible = "mediatek,mt8519-thermal";
+			reg = <0 0x1100b000 0 0x1000>;
+			interrupts = <0 98 4>;
+			clocks = <&infracfg_ao 0x04>, <&infracfg_ao 0x14>;
+			clock-names = "therm", "auxadc";
+			mediatek,auxadc = <&auxadc>;
+			mediatek,apmixedsys = <&apmixedsys>;
+			#thermal-sensor-cells = <0>;
+			status = "okay";
+		};
+
+		i2c3: i2c@11007000 {
+			compatible = "mediatek,mt8519-i2c";
+			reg = <0 0x11007000 0 0x1000>, <0 0x11000380 0 0x80>;
+			interrupts = <0 102 4>;
+			clock-div = <1>;
+			clocks = <&imp_iic_wrap_peri 0>, <&infracfg_ao 0x18>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c4: i2c@11008000 {
+			compatible = "mediatek,mt8519-i2c";
+			reg = <0 0x11008000 0 0x1000>, <0 0x11000480 0 0x80>;
+			interrupts = <0 277 4>;
+			clock-div = <1>;
+			clocks = <&imp_iic_wrap_peri 1>, <&infracfg_ao 0x18>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		afe: audio-controller@10610000 {
+			compatible = "mediatek,mt8519-afe-pcm";
+			reg = <0 0x10610000 0 0x4000>, <0 0x10620000 0 0x10000>;
+			interrupts = <0 146 4>;
+			clocks = <&topckgen 0x0a>, <&topckgen 0x0b>, <&topckgen 0x0f>,
+				 <&topckgen 0x0e>, <&topckgen 0x0c>, <&topckgen 0x0d>,
+				 <&topckgen 0x14>, <&topckgen 0x15>, <&topckgen 0x10>,
+				 <&topckgen 0x11>, <&topckgen 0x12>, <&topckgen 0x13>,
+				 <&topckgen 0x26>, <&topckgen 0x27>, <&topckgen 0x28>,
+				 <&topckgen 0x75>, <&topckgen 0x76>, <&topckgen 0x77>,
+				 <&topckgen 0x64>, <&topckgen 0x65>, <&topckgen 0x66>,
+				 <&clk26m>, <&topckgen 0x2b>, <&topckgen 0x39>;
+			clock-names = "top_aud_26m", "top_aud_intbus", "fa1sys", "fa2sys",
+				      "hapll1", "hapll2", "aud1", "aud2", "fasm_l", "fasm_m",
+				      "fasm_h", "spdif_in", "i2si1_m_sel", "tdmin_m_sel",
+				      "i2so1_m_sel", "apll12_div0", "apll12_div1", "apll12_div2",
+				      "i2si1_mck", "tdmin_mck", "i2so1_mck", "top_clk26m_clk",
+				      "syspll1_d4", "univpll_d6";
+			mediatek,topckgen-regmap = <&topckgen>;
+			power-domains = <&spm 0>;
+		};
+
+		bch: ecc@11019000 {
+			compatible = "mediatek,mt8519-ecc", "mediatek,mt7986-ecc";
+			reg = <0 0x11019000 0 0x1000>;
+			interrupts = <0 126 4>;
+			clocks = <&infracfg_ao 0x31>;
+		};
+
+		snfi: spi@11018000 {
+			compatible = "mediatek,mt8519-snand";
+			reg = <0 0x11018000 0 0x1000>;
+			interrupts = <0 125 4>;
+			clocks = <&infracfg_ao 0x30>, <&infracfg_ao 0x35>, <&infracfg_ao 0x32>;
+			clock-names = "nfi_clk", "pad_clk", "nfi_hclk";
+			nand-ecc-engine = <&bch>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+		};
+
+		mmc1: sdio@11240000 {
+			compatible = "mediatek,mt8519-mmc";
+			reg = <0 0x11240000 0 0x1000>, <0 0x11f00000 0 0x1000>;
+			interrupts = <0 100 4>;
+			clocks = <&topckgen 0x09>, <&infracfg_ao 0x11>, <&infracfg_ao 0x29>;
+			clock-names = "source", "hclk", "source_cg";
+		};
+
+		u3phy0: t-phy@11e00000 {
+			compatible = "mediatek,mt8519-tphy", "mediatek,generic-tphy-v2";
+			#address-cells = <2>;
+			#size-cells = <2>;
+			ranges;
+
+			u2port0: usb-phy@11e00000 {
+				reg = <0 0x11e00000 0 0x700>;
+				clocks = <&topckgen 0x6f>;
+				clock-names = "ref";
+				#phy-cells = <1>;
+			};
+
+			u2port1: usb-phy@11e10000 {
+				reg = <0 0x11e10000 0 0x700>;
+				clocks = <&topckgen 0x7a>;
+				clock-names = "ref";
+				#phy-cells = <1>;
+			};
+		};
+
+		ssusb: usb@11211000 {
+			compatible = "mediatek,mt8519-mtu3", "mediatek,mtu3";
+			reg = <0 0x11211000 0 0x2dff>, <0 0x11213e00 0 0x100>;
+			reg-names = "mac", "ippc";
+			interrupts = <0 96 4>;
+			phys = <&u2port0 3>, <&u2port1 3>;
+			power-domains = <&spm 7>;
+			clocks = <&infracfg_ao 0x03>,
+				 <&infracfg_ao 0x33>,
+				 <&infracfg_ao 0x34>;
+			clock-names = "sys_ck", "ref_ck", "mcu_ck";
+			status = "disabled";
+		};
+	};
+};

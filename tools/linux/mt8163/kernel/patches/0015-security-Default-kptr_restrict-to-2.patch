@@ -1,0 +1,29 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 00:00:00 +0000
+Subject: [PATCH 15/15] lib/vsprintf: Default kptr_restrict to 2
+
+Unlike dmesg_restrict (CONFIG_SECURITY_DMESG_RESTRICT), mainline Linux has
+no Kconfig option to set the initial compile-time value of kptr_restrict,
+leaving /proc/sys/kernel/kptr_restrict at 0 until userspace writes it.
+
+Initialize kptr_restrict to 2 so kernel symbol and %pK pointer addresses
+are hidden from both unprivileged and privileged readers from early boot
+before userspace sysinit runs, while remaining adjustable via sysctl if
+needed.
+
+Origin: TECHO5 stage A1 (Rule 11 kernel hardening)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/lib/vsprintf.c b/lib/vsprintf.c
+--- a/lib/vsprintf.c
++++ b/lib/vsprintf.c
+@@ -854,7 +854,7 @@ static char *default_pointer(char *buf, char *end, const void *ptr,
+ 	return ptr_to_id(buf, end, ptr, spec);
+ }
+ 
+-int kptr_restrict __read_mostly;
++int kptr_restrict __read_mostly = 2;
+ 
+ static noinline_for_stack
+ char *restricted_pointer(char *buf, char *end, const void *ptr,

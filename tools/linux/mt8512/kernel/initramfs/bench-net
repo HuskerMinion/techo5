@@ -1,0 +1,187 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# bench-net: SSH over Wi-Fi for the Echo Dot 4th Gen (brownie) RAM-boot bench. Run by hand from the USB shell.
+# Nothing persists and nothing touches flash: every file is in RAM (/run).
+#
+#   umask 077
+#   mkdir -p /run/bench
+#   cat > /run/bench/wpa.conf          # paste the wpa_supplicant config, end with Ctrl-D
+#   cat > /run/bench/authorized_keys   # paste the ed25519 public key line, end with Ctrl-D
+#   bench-net            # start     bench-net stop     # stop (also removes the keys)
+#
+# Test overrides (BENCH_DIR, BENCH_PROC, BENCH_SSHKEYS) are honored only with BENCH_TEST=1, which is
+# for off-device tests; never set it on the unit.
+#
+# /run/bench/wpa.log can contain the Wi-Fi passphrase (wpa_supplicant puts a bad one into its
+# error text), so this script never prints it.
+umask 077
+D=/run/bench
+IF=wlan0
+PATH=/bin:/sbin:/usr/sbin
+PROC=/proc
+SSHKEYS=/root/.ssh/authorized_keys
+HOSTKEY=/run/t5conf/dropbear_ed25519_host_key   # written only by t5-flash (flash mode)
+if [ "$BENCH_TEST" = 1 ]; then
+	D=${BENCH_DIR:-$D}; IF=${BENCH_IF:-$IF}; PROC=${BENCH_PROC:-$PROC}; SSHKEYS=${BENCH_SSHKEYS:-$SSHKEYS}
+	HOSTKEY=${BENCH_HOSTKEY:-$HOSTKEY}
+fi
+
+die() { echo "bench-net: $*" >&2; exit 1; }
+
+# alive NAME: the pid in $D/NAME.pid is running AND is that daemon (guards against PID reuse).
+alive() {
+	local pid
+	[ -s "$D/$1.pid" ] || return 1
+	pid=$(cat "$D/$1.pid" 2>/dev/null)
+	case "$pid" in ""|*[!0-9]*) return 1 ;; esac
+	kill -0 "$pid" 2>/dev/null || return 1
+	[ "$(cat "$PROC/$pid/comm" 2>/dev/null)" = "$1" ]
+}
+
+revoke() { # remove every secret and access path that bench-net created; nonzero if any is left
+	rm -f "$SSHKEYS" "$D/host_key" "$D/host_key.pub" "$D/hostkey.out"
+	[ ! -e "$SSHKEYS" ] && [ ! -e "$D/host_key" ] && [ ! -e "$D/host_key.pub" ]
+}
+
+# stop_one NAME: SIGTERM, wait up to 5 s, SIGKILL, wait up to 2 s; the pid file goes only when gone.
+stop_one() {
+	local pid n
+	if ! alive "$1"; then rm -f "$D/$1.pid"; return 0; fi   # not running or stale (not that daemon)
+	pid=$(cat "$D/$1.pid" 2>/dev/null)
+	kill "$pid" 2>/dev/null
+	n=0; while [ $n -lt 50 ] && alive "$1"; do sleep 0.1; n=$((n + 1)); done
+	if alive "$1"; then
+		kill -9 "$pid" 2>/dev/null
+		n=0; while [ $n -lt 20 ] && alive "$1"; do sleep 0.1; n=$((n + 1)); done
+	fi
+	if alive "$1"; then echo "bench-net: $1 (pid $pid) did not exit; pid file kept" >&2; return 1; fi
+	rm -f "$D/$1.pid"
+}
+
+# Kill every remaining dropbear process (open SSH sessions are children of the listener).
+kill_sessions() {
+	local p n left
+	for p in $(pidof dropbear 2>/dev/null); do
+		[ "$(cat "$PROC/$p/comm" 2>/dev/null)" = dropbear ] && kill "$p" 2>/dev/null
+	done
+	n=0; while [ $n -lt 30 ]; do
+		left=0
+		for p in $(pidof dropbear 2>/dev/null); do
+			[ "$(cat "$PROC/$p/comm" 2>/dev/null)" = dropbear ] && left=1
+		done
+		[ $left -eq 0 ] && return 0
+		sleep 0.1; n=$((n + 1))
+	done
+	for p in $(pidof dropbear 2>/dev/null); do
+		[ "$(cat "$PROC/$p/comm" 2>/dev/null)" = dropbear ] && kill -9 "$p" 2>/dev/null
+	done
+	sleep 0.2
+	for p in $(pidof dropbear 2>/dev/null); do
+		[ "$(cat "$PROC/$p/comm" 2>/dev/null)" = dropbear ] && { echo "bench-net: dropbear $p still alive" >&2; return 1; }
+	done
+	return 0
+}
+
+stop() {
+	local rc=0 p
+	revoke || { echo "bench-net: could not remove the keys" >&2; rc=1; }
+	for p in dropbear udhcpc wpa_supplicant; do stop_one "$p" || rc=1; done
+	# Always try to take the interface down, even if a daemon would not stop. This comes before
+	# ending the SSH sessions, so a stop run from an SSH session still cuts the network first.
+	if [ -d "/sys/class/net/$IF" ]; then
+		ip addr flush dev "$IF" 2>/dev/null || { echo "bench-net: ip addr flush failed" >&2; rc=1; }
+		ip link set "$IF" down 2>/dev/null || { echo "bench-net: link down failed" >&2; rc=1; }
+	fi
+	kill_sessions || rc=1
+	if [ $rc -eq 0 ]; then echo "bench-net: stopped"; else echo "bench-net: stop incomplete" >&2; fi
+	return $rc
+}
+
+# fail: clean up (revoke access, stop whatever started), then report.
+fail() { stop >/dev/null; die "$*"; }   # stop's errors still go to stderr
+
+case "$1" in
+stop) stop; exit $? ;;
+"") ;;
+*) echo "usage: bench-net [stop]" >&2; exit 2 ;;
+esac
+
+# --- checks first: nothing is started until every one passes
+# A broken sleep (kernel without POSIX_TIMERS / COMPAT_32BIT_TIME) makes every wait loop a no-op.
+( cs() { awk '{printf "%d", $1 * 100 + 0.5}' /proc/uptime 2>/dev/null; }
+	u0=$(cs); sleep 1; u1=$(cs)
+	[ -n "$u0" ] && [ -n "$u1" ] && [ $((u1 - u0)) -ge 90 ] ) ||
+	die "sleep 1 did not advance uptime by 0.9 s (kernel timers broken); refusing to start"
+mkdir -p "$D" && chmod 0700 "$D" || die "cannot prepare $D"
+[ -s "$D/wpa.conf" ] || die "$D/wpa.conf missing or empty (Wi-Fi config goes there)"
+[ -s "$D/authorized_keys" ] || die "$D/authorized_keys missing or empty (refusing to start without a key)"
+[ -d "/sys/class/net/$IF" ] || die "no $IF interface"
+for p in dropbear udhcpc wpa_supplicant; do
+	alive "$p" && die "$p from an earlier run is still alive (run: bench-net stop)"
+	rm -f "$D/$p.pid"
+done
+chmod 0600 "$D/wpa.conf" "$D/authorized_keys" || die "chmod of the config files failed"
+# From here on (keys get installed next) an interrupt before "SSH ready" runs the same cleanup.
+trap 'trap - INT HUP TERM; if stop >/dev/null; then echo "bench-net: interrupted; cleaned up" >&2; else echo "bench-net: interrupted; cleanup INCOMPLETE (see above)" >&2; fi; exit 1' INT HUP TERM
+rm -f "$SSHKEYS"
+mkdir -p /root/.ssh && chmod 0700 /root /root/.ssh || die "cannot prepare /root/.ssh"
+cp "$D/authorized_keys" "$SSHKEYS" && chmod 0600 "$SSHKEYS" ||
+	fail "cannot install authorized_keys"
+[ -s "$SSHKEYS" ] || fail "authorized_keys is empty after copy"
+[ -e /dev/pts/ptmx ] || { mkdir -p /dev/pts && mount -t devpts devpts /dev/pts; }
+[ -e /dev/pts/ptmx ] || fail "no /dev/pts/ptmx (devpts missing): SSH would have no shell"
+# Host key: the persistent one from the flash config if t5-flash unpacked it (flash mode only;
+# $HOSTKEY), else a new one in RAM at every start. The fingerprint is printed; the key file never is.
+rm -f "$D/host_key"
+if [ -s "$HOSTKEY" ]; then
+	if ! cp "$HOSTKEY" "$D/host_key" || ! chmod 0600 "$D/host_key" ||
+		! dropbearkey -y -f "$D/host_key" > "$D/hostkey.out" 2>&1; then
+		fail "persistent host key unusable"
+	fi
+elif ! dropbearkey -t ed25519 -f "$D/host_key" > "$D/hostkey.out" 2>&1 || [ ! -s "$D/host_key" ]; then
+	fail "host key generation failed"
+fi
+grep 'Fingerprint' "$D/hostkey.out"
+rm -f "$D/hostkey.out"
+
+# --- start
+# The rescue network is IPv4 only: the kernel has IPv6 for TECHO5, but here dropbear listens on every address
+# and nothing filters IPv6, so no SLAAC address (global ones included) is taken on this interface.
+v6="$PROC/sys/net/ipv6/conf/$IF/disable_ipv6"
+[ -e "$v6" ] && { echo 1 > "$v6" || fail "cannot turn IPv6 off on $IF"; }
+ip link set "$IF" up || fail "cannot bring $IF up"
+wpa_supplicant -i "$IF" -D nl80211 -c "$D/wpa.conf" > "$D/wpa.log" 2>&1 &
+WPID=$!
+[ -n "$WPID" ] || fail "could not capture the wpa_supplicant pid"
+echo "$WPID" > "$D/wpa_supplicant.pid"
+sleep 1
+alive wpa_supplicant || fail "wpa_supplicant did not stay running; check the config (the log stays in $D/wpa.log, which can contain the passphrase)"
+
+# Wait for the association (up to 30 seconds).
+n=0
+until [ "$(cat /sys/class/net/$IF/operstate 2>/dev/null)" = up ]; do
+	alive wpa_supplicant || fail "wpa_supplicant exited; Wi-Fi failed (the log stays in $D/wpa.log, which can contain the passphrase)"
+	n=$((n + 1))
+	[ "$n" -gt 30 ] && fail "Wi-Fi did not associate (the log stays in $D/wpa.log, which can contain the passphrase)"
+	sleep 1
+done
+
+# One udhcpc: -n gives up if there is no lease; on success it forks and keeps renewing.
+# The hostname (set by t5-flash from the flash config) goes out as DHCP option 12 so the router names the client.
+HN=$(hostname 2>/dev/null)
+case "$HN" in ""|"(none)"|localhost|-*|*[!a-z0-9-]*) HN= ;; esac
+udhcpc -i "$IF" -s /usr/share/udhcpc/default.script -p "$D/udhcpc.pid" -t 10 -T 3 -n ${HN:+-x hostname:"$HN"} || fail "no DHCP lease"
+n=0; until alive udhcpc; do
+	n=$((n + 1)); [ "$n" -gt 50 ] && fail "udhcpc did not stay running after the lease"
+	sleep 0.1
+done
+
+dropbear -s -r "$D/host_key" -p 22 -P "$D/dropbear.pid" || fail "dropbear failed"
+sleep 1
+ADDR=$(ip -4 addr show dev "$IF" | sed -n 's/^ *inet \([0-9.]*\).*/\1/p' | head -n 1)
+if alive wpa_supplicant && alive udhcpc && alive dropbear && [ -n "$ADDR" ]; then
+	trap - INT HUP TERM
+	echo "bench-net: SSH ready: ssh root@$ADDR (key login only)"
+else
+	fail "a daemon exited or $IF has no IPv4 address; not ready"
+fi

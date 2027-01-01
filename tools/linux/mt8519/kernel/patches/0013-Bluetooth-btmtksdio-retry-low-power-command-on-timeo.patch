@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] Bluetooth: btmtksdio: retry low-power command on timeout
+
+Wait 1 s after the patch-done event and retry WMT_FUNC_CTRL / 0xfc7a on
+-ETIMEDOUT so btmtksdio does not collide with the Wi-Fi N9 firmware boot.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/drivers/bluetooth/btmtksdio.c b/drivers/bluetooth/btmtksdio.c
+index a9ca2d37b..c3b07cd34 100644
+--- a/drivers/bluetooth/btmtksdio.c
++++ b/drivers/bluetooth/btmtksdio.c
+@@ -831,6 +831,8 @@ static int mt76xx_setup(struct hci_dev *hdev, const char *fwname)
+ 
+ 	if (status == BTMTK_WMT_PATCH_DONE) {
+ 		bt_dev_info(hdev, "Firmware already downloaded");
++		/* Let concurrent mt7663s (func 1) finish N9 upload/boot first. */
++		msleep(1000);
+ 		goto ignore_setup_fw;
+ 	}
+ 
+@@ -864,7 +866,13 @@ static int mt76xx_setup(struct hci_dev *hdev, const char *fwname)
+ 	wmt_params.data = &param;
+ 	wmt_params.status = NULL;
+ 
+-	err = mtk_hci_wmt_sync(hdev, &wmt_params);
++	/* MT7663S Wi-Fi (SDIO func 1) may be uploading N9 firmware concurrently. */
++	for (status = 0; status < 3; status++) {
++		err = mtk_hci_wmt_sync(hdev, &wmt_params);
++		if (err != -ETIMEDOUT)
++			break;
++		msleep(500);
++	}
+ 	if (err < 0) {
+ 		bt_dev_err(hdev, "Failed to send wmt func ctrl (%d)", err);
+ 		return err;
+@@ -880,8 +888,13 @@ static int mt76xx_setup(struct hci_dev *hdev, const char *fwname)
+ 	tci_sleep.host_wakeup_pin = 0;
+ 	tci_sleep.time_compensation = 0;
+ 
+-	skb = __hci_cmd_sync(hdev, 0xfc7a, sizeof(tci_sleep), &tci_sleep,
+-			     HCI_INIT_TIMEOUT);
++	for (status = 0; status < 3; status++) {
++		skb = __hci_cmd_sync(hdev, 0xfc7a, sizeof(tci_sleep), &tci_sleep,
++				     HCI_INIT_TIMEOUT);
++		if (!IS_ERR(skb) || PTR_ERR(skb) != -ETIMEDOUT)
++			break;
++		msleep(500);
++	}
+ 	if (IS_ERR(skb)) {
+ 		err = PTR_ERR(skb);
+ 		bt_dev_err(hdev, "Failed to apply low power setting (%d)", err);

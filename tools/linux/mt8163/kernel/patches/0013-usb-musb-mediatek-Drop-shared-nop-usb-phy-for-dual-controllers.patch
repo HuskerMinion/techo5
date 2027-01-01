@@ -1,0 +1,109 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 00:00:00 +0000
+Subject: [PATCH 13/15] usb: musb: mediatek: Drop shared nop usb-phy for dual controllers
+
+MT8163 has two MUSB controllers: usb0 (peripheral/OTG on the external
+micro-USB port) and usb1 (internal host port wired to the BCM43569A2
+Wi-Fi chip on Echo Spot). Each controller already binds its own port on
+the generic MediaTek T-PHY (glue->phy).
+
+mtk_musb_probe() also registered a dummy usb_phy_generic device and
+looked it up with devm_usb_get_phy(dev, USB_PHY_TYPE_USB2). Because
+usb_get_phy() always returns the first USB_PHY_TYPE_USB2 entry on the
+global phy_list, usb0 and usb1 received the same struct usb_phy and
+shared xceiv->otg->state, causing usb0 gadget state transitions to
+overwrite usb1's host OTG state.
+
+Leave musb->xceiv NULL (as jz4740 does when using generic struct phy)
+and update state through musb_set_state() so each controller tracks its
+own musb->otg_state.
+
+Origin: TECHO5 stage A1 (dual-MUSB host + peripheral isolation on MT8163)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/usb/musb/mediatek.c b/drivers/usb/musb/mediatek.c
+--- a/drivers/usb/musb/mediatek.c
++++ b/drivers/usb/musb/mediatek.c
+@@ -14,7 +14,6 @@
+ #include <linux/of_platform.h>
+ #include <linux/platform_device.h>
+ #include <linux/usb/role.h>
+-#include <linux/usb/usb_phy_generic.h>
+ #include "musb_core.h"
+ #include "musb_dma.h"
+ 
+@@ -43,9 +42,7 @@
+ 	struct device *dev;
+ 	struct musb *musb;
+ 	struct platform_device *musb_pdev;
+-	struct platform_device *usb_phy;
+ 	struct phy *phy;
+-	struct usb_phy *xceiv;
+ 	enum phy_mode phy_mode;
+ 	struct clk_bulk_data clks[MTK_MUSB_CLKS_NUM];
+ 	enum usb_role role;
+@@ -74,7 +71,7 @@
+ 
+ 	switch (role) {
+ 	case USB_ROLE_HOST:
+-		musb->xceiv->otg->state = OTG_STATE_A_WAIT_VRISE;
++		musb_set_state(musb, OTG_STATE_A_WAIT_VRISE);
+ 		glue->phy_mode = PHY_MODE_USB_HOST;
+ 		new_role = USB_ROLE_HOST;
+ 		if (glue->role == USB_ROLE_NONE)
+@@ -85,7 +82,7 @@
+ 		MUSB_HST_MODE(musb);
+ 		break;
+ 	case USB_ROLE_DEVICE:
+-		musb->xceiv->otg->state = OTG_STATE_B_IDLE;
++		musb_set_state(musb, OTG_STATE_B_IDLE);
+ 		glue->phy_mode = PHY_MODE_USB_DEVICE;
+ 		new_role = USB_ROLE_DEVICE;
+ 		devctl &= ~MUSB_DEVCTL_SESSION;
+@@ -260,7 +257,6 @@
+ 
+ 	glue->musb = musb;
+ 	musb->phy = glue->phy;
+-	musb->xceiv = glue->xceiv;
+ 	musb->is_host = false;
+ 	musb->isr = mtk_musb_interrupt;
+ 
+@@ -456,18 +452,6 @@
+ 		return dev_err_probe(dev, PTR_ERR(glue->phy),
+ 				"fail to getting phy\n");
+ 
+-	glue->usb_phy = usb_phy_generic_register();
+-	if (IS_ERR(glue->usb_phy))
+-		return dev_err_probe(dev, PTR_ERR(glue->usb_phy),
+-				"fail to registering usb-phy\n");
+-
+-	glue->xceiv = devm_usb_get_phy(dev, USB_PHY_TYPE_USB2);
+-	if (IS_ERR(glue->xceiv)) {
+-		ret = PTR_ERR(glue->xceiv);
+-		dev_err(dev, "fail to getting usb-phy %d\n", ret);
+-		goto err_unregister_usb_phy;
+-	}
+-
+ 	platform_set_drvdata(pdev, glue);
+ 	pm_runtime_enable(dev);
+ 	pm_runtime_get_sync(dev);
+@@ -499,18 +483,14 @@
+ err_enable_clk:
+ 	pm_runtime_put_sync(dev);
+ 	pm_runtime_disable(dev);
+-err_unregister_usb_phy:
+-	usb_phy_generic_unregister(glue->usb_phy);
+ 	return ret;
+ }
+ 
+ static void mtk_musb_remove(struct platform_device *pdev)
+ {
+ 	struct mtk_glue *glue = platform_get_drvdata(pdev);
+-	struct platform_device *usb_phy = glue->usb_phy;
+ 
+ 	platform_device_unregister(glue->musb_pdev);
+-	usb_phy_generic_unregister(usb_phy);
+ }
+ 
+ #ifdef CONFIG_OF

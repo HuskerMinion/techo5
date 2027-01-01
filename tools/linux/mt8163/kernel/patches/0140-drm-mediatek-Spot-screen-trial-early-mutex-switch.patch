@@ -1,0 +1,49 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/mediatek: Spot screen trial: a switch for the old mutex order
+
+The Spot's released 6.18 kernel has neither the late display mutex (0133) nor
+the full DSI reset (0134). For its screen trial both are applied, and this
+switch gives the old order back at run time: trial_earlymutex=1 enables the
+mutex before the panel setup. With trial_noreset=1 a start is as the Spot
+ships it. Only with CONFIG_TECHO5_PIN_REPORT, only in the Spot's screen trial
+build (SCREEN_TRIAL=1).
+
+Origin: TECHO5 Echo Spot 6.18 screen trial
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.c
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
+@@ -354,6 +354,9 @@
+ static DEFINE_MUTEX(mtk_trial_lock);
+ static unsigned int mtk_trial_reset;
+ module_param_named(trial_reset, mtk_trial_reset, uint, 0600);
++static unsigned int mtk_trial_earlymutex;	/* 1: the mutex before the panel setup, as before */
++module_param_named(trial_earlymutex, mtk_trial_earlymutex, uint, 0600);
++static bool mtk_trial_early;		/* this start's setting */
+ static struct mtk_trial_set mtk_trial_boot;	/* the first start after boot */
+ static struct mtk_crtc *mtk_trial_crtc;
+ static void __iomem *mtk_trial_ovl, *mtk_trial_rdma, *mtk_trial_mtx;
+@@ -628,6 +631,11 @@
+ #ifdef CONFIG_TECHO5_PIN_REPORT
+ 	mtk_trial_new(mtk_crtc);
+ #endif
++#ifdef CONFIG_TECHO5_PIN_REPORT
++	mtk_trial_early = READ_ONCE(mtk_trial_earlymutex);
++	if (mtk_trial_early && priv->data->late_mutex)
++		mtk_mutex_enable(mtk_crtc->mutex);
++#endif
+ 	if (!priv->data->late_mutex)
+ 		mtk_mutex_enable(mtk_crtc->mutex);
+ 
+@@ -677,6 +685,10 @@
+ 	struct mtk_drm_private *priv = crtc->dev->dev_private;
+ 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
+ 
++#ifdef CONFIG_TECHO5_PIN_REPORT
++	if (mtk_trial_early)
++		return;
++#endif
+ 	/* not enabled: its start failed, and the mutex has no clock */
+ 	if (priv->data->late_mutex && mtk_crtc->enabled) {
+ 		usleep_range(1000, 1500);

@@ -1,0 +1,1152 @@
+From: TECHO5 contributors <28571744+HuskerMinion@users.noreply.github.com>
+Subject: [PATCH 5/5] wifi: mt7668: fix 6.18 wiphy_work channel switch, SDIO reset, and refcount races
+SPDX-License-Identifier: GPL-2.0 OR BSD-3-Clause
+
+Fix locking, lifecycle, and reference-counting bugs identified during
+Stage M0 review on Linux 6.18:
+
+1. Channel-switch notification locking (os/linux/gl_kal.c, mgmt/p2p_func.c,
+   os/linux/gl_init.c): Linux 6.18 enforces lockdep_assert_wiphy() inside
+   cfg80211_ch_switch_notify(), while main_thread cannot acquire wiphy_lock()
+   directly because cfg80211 callbacks hold wiphy_lock() while waiting on
+   main_thread in kalIoctl(). Defer both kalIndicateChannelSwitch() and
+   p2pFuncDfsSwitchCh() through wiphy_work_queue() with a dev_hold()
+   net_device reference, guard !wdev->connected and NULL
+   wdev->links[0].client.current_bss for STATION/P2P_CLIENT under wiphy_lock
+   to avoid cfg80211_ch_switch_notify() WARN_ONs if a disconnect races with
+   the deferred work, and flush pending wiphy_work on both wiphys after
+   threads halt in wlanRemove().
+2. SDIO whole-chip reset lifecycle and locking (os/linux/gl_rst.c,
+   os/linux/include/gl_rst.h, os/linux/hif/sdio/sdio.c):
+   - Treat device_attach() <= 0 (including 0 when re-probe fails with -EIO)
+     as a reset failure and clear g_fgIsResetting instead of wedging TRUE.
+   - Hold a get_device() reference on rst_data.func, guard NULL/unload
+     states, clear rst_data.func on external card removal via
+     glResetOnRemove(), schedule rst_work strictly under rst_mutex, and run
+     glResetUninit() (cancel_work_sync) in glUnregisterBus() both before
+     pfRemove() and again after sdio_unregister_driver() as a backstop.
+   - Collect sibling SDIO function devices via device_for_each_child() on
+     card->dev (avoiding mmc_sdio_remove()'s freed-before-NULL slot window),
+     lock them with mutex_lock_nested() and lock func->dev across state
+     checks and mmc_hw_reset() (re-locking and re-verifying after
+     device_release_driver() with task-scoped prSelfUnbindTask), and track
+     reset generations (u4RstGen/u4WorkGen) under rst_mutex so a stale
+     glResetWork cannot reset a rebound driver or clear a newer reset's
+     state in out_clear.
+   - Keep cold-boot RST_PROBE_FAIL power-cycle retries alive up to
+     PROBE_CHIP_RESET_LIMIT via glResetOnProbeFail() while preventing
+     runtime reset re-probe failures from looping, and clear reset state on
+     probe success only when fgWasResetting so a new reset triggered by
+     main_thread during initial probe is not clobbered.
+3. WPA3 SME association BSS refcount and teardown race (os/linux/gl_cfg80211.c,
+   os/linux/gl_init.c): reject post-halt association requests in
+   mtk_cfg80211_assoc() before cfg80211_ref_bss(), put and clear
+   prConnSettings->bss on all early error exits, and in wlanRemove() acquire
+   wiphy_lock() before reading/clearing prConnSettings->bss and calling
+   cfg80211_assoc_failure()/cfg80211_put_bss() so an in-flight failed assoc
+   cannot double-unhold/put or set a new BSS after teardown cleanup.
+4. VFS read error signedness, wdev_lock_workq teardown, and P2P netdev
+   lifetime (os/linux/gl_kal.c, os/linux/gl_init.c): handle negative ssize_t
+   from kernel_read() in kalFileRead()/kalReadToFile(), hold dev_hold() /
+   dev_put() on pDev across queued wdev_lock_workq items without dropping
+   items or leaking pFrameBuf on g_u4HaltFlag, and report
+   cfg80211_assoc_failure() for any pending/queued association BSS during
+   teardown so cfg80211 core's BSS hold and reference are always released.
+
+---
+--- a/mgmt/p2p_func.c
++++ b/mgmt/p2p_func.c
+@@ -1228,8 +1228,12 @@
+ 	prGlueInfo = prAdapter->prGlueInfo;
+ 
+ 	DBGLOG(P2P, INFO, "p2pFuncDfsSwitchCh: Update to OS\n");
+-	cfg80211_ch_switch_notify(prGlueInfo->prP2PInfo[prP2pRoleFsmInfo->ucRoleIndex]->prDevHandler,
+-					prGlueInfo->prP2PInfo[prP2pRoleFsmInfo->ucRoleIndex]->chandef, 0);
++	if (prGlueInfo && prP2pRoleFsmInfo &&
++	    prP2pRoleFsmInfo->ucRoleIndex < KAL_P2P_NUM &&
++	    prGlueInfo->prP2PInfo[prP2pRoleFsmInfo->ucRoleIndex])
++		kalDeferChannelSwitchNotify(
++			prGlueInfo->prP2PInfo[prP2pRoleFsmInfo->ucRoleIndex]->prDevHandler,
++			prGlueInfo->prP2PInfo[prP2pRoleFsmInfo->ucRoleIndex]->chandef);
+ 	DBGLOG(P2P, INFO, "p2pFuncDfsSwitchCh: Update to OS Done\n");
+ 
+ }				/* p2pFuncDfsSwitchCh */
+--- a/os/linux/gl_cfg80211.c
++++ b/os/linux/gl_cfg80211.c
+@@ -3213,6 +3213,19 @@
+  *         others:  failure
+  */
+ /*----------------------------------------------------------------------------*/
++#if CFG_SUPPORT_CFG80211_AUTH
++static __maybe_unused void
++mtk_cfg80211_assoc_put_bss(struct wiphy *wiphy,
++			   P_CONNECTION_SETTINGS_T prConnSettings,
++			   struct cfg80211_bss *bss)
++{
++	if (prConnSettings && prConnSettings->bss == bss) {
++		cfg80211_put_bss(wiphy, prConnSettings->bss);
++		prConnSettings->bss = NULL;
++	}
++}
++#endif
++
+ int mtk_cfg80211_assoc(struct wiphy *wiphy, struct net_device *ndev, struct cfg80211_assoc_request *req)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -3248,6 +3261,9 @@
+ 
+ 	prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+ 	ASSERT(prGlueInfo);
++	if (!prGlueInfo || !prGlueInfo->prAdapter || g_u4HaltFlag ||
++	    !test_bit(GLUE_FLAG_ADAPT_RDY_BIT, &prGlueInfo->ulFlag))
++		return -ENODEV;
+ 
+ 	kalMemZero(arBssid, MAC_ADDR_LEN);
+ 	wlanQueryInformation(prGlueInfo->prAdapter, wlanoidQueryBssid, &arBssid[0], sizeof(arBssid), &u4BufLen);
+@@ -3285,6 +3301,9 @@
+ 			/* wrong MAC address */
+ 			DBGLOG(REQ, WARN, "incorrect BSSID: [" MACSTR"] currently connected BSSID[" MACSTR "]\n",
+ 				MAC2STR(req->bss->bssid), MAC2STR(arBssid));
++#if CFG_SUPPORT_CFG80211_AUTH
++			mtk_cfg80211_assoc_put_bss(wiphy, prConnSettings, req->bss);
++#endif
+ 			return -ENOENT;
+ 		}
+ #endif
+@@ -3341,6 +3360,7 @@
+ 			break;
+ 		default:
+ 			DBGLOG(REQ, WARN, "invalid cipher pairwise (%d)\n", req->crypto.ciphers_pairwise[0]);
++			mtk_cfg80211_assoc_put_bss(wiphy, prConnSettings, req->bss);
+ 			return -EINVAL;
+ 		}
+ 	}
+@@ -3374,6 +3394,7 @@
+ 			break;
+ 		default:
+ 			DBGLOG(REQ, WARN, "invalid cipher group (%d)\n", req->crypto.cipher_group);
++			mtk_cfg80211_assoc_put_bss(wiphy, prConnSettings, req->bss);
+ 			return -EINVAL;
+ 		}
+ 	}
+@@ -3431,6 +3452,7 @@
+ 				break;
+ 			default:
+ 				DBGLOG(REQ, WARN, "invalid Akm Suite (%08x)\n", req->crypto.akm_suites[0]);
++				mtk_cfg80211_assoc_put_bss(wiphy, prConnSettings, req->bss);
+ 				return -EINVAL;
+ 			}
+ 		} else if (prGlueInfo->rWpaInfo.u4WpaVersion == IW_AUTH_WPA_VERSION_WPA2) {
+@@ -3477,6 +3499,7 @@
+ #endif
+ 			default:
+ 				DBGLOG(REQ, WARN, "invalid Akm Suite (%08x)\n", req->crypto.akm_suites[0]);
++				mtk_cfg80211_assoc_put_bss(wiphy, prConnSettings, req->bss);
+ 				return -EINVAL;
+ 			}
+ 		}
+@@ -3645,6 +3668,7 @@
+ 
+ 		if (rStatus != WLAN_STATUS_SUCCESS) {
+ 			DBGLOG(REQ, WARN, "set BSSID:%x\n", rStatus);
++			mtk_cfg80211_assoc_put_bss(wiphy, prConnSettings, req->bss);
+ 			return -EINVAL;
+ 		}
+ 	} else { /* skip join initial flow when it has been completed*/
+@@ -3655,9 +3679,11 @@
+ 		if (prStaRec) {
+ 			saaSendAuthAssoc(prGlueInfo->prAdapter, prStaRec);
+ 			DBGLOG(REQ, STATE, "Send assoc.\n");
+-		}
+-		else
++		} else {
+ 			DBGLOG(REQ, WARN, "can't send assoc since can't find StaRec\n");
++			mtk_cfg80211_assoc_put_bss(wiphy, prConnSettings, req->bss);
++			return -ENOENT;
++		}
+ 	}
+ #else
+ 	rStatus = kalIoctl(prGlueInfo, wlanoidSetBssid,
+--- a/os/linux/gl_init.c
++++ b/os/linux/gl_init.c
+@@ -1053,11 +1053,6 @@
+ 		return;
+ 	}
+ 
+-	if (prGlueInfo->u4ReadyFlag == 0) {
+-		DBGLOG(REQ, ERROR, "Adapter is not ready\n");
+-		return;
+-	}
+-
+ 	while (QUEUE_IS_NOT_EMPTY(&prGlueInfo->prAdapter->rWDevLockQueue)) {
+ 		GLUE_ACQUIRE_SPIN_LOCK(prGlueInfo, SPIN_LOCK_WDEV_LOCK);
+ 		QUEUE_MOVE_ALL(prTempQue, &prGlueInfo->prAdapter->rWDevLockQueue);
+@@ -1071,7 +1066,12 @@
+ 			if (prParamWDevLock == NULL)
+ 				break;
+ 
+-			kalAcquireWDevMutex(prParamWDevLock->pDev);
++			if (prParamWDevLock->pDev &&
++			    prParamWDevLock->pDev->ieee80211_ptr &&
++			    prParamWDevLock->pDev->ieee80211_ptr->wiphy) {
++				kalAcquireWDevMutex(prParamWDevLock->pDev);
++				if (prParamWDevLock->pDev->reg_state == NETREG_REGISTERED) {
++					if (!g_u4HaltFlag && prGlueInfo->u4ReadyFlag != 0) {
+ 			switch(prParamWDevLock->fn) {
+ 				case CFG80211_RX_ASSOC_RESP:
+ 				{
+@@ -1108,8 +1108,18 @@
+ 					cfg80211_assoc_failure(prParamWDevLock->pDev, &rFailData);
+ 					break;
+ 				}
++						}
++					} else if (prParamWDevLock->pBss) {
++						struct cfg80211_assoc_failure rFailData = {
++							.bss[0] = prParamWDevLock->pBss,
++							.timeout = false,
++						};
++
++						cfg80211_assoc_failure(prParamWDevLock->pDev, &rFailData);
++					}
++				}
++				kalReleaseWDevMutex(prParamWDevLock->pDev);
+ 			}
+-			kalReleaseWDevMutex(prParamWDevLock->pDev);
+ 
+ 			if (prParamWDevLock->pFrameBuf) {
+ 				DBGLOG(REQ, TRACE, "Free pFrameBuf 0x%x\n",
+@@ -1132,6 +1142,10 @@
+ 				cfg80211_put_bss(priv_to_wiphy(prGlueInfo),
+ 								prParamWDevLock->pBss);
+ 			}
++			if (prParamWDevLock->pDev) {
++				dev_put(prParamWDevLock->pDev);
++				prParamWDevLock->pDev = NULL;
++			}
+ 
+ 			DBGLOG(REQ, TRACE, "Free prParamWDevLock- 0x%x\n",
+ 					prParamWDevLock);
+@@ -3079,6 +3093,38 @@
+ 	/* Stop works */
+ 	flush_work(&prGlueInfo->rTxMsduFreeWork);
+ 	cancel_delayed_work_sync(&prGlueInfo->rRxPktDeAggWork);
++	kalFlushChannelSwitchWork(prGlueInfo);
++#if CFG_SUPPORT_CFG80211_AUTH
++#if CFG_WDEV_LOCK_THREAD_SUPPORT
++	flush_delayed_work(&wdev_lock_workq);
++#endif
++	if (prAdapter) {
++		struct wiphy *prWiphy = priv_to_wiphy(prGlueInfo);
++
++		if (prWiphy) {
++			struct cfg80211_bss *prPendingBss;
++
++			wiphy_lock(prWiphy);
++			prPendingBss = prAdapter->rWifiVar.rConnSettings.bss;
++			prAdapter->rWifiVar.rConnSettings.bss = NULL;
++			if (prPendingBss) {
++				if (prDev &&
++				    prDev->reg_state == NETREG_REGISTERED &&
++				    prDev->ieee80211_ptr &&
++				    prDev->ieee80211_ptr->wiphy == prWiphy) {
++					struct cfg80211_assoc_failure rFailData = {
++						.bss[0] = prPendingBss,
++						.timeout = false,
++					};
++
++					cfg80211_assoc_failure(prDev, &rFailData);
++				}
++				cfg80211_put_bss(prWiphy, prPendingBss);
++			}
++			wiphy_unlock(prWiphy);
++		}
++	}
++#endif
+ 
+ 	DBGLOG(INIT, STATE, "wlan thread stopped\n");
+ 
+--- a/os/linux/gl_kal.c
++++ b/os/linux/gl_kal.c
+@@ -1326,7 +1326,7 @@
+ 			DBGLOG(INIT, INFO, "Skip report CONNECTED when using supplicant SME\n");
+ 			if (prConnSettings->bss) {
+ #if CFG_WDEV_LOCK_THREAD_SUPPORT
+-				kalWDevLockThread(prGlueInfo,
++				if (kalWDevLockThread(prGlueInfo,
+ 						prGlueInfo->prDevHandler,
+ 						(eStatus == WLAN_STATUS_JOIN_TIMEOUT)?
+ 							(CFG80211_ASSOC_TIMEOUT):(CFG80211_ABANDON_ASSOC),
+@@ -1334,7 +1334,18 @@
+ 						0,
+ 						prConnSettings->bss,
+ 						0,
+-						FALSE);
++						FALSE)) {
++					/*
++					 * Clearing prConnSettings->bss here needs no wiphy_lock:
++					 * only main_thread clears it during normal operation
++					 * (teardown runs after main_thread halts, under wiphy_lock),
++					 * and mtk_cfg80211_assoc() returns -ENOENT while bss is set
++					 * and sets bss before issuing any kalIoctl() to main_thread.
++					 */
++					cfg80211_put_bss(priv_to_wiphy(prGlueInfo),
++							prConnSettings->bss);
++					prConnSettings->bss = NULL;
++				}
+ #else
+ 				{
+ 					struct cfg80211_assoc_failure rFailData = {
+@@ -1343,10 +1354,10 @@
+ 					};
+ 					cfg80211_assoc_failure(prGlueInfo->prDevHandler, &rFailData);
+ 				}
+-#endif
+ 				cfg80211_put_bss(priv_to_wiphy(prGlueInfo),
+ 						prConnSettings->bss);
+ 				prConnSettings->bss = NULL;
++#endif
+ 			}
+ 			return;
+ #endif
+@@ -1401,6 +1412,18 @@
+ 
+ 				if (!prFrameBuf) {
+ 					DBGLOG(INIT, ERROR, "Alloc buffer for frame failed\n");
++					if (kalWDevLockThread(prGlueInfo,
++							prGlueInfo->prDevHandler,
++							CFG80211_ABANDON_ASSOC,
++							NULL,
++							0,
++							prConnSettings->bss,
++							0,
++							fgIsInterruptContext)) {
++						cfg80211_put_bss(priv_to_wiphy(prGlueInfo),
++								prConnSettings->bss);
++						prConnSettings->bss = NULL;
++					}
+ 					return;
+ 				}
+ 
+@@ -1408,14 +1431,19 @@
+ 							(PVOID)pvBuf,
+ 							u4BufLen);
+ 
+-				kalWDevLockThread(prGlueInfo,
++				if (kalWDevLockThread(prGlueInfo,
+ 							prGlueInfo->prDevHandler,
+ 							CFG80211_RX_ASSOC_RESP,
+ 							prFrameBuf,
+ 							u4BufLen,
+ 							prConnSettings->bss,
+ 							0,
+-							fgIsInterruptContext);
++							fgIsInterruptContext)) {
++					/* Same invariant as above: main_thread owns clearing bss. */
++					cfg80211_put_bss(priv_to_wiphy(prGlueInfo),
++							prConnSettings->bss);
++					prConnSettings->bss = NULL;
++				}
+ #else
+ 				{
+ 					struct cfg80211_rx_assoc_resp_data rRespData = {
+@@ -1425,11 +1453,11 @@
+ 					};
+ 					cfg80211_rx_assoc_resp(prGlueInfo->prDevHandler, &rRespData);
+ 				}
+-#endif
+ 				cfg80211_put_bss(priv_to_wiphy(prGlueInfo),
+ 								prConnSettings->bss);
+ 
+ 				prConnSettings->bss = NULL;
++#endif
+ 			}
+ 			else
+ 				DBGLOG(SAA, WARN, "Rx Assoc Resp without specific BSS\n");
+@@ -4290,8 +4318,9 @@
+ UINT_32 kalFileRead(struct file *file, unsigned long long offset, unsigned char *data, unsigned int size)
+ {
+ 	loff_t pos = offset;
++	ssize_t n = kernel_read(file, data, size, &pos);
+ 
+-	return kernel_read(file, data, size, &pos);
++	return (n < 0) ? 0 : (UINT_32)n;
+ }
+ 
+ UINT_32 kalWriteToFile(const PUINT_8 pucPath, BOOLEAN fgDoAppend, PUINT_8 pucData, UINT_32 u4Size)
+@@ -4311,11 +4340,18 @@
+ 	file = kalFileOpen(pucPath, O_RDONLY, 0);
+ 
+ 	if ((file != NULL) && !IS_ERR(file)) {
+-		u4ReadSize = kalFileRead(file, 0, pucData, u4Size);
++		loff_t pos = 0;
++		ssize_t n = kernel_read(file, pucData, u4Size, &pos);
++
+ 		kalFileClose(file);
+-		if (pu4ReadSize)
+-			*pu4ReadSize = u4ReadSize;
+-		ret = 0;
++		if (n >= 0) {
++			u4ReadSize = (UINT_32)n;
++			if (pu4ReadSize)
++				*pu4ReadSize = u4ReadSize;
++			ret = 0;
++		} else if (pu4ReadSize) {
++			*pu4ReadSize = 0;
++		}
+ 	}
+ 	return ret;
+ }
+@@ -4758,7 +4794,7 @@
+ 
+ #if CFG_SUPPORT_CFG80211_AUTH
+ #if CFG_WDEV_LOCK_THREAD_SUPPORT
+-VOID kalWDevLockThread(IN P_GLUE_INFO_T prGlueInfo,
++BOOLEAN kalWDevLockThread(IN P_GLUE_INFO_T prGlueInfo,
+ 	IN struct net_device* pDev,
+ 	IN enum ENUM_CFG80211_WDEV_LOCK_FUNC fn,
+ 	IN PUINT_8 pFrameBuf,
+@@ -4771,10 +4807,17 @@
+ 	GLUE_SPIN_LOCK_DECLARATION();
+ 
+ 	ASSERT(prGlueInfo);
++	if (!prGlueInfo || !pDev) {
++		if (pFrameBuf)
++			kalMemFree(pFrameBuf,
++				   fgIsInterruptContext ? PHY_MEM_TYPE : VIR_MEM_TYPE,
++				   frameLen);
++		return FALSE;
++	}
+ 
+ 	DBGLOG(REQ, INFO, "kalWDevLockThread\n");
+ 
+-	if (in_interrupt() && fgIsInterruptContext) {
++	if (fgIsInterruptContext) {
+ 		DBGLOG(REQ, STATE, "pParamWDevLock is allocated as PHY_MEM_TYPE in intr context\n");
+ 		pParamWDevLock =
+ 			(P_PARAM_WDEV_LOCK_THREAD_T)kalMemAlloc(sizeof(PARAM_WDEV_LOCK_THREAD_T), PHY_MEM_TYPE);
+@@ -4785,9 +4828,14 @@
+ 
+ 	if (pParamWDevLock == NULL) {
+ 		DBGLOG(REQ, ERROR, "pParamWDevLock Alloc Failed\n");
+-		return;
++		if (pFrameBuf)
++			kalMemFree(pFrameBuf,
++				   fgIsInterruptContext ? PHY_MEM_TYPE : VIR_MEM_TYPE,
++				   frameLen);
++		return FALSE;
+ 	}
+ 
++	dev_hold(pDev);
+ 	pParamWDevLock->pDev = pDev;
+ 	pParamWDevLock->fn = fn;
+ 	pParamWDevLock->pFrameBuf = pFrameBuf;
+@@ -4811,6 +4859,8 @@
+ 
+ 	if (!schedule_delayed_work(&wdev_lock_workq, 0))
+ 		DBGLOG(REQ, INFO, "work is already in wdev_lock_workq\n");
++
++	return TRUE;
+ }
+ #endif
+ #endif
+@@ -5557,6 +5607,93 @@
+ 	schedule_work(&prAdapter->prGlueInfo->rTxMsduFreeWork);
+ }
+ 
++struct KAL_CH_SWITCH_WORK {
++	struct wiphy_work work;
++	struct net_device *dev;
++	struct cfg80211_chan_def chandef;
++};
++
++static bool kalCanNotifyChannelSwitch(struct wireless_dev *wdev,
++				      const struct cfg80211_chan_def *chandef)
++{
++	if (!wdev || !chandef || !cfg80211_chandef_valid(chandef))
++		return false;
++
++	switch (wdev->iftype) {
++	case NL80211_IFTYPE_STATION:
++	case NL80211_IFTYPE_P2P_CLIENT:
++		return wdev->connected &&
++		       wdev->links[0].client.current_bss != NULL;
++	case NL80211_IFTYPE_AP:
++	case NL80211_IFTYPE_P2P_GO:
++	case NL80211_IFTYPE_ADHOC:
++	case NL80211_IFTYPE_MESH_POINT:
++		return true;
++	default:
++		return false;
++	}
++}
++
++static void kalChSwitchWorkFn(struct wiphy *wiphy, struct wiphy_work *work)
++{
++	struct KAL_CH_SWITCH_WORK *item =
++		container_of(work, struct KAL_CH_SWITCH_WORK, work);
++	struct net_device *dev = item->dev;
++
++	if (!g_u4HaltFlag && dev && dev->reg_state == NETREG_REGISTERED &&
++	    dev->ieee80211_ptr && dev->ieee80211_ptr->wiphy == wiphy &&
++	    kalCanNotifyChannelSwitch(dev->ieee80211_ptr, &item->chandef))
++		cfg80211_ch_switch_notify(dev, &item->chandef, 0);
++
++	if (dev)
++		dev_put(dev);
++	kfree(item);
++}
++
++VOID kalDeferChannelSwitchNotify(IN struct net_device *prDev,
++				 IN const struct cfg80211_chan_def *prChandef)
++{
++	struct KAL_CH_SWITCH_WORK *item;
++	struct wiphy *wiphy;
++
++	if (g_u4HaltFlag || !prDev || !prChandef ||
++	    !prDev->ieee80211_ptr || !prDev->ieee80211_ptr->wiphy)
++		return;
++
++	wiphy = prDev->ieee80211_ptr->wiphy;
++	item = kzalloc(sizeof(*item), GFP_ATOMIC);
++	if (!item)
++		return;
++
++	dev_hold(prDev);
++	item->dev = prDev;
++	item->chandef = *prChandef;
++	wiphy_work_init(&item->work, kalChSwitchWorkFn);
++	wiphy_work_queue(wiphy, &item->work);
++}
++
++VOID kalFlushChannelSwitchWork(IN P_GLUE_INFO_T prGlueInfo)
++{
++	struct wiphy *wiphy;
++
++	if (prGlueInfo) {
++		wiphy = priv_to_wiphy(prGlueInfo);
++		if (wiphy) {
++			wiphy_lock(wiphy);
++			wiphy_work_flush(wiphy, NULL);
++			wiphy_unlock(wiphy);
++		}
++	}
++#if CFG_ENABLE_WIFI_DIRECT
++	if (gprP2pWdev && gprP2pWdev->wiphy) {
++		wiphy = gprP2pWdev->wiphy;
++		wiphy_lock(wiphy);
++		wiphy_work_flush(wiphy, NULL);
++		wiphy_unlock(wiphy);
++	}
++#endif
++}
++
+ #if CFG_SUPPORT_DFS
+ VOID kalIndicateChannelSwitch(IN P_GLUE_INFO_T prGlueInfo, IN ENUM_CHNL_EXT_T eSco, IN UINT_8 ucChannelNum)
+ {
+@@ -5601,7 +5738,7 @@
+ 	DBGLOG(REQ, STATE, "DFS channel switch to %d\n", ucChannelNum);
+ 
+ 	cfg80211_chandef_create(&chandef, prChannel, rChannelType);
+-	cfg80211_ch_switch_notify(prGlueInfo->prDevHandler, &chandef, 0);
++	kalDeferChannelSwitchNotify(prGlueInfo->prDevHandler, &chandef);
+ }
+ #endif
+ 
+--- a/os/linux/gl_rst.c
++++ b/os/linux/gl_rst.c
+@@ -16,6 +16,7 @@
+ #include <linux/mmc/card.h>
+ #include <linux/mmc/core.h>
+ #include <linux/mmc/sdio_func.h>
++#include <linux/sched.h>
+ #include <linux/sched/clock.h>
+ 
+ #if CFG_CHIP_RESET_SUPPORT
+@@ -41,57 +42,242 @@
+ uint64_t u8ResetTime;
+ 
+ static BOOLEAN g_fgIsResetting;
++static enum _ENUM_CHIP_RESET_REASON_TYPE_T g_eLastTriggerReason;
++
++static void glResetWork(struct work_struct *work);
++static DECLARE_WORK(rst_work, glResetWork);
++
++struct gl_rst_sibling_ctx {
++	struct sdio_func *self;
++	struct device *devs[SDIO_MAX_FUNCS];
++	unsigned int count;
++};
++
++static int glResetCollectSibling(struct device *child, void *data)
++{
++	struct gl_rst_sibling_ctx *ctx = data;
++
++	if (child == &ctx->self->dev || child->bus != ctx->self->dev.bus)
++		return 0;
++	if (ctx->count >= ARRAY_SIZE(ctx->devs))
++		return -ENOSPC;
++
++	ctx->devs[ctx->count++] = get_device(child);
++	return 0;
++}
+ 
+ static void glResetWork(struct work_struct *work)
+ {
+-	struct sdio_func *func = rst_data.func;
+-	struct mmc_card *card = func->card;
+-	bool bound = func->dev.driver != NULL;
+-	bool shared = atomic_read(&card->sdio_funcs_probed) > (bound ? 1 : 0);
+-	int ret;
++	struct gl_rst_sibling_ctx sib_ctx = {};
++	unsigned int n_locked = 0;
++	unsigned int i;
++	UINT_32 my_gen;
++	struct sdio_func *func;
++	struct mmc_card *card;
++	bool valid, bound, shared;
++	int ret, attach_ret;
+ 
+-	if (shared && !bound) {
+-		/* an in-place power cycle would pull the rug from under Bluetooth */
+-		DBGLOG(INIT, ERROR, "[RST] card is in use by another function, not resetting\n");
++	mutex_lock(&rst_data.rst_mutex);
++	if (!rst_data.fgWorkPending || !g_fgIsResetting ||
++	    rst_data.u4WorkGen != rst_data.u4RstGen) {
++		mutex_unlock(&rst_data.rst_mutex);
++		return;
++	}
++	my_gen = rst_data.u4WorkGen;
++	rst_data.fgWorkPending = FALSE;
++	func = rst_data.func;
++	if (rst_data.fgUnloading || !func || !func->card) {
++		rst_data.fgRetryProbe = FALSE;
+ 		g_fgIsResetting = FALSE;
++		mutex_unlock(&rst_data.rst_mutex);
+ 		return;
+ 	}
++	card = func->card;
++	get_device(&func->dev);
++	get_device(&card->dev);
++	mutex_unlock(&rst_data.rst_mutex);
+ 
+-	/* let cfg80211/ioctl callers that are already inside the driver finish */
+-	while (rst_data.entry_conut != 0)
++	/* Let cfg80211/ioctl callers already inside the driver finish first. */
++	while (READ_ONCE(rst_data.entry_conut) != 0) {
++		if (READ_ONCE(rst_data.fgUnloading) ||
++		    !READ_ONCE(g_fgIsResetting) ||
++		    READ_ONCE(rst_data.u4RstGen) != my_gen ||
++		    READ_ONCE(rst_data.func) != func)
++			goto out_clear;
+ 		kalMsleep(100);
++	}
++
++	/*
++	 * Collect sibling SDIO function devices (e.g. btmtksdio) through
++	 * device_for_each_child(&card->dev, ...) rather than card->sdio_func[]
++	 * (mmc_sdio_remove() calls device_del + put_device before NULLing the
++	 * slot, whereas klist_children holds a node reference and device_del
++	 * unlinks before final put), then lock them with distinct lockdep
++	 * subclasses (1..SDIO_MAX_FUNCS).
++	 */
++	sib_ctx.self = func;
++	if (device_for_each_child(&card->dev, &sib_ctx, glResetCollectSibling) != 0)
++		goto put_siblings_clear;
++	for (i = 0; i < sib_ctx.count; i++) {
++		mutex_lock_nested(&sib_ctx.devs[i]->mutex, i + 1);
++		n_locked++;
++	}
++
++	device_lock(&func->dev);
++	mutex_lock(&rst_data.rst_mutex);
++	valid = (!rst_data.fgUnloading && g_fgIsResetting &&
++		 rst_data.u4RstGen == my_gen && rst_data.func == func &&
++		 device_is_registered(&func->dev) &&
++		 device_is_registered(&card->dev));
++	mutex_unlock(&rst_data.rst_mutex);
++	bound = (func->dev.driver != NULL);
++	shared = (atomic_read(&card->sdio_funcs_probed) > (bound ? 1 : 0));
++	for (i = 0; i < n_locked; i++) {
++		if (sib_ctx.devs[i]->driver != NULL)
++			shared = true;
++	}
++
++	if (!valid) {
++		device_unlock(&func->dev);
++		goto unlock_siblings_clear;
++	}
++
++	if (shared && !bound) {
++		/* An in-place power cycle would pull the rug from under Bluetooth. */
++		device_unlock(&func->dev);
++		DBGLOG(INIT, ERROR, "[RST] card is in use by another function, not resetting\n");
++		goto unlock_siblings_clear;
++	}
+ 
+ 	/*
+-	 * Sole user: tear the WLAN function down before the chip loses power.
+-	 * Shared card: the MMC core unbinds every function itself.
++	 * Sole user: tear the WLAN function down before the chip loses power,
++	 * then re-acquire device_lock(&func->dev) and re-verify state (including
++	 * u4RstGen == my_gen) before mmc_hw_reset() so a sysfs bind/unbind or a
++	 * probe-fail in the unlock window cannot power-cycle under a live driver
++	 * or clobber a newer reset generation.
++	 * Shared card (or unbound retry): keep device_lock(&func->dev) held
++	 * continuously across mmc_hw_reset().
+ 	 */
+-	if (!shared)
++	if (!shared && bound) {
++		mutex_lock(&rst_data.rst_mutex);
++		rst_data.prSelfUnbindTask = current;
++		mutex_unlock(&rst_data.rst_mutex);
++
++		device_unlock(&func->dev);
+ 		device_release_driver(&func->dev);
++		device_lock(&func->dev);
++
++		mutex_lock(&rst_data.rst_mutex);
++		rst_data.prSelfUnbindTask = NULL;
++		valid = (!rst_data.fgUnloading && g_fgIsResetting &&
++			 rst_data.u4RstGen == my_gen && rst_data.func == func &&
++			 device_is_registered(&func->dev) &&
++			 device_is_registered(&card->dev));
++		mutex_unlock(&rst_data.rst_mutex);
++
++		shared = (atomic_read(&card->sdio_funcs_probed) > 0);
++		for (i = 0; i < n_locked; i++) {
++			if (sib_ctx.devs[i]->driver != NULL)
++				shared = true;
++		}
++		if (!valid || func->dev.driver != NULL || shared) {
++			device_unlock(&func->dev);
++			goto unlock_siblings_clear;
++		}
++	}
+ 
+ 	sdio_claim_host(func);
+ 	ret = mmc_hw_reset(card);
+ 	sdio_release_host(func);
++	device_unlock(&func->dev);
++
++	while (n_locked > 0)
++		device_unlock(sib_ctx.devs[--n_locked]);
++	while (sib_ctx.count > 0)
++		put_device(sib_ctx.devs[--sib_ctx.count]);
+ 
+ 	if (ret < 0) {
+ 		DBGLOG(INIT, ERROR, "[RST] mmc_hw_reset failed: %d\n", ret);
+-		g_fgIsResetting = FALSE;
+-		return;
++		goto out_clear;
+ 	}
+ 
+-	/* ret > 0: the card is being removed and re-detected by the MMC core */
+-	if (ret == 0 && device_attach(&func->dev) < 0)
+-		DBGLOG(INIT, ERROR, "[RST] re-probe failed\n");
+-}
++	/*
++	 * ret > 0: the card is being removed and re-detected asynchronously by
++	 *          the MMC core; mtk_sdio_probe() clears or re-arms reset state.
++	 * ret == 0: synchronous reset; device_attach() returns 1 on bind, 0 if
++	 *           no driver bound (including probe -EIO), or < 0 on error.
++	 */
++	if (ret == 0) {
++		mutex_lock(&rst_data.rst_mutex);
++		rst_data.fgInAttach = TRUE;
++		mutex_unlock(&rst_data.rst_mutex);
+ 
+-static DECLARE_WORK(rst_work, glResetWork);
++		attach_ret = device_attach(&func->dev);
++
++		mutex_lock(&rst_data.rst_mutex);
++		rst_data.fgInAttach = FALSE;
++		if (attach_ret <= 0 && !rst_data.fgUnloading &&
++		    g_fgIsResetting && rst_data.u4RstGen == my_gen &&
++		    rst_data.func == func && rst_data.fgRetryProbe) {
++			rst_data.fgRetryProbe = FALSE;
++			rst_data.u4WorkGen = ++rst_data.u4RstGen;
++			rst_data.fgWorkPending = TRUE;
++			DBGLOG(INIT, ERROR,
++			       "[RST] probe retry failed (%d), scheduling next reset\n",
++			       attach_ret);
++			schedule_work(&rst_work);
++			mutex_unlock(&rst_data.rst_mutex);
++			goto out_put;
++		}
++		mutex_unlock(&rst_data.rst_mutex);
++
++		if (attach_ret <= 0) {
++			DBGLOG(INIT, ERROR, "[RST] re-probe failed (%d)\n", attach_ret);
++			goto out_clear;
++		}
++	}
++	goto out_put;
++
++unlock_siblings_clear:
++	while (n_locked > 0)
++		device_unlock(sib_ctx.devs[--n_locked]);
++put_siblings_clear:
++	while (sib_ctx.count > 0)
++		put_device(sib_ctx.devs[--sib_ctx.count]);
++out_clear:
++	{
++		struct sdio_func *old = NULL;
++
++		mutex_lock(&rst_data.rst_mutex);
++		if (rst_data.u4RstGen == my_gen) {
++			rst_data.fgWorkPending = FALSE;
++			rst_data.fgRetryProbe = FALSE;
++			g_fgIsResetting = FALSE;
++			if (rst_data.func == func &&
++			    (rst_data.fgUnloading ||
++			     !device_is_registered(&func->dev) ||
++			     READ_ONCE(func->dev.driver) == NULL)) {
++				old = rst_data.func;
++				rst_data.func = NULL;
++			}
++		}
++		mutex_unlock(&rst_data.rst_mutex);
++		if (old)
++			put_device(&old->dev);
++	}
++out_put:
++	put_device(&card->dev);
++	put_device(&func->dev);
++}
+ 
+ BOOLEAN checkResetState(void)
+ {
+-	return g_fgIsResetting;
++	return READ_ONCE(g_fgIsResetting);
+ }
+ 
+ VOID glGetRstReason(enum _ENUM_CHIP_RESET_REASON_TYPE_T eReason)
+ {
++	WRITE_ONCE(g_eLastTriggerReason, eReason);
+ 	if (checkResetState())
+ 		return;
+ 
+@@ -102,29 +288,167 @@
+ VOID glResetTrigger(P_ADAPTER_T prAdapter, const UINT_8 *pucFile, UINT_32 u4Line)
+ {
+ 	mutex_lock(&rst_data.rst_mutex);
+-	if (checkResetState()) {
++	if (rst_data.fgUnloading || !rst_data.func) {
++		mutex_unlock(&rst_data.rst_mutex);
++		return;
++	}
++	if (g_fgIsResetting) {
++		if ((READ_ONCE(g_eLastTriggerReason) == RST_PROBE_FAIL ||
++		     eResetReason == RST_PROBE_FAIL) &&
++		    (!rst_data.fgInAttach || eResetReason == RST_PROBE_FAIL))
++			rst_data.fgRetryProbe = TRUE;
+ 		mutex_unlock(&rst_data.rst_mutex);
+ 		return;
+ 	}
+ 	g_fgIsResetting = TRUE;
+-	mutex_unlock(&rst_data.rst_mutex);
+-
++	rst_data.fgRetryProbe = FALSE;
++	rst_data.u4WorkGen = ++rst_data.u4RstGen;
++	rst_data.fgWorkPending = TRUE;
+ 	if (eResetReason > 0 && eResetReason < RST_REASON_MAX)
+ 		DBGLOG(INIT, ERROR, "[RST] chip reset (%s) triggered in %s line %u\n",
+ 		       apcChipResetReason[eResetReason], pucFile, u4Line);
+-
+ 	schedule_work(&rst_work);
++	mutex_unlock(&rst_data.rst_mutex);
++}
++
++VOID glResetInit(void)
++{
++	mutex_lock(&rst_data.rst_mutex);
++	rst_data.fgUnloading = FALSE;
++	rst_data.u4RstGen = 0;
++	rst_data.u4WorkGen = 0;
++	rst_data.prSelfUnbindTask = NULL;
++	rst_data.fgWorkPending = FALSE;
++	rst_data.fgInAttach = FALSE;
++	rst_data.fgRetryProbe = FALSE;
++	rst_data.entry_conut = 0;
++	g_eLastTriggerReason = 0;
++	g_fgIsResetting = FALSE;
++	mutex_unlock(&rst_data.rst_mutex);
++}
++
++VOID glResetSetFunc(struct sdio_func *func)
++{
++	struct sdio_func *old;
++
++	if (func)
++		get_device(&func->dev);
++
++	mutex_lock(&rst_data.rst_mutex);
++	old = rst_data.func;
++	rst_data.func = func;
++	mutex_unlock(&rst_data.rst_mutex);
++
++	if (old)
++		put_device(&old->dev);
++}
++
++/*
++ * Called from mtk_sdio_probe() error paths (after pfWlanRemove() when
++ * pfWlanProbe() failed, or directly when sdio_enable_func() failed).
++ * Preserves rst_data.func and rst_work across cold-boot RST_PROBE_FAIL
++ * retries under PROBE_CHIP_RESET_LIMIT, while dropping rst_data.func and
++ * clearing g_fgIsResetting without looping once retries are exhausted or
++ * when a runtime reset's re-probe fails.
++ */
++VOID glResetOnProbeFail(struct sdio_func *func, BOOLEAN fgWasResetting)
++{
++	struct sdio_func *old = NULL;
++
++	mutex_lock(&rst_data.rst_mutex);
++	if (!fgWasResetting) {
++		if ((rst_data.fgUnloading || !g_fgIsResetting) &&
++		    rst_data.func == func) {
++			old = rst_data.func;
++			rst_data.func = NULL;
++			rst_data.fgRetryProbe = FALSE;
++		}
++	} else if (!rst_data.fgUnloading && rst_data.func == func &&
++		   rst_data.fgRetryProbe) {
++		if (!rst_data.fgInAttach) {
++			rst_data.fgRetryProbe = FALSE;
++			g_fgIsResetting = TRUE;
++			eResetReason = RST_PROBE_FAIL;
++			rst_data.u4WorkGen = ++rst_data.u4RstGen;
++			rst_data.fgWorkPending = TRUE;
++			schedule_work(&rst_work);
++		}
++	} else {
++		if (rst_data.func == func) {
++			old = rst_data.func;
++			rst_data.func = NULL;
++		}
++		++rst_data.u4RstGen;
++		rst_data.fgWorkPending = FALSE;
++		rst_data.fgRetryProbe = FALSE;
++		g_fgIsResetting = FALSE;
++	}
++	mutex_unlock(&rst_data.rst_mutex);
++
++	if (old)
++		put_device(&old->dev);
++}
++
++/*
++ * Called from mtk_sdio_remove() (which runs with device_lock(&func->dev) held).
++ * Do not cancel_work_sync() here because glResetWork() acquires device_lock;
++ * clearing rst_data.func and bumping u4RstGen under rst_mutex causes an
++ * in-flight glResetWork() to abort cleanly once device_lock is released,
++ * while cancel_work() drops any queued work that has not started yet.
++ */
++VOID glResetOnRemove(struct sdio_func *func)
++{
++	struct sdio_func *old = NULL;
++
++	mutex_lock(&rst_data.rst_mutex);
++	if (rst_data.prSelfUnbindTask != current && rst_data.func == func) {
++		old = rst_data.func;
++		rst_data.func = NULL;
++		++rst_data.u4RstGen;
++		rst_data.fgWorkPending = FALSE;
++		rst_data.fgRetryProbe = FALSE;
++		g_fgIsResetting = FALSE;
++		cancel_work(&rst_work);
++	}
++	mutex_unlock(&rst_data.rst_mutex);
++
++	if (old)
++		put_device(&old->dev);
+ }
+ 
+-/* Called when the function is (re-)probed, whether that succeeds or not. */
+ VOID glResetDone(void)
+ {
++	mutex_lock(&rst_data.rst_mutex);
++	++rst_data.u4RstGen;
++	rst_data.fgWorkPending = FALSE;
++	rst_data.fgRetryProbe = FALSE;
+ 	g_fgIsResetting = FALSE;
++	mutex_unlock(&rst_data.rst_mutex);
+ }
+ 
+ VOID glResetUninit(void)
+ {
++	struct sdio_func *old;
++
++	mutex_lock(&rst_data.rst_mutex);
++	rst_data.fgUnloading = TRUE;
++	++rst_data.u4RstGen;
++	rst_data.fgWorkPending = FALSE;
++	rst_data.fgRetryProbe = FALSE;
++	old = rst_data.func;
++	rst_data.func = NULL;
++	mutex_unlock(&rst_data.rst_mutex);
++
+ 	cancel_work_sync(&rst_work);
++
++	mutex_lock(&rst_data.rst_mutex);
++	rst_data.fgWorkPending = FALSE;
++	rst_data.fgRetryProbe = FALSE;
++	g_fgIsResetting = FALSE;
++	mutex_unlock(&rst_data.rst_mutex);
++
++	if (old)
++		put_device(&old->dev);
+ }
+ 
+ #endif /* CFG_CHIP_RESET_SUPPORT */
+--- a/os/linux/hif/sdio/sdio.c
++++ b/os/linux/hif/sdio/sdio.c
+@@ -324,36 +324,43 @@
+ int mtk_sdio_probe(struct sdio_func *func, const struct sdio_device_id *id)
+ {
+ 	int ret = 0;
++#if CFG_CHIP_RESET_SUPPORT
++	BOOLEAN fgWasResetting = checkResetState();
++#endif
+ 
+ 	ASSERT(func);
+ 	ASSERT(id);
+ 
+-#if CFG_CHIP_RESET_SUPPORT
+-	/* a (re-)probe ends any whole-chip reset that was in progress */
+-	glResetDone();
+-#endif
+-
+ 	sdio_claim_host(func);
+ 	ret = sdio_enable_func(func);
+ 	sdio_release_host(func);
+ 
+ 	if (ret) {
+ 		dev_err(&func->dev, "sdio_enable_func failed: %d\n", ret);
+-		goto out;
++#if CFG_CHIP_RESET_SUPPORT
++		glResetOnProbeFail(func, fgWasResetting);
++#endif
++		return ret;
+ 	}
+ 
+ 	if (pfWlanProbe((PVOID) func, (PVOID) id->driver_data) != WLAN_STATUS_SUCCESS) {
+ 		dev_err(&func->dev, "WLAN probe failed\n");
+ 		pfWlanRemove();
++#if CFG_CHIP_RESET_SUPPORT
++		glResetOnProbeFail(func, fgWasResetting);
++#endif
+ 
+ 		sdio_claim_host(func);
+ 		sdio_disable_func(func);
+ 		sdio_release_host(func);
+-		ret = -EIO;
++		return -EIO;
+ 	}
+ 
+-out:
+-	return ret;
++#if CFG_CHIP_RESET_SUPPORT
++	if (fgWasResetting)
++		glResetDone();
++#endif
++	return 0;
+ }
+ #endif
+ 
+@@ -372,6 +379,9 @@
+ 	/* printk(KERN_INFO DRV_NAME"mtk_sdio_remove()\n"); */
+ 
+ 	ASSERT(func);
++#if CFG_CHIP_RESET_SUPPORT
++	glResetOnRemove(func);
++#endif
+ 	/* printk(KERN_INFO DRV_NAME"pfWlanRemove done\n"); */
+ 	pfWlanRemove();
+ 
+@@ -580,6 +590,9 @@
+ 	    ((mtk_wcn_hif_sdio_client_reg(&cltInfo) ==
+ 	      HIF_SDIO_ERR_SUCCESS) ? WLAN_STATUS_SUCCESS : WLAN_STATUS_FAILURE);
+ #else
++#if CFG_CHIP_RESET_SUPPORT
++	glResetInit();
++#endif
+ 	mtk_sdio_driver.probe = mtk_sdio_probe;
+ 	mtk_sdio_driver.remove = mtk_sdio_remove;
+ 
+@@ -601,6 +614,9 @@
+ VOID glUnregisterBus(remove_card pfRemove)
+ {
+ 	ASSERT(pfRemove);
++#if !MTK_WCN_HIF_SDIO && CFG_CHIP_RESET_SUPPORT
++	glResetUninit();
++#endif
+ 	pfRemove();
+ 
+ #if MTK_WCN_HIF_SDIO
+@@ -609,6 +625,7 @@
+ #else
+ 	sdio_unregister_driver(&mtk_sdio_driver);
+ #if CFG_CHIP_RESET_SUPPORT
++	/* Backstop: ensure no rst_work remains pending after driver unbind. */
+ 	glResetUninit();
+ #endif
+ #endif
+@@ -663,7 +680,7 @@
+ 	mutex_init(&prHif->rRxFreeBufQueMutex);
+ 	mutex_init(&prHif->rRxDeAggQueMutex);
+ #if CFG_CHIP_RESET_SUPPORT
+-	rst_data.func = prGlueInfo->rHifInfo.func;
++	glResetSetFunc(prGlueInfo->rHifInfo.func);
+ #endif
+ 
+ }				/* end of glSetHifInfo() */
+--- a/os/linux/include/gl_kal.h
++++ b/os/linux/include/gl_kal.h
+@@ -982,6 +982,10 @@
+ kalRemainOnChannelExpired(IN P_GLUE_INFO_T prGlueInfo,
+ 			  IN UINT_64 u8Cookie, IN ENUM_BAND_T eBand, IN ENUM_CHNL_EXT_T eSco, IN UINT_8 ucChannelNum);
+ 
++VOID kalDeferChannelSwitchNotify(IN struct net_device *prDev,
++				 IN const struct cfg80211_chan_def *prChandef);
++VOID kalFlushChannelSwitchWork(IN P_GLUE_INFO_T prGlueInfo);
++
+ #if CFG_SUPPORT_DFS
+ VOID
+ kalIndicateChannelSwitch(IN P_GLUE_INFO_T prGlueInfo, IN ENUM_CHNL_EXT_T eSco,
+@@ -1294,7 +1298,7 @@
+ 
+ #if CFG_SUPPORT_CFG80211_AUTH
+ #if CFG_WDEV_LOCK_THREAD_SUPPORT
+-VOID kalWDevLockThread(IN P_GLUE_INFO_T prGlueInfo,
++BOOLEAN kalWDevLockThread(IN P_GLUE_INFO_T prGlueInfo,
+ 	IN struct net_device* pDev,
+ 	IN enum ENUM_CFG80211_WDEV_LOCK_FUNC fn,
+ 	IN PUINT_8 pFrameBuf,
+--- a/os/linux/include/gl_rst.h
++++ b/os/linux/include/gl_rst.h
+@@ -88,6 +88,13 @@
+ 	struct sdio_func *func;
+ 	struct mutex rst_mutex;
+ 	int entry_conut;
++	UINT_32 u4RstGen;
++	UINT_32 u4WorkGen;
++	struct task_struct *prSelfUnbindTask;
++	BOOLEAN fgWorkPending;
++	BOOLEAN fgInAttach;
++	BOOLEAN fgRetryProbe;
++	BOOLEAN fgUnloading;
+ };
+ 
+ /*******************************************************************************
+@@ -137,6 +144,10 @@
+ BOOLEAN checkResetState(void);
+ VOID glResetTrigger(P_ADAPTER_T prAdapter, const UINT_8 *pucFile, UINT_32 u4Line);
+ VOID glGetRstReason(enum _ENUM_CHIP_RESET_REASON_TYPE_T eReason);
++VOID glResetInit(void);
++VOID glResetSetFunc(struct sdio_func *func);
++VOID glResetOnProbeFail(struct sdio_func *func, BOOLEAN fgWasResetting);
++VOID glResetOnRemove(struct sdio_func *func);
+ VOID glResetDone(void);
+ VOID glResetUninit(void);
+ 

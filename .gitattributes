@@ -1,0 +1,43 @@
+# Shell scripts and everything that lands on the device must stay LF whatever
+# the checkout platform does; the rest follows the platform.
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+# Read by run.sh inside WSL; a CRLF checkout would put \r into the paths it reads.
+tools/golden/screens.txt text eol=lf
+tools/linux/init text eol=lf
+tools/linux/slotctl text eol=lf
+tools/linux/bootctl text eol=lf
+tools/linux/readmisc.sh text eol=lf
+tools/linux/rootfs/** text eol=lf
+tools/linux/athena/** text eol=lf
+tools/linux/skylight/** text eol=lf
+tools/linux/*.txt text eol=lf
+tools/linux/*.patch text eol=lf
+tools/*.sh text eol=lf
+# Kernel patches are fed to git apply inside WSL against an LF source tree, which
+# refuses a patch whose own lines end in CRLF: "patch does not apply", every hunk,
+# with nothing to say why. The blobs here are LF; without this rule a Windows
+# checkout hands out CRLF copies and build-kernel.sh PATCHES= cannot work at all.
+*.patch text eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.tflite binary
+
+# The icon names are read at run time and must not grow a CR on a Windows checkout; the font is binary.
+echod/internal/lib/mdi/names.txt text eol=lf
+*.ttf binary
+
+# Recorded sounds embedded in the daemon: raw audio, which a line-ending conversion would corrupt.
+*.pcm binary
+*.ulaw binary
+tools/boot-logo/*.bin binary
+
+# The wake word front end's golden test audio and features: binary, byte for byte.
+echod/internal/lib/mwwfront/testdata/* binary
+
+# The engine's golden features and TensorFlow Lite outputs: binary, byte for byte.
+echod/third_party/microwakeword/testdata/*.bin binary
+
+# The person model's golden test pictures, raw gray: binary, byte for byte.
+echod/internal/feature/person/testdata/*.gray binary

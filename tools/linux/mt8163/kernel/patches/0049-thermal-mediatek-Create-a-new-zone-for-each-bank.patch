@@ -1,0 +1,122 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sat, 6 Dec 2025 22:15:51 +0000
+Subject: [PATCH 49/49] thermal: mediatek: Create a new zone for each bank
+
+When a MediaTek AUXADC thermal controller DT node specifies
+'#thermal-sensor-cells = <1>', register an independent thermal zone per
+bank so CPU, GPU, and SoC banks can maintain separate trip points and
+cooling maps.
+
+Adjustments for Linux 6.18.56 safety and backwards compatibility:
+- Preserve legacy single-zone aggregation across all banks when
+  '#thermal-sensor-cells' is 0 (e.g. upstream mt8173.dtsi).
+- Validate conf->num_banks against MAX_NUM_ZONES and bounds-check
+  bank->id in mtk_thermal_bank_temperature().
+- Skip optional banks that are not referenced by any DT thermal-zones
+  entry (-ENODEV), matching drivers/thermal/mediatek/lvts_thermal.c.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (19a5acf4d1ef)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+---
+ drivers/thermal/mediatek/auxadc_thermal.c | 57 ++++++++++++++++++++---
+ 1 file changed, 50 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/thermal/mediatek/auxadc_thermal.c b/drivers/thermal/mediatek/auxadc_thermal.c
+--- a/drivers/thermal/mediatek/auxadc_thermal.c
++++ b/drivers/thermal/mediatek/auxadc_thermal.c
+@@ -898,6 +898,10 @@ static int mtk_thermal_bank_temperature(
+ 	int i, temp = INT_MIN, max = INT_MIN;
+ 	u32 raw;
+ 
++	if (bank->id < 0 || bank->id >= conf->num_banks ||
++	    bank->id >= MAX_NUM_ZONES)
++		return THERMAL_TEMP_INVALID;
++
+ 	for (i = 0; i < conf->bank_data[bank->id].num_sensors; i++) {
+ 		raw = readl(mt->thermal_base + conf->msr[i]);
+ 
+@@ -948,6 +952,23 @@ static const struct thermal_zone_device_
+ 	.get_temp = mtk_read_temp,
+ };
+ 
++static int mtk_read_bank_temp(struct thermal_zone_device *tz, int *temperature)
++{
++	struct mtk_thermal_bank *bank = thermal_zone_device_priv(tz);
++
++	mtk_thermal_get_bank(bank);
++
++	*temperature = mtk_thermal_bank_temperature(bank);
++
++	mtk_thermal_put_bank(bank);
++
++	return 0;
++}
++
++static const struct thermal_zone_device_ops mtk_thermal_bank_ops = {
++	.get_temp = mtk_read_bank_temp,
++};
++
+ static void mtk_thermal_init_bank(struct mtk_thermal *mt, int num,
+ 				  u32 apmixed_phys_base, u32 auxadc_phys_base,
+ 				  int ctrl_id)
+@@ -1281,12 +1302,16 @@ static int mtk_thermal_probe(struct plat
+ 	u64 auxadc_phys_base, apmixed_phys_base;
+ 	struct thermal_zone_device *tzdev;
+ 	void __iomem *apmixed_base, *auxadc_base;
++	u32 cells = 0;
+ 
+ 	mt = devm_kzalloc(&pdev->dev, sizeof(*mt), GFP_KERNEL);
+ 	if (!mt)
+ 		return -ENOMEM;
+ 
+ 	mt->conf = of_device_get_match_data(&pdev->dev);
++	if (!mt->conf || mt->conf->num_banks <= 0 ||
++	    mt->conf->num_banks > MAX_NUM_ZONES)
++		return -EINVAL;
+ 
+ 	mt->thermal_base = devm_platform_get_and_ioremap_resource(pdev, 0, NULL);
+ 	if (IS_ERR(mt->thermal_base))
+@@ -1367,14 +1392,33 @@ static int mtk_thermal_probe(struct plat
+ 			mtk_thermal_init_bank(mt, i, apmixed_phys_base,
+ 					      auxadc_phys_base, ctrl_id);
+ 
+-	tzdev = devm_thermal_of_zone_register(&pdev->dev, 0, mt,
+-					      &mtk_thermal_ops);
+-	if (IS_ERR(tzdev))
+-		return PTR_ERR(tzdev);
+-
+-	ret = devm_thermal_add_hwmon_sysfs(&pdev->dev, tzdev);
+-	if (ret)
+-		dev_warn(&pdev->dev, "error in thermal_add_hwmon_sysfs");
++	of_property_read_u32(np, "#thermal-sensor-cells", &cells);
++	if (!cells) {
++		tzdev = devm_thermal_of_zone_register(&pdev->dev, 0, mt,
++						      &mtk_thermal_ops);
++		if (IS_ERR(tzdev))
++			return PTR_ERR(tzdev);
++
++		ret = devm_thermal_add_hwmon_sysfs(&pdev->dev, tzdev);
++		if (ret)
++			dev_warn(&pdev->dev, "error in thermal_add_hwmon_sysfs");
++	} else {
++		for (i = 0; i < mt->conf->num_banks; i++) {
++			struct mtk_thermal_bank *bank = &mt->banks[i];
++
++			tzdev = devm_thermal_of_zone_register(&pdev->dev, i, bank,
++							      &mtk_thermal_bank_ops);
++			if (IS_ERR(tzdev)) {
++				if (PTR_ERR(tzdev) == -ENODEV)
++					continue;
++				return PTR_ERR(tzdev);
++			}
++
++			ret = devm_thermal_add_hwmon_sysfs(&pdev->dev, tzdev);
++			if (ret)
++				dev_warn(&pdev->dev, "error in thermal_add_hwmon_sysfs");
++		}
++	}
+ 
+ 	return 0;
+ }

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Device tree for Amazon Echo Show 5 (2nd gen, "cronos", PVT v4.3).
+ *
+ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
+ * Copyright (c) 2025-2026 Jack Matthews <jack@jackmatthe.ws>
+ */
+
+/dts-v1/;
+#include "mt8163-amazon-cronos.dtsi"
+
+/ {
+	model = "Amazon Echo Show 5 (2nd gen, v4.3)";
+	compatible = "amazon,cronos-v4.3", "amazon,cronos", "amzn,cronos", "mediatek,mt8163";
+	chassis-type = "embedded";
+
+	/* Stock Amazon LK checks /version before booting the DTB. */
+	version = "pvt_4_3";
+};
+
+&rt5616 {
+	status = "disabled";
+};
+
+/*
+ * Physical MAX98396 /RESET (GPIO 35) is active-low; upstream max98396.c
+ * asserts logical 1 to reset and 0 to run, so GPIO_ACTIVE_LOW matches.
+ */
+&i2c2 {
+	/delete-node/ tmp103@71;
+	/delete-node/ tmp103@72;
+	/delete-node/ tmp103@73;
+
+	max98396: amplifier@3d {
+		compatible = "maxim,max98396", "adi,max98396";
+		reg = <0x3d>;
+		avdd-supply = <&mt6323_vio18_reg>;
+		dvdd-supply = <&mt6323_vio18_reg>;
+		dvddio-supply = <&mt6323_vio18_reg>;
+		vdd-supply = <&vdd_spk_pvdd>;
+		pvdd-supply = <&vdd_spk_pvdd>;
+		reset-gpios = <&pio 35 GPIO_ACTIVE_LOW>;
+		maxim,vmon-slot-no = <0>;
+		maxim,imon-slot-no = <1>;
+		adi,vmon-slot-no = <0>;
+		adi,imon-slot-no = <1>;
+	};
+};
+
+&sound {
+	/delete-property/ extamp-gpios;
+	amzn,dac-codec = <&max98396>;
+};
+
+&thermal_zones {
+	/delete-node/ board0-thermal;
+	/delete-node/ board1-thermal;
+	/delete-node/ board2-thermal;
+};

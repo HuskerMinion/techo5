@@ -1,0 +1,818 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ASoC: mediatek: Add Amazon Echo Show MT8163 machine driver
+
+Add the ASoC machine driver (CONFIG_SND_SOC_MT8163_AMZN_SHOW,
+"amzn,mt8163-show-sound") shared by Echo Show 5 1st gen ("checkers"),
+Echo Show 5 2nd gen ("cronos"), and Echo Show 8 1st gen ("crown"):
+
+- Auto-select speaker codec DAI and DAPM routing from amzn,dac-codec
+  across Realtek RT5616, TI TAS5805M, and Maxim/ADI MAX98396 revisions.
+- Drive continuous 24.576 MHz I2S1_MCK (GPIO 6) and shared I2S1/I2S3
+  framing for simultaneous DAC playback (pcmC0D0p) and Lattice FPGA
+  4-channel or 6-channel microphone + echo-reference capture (pcmC0D1c).
+- Expose "Ext_Speaker_Amp_Switch" on GPIO 35 (pop-free muted startup;
+  active-low switch semantics on crown and checkers, automatic DAPM
+  powering on RT5616 cronos revisions).
+- Enforce checkers-0001 hardware privacy latch gating on mic-enable-gpios
+  (GPIO 46) via gating_hw_state() and register_gating_state_notifier().
+- Register standard ASoC jack detection ("Headphone Jack") and a strictly
+  read-only (0444) /sys/class/switch/h2w/state sysfs node when
+  hp-det-gpios is present (crown and checkers; checkers-0004).
+
+Origin: TECHO5 mainline port for MT8163 Amazon Echo Show devices
+Credit: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A3)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+diff --git a/sound/soc/mediatek/Kconfig b/sound/soc/mediatek/Kconfig
+index d574373..dcb99a1 100644
+--- a/sound/soc/mediatek/Kconfig
++++ b/sound/soc/mediatek/Kconfig
+@@ -100,6 +100,22 @@ config SND_SOC_MT8163_ROOK
+ 	  jack detection, and Lattice FPGA SPI 6-channel capture from dual
+ 	  TLV320AIC3101 microphone ADCs.
+ 
++config SND_SOC_MT8163_AMZN_SHOW
++	tristate "ASoC Audio driver for Amazon Echo Show 5 & 8 (MT8163)"
++	depends on SND_SOC_MT8163 && I2C && SPI && GPIOLIB
++	select SND_SOC_MT8163_AMZN_SPI
++	select SND_SOC_TLV320AIC3101
++	select SND_SOC_RT5616
++	select SND_SOC_TAS5805M
++	select SND_SOC_MAX98396
++	help
++	  This adds ASoC machine driver support for MT8163-based Amazon Echo
++	  Show devices (Echo Show 5 1st gen "checkers", Echo Show 5 2nd gen
++	  "cronos", and Echo Show 8 1st gen "crown"), connecting AFE DL1/I2S3
++	  playback to RT5616, TAS5805M, or MAX98396 speaker outputs, optional
++	  3.5 mm jack detection, hardware mute latch mic-enable gating, and
++	  Lattice FPGA SPI 4-channel or 6-channel microphone capture.
++
+ config SND_SOC_MT8163_AMZN_SPI
+ 	tristate "Amazon MT8163 Lattice FPGA SPI microphone capture driver"
+ 	depends on (ARCH_MEDIATEK || COMPILE_TEST) && SPI
+diff --git a/sound/soc/mediatek/mt8163/Makefile b/sound/soc/mediatek/mt8163/Makefile
+index 55da48b..b31d9a5 100644
+--- a/sound/soc/mediatek/mt8163/Makefile
++++ b/sound/soc/mediatek/mt8163/Makefile
+@@ -11,3 +11,5 @@ obj-$(CONFIG_SND_SOC_MT8163) += snd-soc-mt8163-afe.o
+ # Machine Support
+ snd-soc-mt8163-rook-y := mt8163-rook.o
+ obj-$(CONFIG_SND_SOC_MT8163_ROOK) += snd-soc-mt8163-rook.o
++snd-soc-mt8163-amzn-show-y := mt8163-amzn-show.o
++obj-$(CONFIG_SND_SOC_MT8163_AMZN_SHOW) += snd-soc-mt8163-amzn-show.o
+diff --git a/tmp/a3-snd-mod/sound/soc/mediatek/mt8163/mt8163-amzn-show.c b/sound/soc/mediatek/mt8163/mt8163-amzn-show.c
+new file mode 100644
+index 0000000..d8d29b1
+--- /dev/null
++++ b/sound/soc/mediatek/mt8163/mt8163-amzn-show.c
+@@ -0,0 +1,748 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * ASoC machine driver for MT8163-based Amazon Echo Show devices:
++ *   - Echo Show 5 1st gen ("checkers"): RT5616 + 4-ch FPGA + 1x TLV320AIC3101
++ *   - Echo Show 5 2nd gen ("cronos"):   RT5616 / TAS5805M / MAX98396 + 4-ch
++ *                                       FPGA + 1x TLV320AIC3101
++ *   - Echo Show 8 1st gen ("crown"):    RT5616 + 6-ch FPGA + 2x TLV320AIC3101
++ *
++ * Connects:
++ *   - Playback (pcmC0D0p, "MultiMedia1_Playback"):
++ *       MT8163 AFE DL1 -> I2S3 + shared I2S1/ADDA -> board DAC/amp with
++ *       continuous 24.576 MHz I2S1_MCK (GPIO 6) and 64-fs I2S1 framing
++ *       (GPIO 72..74) feeding both the speaker codec and FPGA loopback.
++ *   - Capture (pcmC0D1c, "Microphones"):
++ *       mt8163-amzn-spi ("amzn-mt-spi-pcm") <- Lattice FPGA <- 1x or 2x
++ *       TLV320AIC3101 ADCs (4-ch or 6-ch 16 kHz S24_3LE).
++ *   - Board controls, hardware mute gating, and optional 3.5 mm jack:
++ *       "Ext_Speaker_Amp_Switch" (GPIO 35; active-low switch semantics when
++ *                                amzn,active-low-extamp-switch is set)
++ *       mic-enable-gpios         (GPIO 46; checkers-0001 gated by
++ *                                amazon-gating latch state + SRCU notifier)
++ *       hp-det-gpios             (GPIO 26; checkers-0004 ASoC jack + 0444
++ *                                /sys/class/switch/h2w/state on crown and
++ *                                checkers)
++ */
++
++#include <linux/device.h>
++#include <linux/device/class.h>
++#include <linux/gpio/consumer.h>
++#include <linux/kdev_t.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/notifier.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/sysfs.h>
++#include <misc/gating.h>
++#include <sound/jack.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++
++#include "../../codecs/tlv320aic3101.h"
++#include "../common/mtk-base-afe.h"
++#include "mt8163-afe-common.h"
++
++#define SHOW_MCLK_FREQ_HZ		24576000
++#define SHOW_DEFAULT_PLAYBACK_RATE	48000
++#define SHOW_JACK_DEBOUNCE_MS		200
++#define SHOW_ADC_TDM_RX_MASK_4CH	0x0f
++#define SHOW_ADC_TDM_RX_MASK_6CH	0x7f
++
++enum mt8163_show_dac_type {
++	SHOW_DAC_RT5616 = 0,
++	SHOW_DAC_TAS5805M,
++	SHOW_DAC_MAX98396,
++};
++
++struct mt8163_show_priv {
++	struct snd_soc_card card;
++	struct snd_soc_dai_link dai_links[3];
++	struct snd_soc_dai_link_component dl1_cpu;
++	struct snd_soc_dai_link_component dummy_codec;
++	struct snd_soc_dai_link_component afe_plat;
++	struct snd_soc_dai_link_component spi_cpu;
++	struct snd_soc_dai_link_component spi_plat;
++	struct snd_soc_dai_link_component adc_codec;
++	struct snd_soc_dai_link_component i2s_cpu;
++	struct snd_soc_dai_link_component dac_codec;
++
++	struct mtk_base_afe *afe;
++	enum mt8163_show_dac_type dac_type;
++
++	struct gpio_desc *extamp_gpiod;
++	struct mutex amp_lock;
++	bool active_low_extamp;
++	bool extamp_switch;
++	bool dapm_spk_on;
++	bool continuous_clks_on;
++
++	struct gpio_desc *mic_enable_gpiod;
++	struct notifier_block gating_nb;
++	bool gating_nb_registered;
++
++	bool has_hp_jack;
++	struct snd_soc_jack hp_jack;
++	struct snd_soc_jack_gpio hp_jack_gpio;
++	struct notifier_block hp_jack_nb;
++
++	struct device *h2w_dev;
++	bool switch_class_registered;
++};
++
++static const char * const show_off_on_text[] = { "Off", "On" };
++static SOC_ENUM_SINGLE_EXT_DECL(show_off_on_enum, show_off_on_text);
++
++/*
++ * Physical GPIO 35 feeds an active-low shutdown/mute input on the external
++ * Class-D amplifier across crown, checkers, and RT5616-equipped cronos boards:
++ *   - physical HIGH (1) -> amplifier muted (off)
++ *   - physical LOW  (0) -> amplifier enabled (playing)
++ *
++ * On crown and checkers (amzn,active-low-extamp-switch), userspace sets
++ * Ext_Speaker_Amp_Switch to "Off" (0) to unmute and "On" (1) to mute.
++ * On cronos RT5616 revisions, DAPM powers the amp automatically while
++ * Ext_Speaker_Amp_Switch "On" (1) also unmutes it.
++ */
++static void mt8163_show_apply_extamp_locked(struct mt8163_show_priv *priv)
++{
++	bool amp_on;
++
++	if (!priv->extamp_gpiod)
++		return;
++
++	if (priv->active_low_extamp)
++		amp_on = !priv->extamp_switch;
++	else
++		amp_on = priv->dapm_spk_on || priv->extamp_switch;
++
++	gpiod_set_value_cansleep(priv->extamp_gpiod, amp_on ? 0 : 1);
++}
++
++static int mt8163_show_extamp_get(struct snd_kcontrol *kcontrol,
++				  struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct mt8163_show_priv *priv = snd_soc_card_get_drvdata(card);
++
++	mutex_lock(&priv->amp_lock);
++	ucontrol->value.enumerated.item[0] = priv->extamp_switch ? 1 : 0;
++	mutex_unlock(&priv->amp_lock);
++
++	return 0;
++}
++
++static int mt8163_show_extamp_put(struct snd_kcontrol *kcontrol,
++				  struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct mt8163_show_priv *priv = snd_soc_card_get_drvdata(card);
++	unsigned int item = ucontrol->value.enumerated.item[0];
++	bool sw;
++
++	if (item >= ARRAY_SIZE(show_off_on_text))
++		return -EINVAL;
++
++	sw = (item != 0);
++	mutex_lock(&priv->amp_lock);
++	if (priv->extamp_switch == sw) {
++		mutex_unlock(&priv->amp_lock);
++		return 0;
++	}
++	priv->extamp_switch = sw;
++	mt8163_show_apply_extamp_locked(priv);
++	mutex_unlock(&priv->amp_lock);
++
++	return 1;
++}
++
++static const struct snd_kcontrol_new mt8163_show_controls[] = {
++	SOC_ENUM_EXT("Ext_Speaker_Amp_Switch", show_off_on_enum,
++		     mt8163_show_extamp_get, mt8163_show_extamp_put),
++};
++
++static int mt8163_show_spk_ev(struct snd_soc_dapm_widget *w,
++			      struct snd_kcontrol *k, int event)
++{
++	struct snd_soc_card *card = w->dapm->card;
++	struct mt8163_show_priv *priv = snd_soc_card_get_drvdata(card);
++
++	mutex_lock(&priv->amp_lock);
++	if (SND_SOC_DAPM_EVENT_ON(event))
++		priv->dapm_spk_on = true;
++	else if (SND_SOC_DAPM_EVENT_OFF(event))
++		priv->dapm_spk_on = false;
++	mt8163_show_apply_extamp_locked(priv);
++	mutex_unlock(&priv->amp_lock);
++
++	return 0;
++}
++
++/*
++ * checkers-0001: keep mic-enable-gpios (GPIO 46) LOW whenever the hardware
++ * privacy latch is GATED (or transitioning via ONGOING), only asserting HIGH
++ * when gating_hw_state() / notifier confirms UNGATED.
++ */
++static int mt8163_show_gating_notify(struct notifier_block *nb,
++				     unsigned long action, void *data)
++{
++	struct mt8163_show_priv *priv =
++		container_of(nb, struct mt8163_show_priv, gating_nb);
++
++	if (priv->mic_enable_gpiod)
++		gpiod_set_value_cansleep(priv->mic_enable_gpiod,
++					 action == UNGATED ? 1 : 0);
++
++	return NOTIFY_OK;
++}
++
++/*
++ * Strictly read-only (0444) /sys/class/switch/h2w/state compatibility node
++ * for userspace jack polling on crown and checkers ("1\n" plugged, "0\n"
++ * unplugged).
++ */
++static ssize_t state_show(struct device *dev, struct device_attribute *attr,
++			  char *buf)
++{
++	struct mt8163_show_priv *priv = dev_get_drvdata(dev);
++	int plugged = 0;
++
++	if (priv && (priv->hp_jack.status & SND_JACK_HEADPHONE))
++		plugged = 1;
++
++	return sysfs_emit(buf, "%d\n", plugged);
++}
++static DEVICE_ATTR_RO(state);
++
++static struct attribute *show_h2w_attrs[] = {
++	&dev_attr_state.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(show_h2w);
++
++static const struct class show_switch_class = {
++	.name = "switch",
++};
++
++static int mt8163_show_jack_notifier(struct notifier_block *nb,
++				     unsigned long event, void *data)
++{
++	struct mt8163_show_priv *priv =
++		container_of(nb, struct mt8163_show_priv, hp_jack_nb);
++
++	if (priv->h2w_dev) {
++		sysfs_notify(&priv->h2w_dev->kobj, NULL, "state");
++		kobject_uevent(&priv->h2w_dev->kobj, KOBJ_CHANGE);
++	}
++
++	return NOTIFY_OK;
++}
++
++static struct snd_soc_jack_pin mt8163_show_hp_jack_pins[] = {
++	{
++		.pin	= "Headphone",
++		.mask	= SND_JACK_HEADPHONE,
++	},
++};
++
++static const struct snd_soc_dapm_widget mt8163_show_widgets_spk_only[] = {
++	SND_SOC_DAPM_SPK("Speaker", mt8163_show_spk_ev),
++};
++
++static const struct snd_soc_dapm_widget mt8163_show_widgets_spk_hp[] = {
++	SND_SOC_DAPM_SPK("Speaker", mt8163_show_spk_ev),
++	SND_SOC_DAPM_HP("Headphone", NULL),
++};
++
++static const struct snd_soc_dapm_route mt8163_show_routes_rt5616_spk[] = {
++	{ "Speaker", NULL, "LOUTL" },
++	{ "Speaker", NULL, "LOUTR" },
++};
++
++static const struct snd_soc_dapm_route mt8163_show_routes_rt5616_spk_hp[] = {
++	{ "Speaker", NULL, "LOUTL" },
++	{ "Speaker", NULL, "LOUTR" },
++	{ "Headphone", NULL, "HPOL" },
++	{ "Headphone", NULL, "HPOR" },
++};
++
++static const struct snd_soc_dapm_route mt8163_show_routes_tas5805m[] = {
++	{ "Speaker", NULL, "OUT" },
++};
++
++static const struct snd_soc_dapm_route mt8163_show_routes_max98396[] = {
++	{ "Speaker", NULL, "BE_OUT" },
++};
++
++static int mt8163_show_be_i2s_init(struct snd_soc_pcm_runtime *rtd)
++{
++	struct snd_soc_card *card = rtd->card;
++	struct mt8163_show_priv *priv = snd_soc_card_get_drvdata(card);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(cpu_dai);
++	int ret;
++
++	priv->afe = afe;
++
++	/* Share I2S1 (internal ADDA bridge) with external I2S3 serializer. */
++	ret = mt8163_dai_i2s_set_share(afe, "I2S1", "I2S3");
++	if (ret)
++		return ret;
++
++	ret = mt8163_afe_enable_continuous_i2s(afe, MT8163_I2S1_MCK,
++					       SHOW_MCLK_FREQ_HZ,
++					       SHOW_DEFAULT_PLAYBACK_RATE);
++	if (ret)
++		return ret;
++
++	priv->continuous_clks_on = true;
++	return 0;
++}
++
++static int mt8163_show_be_i2s_hw_params(struct snd_pcm_substream *substream,
++					struct snd_pcm_hw_params *params)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
++	int ret;
++
++	ret = snd_soc_dai_set_sysclk(cpu_dai, MT8163_I2S1_MCK,
++				     SHOW_MCLK_FREQ_HZ, SND_SOC_CLOCK_OUT);
++	if (ret < 0)
++		return ret;
++
++	/*
++	 * RT5616 selects MCLK (clk_id 0 = RT5616_SCLK_S_MCLK); TAS5805M and
++	 * MAX98396 derive clocks from BCLK and return -ENOTSUPP.
++	 */
++	ret = snd_soc_dai_set_sysclk(codec_dai, 0, SHOW_MCLK_FREQ_HZ,
++				     SND_SOC_CLOCK_IN);
++	if (ret < 0 && ret != -ENOTSUPP)
++		return ret;
++
++	return 0;
++}
++
++static const struct snd_soc_ops mt8163_show_be_i2s_ops = {
++	.hw_params = mt8163_show_be_i2s_hw_params,
++};
++
++static int mt8163_show_spi_capture_hw_params(struct snd_pcm_substream *substream,
++					     struct snd_pcm_hw_params *params)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
++	unsigned int channels = params_channels(params);
++	unsigned int rx_mask = (channels > 4) ? SHOW_ADC_TDM_RX_MASK_6CH :
++						SHOW_ADC_TDM_RX_MASK_4CH;
++	int width = snd_pcm_format_width(params_format(params));
++	int ret;
++
++	ret = snd_soc_component_set_sysclk(codec_dai->component,
++					   AIC3101_PLL_ADC_FS,
++					   AIC3101_PLL_ADC_FS_CLKIN_MCLK,
++					   SHOW_MCLK_FREQ_HZ,
++					   SND_SOC_CLOCK_IN);
++	if (ret < 0)
++		return ret;
++
++	ret = snd_soc_dai_set_pll(codec_dai, AIC3101_PLL_BCLK,
++				  AIC3101_PLL_ADC_FS_CLKIN_MCLK,
++				  SHOW_MCLK_FREQ_HZ, params_rate(params));
++	if (ret < 0)
++		return ret;
++
++	ret = snd_soc_dai_set_fmt(codec_dai,
++				  SND_SOC_DAIFMT_CBP_CFP |
++				  SND_SOC_DAIFMT_DSP_B |
++				  SND_SOC_DAIFMT_NB_NF);
++	if (ret < 0)
++		return ret;
++
++	return snd_soc_dai_set_tdm_slot(codec_dai, 0x00, rx_mask, channels,
++					width > 0 ? width : 24);
++}
++
++static const struct snd_soc_ops mt8163_show_spi_capture_ops = {
++	.hw_params = mt8163_show_spi_capture_hw_params,
++};
++
++static void mt8163_show_enable_default_switch(struct snd_soc_card *card,
++					      const char *name)
++{
++	struct snd_kcontrol *kctl;
++	struct snd_ctl_elem_value uval = {};
++
++	kctl = snd_soc_card_get_kcontrol(card, name);
++	if (!kctl || !kctl->put)
++		return;
++
++	uval.value.integer.value[0] = 1;
++	kctl->put(kctl, &uval);
++}
++
++static int mt8163_show_late_probe(struct snd_soc_card *card)
++{
++	struct mt8163_show_priv *priv = snd_soc_card_get_drvdata(card);
++	int ret;
++
++	/*
++	 * Pre-connect AFE DL1 to both external I2S3 (O00/O01) and internal
++	 * I2S1/ADDA bridge (O03/O04) so playback works immediately without
++	 * separate DPCM routing scripts.
++	 */
++	mt8163_show_enable_default_switch(card, "I2S3_CH1 DL1_CH1");
++	mt8163_show_enable_default_switch(card, "I2S3_CH2 DL1_CH2");
++	mt8163_show_enable_default_switch(card, "I2S1_CH1 DL1_CH1");
++	mt8163_show_enable_default_switch(card, "I2S1_CH2 DL1_CH2");
++
++	if (!priv->has_hp_jack)
++		return 0;
++
++	ret = snd_soc_card_jack_new_pins(card, "Headphone Jack",
++					 SND_JACK_HEADPHONE, &priv->hp_jack,
++					 mt8163_show_hp_jack_pins,
++					 ARRAY_SIZE(mt8163_show_hp_jack_pins));
++	if (ret)
++		return ret;
++
++	priv->hp_jack_nb.notifier_call = mt8163_show_jack_notifier;
++	snd_soc_jack_notifier_register(&priv->hp_jack, &priv->hp_jack_nb);
++
++	priv->hp_jack_gpio.name = "hp-det";
++	priv->hp_jack_gpio.report = SND_JACK_HEADPHONE;
++	priv->hp_jack_gpio.debounce_time = SHOW_JACK_DEBOUNCE_MS;
++	priv->hp_jack_gpio.invert = 0;
++
++	ret = snd_soc_jack_add_gpiods(card->dev, &priv->hp_jack,
++				      1, &priv->hp_jack_gpio);
++	if (ret)
++		return ret;
++
++	ret = class_register(&show_switch_class);
++	if (ret)
++		return ret;
++	priv->switch_class_registered = true;
++
++	priv->h2w_dev = device_create_with_groups(&show_switch_class,
++						  card->dev, MKDEV(0, 0),
++						  priv, show_h2w_groups,
++						  "h2w");
++	if (IS_ERR(priv->h2w_dev)) {
++		ret = PTR_ERR(priv->h2w_dev);
++		priv->h2w_dev = NULL;
++		class_unregister(&show_switch_class);
++		priv->switch_class_registered = false;
++		return ret;
++	}
++
++	return 0;
++}
++
++static int mt8163_show_resolve_dac(struct device *dev,
++				   struct device_node *dac_node,
++				   enum mt8163_show_dac_type *out_type,
++				   const char **out_dai_name)
++{
++	if (of_device_is_compatible(dac_node, "realtek,rt5616")) {
++		*out_type = SHOW_DAC_RT5616;
++		*out_dai_name = "rt5616-aif1";
++		return 0;
++	}
++	if (of_device_is_compatible(dac_node, "ti,tas5805m")) {
++		*out_type = SHOW_DAC_TAS5805M;
++		*out_dai_name = "tas5805m-amplifier";
++		return 0;
++	}
++	if (of_device_is_compatible(dac_node, "maxim,max98396") ||
++	    of_device_is_compatible(dac_node, "adi,max98396")) {
++		*out_type = SHOW_DAC_MAX98396;
++		*out_dai_name = "max98396-aif1";
++		return 0;
++	}
++
++	return dev_err_probe(dev, -EINVAL,
++			     "unsupported amzn,dac-codec node %pOF\n",
++			     dac_node);
++}
++
++static void mt8163_show_init_links(struct mt8163_show_priv *priv,
++				   struct device_node *afe_node,
++				   struct device_node *spi_node,
++				   struct device_node *dac_node,
++				   struct device_node *adc_node,
++				   const char *dac_dai_name)
++{
++	struct snd_soc_dai_link *links = priv->dai_links;
++
++	priv->dl1_cpu.dai_name = "DL1";
++	priv->dummy_codec.name = "snd-soc-dummy";
++	priv->dummy_codec.dai_name = "snd-soc-dummy-dai";
++	priv->afe_plat.of_node = afe_node;
++
++	links[0].name = "MultiMedia1_FE";
++	links[0].stream_name = "MultiMedia1_Playback";
++	links[0].cpus = &priv->dl1_cpu;
++	links[0].num_cpus = 1;
++	links[0].codecs = &priv->dummy_codec;
++	links[0].num_codecs = 1;
++	links[0].platforms = &priv->afe_plat;
++	links[0].num_platforms = 1;
++	links[0].dynamic = 1;
++	links[0].playback_only = 1;
++	links[0].trigger[0] = SND_SOC_DPCM_TRIGGER_POST;
++	links[0].trigger[1] = SND_SOC_DPCM_TRIGGER_POST;
++
++	priv->spi_cpu.dai_name = "amzn-mt-spi-pcm";
++	priv->spi_plat.of_node = spi_node;
++	priv->adc_codec.of_node = adc_node;
++	priv->adc_codec.dai_name = "tlv320aic3101-codec";
++
++	links[1].name = "FPGA_SPI_Capture";
++	links[1].stream_name = "Microphones";
++	links[1].cpus = &priv->spi_cpu;
++	links[1].num_cpus = 1;
++	links[1].codecs = &priv->adc_codec;
++	links[1].num_codecs = 1;
++	links[1].platforms = &priv->spi_plat;
++	links[1].num_platforms = 1;
++	links[1].capture_only = 1;
++	links[1].ops = &mt8163_show_spi_capture_ops;
++
++	priv->i2s_cpu.dai_name = "I2S3";
++	priv->dac_codec.of_node = dac_node;
++	priv->dac_codec.dai_name = dac_dai_name;
++
++	links[2].name = "I2S_OUT_BE";
++	links[2].cpus = &priv->i2s_cpu;
++	links[2].num_cpus = 1;
++	links[2].codecs = &priv->dac_codec;
++	links[2].num_codecs = 1;
++	links[2].platforms = &priv->afe_plat;
++	links[2].num_platforms = 1;
++	links[2].no_pcm = 1;
++	links[2].playback_only = 1;
++	links[2].dai_fmt = SND_SOC_DAIFMT_I2S |
++			   SND_SOC_DAIFMT_NB_NF |
++			   SND_SOC_DAIFMT_CBC_CFC;
++	links[2].init = mt8163_show_be_i2s_init;
++	links[2].ops = &mt8163_show_be_i2s_ops;
++}
++
++static int mt8163_show_dev_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct mt8163_show_priv *priv;
++	struct snd_soc_card *card;
++	struct device_node *afe_node, *spi_node, *dac_node, *adc_node;
++	const char *dac_dai_name = NULL;
++	int ret;
++
++	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++
++	mutex_init(&priv->amp_lock);
++	priv->active_low_extamp =
++		of_property_read_bool(dev->of_node,
++				      "amzn,active-low-extamp-switch");
++	priv->extamp_switch = priv->active_low_extamp;
++	priv->has_hp_jack = of_property_present(dev->of_node, "hp-det-gpios");
++
++	afe_node = of_parse_phandle(dev->of_node, "mediatek,platform", 0);
++	spi_node = of_parse_phandle(dev->of_node, "amzn,spi-platform", 0);
++	dac_node = of_parse_phandle(dev->of_node, "amzn,dac-codec", 0);
++	adc_node = of_parse_phandle(dev->of_node, "amzn,adc-codec", 0);
++	if (!afe_node || !spi_node || !dac_node || !adc_node) {
++		ret = dev_err_probe(dev, -EINVAL,
++				    "missing required audio phandles in DT\n");
++		goto err_put_nodes;
++	}
++
++	ret = mt8163_show_resolve_dac(dev, dac_node, &priv->dac_type,
++				      &dac_dai_name);
++	if (ret)
++		goto err_put_nodes;
++
++	/*
++	 * Start with physical GPIO 35 HIGH (muted) to avoid speaker pops
++	 * during codec initialization.
++	 */
++	priv->extamp_gpiod = devm_gpiod_get_optional(dev, "extamp",
++						     GPIOD_OUT_HIGH);
++	if (IS_ERR(priv->extamp_gpiod)) {
++		ret = dev_err_probe(dev, PTR_ERR(priv->extamp_gpiod),
++				    "failed to get extamp-gpios\n");
++		goto err_put_nodes;
++	}
++
++	/*
++	 * checkers-0001: start mic-enable-gpios LOW (disabled) and defer
++	 * until amazon-gating has seeded the hardware mute latch so a device
++	 * booted while muted never powers the microphone rail.
++	 */
++	priv->mic_enable_gpiod = devm_gpiod_get_optional(dev, "mic-enable",
++							 GPIOD_OUT_LOW);
++	if (IS_ERR(priv->mic_enable_gpiod)) {
++		ret = dev_err_probe(dev, PTR_ERR(priv->mic_enable_gpiod),
++				    "failed to get mic-enable-gpios\n");
++		goto err_put_nodes;
++	}
++
++	if (priv->mic_enable_gpiod) {
++		int gstate = gating_hw_state();
++
++		if (gstate == -ENODEV && IS_ENABLED(CONFIG_AMAZON_GATING)) {
++			ret = -EPROBE_DEFER;
++			goto err_put_nodes;
++		}
++
++		priv->gating_nb.notifier_call = mt8163_show_gating_notify;
++		ret = register_gating_state_notifier(&priv->gating_nb);
++		if (ret && ret != -ENODEV) {
++			dev_err_probe(dev, ret,
++				      "failed to register gating notifier\n");
++			goto err_put_nodes;
++		}
++		if (!ret)
++			priv->gating_nb_registered = true;
++
++		gstate = gating_hw_state();
++		gpiod_set_value_cansleep(priv->mic_enable_gpiod,
++					 gstate == UNGATED ? 1 : 0);
++	}
++
++	mt8163_show_init_links(priv, afe_node, spi_node, dac_node, adc_node,
++			       dac_dai_name);
++
++	card = &priv->card;
++	card->name = "mt8163-show";
++	card->owner = THIS_MODULE;
++	card->dev = dev;
++	card->dai_link = priv->dai_links;
++	card->num_links = ARRAY_SIZE(priv->dai_links);
++	card->controls = mt8163_show_controls;
++	card->num_controls = ARRAY_SIZE(mt8163_show_controls);
++	card->late_probe = mt8163_show_late_probe;
++
++	if (priv->has_hp_jack && priv->dac_type == SHOW_DAC_RT5616) {
++		card->dapm_widgets = mt8163_show_widgets_spk_hp;
++		card->num_dapm_widgets = ARRAY_SIZE(mt8163_show_widgets_spk_hp);
++		card->dapm_routes = mt8163_show_routes_rt5616_spk_hp;
++		card->num_dapm_routes =
++			ARRAY_SIZE(mt8163_show_routes_rt5616_spk_hp);
++	} else {
++		card->dapm_widgets = mt8163_show_widgets_spk_only;
++		card->num_dapm_widgets =
++			ARRAY_SIZE(mt8163_show_widgets_spk_only);
++		switch (priv->dac_type) {
++		case SHOW_DAC_TAS5805M:
++			card->dapm_routes = mt8163_show_routes_tas5805m;
++			card->num_dapm_routes =
++				ARRAY_SIZE(mt8163_show_routes_tas5805m);
++			break;
++		case SHOW_DAC_MAX98396:
++			card->dapm_routes = mt8163_show_routes_max98396;
++			card->num_dapm_routes =
++				ARRAY_SIZE(mt8163_show_routes_max98396);
++			break;
++		case SHOW_DAC_RT5616:
++		default:
++			card->dapm_routes = mt8163_show_routes_rt5616_spk;
++			card->num_dapm_routes =
++				ARRAY_SIZE(mt8163_show_routes_rt5616_spk);
++			break;
++		}
++	}
++
++	snd_soc_card_set_drvdata(card, priv);
++	platform_set_drvdata(pdev, priv);
++
++	ret = snd_soc_register_card(card);
++	if (ret) {
++		dev_err_probe(dev, ret, "failed to register Show sound card\n");
++		goto err_cleanup;
++	}
++
++	of_node_put(adc_node);
++	of_node_put(dac_node);
++	of_node_put(spi_node);
++	of_node_put(afe_node);
++	return 0;
++
++err_cleanup:
++	if (priv->gating_nb_registered) {
++		unregister_gating_state_notifier(&priv->gating_nb);
++		priv->gating_nb_registered = false;
++	}
++	if (priv->mic_enable_gpiod)
++		gpiod_set_value_cansleep(priv->mic_enable_gpiod, 0);
++	if (priv->h2w_dev) {
++		device_destroy(&show_switch_class, MKDEV(0, 0));
++		priv->h2w_dev = NULL;
++	}
++	if (priv->switch_class_registered) {
++		class_unregister(&show_switch_class);
++		priv->switch_class_registered = false;
++	}
++	if (priv->continuous_clks_on && priv->afe) {
++		mt8163_afe_disable_continuous_i2s(priv->afe, MT8163_I2S1_MCK);
++		priv->continuous_clks_on = false;
++	}
++err_put_nodes:
++	of_node_put(adc_node);
++	of_node_put(dac_node);
++	of_node_put(spi_node);
++	of_node_put(afe_node);
++	return ret;
++}
++
++static void mt8163_show_dev_remove(struct platform_device *pdev)
++{
++	struct mt8163_show_priv *priv = platform_get_drvdata(pdev);
++
++	if (priv->gating_nb_registered) {
++		unregister_gating_state_notifier(&priv->gating_nb);
++		priv->gating_nb_registered = false;
++	}
++	if (priv->mic_enable_gpiod)
++		gpiod_set_value_cansleep(priv->mic_enable_gpiod, 0);
++
++	if (priv->h2w_dev) {
++		device_destroy(&show_switch_class, MKDEV(0, 0));
++		priv->h2w_dev = NULL;
++	}
++	if (priv->switch_class_registered) {
++		class_unregister(&show_switch_class);
++		priv->switch_class_registered = false;
++	}
++
++	snd_soc_unregister_card(&priv->card);
++
++	if (priv->continuous_clks_on && priv->afe) {
++		mt8163_afe_disable_continuous_i2s(priv->afe, MT8163_I2S1_MCK);
++		priv->continuous_clks_on = false;
++	}
++}
++
++static const struct of_device_id mt8163_show_dt_match[] = {
++	{ .compatible = "amzn,mt8163-show-sound" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt8163_show_dt_match);
++
++static struct platform_driver mt8163_show_driver = {
++	.driver = {
++		.name = "mt8163-amzn-show",
++		.of_match_table = mt8163_show_dt_match,
++	},
++	.probe = mt8163_show_dev_probe,
++	.remove = mt8163_show_dev_remove,
++};
++module_platform_driver(mt8163_show_driver);
++
++MODULE_AUTHOR("HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>");
++MODULE_DESCRIPTION("ASoC machine driver for MT8163 Amazon Echo Show devices");
++MODULE_LICENSE("GPL");

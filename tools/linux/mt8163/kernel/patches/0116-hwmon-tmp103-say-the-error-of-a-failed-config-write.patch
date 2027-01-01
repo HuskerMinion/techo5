@@ -1,0 +1,24 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 116/118] hwmon: tmp103: say the error of a failed config write
+
+"error writing config register" does not tell a chip that did not answer
+(-ENXIO, -EREMOTEIO) from a bus that timed out (-ETIMEDOUT). Print the
+error.
+
+Origin: TECHO5 stage A1 first boot, tries 7 to 10 logs (2026-12-11)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/hwmon/tmp103.c b/drivers/hwmon/tmp103.c
+--- a/drivers/hwmon/tmp103.c
++++ b/drivers/hwmon/tmp103.c
+@@ -166,7 +166,7 @@
+ 	ret = regmap_update_bits(regmap, TMP103_CONF_REG, TMP103_CONFIG_MASK,
+ 				 TMP103_CONFIG);
+ 	if (ret < 0) {
+-		dev_err(&client->dev, "error writing config register\n");
++		dev_err(&client->dev, "error writing config register: %d\n", ret);
+ 		return ret;
+ 	}
+ 

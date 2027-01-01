@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Device tree for Amazon Echo Show 5 (1st gen, "checkers", Proto).
+ */
+
+/dts-v1/;
+#include "mt8163-amazon-checkers.dtsi"
+
+/ {
+	model = "Amazon Echo Show 5 (1st gen, Proto)";
+	compatible = "amazon,checkers", "amzn,checkers", "mediatek,mt8163";
+	chassis-type = "embedded";
+
+	/* Stock Amazon LK checks /version before booting the DTB. */
+	version = "proto";
+};
+
+/* Proto and HVT use the older iCE40 FPGA bitstream (old_fpga_bdid). */
+&fpga_audio {
+	firmware-name = "i2s_to_spi_4ch_v193.bin";
+};
+
+/*
+ * On Proto (checkers.dtsi + checkers_proto.dts), Goodix touch uses vmch (3.3 V)
+ * while camera DVDD uses vgp1 (1.2 V), and no camera lens cover is present.
+ */
+&mt6323_vgp1_reg {
+	regulator-min-microvolt = <1200000>;
+	regulator-max-microvolt = <1200000>;
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+};
+
+&mt6323_vgp2_reg {
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
+	regulator-boot-on;
+};
+
+&ov9734 {
+	dvdd-supply = <&mt6323_vgp1_reg>;
+};
+
+&goodix_ts {
+	AVDD28-supply = <&mt6323_vmch_reg>;
+	VDDIO-supply = <&mt6323_vmch_reg>;
+};
+
+&gpio_keys {
+	/delete-node/ switch-camera-lens-cover;
+};
+
+&gpio_keys_pins {
+	pins {
+		pinmux = <MT8163_PIN_36_KPCOL0__FUNC_GPIO36>,
+			 <MT8163_PIN_37_KPCOL1__FUNC_GPIO37>;
+	};
+};

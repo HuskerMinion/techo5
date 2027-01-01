@@ -1,0 +1,248 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# t5-flash: flash-mode service of the Echo Dot 4th Gen (brownie) 6.18 FIT installed in boot_b.
+# Started once by the flash initramfs /init (init-flash), in the background. It never writes NAND itself.
+# Default build: every mtd is read-only in this device tree, t5-ubiattach refuses to attach otherwise, and
+# UBI runs in ro_mode. Release build (UBI_PROD=1, T5_WANT_RO=0): ubi0 attaches read-write only after
+# t5-ubiattach has proven the kernel's TECHO5 UBI lock live (only userdata/system_b/boot_b writable). It opens the hardware watchdog (MediaTek TOPRGU, mtk-wdt, 31-second timeout) and feeds
+# it ITSELF (no watchdog daemon): if this script dies or hangs, the unit resets. It reads the config blob
+# from the UBI volume named in /etc/t5-flash (T5CONF_VOL), checks it (magic, length, sha256, exact member
+# list) and unpacks it into /run/t5conf (0700). Then it starts bench-net (Wi-Fi + SSH, key login only,
+# persistent host key from the blob) and restarts it if a daemon dies. It never gives up: after about
+# 30 minutes without network it resets with `reboot -f` (PSCI); if that ever returns it stops feeding the
+# watchdog and keeps trying. No blob or a bad blob: no network (the USB gadget and UART shells stay), the
+# watchdog is still fed. Secrets are never printed or logged.
+#
+#   t5-flash start     (init only)
+#   t5-flash conf      (init-brownie only) read and check the blob into /run/t5conf, nothing else: no
+#                      watchdog, no network; exit 0 only with a checked config there
+#   t5-flash status    print the log and the daemon state
+#
+# Blob layout (written by build-t5conf.py off-device): bytes 0..127 = the ASCII line
+# "T5CONF01 <payload length, decimal> <payload sha256, 64 hex>\n" padded with NUL bytes; the payload
+# (an uncompressed ustar archive) starts at byte 128; the rest of the volume is 0xFF.
+# Off-device test only: T5FLASH_TEST=1 (with T5FLASH_DEV, a blob file, T5FLASH_CONF, T5FLASH_LOG and the
+# other T5FLASH_* overrides below) skips the UBI attach and reads the file instead; never set it on the unit.
+umask 077
+PATH=/bin:/sbin:/usr/sbin
+CONF=/run/t5conf
+LOG=/run/t5-flash.log
+BENCH=/run/bench
+WDT=/dev/watchdog
+WLAN=/sys/class/net/wlan0
+UPTIME=/proc/uptime
+PET=1            # seconds between watchdog writes while waiting (the TOPRGU resets after 31 s without one)
+CHECK=60         # seconds between network checks
+FAILMAX=30       # failed bench-net starts in a row before a reset ...
+UPMIN=1800       # ... and at least this many seconds up
+STEPMAX=300      # a bench-net start or stop running longer than this is killed (counts as a failure)
+WLANWAIT=60      # seconds to wait for wlan0 (firmware load)
+T5CONF_VOL=
+T5_WANT_RO=1
+# shellcheck disable=SC1091
+[ -f /etc/t5-flash ] && . /etc/t5-flash
+case "$T5_WANT_RO" in 0|1) ;; *) T5_WANT_RO=1 ;; esac
+if [ "$T5FLASH_TEST" = 1 ]; then
+	CONF=$T5FLASH_CONF; LOG=$T5FLASH_LOG; T5CONF_VOL=${T5CONF_VOL:-tee2}
+	PATH=${T5FLASH_PATH:-$PATH}; BENCH=${T5FLASH_BENCH:-$BENCH}; WDT=${T5FLASH_WDT:-$WDT}
+	WLAN=${T5FLASH_WLAN:-$WLAN}; UPTIME=${T5FLASH_UPTIME:-$UPTIME}; CHECK=${T5FLASH_CHECK:-$CHECK}
+	FAILMAX=${T5FLASH_FAILMAX:-$FAILMAX}; UPMIN=${T5FLASH_UPMIN:-$UPMIN}; WLANWAIT=${T5FLASH_WLANWAIT:-$WLANWAIT}
+fi
+MAXLEN=253824         # one brownie LEB (253952 = 0x3E000, vid_hdr_offset=4096) minus the 128-byte header
+ALLOWED="authorized_keys dropbear_ed25519_host_key hostname wpa.conf"
+WD=0                  # 1 = the watchdog is open on fd 3
+
+log() { echo "t5-flash: $*" >> "$LOG"; [ "$T5FLASH_TEST" = 1 ] || echo "t5-flash: $*" > /dev/kmsg 2>/dev/null; }
+
+# volnode NAME: /dev/ubi0_N of the volume with that name (number from sysfs, never hard-coded)
+volnode() {
+	local d
+	for d in /sys/class/ubi/ubi0/ubi0_*; do
+		[ -d "$d" ] || continue
+		[ "$(cat "$d/name" 2>/dev/null)" = "$1" ] && { echo "/dev/${d##*/}"; return 0; }
+	done
+	return 1
+}
+
+# read_conf: blob -> $CONF, every check first; returns nonzero (and leaves no $CONF) on any problem
+read_conf() {
+	local dev hdr magic len sha extra t names n f line a ok
+	rm -rf "$CONF"
+	case "$T5CONF_VOL" in tee2|system_b) ;; *) log "no valid T5CONF_VOL in /etc/t5-flash"; return 1 ;; esac
+	if [ "$T5FLASH_TEST" = 1 ]; then
+		dev=$T5FLASH_DEV
+	else
+		/sbin/t5-ubiattach >> "$LOG" 2>&1 || { log "UBI attach refused or failed"; return 1; }
+		[ "$(cat /sys/class/ubi/ubi0/ro_mode 2>/dev/null)" = "${T5_WANT_RO:-1}" ] || { log "ubi0 not in the expected ro_mode ${T5_WANT_RO:-1}"; return 1; }
+		n=0; while [ $n -lt 50 ]; do dev=$(volnode "$T5CONF_VOL") && [ -c "$dev" ] && break; n=$((n + 1)); sleep 0.1; done
+		[ -c "$dev" ] || { log "volume $T5CONF_VOL not found"; return 1; }
+	fi
+	hdr=$(dd if="$dev" bs=128 count=1 2>/dev/null | tr -d '\000' | head -n 1)
+	set -f
+	# shellcheck disable=SC2086
+	set -- $hdr
+	set +f
+	magic=$1 len=$2 sha=$3 extra=$4
+	[ "$magic" = T5CONF01 ] && [ -z "$extra" ] || { log "no config blob in $T5CONF_VOL (magic)"; return 1; }
+	case "$len" in ""|0*|*[!0-9]*) log "bad length field"; return 1 ;; esac
+	[ ${#len} -le 6 ] && [ "$len" -le $MAXLEN ] || { log "length out of range"; return 1; }
+	case "$sha" in *[!0-9a-f]*) log "bad sha256 field"; return 1 ;; esac
+	[ ${#sha} -eq 64 ] || { log "bad sha256 field"; return 1; }
+	t=$(mktemp -d /run/t5c.XXXXXX) || return 1
+	dd if="$dev" bs=128 skip=1 count=$(( (len + 127) / 128 )) 2>/dev/null | head -c "$len" > "$t/conf.tar"
+	[ "$(wc -c < "$t/conf.tar")" -eq "$len" ] || { rm -rf "$t"; log "short read"; return 1; }
+	[ "$(sha256sum < "$t/conf.tar" | cut -d' ' -f1)" = "$sha" ] || { rm -rf "$t"; log "sha256 mismatch"; return 1; }
+	# members: plain files only, names exactly from the allowlist, each at most once; wpa.conf and
+	# authorized_keys required. Every full line of `tar -tf` must be one allowlisted name (so no spaces, '/',
+	# '..' or newlines in a name), `tar -tvf` must list the same number of lines, each a regular file ('-')
+	# without ' -> ' (busybox shows hard links as '-... name -> target').
+	# busybox tar strips a leading '/' or '../' from a name with only a warning on stderr: any stderr refuses.
+	tar -tf "$t/conf.tar" > "$t/names" 2> "$t/err" && [ ! -s "$t/err" ] || { rm -rf "$t"; log "archive unreadable or names rewritten"; return 1; }
+	tar -tvf "$t/conf.tar" > "$t/list" 2> "$t/err" && [ ! -s "$t/err" ] || { rm -rf "$t"; log "archive unreadable or names rewritten"; return 1; }
+	names=""; n=0
+	while IFS= read -r line; do
+		ok=0
+		for a in $ALLOWED; do [ "$line" = "$a" ] && ok=1; done
+		[ $ok = 1 ] || { rm -rf "$t"; log "unexpected archive member"; return 1; }
+		case " $names " in *" $line "*) rm -rf "$t"; log "duplicate archive member"; return 1 ;; esac
+		names="$names $line"; n=$((n + 1))
+	done < "$t/names"
+	[ "$n" -gt 0 ] && [ "$(wc -l < "$t/names")" -eq "$n" ] && [ "$(wc -l < "$t/list")" -eq "$n" ] &&
+		[ -z "$(tail -c 1 "$t/names")" ] && [ -z "$(tail -c 1 "$t/list")" ] ||
+		{ rm -rf "$t"; log "archive listing does not match its member count"; return 1; }
+	while IFS= read -r line; do
+		case "$line" in -*) ;; *) rm -rf "$t"; log "archive holds a non-regular member"; return 1 ;; esac
+		case "$line" in *" -> "*) rm -rf "$t"; log "archive holds a link"; return 1 ;; esac
+	done < "$t/list"
+	case " $names " in *" wpa.conf "*) ;; *) rm -rf "$t"; log "wpa.conf missing"; return 1 ;; esac
+	case " $names " in *" authorized_keys "*) ;; *) rm -rf "$t"; log "authorized_keys missing"; return 1 ;; esac
+	mkdir -m 0700 "$CONF" || { rm -rf "$t"; return 1; }
+	# shellcheck disable=SC2086
+	tar -xf "$t/conf.tar" -C "$CONF" $names 2>/dev/null || { rm -rf "$t" "$CONF"; log "unpack failed"; return 1; }
+	rm -rf "$t"
+	for f in $names; do
+		[ -f "$CONF/$f" ] && [ ! -L "$CONF/$f" ] || { rm -rf "$CONF"; log "unpacked $f is not a plain file"; return 1; }
+	done
+	chmod 0600 "$CONF"/* || { rm -rf "$CONF"; return 1; }
+	log "config read from $T5CONF_VOL (members:$names)"
+	return 0
+}
+
+set_hostname() {
+	local h
+	[ -s "$CONF/hostname" ] || return 0
+	h=$(head -n 1 "$CONF/hostname")
+	case "$h" in ""|-*|*[!a-z0-9-]*) log "hostname ignored (allowed: a-z 0-9 -)"; return 0 ;; esac
+	[ ${#h} -le 32 ] || { log "hostname ignored (over 32 characters)"; return 0; }
+	hostname "$h" && log "hostname set"
+}
+
+net_ok() {
+	pidof wpa_supplicant > /dev/null && pidof udhcpc > /dev/null && pidof dropbear > /dev/null &&
+		[ "$(cat "$WLAN/operstate" 2>/dev/null)" = up ]
+}
+
+# pet: one write to the watchdog (fd 3) if it is open
+pet() { [ "$WD" = 1 ] && printf . >&3 2>/dev/null; return 0; }
+
+# nap N: wait N seconds, feeding the watchdog every PET seconds
+nap() {
+	local s=0
+	while [ $s -lt "$1" ]; do pet; sleep "$PET"; s=$((s + PET)); done
+	pet
+}
+
+# step CMD...: run CMD in the background (watchdog fd closed for it and its daemons), feed the watchdog while
+# it runs, kill it after STEPMAX seconds; returns its exit status (1 if it was killed)
+step() {
+	local p s=0
+	"$@" 3>&- &
+	p=$!
+	while kill -0 "$p" 2>/dev/null; do
+		pet
+		if [ $s -ge "$STEPMAX" ]; then
+			kill -9 "$p" 2>/dev/null; wait "$p" 2>/dev/null
+			log "$1 ran over $STEPMAX s: killed"; return 1
+		fi
+		sleep 1; s=$((s + 1))
+	done
+	wait "$p"
+}
+
+# stage_files: copy the bench-net inputs into $BENCH (again before every start: a stop may have removed them)
+stage_files() {
+	# shellcheck disable=SC2015
+	mkdir -p "$BENCH" && chmod 0700 "$BENCH" &&
+		cp "$CONF/wpa.conf" "$BENCH/wpa.conf" && cp "$CONF/authorized_keys" "$BENCH/authorized_keys" ||
+		{ log "cannot stage the bench-net files"; return 1; }
+}
+
+# reset_now WHY: PSCI system reset. `reboot -f` calls reboot(2) directly; a plain `reboot` only signals PID 1,
+# which is a shell here and ignores it. If reboot -f ever returns, close the watchdog without the magic 'V'
+# (the TOPRGU keeps counting: reset within 31 s) and go on; the caller keeps retrying.
+reset_now() {
+	log "$1: reboot -f"
+	sync
+	reboot -f
+	sleep 5
+	log "reboot -f returned: watchdog closed without magic close (hardware reset expected within 31 s)"
+	if [ "$WD" = 1 ]; then command exec 3>&-; WD=0; fi
+}
+
+start() {
+	local fails=0 n=0
+	[ -c /dev/null ] && command exec < /dev/null
+	: > "$LOG"; chmod 0600 "$LOG"
+	if [ "$T5_WANT_RO" = 1 ]; then
+		log "flash mode: started (read-only; UBI ro_mode only)"
+	else
+		log "flash mode: started (UBI read-write, guarded by the kernel's TECHO5 UBI lock)"
+	fi
+	# Hardware watchdog: this script holds it open and feeds it; it dies or hangs -> reset in 31 s.
+	if [ -e "$WDT" ] && command exec 3> "$WDT"; then
+		WD=1; pet; log "watchdog open (fed by t5-flash, 31 s)"
+	else
+		log "no watchdog ($WDT)"
+	fi
+	if ! step read_conf; then
+		log "no usable config: no network (USB and UART shells only)"
+		while :; do nap 3600; done
+	fi
+	set_hostname
+	# Wait for the Wi-Fi interface (firmware load).
+	while [ ! -d "$WLAN" ] && [ $n -lt "$WLANWAIT" ]; do nap 1; n=$((n + 1)); done
+	while :; do
+		if ! net_ok; then
+			step bench-net stop > /dev/null 2>&1
+			if stage_files && step bench-net >> "$LOG" 2>&1; then
+				fails=0; log "network up"
+			else
+				fails=$((fails + 1)); log "bench-net failed (attempt $fails)"
+				# About 30 minutes without network and at least 30 minutes up: reset (no flash writes on this path).
+				if [ $fails -ge "$FAILMAX" ] && [ "$(cut -d. -f1 "$UPTIME")" -ge "$UPMIN" ]; then
+					reset_now "no network for $fails attempts"
+				fi
+			fi
+		fi
+		nap "$CHECK"
+	done
+}
+
+case "$1" in
+start) start ;;
+conf) : >> "$LOG"; chmod 0600 "$LOG"; read_conf ;;
+test-read) [ "$T5FLASH_TEST" = 1 ] || exit 2; read_conf ;;
+test-start) [ "$T5FLASH_TEST" = 1 ] || exit 2; start ;;
+status)
+	cat "$LOG" 2>/dev/null
+	for c in /proc/[0-9]*/comm; do
+		[ "$(cat "$c" 2>/dev/null)" = t5-flash ] || continue
+		d=${c%/comm}
+		w="no watchdog"
+		for f in "$d"/fd/*; do [ "$(readlink "$f" 2>/dev/null)" = /dev/watchdog ] && w="holds /dev/watchdog"; done
+		echo "t5-flash: ${d##*/} ($w)"
+	done
+	for p in wpa_supplicant udhcpc dropbear; do echo "$p: $(pidof "$p" || echo not running)"; done
+	;;
+*) echo "usage: t5-flash start|conf|status" >&2; exit 2 ;;
+esac

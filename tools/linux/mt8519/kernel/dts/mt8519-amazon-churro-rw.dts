@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Echo Pop (churro) with the ubi0 NAND partition writable. NOT used for the first RAM-boot
+ * stage; build.sh builds it only with UBI_RW=1. mtd0..mtd6 stay read-only.
+ */
+#include "mt8519-amazon-churro.dts"
+
+&ubi0_part {
+	/delete-property/ read-only;
+};

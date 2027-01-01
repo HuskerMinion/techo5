@@ -1,0 +1,57 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Mon, 9 Feb 2026 18:40:14 +0000
+Subject: [PATCH 30/32] Input: goodix - avoid overriding DT-provided touch properties
+
+The goodix driver allows the max_x and max_y properties to be
+overridden from the device tree as long as the config read from the
+touch controller is valid.
+
+When the controller config is missing or invalid, however, the driver
+unconditionally resets max_x and max_y to GOODIX_MAX_WIDTH - 1 and
+GOODIX_MAX_HEIGHT - 1 even when valid dimensions were already parsed
+from the device tree.
+
+Preserve valid max_x, max_y, and max_touch_num values when falling back
+to safe defaults so DT-provided touchscreen-size-x and
+touchscreen-size-y properties remain intact.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (e8e8b606d3dd)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+ drivers/input/touchscreen/goodix.c | 21 ++++++++++++++-------
+ 1 file changed, 14 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/input/touchscreen/goodix.c b/drivers/input/touchscreen/goodix.c
+--- a/drivers/input/touchscreen/goodix.c
++++ b/drivers/input/touchscreen/goodix.c
+@@ -1191,13 +1191,20 @@ retry_read_config:
+ 		dev_err(&ts->client->dev,
+ 			"Invalid config (%d, %d, %d), using defaults\n",
+ 			ts->prop.max_x, ts->prop.max_y, ts->max_touch_num);
+-		ts->prop.max_x = GOODIX_MAX_WIDTH - 1;
+-		ts->prop.max_y = GOODIX_MAX_HEIGHT - 1;
+-		ts->max_touch_num = GOODIX_MAX_CONTACTS;
+-		input_abs_set_max(ts->input_dev,
+-				  ABS_MT_POSITION_X, ts->prop.max_x);
+-		input_abs_set_max(ts->input_dev,
+-				  ABS_MT_POSITION_Y, ts->prop.max_y);
++		/*
++		 * Device tree may provide valid values for max_x and max_y,
++		 * so do not override them when already populated.
++		 */
++		if (!ts->prop.max_x || !ts->prop.max_y) {
++			ts->prop.max_x = GOODIX_MAX_WIDTH - 1;
++			ts->prop.max_y = GOODIX_MAX_HEIGHT - 1;
++			input_abs_set_max(ts->input_dev,
++					  ABS_MT_POSITION_X, ts->prop.max_x);
++			input_abs_set_max(ts->input_dev,
++					  ABS_MT_POSITION_Y, ts->prop.max_y);
++		}
++		if (!ts->max_touch_num)
++			ts->max_touch_num = GOODIX_MAX_CONTACTS;
+ 	}
+ 
+ 	if (dmi_check_system(nine_bytes_report)) {

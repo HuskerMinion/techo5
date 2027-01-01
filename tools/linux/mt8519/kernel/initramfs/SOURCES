@@ -1,0 +1,16 @@
+This Echo Pop (churro) trial initramfs contains busybox (GPL-2.0-only, static Alpine Linux armv7
+build) and the MT7663 Wi-Fi/Bluetooth firmware from linux-firmware (separate files, MediaTek
+license, see LICENCE.mediatek). Exact sources and TECHO5 build scripts are at
+https://github.com/HuskerMinion/TECHO5.
+
+SSH over Wi-Fi bench tools (static aarch64, built in an Alpine Linux 3.24 arm64 container by
+bench-net/build-bench-net.sh, which checks the SHA-256 of each tarball):
+- Dropbear 2026.95 (MIT-style license, with bundled libtomcrypt/libtommath, public domain):
+  https://matt.ucc.asn.au/dropbear/releases/dropbear-2026.95.tar.bz2
+  sha256 931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36
+- wpa_supplicant 2.11 (BSD license; nl80211, internal crypto/TLS, WPA2-PSK only), built with bench-net/wpa.config:
+  https://w1.fi/releases/wpa_supplicant-2.11.tar.gz
+  sha256 912ea06f74e30a8e36fbb68064d6cdff218d8d591db0fc5d75dee6c81ac7fc0a
+- libnl 3 (LGPL-2.1) and musl libc (MIT), linked statically, from the Alpine 3.24 packages
+  libnl3-static and musl-dev (source: https://git.alpinelinux.org/aports).
+- bench-net, udhcpc.script: TECHO5 scripts (MIT). The DHCP client is busybox udhcpc.

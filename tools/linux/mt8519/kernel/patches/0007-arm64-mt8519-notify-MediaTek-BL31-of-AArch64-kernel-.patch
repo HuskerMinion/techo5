@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] arm64: mt8519: notify MediaTek BL31 of AArch64 kernel boot
+ for SMP
+
+MediaTek MT8519 TF-A v1.6 (BL31) initializes its internal kernel boot
+descriptor (k_info.k32_64) to 0 (LINUX_KERNEL_32) when U-Boot jumps directly
+into an AArch64 Image via `bootm` / `fastboot boot` without first invoking
+MTK_SIP_KERNEL_BOOT (0x82000115). As a result, subsequent PSCI CPU_ON calls
+for secondary cores (CPU1..3) drop the secondary CPUs into AArch32 instead of
+AArch64 EL2, causing SMP bringup to time out.
+
+Invoke MTK_SIP_KERNEL_BOOT (SMC 0x82000115) in primary_entry with x4 = 1
+(LINUX_KERNEL_64) before record_mmu_state, preserving the FDT pointer across
+the EL3 transition in the reserved minidump scratch slot (0x444f0020).
+The SIP return value is kept in the next slot (0x444f0028) and printed by a late
+initcall (raw value; all Fs = no BL31), as a diagnostic.
+
+Hardware-verified on Amazon Echo Dot 5th Gen (cannoli, MT8519): all 4
+Cortex-A55 cores boot into AArch64 EL2 VHE in 3.3 ms via PSCIv1.1.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/arch/arm64/kernel/head.S b/arch/arm64/kernel/head.S
+index ca04b338c..616bd479b 100644
+--- a/arch/arm64/kernel/head.S
++++ b/arch/arm64/kernel/head.S
+@@ -83,6 +83,32 @@
+ 	 *  x21        primary_entry() .. start_kernel()        FDT pointer passed at boot in x0
+ 	 */
+ SYM_CODE_START(primary_entry)
++
++	/* cannoli SMP: notify MediaTek BL31 (0x82000115) that kernel is AArch64 (x4=1 = LINUX_KERNEL_64) */
++	movz	x10, #0x0020
++	movk	x10, #0x444f, lsl #16
++	str	x0, [x10]
++	dc	civac, x10
++	dsb	sy
++	adr	x1, after_mtk_sip_boot
++	mov	x2, x0
++	mov	x3, #0
++	mov	x4, #1
++	movz	x0, #0x0115
++	movk	x0, #0x8200, lsl #16
++	smc	#0
++after_mtk_sip_boot:
++	movz	x10, #0x0020
++	movk	x10, #0x444f, lsl #16
++	/* keep the SIP return value (all Fs: no BL31) for mt8519_bl31_report() */
++	str	x0, [x10, #8]
++	dc	civac, x10
++	dsb	sy
++	ldr	x0, [x10]
++	mov	x1, #0
++	mov	x2, #0
++	mov	x3, #0
++
+ 	bl	record_mmu_state
+ 	bl	preserve_boot_args
+ 
+--- a/arch/arm64/kernel/Makefile
++++ b/arch/arm64/kernel/Makefile
+@@ -65,6 +65,7 @@
+ arm64-reloc-test-y := reloc_test_core.o reloc_test_syms.o
+ obj-$(CONFIG_CRASH_DUMP)		+= crash_dump.o
+ obj-$(CONFIG_VMCORE_INFO)		+= vmcore_info.o
++obj-$(CONFIG_ARCH_MEDIATEK)		+= mt8519-bl31-report.o
+ obj-$(CONFIG_ARM_SDE_INTERFACE)		+= sdei.o
+ obj-$(CONFIG_ARM64_PTR_AUTH)		+= pointer_auth.o
+ obj-$(CONFIG_ARM64_MTE)			+= mte.o
+--- /dev/null
++++ b/arch/arm64/kernel/mt8519-bl31-report.c
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * TECHO5: report what the MediaTek SIP kernel-boot SMC returned (diagnostic only).
++ * head.S keeps the raw x0 returned by SMC 0x82000115 in the scratch slot at 0x444f0028, inside
++ * the reserved minidump region. All Fs (-1) means no BL31 or unsupported; an accepting MediaTek
++ * BL31 may return a non-zero value (for example the FDT address), so 0 is not the only
++ * accepted result.
++ */
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/of.h>
++#include <linux/printk.h>
++
++#define MT8519_BL31_SIP_RET	0x444f0028UL
++
++static int __init mt8519_bl31_report(void)
++{
++	u64 *p;
++
++	if (!of_machine_is_compatible("mediatek,mt8519"))
++		return 0;
++	p = memremap(MT8519_BL31_SIP_RET, sizeof(u64), MEMREMAP_WB);
++	if (!p)
++		return 0;
++	pr_info("mt8519: BL31 SIP kernel-boot returned 0x%llx\n", (unsigned long long)*p);
++	memunmap(p);
++	return 0;
++}
++late_initcall(mt8519_bl31_report);

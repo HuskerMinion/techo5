@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] spi: mtk-snfi: add MT8512 512-byte sector support and OOB pad fix
+
+MT8512 integrates the v2 SNFI/NFI block (64-byte FIFO, 19-entry spare
+table at NFI_SPARE_SIZE_LS_S bit 16, MASTER_BUS_BUSY = 0x3, BBM swap,
+and empty-page check), but formats SPI-NAND pages with 512-byte ECC
+sectors (NFI_PAGEFMT = 0x00041806 on 4096+256 flash: 8 sectors, 32B
+spare/sector, 12-bit BCH ECC per 512B sector) rather than MT7986's
+1024-byte sectors.
+
+Select NFI_SPARE_SIZE_LS_S whenever the controller uses the extended
+(>4-entry) spare-size table instead of tying the shift to sector_size,
+fill any unrequested trailing OOB bounce-buffer bytes with 0xff during
+auto-formatted page writes so stale FDM bytes from earlier reads cannot
+leak into NFI_FDML/M or BBM swap, and add "mediatek,mt8512-snand".
+
+---
+diff --git a/drivers/spi/spi-mtk-snfi.c b/drivers/spi/spi-mtk-snfi.c
+--- a/drivers/spi/spi-mtk-snfi.c
++++ b/drivers/spi/spi-mtk-snfi.c
+@@ -291,6 +291,20 @@
+ 	.num_spare_size = ARRAY_SIZE(mt7986_spare_sizes)
+ };
+ 
++static const struct mtk_snand_caps mt8512_snand_caps = {
++	.sector_size = 512,
++	.max_sectors = 8,
++	.fdm_size = 8,
++	.fdm_ecc_size = 1,
++	.fifo_size = 64,
++	.bbm_swap = true,
++	.empty_page_check = true,
++	.mastersta_mask = NFI_MASTERSTA_MASK_7986,
++	.nandfsm_mask = NFI_NAND_FSM_7986,
++	.spare_sizes = mt7986_spare_sizes,
++	.num_spare_size = ARRAY_SIZE(mt7986_spare_sizes)
++};
++
+ struct mtk_snand_conf {
+ 	size_t page_size;
+ 	size_t oob_size;
+@@ -551,13 +565,9 @@
+ 		goto err;
+ 	}
+ 
+-	if (snf->caps->sector_size == 512) {
+-		sector_size_512 = NFI_SEC_SEL_512;
+-		spare_size_shift = NFI_SPARE_SIZE_S;
+-	} else {
+-		sector_size_512 = 0;
+-		spare_size_shift = NFI_SPARE_SIZE_LS_S;
+-	}
++	sector_size_512 = snf->caps->sector_size == 512 ? NFI_SEC_SEL_512 : 0;
++	spare_size_shift = snf->caps->num_spare_size > 4 ?
++			   NFI_SPARE_SIZE_LS_S : NFI_SPARE_SIZE_S;
+ 
+ 	switch (page_size) {
+ 	case SZ_512:
+@@ -1091,6 +1101,9 @@
+ 		cap_len = op->data.nbytes;
+ 	memcpy(snf->buf + wr_offset, op->data.buf.out, cap_len);
+ 	if (snf->autofmt) {
++		if (wr_offset + cap_len < snf->buf_len)
++			memset(snf->buf + wr_offset + cap_len, 0xff,
++			       snf->buf_len - (wr_offset + cap_len));
+ 		if (snf->caps->bbm_swap) {
+ 			mtk_snand_fdm_bm_swap(snf);
+ 			mtk_snand_bm_swap(snf, snf->buf);
+@@ -1330,6 +1343,7 @@
+ 	{ .compatible = "mediatek,mt7622-snand", .data = &mt7622_snand_caps },
+ 	{ .compatible = "mediatek,mt7629-snand", .data = &mt7629_snand_caps },
+ 	{ .compatible = "mediatek,mt7986-snand", .data = &mt7986_snand_caps },
++	{ .compatible = "mediatek,mt8512-snand", .data = &mt8512_snand_caps },
+ 	{},
+ };
+ 

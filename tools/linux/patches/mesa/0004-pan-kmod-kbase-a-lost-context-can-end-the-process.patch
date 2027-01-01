@@ -1,0 +1,74 @@
+From: TECHO5 contributors
+Subject: [PATCH] pan/kmod: kbase: a lost context can end the process
+
+Once kbase has ended the context, every wait on it reports done and only a
+submit fails, which the gallium driver does not pass on: a process that only
+draws (TECHO5's techo5-gpu) goes on presenting the same picture and never
+learns. A broken or ended event stream and a refused submit (other than a busy or
+short driver) now both mark the context lost, and with PAN_KBASE_EXIT_ON_LOSS
+set in the environment the backend ends the process (exit status 70), so
+whatever started it sees it go and can draw some other way.
+---
+ src/panfrost/lib/kmod/kbase_kmod.c | 32 +++++++++++++++++++++++++++++---
+ 1 file changed, 29 insertions(+), 3 deletions(-)
+
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -45,6 +45,7 @@
+ #include <fcntl.h>
+ #include <poll.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include <sys/mman.h>
+ #include <unistd.h>
+@@ -246,11 +247,20 @@
+    if (got > 0) {
+       for (unsigned i = 0; i < got / sizeof(evs[0]); i++)
+          kbase_handle_event(kdev, &evs[i]);
+-   } else if (n < 0 || (n > 0 && got < 0 && errno != EAGAIN)) {
+-      /* EPIPE is the driver saying it has ended the context. */
++   } else if (n < 0 || (n > 0 && got == 0) ||
++              (n > 0 && got < 0 && errno != EAGAIN)) {
++      /* EPIPE is the driver saying it has ended the context; nothing to read
++       * from a descriptor poll called ready (end of file) is the same, and
++       * would otherwise have the waits go round for ever.
++       */
+       mesa_loge("kbase: the device stopped reporting events (%s)",
+                 strerror(errno));
+       kdev->lost = true;
++      /* Nothing this process draws will reach the panel again: a caller
++       * that asked ends here, and is started again by its parent.
++       */
++      if (getenv("PAN_KBASE_EXIT_ON_LOSS"))
++         _exit(70);
+    }
+ 
+    u_cnd_monotonic_broadcast(&kdev->cond);
+@@ -1131,9 +1141,25 @@
+    };
+ 
+    ret = kbase_ioctl(dev->fd, KBASE_IOCTL_JOB_SUBMIT, &req);
++   int submit_errno = errno;
+    util_dynarray_fini(&extres);
+-   if (ret)
++   if (ret) {
++      /* A context kbase has ended refuses every submit, and nothing reports
++       * it otherwise when no job was in flight: the job is lost as surely
++       * as on a broken event stream. A busy or short driver is not that.
++       */
++      if (submit_errno != EINTR && submit_errno != EAGAIN &&
++          submit_errno != ENOMEM) {
++         mesa_loge("kbase: a job submit failed (%s)", strerror(submit_errno));
++         kdev->lost = true;
++         /* Whoever waits on the context sees it lost now, not at a timeout. */
++         u_cnd_monotonic_broadcast(&kdev->cond);
++         if (getenv("PAN_KBASE_EXIT_ON_LOSS"))
++            _exit(70);
++      }
++      errno = submit_errno;
+       goto out;
++   }
+ 
+    kdev->atom_seq[nr] = seq;
+    kdev->in_flight++;

@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ASoC: tas5805m: cap the mono-mini volume control at 0 dB
+
+In mono-mini mode (Echo Pop) "Master Playback Volume" runs 0..158 with
+110 = 0 dB and 1 dB per step, so values above 110 apply up to +24 dB of
+digital gain inside the amp. The stock firmware never goes above 0 dB.
+Report 110 as the control's maximum in mono-mini mode and reject larger
+values, and clamp the register value at 0x30 (0 dB), so no caller can
+boost the amp. Other modes are
+unchanged.
+
+---
+diff --git a/sound/soc/codecs/tas5805m.c b/sound/soc/codecs/tas5805m.c
+--- a/sound/soc/codecs/tas5805m.c
++++ b/sound/soc/codecs/tas5805m.c
+@@ -227,7 +227,7 @@
+ 	if (tas5805m->mono_mini) {
+ 		int v = max(tas5805m->vol[0], tas5805m->vol[1]);
+ 		uint8_t dig_vol = v == 0 ? 0xff :
+-			clamp_t(int, 0x30 + (TAS5805M_VOLUME_0DB - v) * 2, 0x00, 0xff);
++			clamp_t(int, 0x30 + (TAS5805M_VOLUME_0DB - v) * 2, 0x30, 0xff); /* never above 0 dB */
+ 
+ 		regmap_write(rm, REG_PAGE, 0x00);
+ 		regmap_write(rm, REG_BOOK, 0x00);
+@@ -251,14 +251,29 @@
+ 		DCTRL2_MODE_PLAY);
+ }
+ 
++/*
++ * In mono-mini mode (Echo Pop) the stock firmware never runs the amp above
++ * 0 dB digital: everything above TAS5805M_VOLUME_0DB is positive gain (up to
++ * +24 dB). Cap the control there so no caller can boost the amp.
++ */
++static int tas5805m_vol_max(const struct tas5805m_priv *tas5805m)
++{
++	return tas5805m->mono_mini ? TAS5805M_VOLUME_0DB : TAS5805M_VOLUME_MAX;
++}
++
+ static int tas5805m_vol_info(struct snd_kcontrol *kcontrol,
+ 			     struct snd_ctl_elem_info *uinfo)
+ {
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct tas5805m_priv *tas5805m =
++		snd_soc_component_get_drvdata(component);
++
+ 	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
+ 	uinfo->count = 2;
+ 
+ 	uinfo->value.integer.min = TAS5805M_VOLUME_MIN;
+-	uinfo->value.integer.max = TAS5805M_VOLUME_MAX;
++	uinfo->value.integer.max = tas5805m_vol_max(tas5805m);
+ 	return 0;
+ }
+ 
+@@ -278,9 +293,9 @@
+ 	return 0;
+ }
+ 
+-static inline int volume_is_valid(int v)
++static inline int volume_is_valid(const struct tas5805m_priv *tas5805m, long v)
+ {
+-	return (v >= TAS5805M_VOLUME_MIN) && (v <= TAS5805M_VOLUME_MAX);
++	return (v >= TAS5805M_VOLUME_MIN) && (v <= tas5805m_vol_max(tas5805m));
+ }
+ 
+ static int tas5805m_vol_put(struct snd_kcontrol *kcontrol,
+@@ -292,8 +307,8 @@
+ 		snd_soc_component_get_drvdata(component);
+ 	int ret = 0;
+ 
+-	if (!(volume_is_valid(ucontrol->value.integer.value[0]) &&
+-	      volume_is_valid(ucontrol->value.integer.value[1])))
++	if (!(volume_is_valid(tas5805m, ucontrol->value.integer.value[0]) &&
++	      volume_is_valid(tas5805m, ucontrol->value.integer.value[1])))
+ 		return -EINVAL;
+ 
+ 	mutex_lock(&tas5805m->lock);
+-- 
+2.47.0

@@ -1,0 +1,208 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH 66/66] Bluetooth: btmtksdio: send the MT7668 sysram3 patch once, and show core dumps
+
+The MT7668 ROM patch in Amazon's 2025 builds (mt7668_patch_e2_hdr.bin,
+204862 bytes) is a 30-byte header, a 192 KiB ILM part and, behind a
+second 30-byte header carrying the same build stamp, an 8194-byte sysram3
+part. The Wi-Fi driver loads the ILM part first, so the patch semaphore
+reads "done", mt76xx_setup() skips btmtk_setup_firmware(), and the
+sysram3 part is never sent. With it missing the Bluetooth core faulted
+into a firmware core dump as soon as btmtksdio enabled it, and the Wi-Fi
+function stopped transmitting (Echo Show 5 2nd gen, cronos 6.18 trial 6).
+The stock 4.9 Bluetooth log shows the same file's sysram3 part sent when
+the patch is already present ("patch is ready", "loading sysram3 rom
+patch"), with no WMT reset in between.
+
+On chipid 0x7668, when the semaphore reads "done", send the sysram3 part
+with WMT PATCH_DWNLD (flag 1, 2, 3; 250-byte chunks as
+btmtk_setup_firmware() sends), only when the second header carries the
+first one's build stamp, and fail setup if it fails. Send it once per
+probe (a reset through the reset GPIO clears it): hci_power_on() runs setup on every power-on
+(HCI_QUIRK_NON_PERSISTENT_SETUP), and a second copy made the chip's N9
+assert (WMT, cos_api_t.c #1005) and took Wi-Fi down (trial 8). A file
+with no sysram3 part (linux-firmware's mt7668pr2h.bin) sends nothing.
+
+Type 0x80 core dump packets on the MT7668 (the 0xfc6f opcode at payload
+bytes 4-5, text from byte 8) are shown, the first 24 as text and then a
+count every 500, and dropped, instead of one "Invalid bt type" error each.
+
+Origin: TECHO5 cronos 6.18 first-boot trials 6 to 9 (2026-12-11/12)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/bluetooth/btmtksdio.c
++++ b/drivers/bluetooth/btmtksdio.c
+@@ -13,6 +13,7 @@
+ #include <linux/unaligned.h>
+ #include <linux/atomic.h>
+ #include <linux/delay.h>
++#include <linux/firmware.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/init.h>
+ #include <linux/iopoll.h>
+@@ -159,6 +160,10 @@
+ 	const struct btmtksdio_data *data;
+ 
+ 	struct gpio_desc *reset;
++	/* MT7668: the sysram3 part of the ROM patch went to the chip during
++	 * this probe; a second copy faults the chip's N9 (WMT assert).
++	 */
++	bool mt7668_sysram3_sent;
+ 
+ 	bdaddr_t configured_bdaddr;
+ 	bool has_configured_bdaddr;
+@@ -590,6 +595,30 @@
+ 			break;
+ 	}
+ 
++	if (i >= pkts_count && bdev->data->chipid == 0x7668 &&
++	    sdio_hdr->bt_type == 0x80) {
++		/* MT7668 firmware core dump: type 0x80 with the WMT vendor
++		 * opcode 0xfc6f at payload bytes 4-5 and text from byte 8
++		 * (the vendor driver's coredump framing). Show the first
++		 * packets, then only a running count, and drop them all.
++		 */
++		static atomic_t mt7668_dump_pkts = ATOMIC_INIT(0);
++		int n = atomic_inc_return(&mt7668_dump_pkts);
++
++		if (n == 1)
++			bt_dev_err(bdev->hdev, "MT7668 firmware core dump started: %*ph",
++				   (int)min_t(unsigned int, skb->len, 32), skb->data);
++		if (n <= 24 && skb->len > 8 && skb->data[4] == 0x6f &&
++		    skb->data[5] == 0xfc)
++			bt_dev_err(bdev->hdev, "MT7668 core dump %d: %*pE", n,
++				   (int)min_t(unsigned int, skb->len - 8, 160),
++				   skb->data + 8);
++		else if (n % 500 == 0)
++			bt_dev_err(bdev->hdev, "MT7668 core dump: %d packets", n);
++		kfree_skb(skb);
++		return 0;
++	}
++
+ 	if (i >= pkts_count) {
+ 		bt_dev_err(bdev->hdev, "Invalid bt type 0x%02x",
+ 			   sdio_hdr->bt_type);
+@@ -875,6 +904,102 @@
+ 	return status;
+ }
+ 
++/* The MT7668 ROM patch the Wi-Fi driver loads (Amazon's mt7668_patch_e2_hdr.bin,
++ * the vendor driver's "mt%04x_patch_e%x_hdr.bin") is a 30-byte header, a 192 KiB
++ * ILM part and, behind a second 30-byte header, a sysram3 part. The Wi-Fi side
++ * loads only the ILM part, so the patch semaphore then reads "done" and
++ * btmtk_setup_firmware() is skipped; the vendor Bluetooth driver still sends the
++ * sysram3 part in that case (without a WMT reset) before it turns Bluetooth on.
++ * Without it the Bluetooth core of the chip faults into a core dump as soon as
++ * the function is enabled, and the dump takes the shared SDIO card with it.
++ */
++#define MT7668_PATCH_INFO_SIZE	30
++#define MT7668_PATCH_LEN_ILM	(192 * 1024)
++#define MT7668_ROM_PATCH	"mt7668_patch_e2_hdr.bin"
++
++static int mt7668_load_sysram3(struct hci_dev *hdev)
++{
++	struct btmtksdio_dev *bdev = hci_get_drvdata(hdev);
++	struct btmtk_hci_wmt_params wmt_params;
++	const struct firmware *fw;
++	const u8 *ptr;
++	size_t total, left;
++	int err = 0, dlen;
++
++	/* hci_power_on() runs setup again on every power-on
++	 * (HCI_QUIRK_NON_PERSISTENT_SETUP); the chip keeps sysram3 until it is
++	 * reset, and a reset re-probes the card with a new bdev.
++	 */
++	if (bdev->mt7668_sysram3_sent) {
++		bt_dev_info(hdev, "MT7668: sysram3 patch already sent since probe");
++		return 0;
++	}
++
++	err = request_firmware(&fw, MT7668_ROM_PATCH, &hdev->dev);
++	if (err < 0) {
++		bt_dev_err(hdev, "MT7668: no %s for the sysram3 patch (%d)",
++			   MT7668_ROM_PATCH, err);
++		return err;
++	}
++
++	if (fw->size <= 2 * MT7668_PATCH_INFO_SIZE + MT7668_PATCH_LEN_ILM) {
++		bt_dev_info(hdev, "MT7668: %s has no sysram3 part (%zu bytes)",
++			    MT7668_ROM_PATCH, fw->size);
++		bdev->mt7668_sysram3_sent = true;
++		goto out;
++	}
++
++	/* Both headers start with the same 16-byte build stamp in the vendor
++	 * file; anything else is not this layout, and nothing is sent.
++	 */
++	if (memcmp(fw->data, fw->data + MT7668_PATCH_INFO_SIZE +
++		   MT7668_PATCH_LEN_ILM, 16)) {
++		bt_dev_err(hdev, "MT7668: %s (%zu bytes) has no sysram3 header at 192 KiB; not sent",
++			   MT7668_ROM_PATCH, fw->size);
++		err = -EINVAL;
++		goto out;
++	}
++
++	ptr = fw->data + MT7668_PATCH_INFO_SIZE + MT7668_PATCH_LEN_ILM +
++	      MT7668_PATCH_INFO_SIZE;
++	total = fw->size - 2 * MT7668_PATCH_INFO_SIZE - MT7668_PATCH_LEN_ILM;
++	left = total;
++	bt_dev_info(hdev, "MT7668: loading the sysram3 patch from %s (%zu bytes)",
++		    MT7668_ROM_PATCH, total);
++
++	wmt_params.op = BTMTK_WMT_PATCH_DWNLD;
++	wmt_params.status = NULL;
++
++	while (left > 0) {
++		dlen = min_t(size_t, 250, left);
++
++		if (left == total)
++			wmt_params.flag = 1;
++		else if (left == dlen)
++			wmt_params.flag = 3;
++		else
++			wmt_params.flag = 2;
++		wmt_params.dlen = dlen;
++		wmt_params.data = ptr;
++
++		err = mtk_hci_wmt_sync(hdev, &wmt_params);
++		if (err < 0) {
++			bt_dev_err(hdev, "MT7668: sysram3 patch failed at byte %zu (%d)",
++				   total - left, err);
++			goto out;
++		}
++
++		left -= dlen;
++		ptr += dlen;
++	}
++
++	bdev->mt7668_sysram3_sent = true;
++	bt_dev_info(hdev, "MT7668: sysram3 patch loaded");
++out:
++	release_firmware(fw);
++	return err;
++}
++
+ static int mt76xx_setup(struct hci_dev *hdev, const char *fwname)
+ {
+ 	struct btmtksdio_dev *bdev = hci_get_drvdata(hdev);
+@@ -914,6 +1039,11 @@
+ 
+ 	if (status == BTMTK_WMT_PATCH_DONE) {
+ 		bt_dev_info(hdev, "Firmware already downloaded");
++		if (bdev->data->chipid == 0x7668) {
++			err = mt7668_load_sysram3(hdev);
++			if (err < 0)
++				return err;
++		}
+ 		goto ignore_setup_fw;
+ 	}
+ 
+@@ -1448,6 +1578,8 @@
+ 	skb_queue_purge(&bdev->txq);
+ 	cancel_work_sync(&bdev->txrx_work);
+ 
++	/* The chip loses its sysram3 patch with this reset. */
++	bdev->mt7668_sysram3_sent = false;
+ 	gpiod_set_value_cansleep(bdev->reset, 1);
+ 	msleep(100);
+ 	gpiod_set_value_cansleep(bdev->reset, 0);

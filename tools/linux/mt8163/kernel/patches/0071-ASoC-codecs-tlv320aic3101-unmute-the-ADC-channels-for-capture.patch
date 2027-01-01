@@ -1,0 +1,43 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH 71/71] ASoC: codecs: tlv320aic3101: unmute the ADC channels for capture
+
+Page 0 register 82 (ADC fine gain) powers up as 0x88: both channels
+muted. Amazon's 4.9 driver writes 0x00 there in tlv320aic3101_adc_cfg()
+before every capture, which unmutes them. The port writes back the value
+saved from the register cache instead, which is still 0x88, so every
+capture stayed muted: cronos 6.18 trial 15 read exact zeros on all four
+channels (100% zero samples) with the FPGA loaded and VIBR on.
+
+Clear both mute bits in adc_cfg(), as Amazon does, and keep the fine gain
+that the "ADC Fine" control set.
+
+Origin: TECHO5 cronos 6.18 audio trial 15 follow-up (2026-12-12)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/sound/soc/codecs/tlv320aic3101.c
++++ b/sound/soc/codecs/tlv320aic3101.c
+@@ -693,6 +693,9 @@
+ 		snd_soc_component_write(component, ADC_PRB_SELECT(dev_idx), 0x2);
+ }
+ 
++#define ADC_ADC_FGA_LMUTE	BIT(7)
++#define ADC_ADC_FGA_RMUTE	BIT(3)
++
+ static void tlv320aic3101_save_settings(struct snd_soc_component *component)
+ {
+ 	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
+@@ -734,6 +737,13 @@
+ 					aic31xx->mic_pga_l[i]);
+ 		snd_soc_component_write(component, ADC_RIGHT_APGA_CTRL(i),
+ 					aic31xx->mic_pga_r[i]);
++		/*
++		 * Unmute both channels, as Amazon's driver does here (it writes
++		 * 0x00): register 82 powers up as 0x88, both muted, and the
++		 * saved value would keep them muted for every capture. Keep the
++		 * fine gain the "ADC Fine" control set.
++		 */
++		aic31xx->fga[i] &= ~(ADC_ADC_FGA_LMUTE | ADC_ADC_FGA_RMUTE);
+ 		snd_soc_component_write(component, ADC_ADC_FGA(i),
+ 					aic31xx->fga[i]);
+ 	}

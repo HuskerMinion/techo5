@@ -1,0 +1,683 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH] wifi: brcmfmac: usb: Complete BCM43569 dual fw path, MAC, AP, and SAE support
+
+Complete mainline brcmfmac USB production support for the Broadcom
+BCM43569A2 radio on the Amazon Echo Spot (rook, MediaTek MT8163):
+
+1. Dual Fire OS and LineageOS firmware/NVRAM lookup & quiet async probe:
+   Search both standard/Fire OS brcm/ subdirectory paths and top-level
+   LineageOS vendor firmware paths (brcm/bcm43569a2-firmware.bin,
+   bcm43569a2-firmware.bin, brcm/bcm43569a2.nvm, bcm43569a2.nvm, and .txt
+   variants). Add BRCMF_FW_REQF_NOWARN via
+   firmware_request_nowait_nowarn() so falling back from the absent
+   combined brcm/brcmfmac43569.bin image does not emit false
+   firmware-loader error logs. Release only the USB interface driver on early async probe failure so the USB device stays
+   configured for re-probe after mounting the vendor firmware store.
+
+2. Bounded NVRAM parser and pre-packed .nvm compatibility:
+   Replace unbounded strchr() comment scanning on non-NUL-terminated
+   request_firmware() buffers with memchr() bounded by data_len, bound key
+   prefix comparisons, flush a trailing key=value entry when the file lacks
+   a final newline, and strip an existing 4-byte SDIO length token if a
+   vendor .nvm file was pre-packed into NUL-delimited tuples.
+
+3. Factory IDME MAC address propagation:
+   Validate the requested MAC in brcmf_netdev_set_mac_address(), fall back
+   to bsscfg:cur_etheraddr on secondary virtual interfaces when needed,
+   reset the protocol/fwsignal interface descriptor, and update drvr->mac,
+   wiphy->perm_addr, and wiphy->addresses[] when the primary interface MAC
+   is programmed from factory IDME.
+
+4. Concurrent captive-portal AP hotspot (ap0) & WPA3-SAE readiness:
+   Enable apsta before initial BRCMF_C_UP, enforce BRCMF_FWS_FCMODE_NONE on
+   BCM43569 USB to avoid WLFC proptx STA TX stalls while ap0 is active,
+   honor vif_params->macaddr and fall through to bsscfg:ssid when
+   interface_create is unsupported, clean up bsscfg:ssid AP interfaces on
+   deletion when interface_remove is unsupported, and select
+   WPA3_AUTH_SAE_PSK for SAE/FT-over-SAE across all firmware vendors
+   (including WCC) in both WPA3-only and WPA2/WPA3 transition modes.
+
+Origin: TECHO5 Stage A2 BCM43569A2 USB production completion for Amazon Echo Spot (rook)
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+@@ -703,7 +703,7 @@ static int brcmf_cfg80211_request_sta_if
+ 	return 0;
+ }
+ 
+-static int brcmf_cfg80211_request_ap_if(struct brcmf_if *ifp)
++static int brcmf_cfg80211_request_ap_if(struct brcmf_if *ifp, const u8 *macaddr)
+ {
+ 	struct wl_interface_create_v1 iface_v1;
+ 	struct wl_interface_create_v2 iface_v2;
+@@ -711,16 +711,21 @@ static int brcmf_cfg80211_request_ap_if(
+ 	u32 iface_create_ver;
+ 	struct brcmf_pub *drvr = ifp->drvr;
+ 	struct brcmf_mbss_ssid_le mbss_ssid_le;
++	u8 vif_mac[ETH_ALEN];
+ 	int bsscfgidx;
+ 	int err;
+ 
++	if (macaddr && is_valid_ether_addr(macaddr))
++		memcpy(vif_mac, macaddr, ETH_ALEN);
++	else
++		brcmf_set_vif_sta_macaddr(ifp, vif_mac);
++
+ 	/* interface_create version 1 */
+ 	memset(&iface_v1, 0, sizeof(iface_v1));
+ 	iface_v1.ver = WL_INTERFACE_CREATE_VER_1;
+ 	iface_v1.flags = WL_INTERFACE_CREATE_AP |
+ 			 WL_INTERFACE_MAC_USE;
+-
+-	brcmf_set_vif_sta_macaddr(ifp, iface_v1.mac_addr);
++	memcpy(iface_v1.mac_addr, vif_mac, ETH_ALEN);
+ 
+ 	err = brcmf_fil_iovar_data_get(ifp, "interface_create",
+ 				       &iface_v1,
+@@ -738,8 +743,7 @@ static int brcmf_cfg80211_request_ap_if(
+ 	iface_v2.ver = WL_INTERFACE_CREATE_VER_2;
+ 	iface_v2.flags = WL_INTERFACE_MAC_USE;
+ 	iface_v2.iftype = WL_INTERFACE_CREATE_AP;
+-
+-	brcmf_set_vif_sta_macaddr(ifp, iface_v2.mac_addr);
++	memcpy(iface_v2.mac_addr, vif_mac, ETH_ALEN);
+ 
+ 	err = brcmf_fil_iovar_data_get(ifp, "interface_create",
+ 				       &iface_v2,
+@@ -757,31 +761,28 @@ static int brcmf_cfg80211_request_ap_if(
+ 	iface_create_ver = 0;
+ 	err = brcmf_fil_bsscfg_int_query(ifp, "interface_create",
+ 					 &iface_create_ver);
+-	if (err) {
+-		brcmf_err("fail to get supported version, err=%d\n", err);
+-		return -EOPNOTSUPP;
+-	}
+-
+-	switch (iface_create_ver) {
+-	case WL_INTERFACE_CREATE_VER_3:
+-		memset(&iface_v3, 0, sizeof(iface_v3));
+-		iface_v3.ver = WL_INTERFACE_CREATE_VER_3;
+-		iface_v3.flags = WL_INTERFACE_MAC_USE;
+-		iface_v3.iftype = WL_INTERFACE_CREATE_AP;
+-		brcmf_set_vif_sta_macaddr(ifp, iface_v3.mac_addr);
+-
+-		err = brcmf_fil_iovar_data_get(ifp, "interface_create",
+-					       &iface_v3,
+-					       sizeof(iface_v3));
++	if (!err) {
++		switch (iface_create_ver) {
++		case WL_INTERFACE_CREATE_VER_3:
++			memset(&iface_v3, 0, sizeof(iface_v3));
++			iface_v3.ver = WL_INTERFACE_CREATE_VER_3;
++			iface_v3.flags = WL_INTERFACE_MAC_USE;
++			iface_v3.iftype = WL_INTERFACE_CREATE_AP;
++			memcpy(iface_v3.mac_addr, vif_mac, ETH_ALEN);
++
++			err = brcmf_fil_iovar_data_get(ifp, "interface_create",
++						       &iface_v3,
++						       sizeof(iface_v3));
+ 
+-		if (!err)
+-			brcmf_dbg(INFO, "interface created(v3)\n");
+-		break;
+-	default:
+-		brcmf_err("not support interface create(v%d)\n",
+-			  iface_create_ver);
+-		err = -EOPNOTSUPP;
+-		break;
++			if (!err)
++				brcmf_dbg(INFO, "interface created(v3)\n");
++			break;
++		default:
++			brcmf_info("not support interface create(v%d)\n",
++				   iface_create_ver);
++			err = -EOPNOTSUPP;
++			break;
++		}
+ 	}
+ 
+ 	if (err) {
+@@ -844,7 +845,7 @@ struct wireless_dev *brcmf_apsta_add_vif
+ 	if (type == NL80211_IFTYPE_STATION)
+ 		err = brcmf_cfg80211_request_sta_if(ifp, params->macaddr);
+ 	else
+-		err = brcmf_cfg80211_request_ap_if(ifp);
++		err = brcmf_cfg80211_request_ap_if(ifp, params->macaddr);
+ 	if (err) {
+ 		brcmf_cfg80211_arm_vif_event(cfg, NULL);
+ 		goto fail;
+@@ -1274,7 +1275,29 @@ static int brcmf_cfg80211_del_apsta_ifac
+ 
+ 	err = brcmf_fil_bsscfg_data_set(ifp, "interface_remove", NULL, 0);
+ 	if (err) {
+-		bphy_err(drvr, "interface_remove failed %d\n", err);
++		struct brcmf_fil_bss_enable_le bss_enable;
++		struct brcmf_if *pri_ifp = brcmf_get_ifp(drvr, 0);
++		struct brcmf_mbss_ssid_le mbss_ssid_le;
++
++		/*
++		 * Pre-interface_create firmwares (e.g. WLC 3.0 on BCM43569)
++		 * create secondary AP BSS configs via bsscfg:ssid and do not
++		 * implement interface_remove. Disable the secondary BSS and
++		 * release the Linux virtual interface cleanly.
++		 */
++		bss_enable.bsscfgidx = cpu_to_le32(ifp->bsscfgidx);
++		bss_enable.enable = cpu_to_le32(0);
++		(void)brcmf_fil_iovar_data_set(ifp, "bss", &bss_enable,
++					       sizeof(bss_enable));
++		if (pri_ifp) {
++			memset(&mbss_ssid_le, 0, sizeof(mbss_ssid_le));
++			mbss_ssid_le.bsscfgidx = cpu_to_le32(ifp->bsscfgidx);
++			(void)brcmf_fil_bsscfg_data_set(pri_ifp, "bsscfg:ssid",
++							&mbss_ssid_le,
++							sizeof(mbss_ssid_le));
++		}
++		brcmf_remove_interface(ifp, true);
++		err = 0;
+ 		goto err_unarm;
+ 	}
+ 
+@@ -1965,14 +1988,14 @@ static s32 brcmf_set_wpa_version(struct
+ 
+ 	if (sme->crypto.wpa_versions & NL80211_WPA_VERSION_1) {
+ 		val = WPA_AUTH_PSK | WPA_AUTH_UNSPECIFIED;
+-	} else if (sme->crypto.wpa_versions & NL80211_WPA_VERSION_2) {
+-		if (drvr->bus_if->fwvid == BRCMF_FWVENDOR_CYW &&
+-		    sme->crypto.akm_suites[0] == WLAN_AKM_SUITE_SAE)
+-			val = WPA3_AUTH_SAE_PSK;
+-		else
+-			val = WPA2_AUTH_PSK | WPA2_AUTH_UNSPECIFIED;
+-	} else if (sme->crypto.wpa_versions & NL80211_WPA_VERSION_3) {
++	} else if ((sme->crypto.wpa_versions & NL80211_WPA_VERSION_3) ||
++		   ((sme->crypto.wpa_versions & NL80211_WPA_VERSION_2) &&
++		    sme->crypto.n_akm_suites > 0 &&
++		    (sme->crypto.akm_suites[0] == WLAN_AKM_SUITE_SAE ||
++		     sme->crypto.akm_suites[0] == WLAN_AKM_SUITE_FT_OVER_SAE))) {
+ 		val = WPA3_AUTH_SAE_PSK;
++	} else if (sme->crypto.wpa_versions & NL80211_WPA_VERSION_2) {
++		val = WPA2_AUTH_PSK | WPA2_AUTH_UNSPECIFIED;
+ 	} else {
+ 		val = WPA_AUTH_DISABLED;
+ 	}
+@@ -7793,6 +7816,13 @@ static s32 brcmf_config_dongle(struct br
+ 	wdev = ndev->ieee80211_ptr;
+ 	ifp = netdev_priv(ndev);
+ 
++	/*
++	 * Enable concurrent AP+STA mode before bringing the radio up so
++	 * secondary AP virtual interfaces (e.g. captive-portal ap0) can be
++	 * added later without tearing down an active STA association.
++	 */
++	(void)brcmf_fil_iovar_int_set(ifp, "apsta", 1);
++
+ 	/* make sure RF is ready for work */
+ 	brcmf_fil_cmd_int_set(ifp, BRCMF_C_UP, 0);
+ 
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c
+@@ -226,6 +226,9 @@ int brcmf_c_set_cur_etheraddr(struct brc
+ 	s32 err;
+ 
+ 	err = brcmf_fil_iovar_data_set(ifp, "cur_etheraddr", addr, ETH_ALEN);
++	if (err < 0 && ifp->bsscfgidx > 0)
++		err = brcmf_fil_bsscfg_data_set(ifp, "cur_etheraddr",
++						(void *)addr, ETH_ALEN);
+ 	if (err < 0)
+ 		bphy_err(ifp->drvr, "Setting cur_etheraddr failed, %d\n", err);
+ 
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c
+@@ -238,8 +238,12 @@ static void _brcmf_update_ndtable(struct
+ static int brcmf_netdev_set_mac_address(struct net_device *ndev, void *addr)
+ {
+ 	struct brcmf_if *ifp = netdev_priv(ndev);
++	struct brcmf_pub *drvr = ifp->drvr;
+ 	struct sockaddr *sa = (struct sockaddr *)addr;
+-	int err;
++	int err, i;
++
++	if (!is_valid_ether_addr(sa->sa_data))
++		return -EADDRNOTAVAIL;
+ 
+ 	brcmf_dbg(TRACE, "Enter, bsscfgidx=%d\n", ifp->bsscfgidx);
+ 
+@@ -248,6 +252,24 @@ static int brcmf_netdev_set_mac_address(
+ 		brcmf_dbg(TRACE, "updated to %pM\n", sa->sa_data);
+ 		memcpy(ifp->mac_addr, sa->sa_data, ETH_ALEN);
+ 		eth_hw_addr_set(ifp->ndev, ifp->mac_addr);
++		brcmf_proto_reset_if(ifp->drvr, ifp);
++		if (ifp->bsscfgidx == 0) {
++			memcpy(drvr->mac, ifp->mac_addr, ETH_ALEN);
++			if (drvr->wiphy) {
++				memcpy(ifp->drvr->wiphy->perm_addr,
++				       drvr->mac, ETH_ALEN);
++				for (i = 0; i < drvr->wiphy->n_addresses &&
++				     i < ARRAY_SIZE(drvr->addresses); i++) {
++					u8 *a = drvr->addresses[i].addr;
++
++					memcpy(a, drvr->mac, ETH_ALEN);
++					if (i) {
++						a[0] |= BIT(1);
++						a[ETH_ALEN - 1] ^= i;
++					}
++				}
++			}
++		}
+ 	}
+ 	return err;
+ }
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.c
+@@ -10,6 +10,7 @@
+ #include <linux/firmware.h>
+ #include <linux/module.h>
+ #include <linux/bcm47xx_nvram.h>
++#include <linux/unaligned.h>
+ 
+ #include "debug.h"
+ #include "firmware.h"
+@@ -37,6 +38,7 @@ enum nvram_parser_state {
+  *
+  * @state: current parser state.
+  * @data: input buffer being parsed.
++ * @data_len: length in bytes of input buffer.
+  * @nvram: output buffer with parse result.
+  * @nvram_len: length of parse result.
+  * @line: current line.
+@@ -51,6 +53,7 @@ enum nvram_parser_state {
+ struct nvram_parser {
+ 	enum nvram_parser_state state;
+ 	const u8 *data;
++	size_t data_len;
+ 	u8 *nvram;
+ 	u32 nvram_len;
+ 	u32 line;
+@@ -110,24 +113,28 @@ proceed:
+ static enum nvram_parser_state brcmf_nvram_handle_key(struct nvram_parser *nvp)
+ {
+ 	enum nvram_parser_state st = nvp->state;
++	const char *key;
++	u32 key_len;
+ 	char c;
+ 
+ 	c = nvp->data[nvp->pos];
+ 	if (c == '=') {
++		key = (const char *)&nvp->data[nvp->entry];
++		key_len = nvp->pos - nvp->entry;
+ 		/* ignore RAW1 by treating as comment */
+-		if (strncmp(&nvp->data[nvp->entry], "RAW1", 4) == 0)
++		if (key_len >= 4 && strncmp(key, "RAW1", 4) == 0)
+ 			st = COMMENT;
+ 		else
+ 			st = VALUE;
+-		if (strncmp(&nvp->data[nvp->entry], "devpath", 7) == 0)
++		if (key_len >= 7 && strncmp(key, "devpath", 7) == 0)
+ 			nvp->multi_dev_v1 = true;
+-		if (strncmp(&nvp->data[nvp->entry], "pcie/", 5) == 0)
++		if (key_len >= 5 && strncmp(key, "pcie/", 5) == 0)
+ 			nvp->multi_dev_v2 = true;
+-		if (strncmp(&nvp->data[nvp->entry], "boardrev", 8) == 0)
++		if (key_len >= 8 && strncmp(key, "boardrev", 8) == 0)
+ 			nvp->boardrev_found = true;
+ 		/* strip macaddr if platform MAC overrides */
+ 		if (nvp->strip_mac &&
+-		    strncmp(&nvp->data[nvp->entry], "macaddr", 7) == 0)
++		    key_len >= 7 && strncmp(key, "macaddr", 7) == 0)
+ 			st = COMMENT;
+ 	} else if (!is_nvram_char(c) || c == ' ') {
+ 		brcmf_dbg(INFO, "warning: ln=%d:col=%d: '=' expected, skip invalid key entry\n",
+@@ -171,14 +178,13 @@ brcmf_nvram_handle_value(struct nvram_pa
+ static enum nvram_parser_state
+ brcmf_nvram_handle_comment(struct nvram_parser *nvp)
+ {
+-	char *eoc, *sol;
++	const char *eoc, *sol;
+ 
+-	sol = (char *)&nvp->data[nvp->pos];
+-	eoc = strchr(sol, '\n');
++	sol = (const char *)&nvp->data[nvp->pos];
++	eoc = memchr(sol, '\n', nvp->data_len - nvp->pos);
+ 	if (!eoc) {
+-		eoc = strchr(sol, '\0');
+-		if (!eoc)
+-			return END;
++		nvp->pos = nvp->data_len;
++		return END;
+ 	}
+ 
+ 	/* eat all moving to next line */
+@@ -210,6 +216,7 @@ static int brcmf_init_nvram_parser(struc
+ 
+ 	memset(nvp, 0, sizeof(*nvp));
+ 	nvp->data = data;
++	nvp->data_len = data_len;
+ 	/* Limit size to MAX_NVRAM_SIZE, some files contain lot of comment */
+ 	if (data_len > BRCMF_FW_MAX_NVRAM_SIZE)
+ 		size = BRCMF_FW_MAX_NVRAM_SIZE;
+@@ -401,6 +408,19 @@ static void *brcmf_fw_nvram_strip_common
+ 	u32 pad;
+ 	u8 mac[ETH_ALEN];
+ 
++	/*
++	 * Strip an existing trailing 4-byte SDIO NVRAM length token if the
++	 * vendor .nvm file was already pre-packed into NUL-separated tuples.
++	 */
++	if (data_len >= 8 && !(data_len & 3) && !data[data_len - 5]) {
++		u32 tok = get_unaligned_le32(data + data_len - 4);
++		u32 words = tok & 0xffff;
++
++		if (words == ((~tok >> 16) & 0xffff) &&
++		    words * 4 == data_len - 4)
++			data_len -= 4;
++	}
++
+ 	if (brcmf_init_nvram_parser(&nvp, data, data_len) < 0)
+ 		return NULL;
+ 
+@@ -412,6 +432,17 @@ static void *brcmf_fw_nvram_strip_common
+ 		if (nvp.state == END)
+ 			break;
+ 	}
++	if (nvp.state == VALUE) {
++		u32 cplen = nvp.pos - nvp.entry;
++
++		if (cplen > 0 &&
++		    nvp.nvram_len + cplen + 1 < BRCMF_FW_MAX_NVRAM_SIZE) {
++			memcpy(&nvp.nvram[nvp.nvram_len],
++			       &nvp.data[nvp.entry], cplen);
++			nvp.nvram_len += cplen;
++			nvp.nvram[nvp.nvram_len++] = '\0';
++		}
++	}
+ 	if (nvp.multi_dev_v1) {
+ 		nvp.boardrev_found = false;
+ 		brcmf_fw_strip_multi_v1(&nvp, domain_nr, bus_nr);
+@@ -711,10 +742,25 @@ static void brcmf_fw_request_done(const
+ 	kfree(fwctx);
+ }
+ 
++static int brcmf_fw_request_async(const char *path, struct brcmf_fw *fwctx,
++				  bool nowarn,
++				  void (*cb)(const struct firmware *fw,
++					     void *ctx))
++{
++	if (nowarn)
++		return firmware_request_nowait_nowarn(THIS_MODULE, path,
++						      fwctx->dev, GFP_KERNEL,
++						      fwctx, cb);
++
++	return request_firmware_nowait(THIS_MODULE, true, path, fwctx->dev,
++				       GFP_KERNEL, fwctx, cb);
++}
++
+ static void brcmf_fw_request_done_alt_path(const struct firmware *fw, void *ctx)
+ {
+ 	struct brcmf_fw *fwctx = ctx;
+ 	struct brcmf_fw_item *first = &fwctx->req->items[0];
++	bool nowarn = !!(first->flags & BRCMF_FW_REQF_NOWARN);
+ 	const char *board_type, *alt_path;
+ 	int ret = 0;
+ 
+@@ -732,9 +778,8 @@ static void brcmf_fw_request_done_alt_pa
+ 		if (!alt_path)
+ 			goto fallback;
+ 
+-		ret = request_firmware_nowait(THIS_MODULE, true, alt_path,
+-					      fwctx->dev, GFP_KERNEL, fwctx,
+-					      brcmf_fw_request_done_alt_path);
++		ret = brcmf_fw_request_async(alt_path, fwctx, true,
++					     brcmf_fw_request_done_alt_path);
+ 		kfree(alt_path);
+ 
+ 		if (ret < 0)
+@@ -744,9 +789,8 @@ static void brcmf_fw_request_done_alt_pa
+ 
+ fallback:
+ 	/* Fall back to canonical path if board firmware not found */
+-	ret = request_firmware_nowait(THIS_MODULE, true, first->path,
+-				      fwctx->dev, GFP_KERNEL, fwctx,
+-				      brcmf_fw_request_done);
++	ret = brcmf_fw_request_async(first->path, fwctx, nowarn,
++				     brcmf_fw_request_done);
+ 
+ 	if (ret < 0)
+ 		brcmf_fw_request_done(fw, ctx);
+@@ -797,14 +841,14 @@ int brcmf_fw_get_firmwares(struct device
+ 					    fwctx->req->board_types[0]);
+ 	if (alt_path) {
+ 		fwctx->board_index++;
+-		ret = request_firmware_nowait(THIS_MODULE, true, alt_path,
+-					      fwctx->dev, GFP_KERNEL, fwctx,
+-					      brcmf_fw_request_done_alt_path);
++		ret = brcmf_fw_request_async(alt_path, fwctx, true,
++					     brcmf_fw_request_done_alt_path);
+ 		kfree(alt_path);
+ 	} else {
+-		ret = request_firmware_nowait(THIS_MODULE, true, first->path,
+-					      fwctx->dev, GFP_KERNEL, fwctx,
+-					      brcmf_fw_request_done);
++		bool nowarn = !!(first->flags & BRCMF_FW_REQF_NOWARN);
++
++		ret = brcmf_fw_request_async(first->path, fwctx, nowarn,
++					     brcmf_fw_request_done);
+ 	}
+ 	if (ret < 0)
+ 		brcmf_fw_request_done(NULL, fwctx);
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.h
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.h
+@@ -6,6 +6,7 @@
+ #define BRCMFMAC_FIRMWARE_H
+ 
+ #define BRCMF_FW_REQF_OPTIONAL		0x0001
++#define BRCMF_FW_REQF_NOWARN		0x0002
+ 
+ #define	BRCMF_FW_NAME_LEN		320
+ 
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwsignal.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwsignal.c
+@@ -340,12 +340,6 @@ enum brcmf_fws_txstatus {
+ 	BRCMF_FWS_TXSTATUS_HOST_TOSSED
+ };
+ 
+-enum brcmf_fws_fcmode {
+-	BRCMF_FWS_FCMODE_NONE,
+-	BRCMF_FWS_FCMODE_IMPLIED_CREDIT,
+-	BRCMF_FWS_FCMODE_EXPLICIT_CREDIT
+-};
+-
+ enum brcmf_fws_mac_desc_state {
+ 	BRCMF_FWS_STATE_OPEN = 1,
+ 	BRCMF_FWS_STATE_CLOSE
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwsignal.h
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwsignal.h
+@@ -29,6 +29,12 @@ enum brcmf_fws_fifo {
+ 	BRCMF_FWS_FIFO_COUNT
+ };
+ 
++enum brcmf_fws_fcmode {
++	BRCMF_FWS_FCMODE_NONE,
++	BRCMF_FWS_FCMODE_IMPLIED_CREDIT,
++	BRCMF_FWS_FCMODE_EXPLICIT_CREDIT
++};
++
+ struct brcmf_fws_info *brcmf_fws_attach(struct brcmf_pub *drvr);
+ void brcmf_fws_detach(struct brcmf_fws_info *fws);
+ void brcmf_fws_debugfs_create(struct brcmf_pub *drvr);
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/usb.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/usb.c
+@@ -23,6 +23,7 @@
+ #include "core.h"
+ #include "common.h"
+ #include "bcdc.h"
++#include "fwsignal.h"
+ 
+ 
+ #define IOCTL_RESP_TIMEOUT		msecs_to_jiffies(2000)
+@@ -158,6 +159,7 @@ struct brcmf_usbdev_info {
+ 	int image_len;
+ 
+ 	struct usb_device *usbdev;
++	struct usb_interface *intf;
+ 	struct device *dev;
+ 	struct completion dev_init_done;
+ 
+@@ -1190,17 +1192,35 @@ static const struct brcmf_bus_ops brcmf_
+ 
+ #define BRCMF_USB_FW_CODE	0
+ 
++static const char * const brcmf_usb_bcm43569_fw_names[] = {
++	"brcm/bcm43569a2-firmware.bin",
++	"bcm43569a2-firmware.bin",
++};
++
++static const char * const brcmf_usb_bcm43569_nv_names[] = {
++	"brcm/bcm43569a2.nvm",
++	"bcm43569a2.nvm",
++	"brcm/bcm43569a2.txt",
++	"bcm43569a2.txt",
++	"brcm/brcmfmac43569.txt",
++	"brcmfmac43569.txt",
++};
++
+ static int brcmf_usb_request_any(struct device *dev,
+ 				 const char * const *names, size_t count,
+-				 const struct firmware **fw_out)
++				 const struct firmware **fw_out,
++				 const char **matched_out)
+ {
+ 	size_t i;
+ 	int err = -ENOENT;
+ 
+ 	for (i = 0; i < count; i++) {
+ 		err = firmware_request_nowarn(fw_out, names[i], dev);
+-		if (!err)
++		if (!err) {
++			if (matched_out)
++				*matched_out = names[i];
+ 			return 0;
++		}
+ 	}
+ 	return err;
+ }
+@@ -1208,24 +1228,19 @@ static int brcmf_usb_request_any(struct
+ /*
+  * Boards shipped with Broadcom's bcmdhd (such as Amazon Echo Spot with
+  * BCM43569A2 on USB) store the firmware image and board NVRAM as two
+- * separate vendor files (bcm43569a2-firmware.bin and bcm43569a2.nvm)
+- * rather than a single combined brcm/brcmfmac43569.bin TRX image.
+- * When brcm/brcmfmac43569.bin is absent, assemble the USB RDL TRX v1/v2
+- * image in memory from the unit's own vendor firmware and NVRAM.
++ * separate vendor files under either brcm/ (Fire OS / standard Linux
++ * layout) or the vendor firmware root (LineageOS layout) rather than a
++ * single combined brcm/brcmfmac43569.bin TRX image. When the combined
++ * TRX image is absent, assemble the USB RDL TRX v1/v2 image in memory
++ * from the unit's own vendor firmware and NVRAM.
+  */
+ static int brcmf_usb_build_split_trx(struct brcmf_usbdev_info *devinfo,
+ 				     u8 **image_out, int *len_out)
+ {
+-	static const char * const fw_names[] = {
+-		"bcm43569a2-firmware.bin",
+-		"brcm/bcm43569a2-firmware.bin",
+-	};
+-	static const char * const nv_names[] = {
+-		"bcm43569a2.nvm",
+-		"brcm/bcm43569a2.nvm",
+-	};
+ 	const struct firmware *fw = NULL;
+ 	const struct firmware *nv = NULL;
++	const char *fw_matched = NULL;
++	const char *nv_matched = NULL;
+ 	const u8 *fw_code;
+ 	const u8 *tail = NULL;
+ 	void *nvram = NULL;
+@@ -1235,8 +1250,10 @@ static int brcmf_usb_build_split_trx(str
+ 	u32 raw_len, total_len, crc;
+ 	int ret;
+ 
+-	ret = brcmf_usb_request_any(devinfo->dev, fw_names,
+-				    ARRAY_SIZE(fw_names), &fw);
++	ret = brcmf_usb_request_any(devinfo->dev,
++				    brcmf_usb_bcm43569_fw_names,
++				    ARRAY_SIZE(brcmf_usb_bcm43569_fw_names),
++				    &fw, &fw_matched);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -1246,8 +1263,10 @@ static int brcmf_usb_build_split_trx(str
+ 		goto out_fw;
+ 	}
+ 
+-	ret = brcmf_usb_request_any(devinfo->dev, nv_names,
+-				    ARRAY_SIZE(nv_names), &nv);
++	ret = brcmf_usb_request_any(devinfo->dev,
++				    brcmf_usb_bcm43569_nv_names,
++				    ARRAY_SIZE(brcmf_usb_bcm43569_nv_names),
++				    &nv, &nv_matched);
+ 	if (ret)
+ 		goto out_fw;
+ 
+@@ -1347,8 +1366,8 @@ static int brcmf_usb_build_split_trx(str
+ 		goto out_nvram;
+ 	}
+ 
+-	brcmf_info("assembled %u-byte USB TRX v%u image (fw %u, nvram %u)\n",
+-		   total_len, ver, dlfwlen, nvram_len);
++	brcmf_info("assembled %u-byte USB TRX v%u image from %s + %s (fw %u, nvram %u)\n",
++		   total_len, ver, fw_matched, nv_matched, dlfwlen, nvram_len);
+ 	*image_out = buf;
+ 	*len_out = (int)total_len;
+ 	ret = 0;
+@@ -1421,7 +1440,15 @@ static void brcmf_usb_probe_phase2(struc
+ error:
+ 	brcmf_dbg(TRACE, "failed: dev=%s, err=%d\n", dev_name(dev), ret);
+ 	complete(&devinfo->dev_init_done);
+-	device_release_driver(dev);
++	if (devinfo->intf &&
++	    devinfo->intf->condition == USB_INTERFACE_BOUND) {
++		struct device *intf_dev = get_device(&devinfo->intf->dev);
++
++		device_release_driver(intf_dev);
++		put_device(intf_dev);
++	} else if (!devinfo->intf) {
++		device_release_driver(dev);
++	}
+ }
+ 
+ static struct brcmf_fw_request *
+@@ -1441,6 +1468,9 @@ brcmf_usb_prepare_fw_request(struct brcm
+ 		return NULL;
+ 
+ 	fwreq->items[BRCMF_USB_FW_CODE].type = BRCMF_FW_TYPE_BINARY;
++	if (devinfo->bus_pub.devid == BRCM_CC_43569_CHIP_ID ||
++	    devinfo->bus_pub.devid == BRCM_CC_43566_CHIP_ID)
++		fwreq->items[BRCMF_USB_FW_CODE].flags |= BRCMF_FW_REQF_NOWARN;
+ 
+ 	return fwreq;
+ }
+@@ -1489,6 +1519,15 @@ static int brcmf_usb_probe_cb(struct brc
+ 	if (ret < 0)
+ 		goto fail;
+ 
++	/*
++	 * BCM43569A2 USB firmware stalls STA TX queues when WLFC proptx
++	 * credit signaling is active concurrently with an AP virtual
++	 * interface. Keep host-side USB URB queueing with fcmode disabled.
++	 */
++	if (bus_pub->devid == BRCM_CC_43569_CHIP_ID ||
++	    bus_pub->devid == BRCM_CC_43566_CHIP_ID)
++		devinfo->settings->fcmode = BRCMF_FWS_FCMODE_NONE;
++
+ 	if (!brcmf_usb_dlneeded(devinfo)) {
+ 		ret = brcmf_alloc(devinfo->dev, devinfo->settings);
+ 		if (ret)
+@@ -1571,6 +1610,7 @@ brcmf_usb_probe(struct usb_interface *in
+ 		return -ENOMEM;
+ 
+ 	devinfo->usbdev = usb;
++	devinfo->intf = intf;
+ 	devinfo->dev = &usb->dev;
+ 	/* Init completion, to protect for disconnect while still loading.
+ 	 * Necessary because of the asynchronous firmware load construction

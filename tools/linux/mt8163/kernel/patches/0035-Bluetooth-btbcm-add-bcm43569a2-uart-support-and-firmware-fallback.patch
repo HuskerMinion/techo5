@@ -1,0 +1,169 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 35/35] Bluetooth: btbcm: add bcm43569a2 uart support and firmware fallback
+
+Add Broadcom BCM43569A2 UART Bluetooth support to btbcm and hci_bcm for
+MediaTek MT8163 boards such as the Amazon Echo Spot (rook):
+
+- Recognize BCM43569A2 ROM subver 0x2304 (001.003.004) in
+  bcm_uart_subver_table (with an OF compatible fallback for
+  "brcm,bcm43569a2-bt") and bind "brcm,bcm43569a2-bt" in hci_bcm with
+  bcm4354_device_data (.no_early_set_baudrate = true) so initial ROM
+  reset and patchram download run at 115200 baud before switching to
+  max-speed (3000000 baud) via 0xfc18.
+- Flag unprogrammed/default Broadcom BCM4356A2 and BCM43569A2 placeholder
+  addresses with HCI_QUIRK_INVALID_BDADDR so userspace can program the
+  unit's factory BD_ADDR via MGMT_OP_SET_PUBLIC_ADDRESS (0xfc01).
+- Search both standard upstream brcm/BCM43569A2.hcd paths and the exact
+  versioned .hcd filenames present on unit vendor firmware partitions
+  (BCM43569A2_001.003.004.0167.0215.hcd,
+  BCM43569A2_001.003.004.0142.0191.hcd, and
+  BCM43569A2_001.003.004.0126.0178_Rook.hcd) without embedding firmware
+  in the kernel image.
+- When hci_bcm is built into the kernel (CONFIG_MODULES=n) and serdev
+  probes before userspace mounts the vendor firmware partition, arm
+  HCI_QUIRK_NON_PERSISTENT_SETUP while fw_load_done is false and clear
+  it once patchram loads so the next userspace HCI_UP retries patchram
+  download and switches to operational baud rate cleanly.
+
+Origin: TECHO5 stage A2 (BCM43569A2 UART Bluetooth)
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/bluetooth/btbcm.c b/drivers/bluetooth/btbcm.c
+--- a/drivers/bluetooth/btbcm.c
++++ b/drivers/bluetooth/btbcm.c
+@@ -31,9 +31,13 @@
+ #define BDADDR_BCM4334B0 (&(bdaddr_t) {{0x00, 0x00, 0x00, 0xb0, 0x34, 0x43}})
+ #define BDADDR_BCM4345C5 (&(bdaddr_t) {{0xac, 0x1f, 0x00, 0xc5, 0x45, 0x43}})
+ #define BDADDR_BCM43341B (&(bdaddr_t) {{0xac, 0x1f, 0x00, 0x1b, 0x34, 0x43}})
++#define BDADDR_BCM4356A2 (&(bdaddr_t) {{0x00, 0x00, 0x00, 0xa2, 0x56, 0x43}})
++#define BDADDR_BCM4356A2_ALT (&(bdaddr_t) {{0xac, 0x1f, 0x00, 0xa2, 0x56, 0x43}})
++#define BDADDR_BCM43569A2 (&(bdaddr_t) {{0x00, 0x00, 0x20, 0x9a, 0x56, 0x43}})
++#define BDADDR_BCM43569A2_ALT (&(bdaddr_t) {{0xac, 0x1f, 0x00, 0x9a, 0x56, 0x43}})
+ 
+ #define BCM_FW_NAME_LEN			64
+-#define BCM_FW_NAME_COUNT_MAX		4
++#define BCM_FW_NAME_COUNT_MAX		12
+ /* For kmalloc-ing the fw-name array instead of putting it on the stack */
+ typedef char bcm_fw_name[BCM_FW_NAME_LEN];
+ 
+@@ -121,7 +125,8 @@ int btbcm_check_bdaddr(struct hci_dev *hdev)
+ 	 * The address AA:AA:AA:AA:AA:AA indicates a BCM43430A1 controller
+ 	 * with no configured address.
+ 	 */
+-	if (!bacmp(&bda->bdaddr, BDADDR_BCM20702A0) ||
++	if (!bacmp(&bda->bdaddr, BDADDR_ANY) ||
++	    !bacmp(&bda->bdaddr, BDADDR_BCM20702A0) ||
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM20702A1) ||
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM2076B1) ||
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM4324B3) ||
+@@ -130,7 +135,11 @@ int btbcm_check_bdaddr(struct hci_dev *hdev)
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM4345C5) ||
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM43430A0) ||
+ 	    !bacmp(&bda->bdaddr, BDADDR_BCM43430A1) ||
+-	    !bacmp(&bda->bdaddr, BDADDR_BCM43341B)) {
++	    !bacmp(&bda->bdaddr, BDADDR_BCM43341B) ||
++	    !bacmp(&bda->bdaddr, BDADDR_BCM4356A2) ||
++	    !bacmp(&bda->bdaddr, BDADDR_BCM4356A2_ALT) ||
++	    !bacmp(&bda->bdaddr, BDADDR_BCM43569A2) ||
++	    !bacmp(&bda->bdaddr, BDADDR_BCM43569A2_ALT)) {
+ 		/* Try falling back to BDADDR EFI variable */
+ 		if (btbcm_set_bdaddr_from_efi(hdev) != 0) {
+ 			bt_dev_info(hdev, "BCM: Using default device address (%pMR)",
+@@ -506,6 +515,7 @@ static const struct bcm_subver_table bcm_uart_subver_table[] = {
+ 	{ 0x2209, "BCM43430A1"  },	/* 001.002.009 */
+ 	{ 0x6119, "BCM4345C0"	},	/* 003.001.025 */
+ 	{ 0x6606, "BCM4345C5"	},	/* 003.006.006 */
++	{ 0x2304, "BCM43569A2"	},	/* 001.003.004 */
+ 	{ 0x230f, "BCM4356A2"	},	/* 001.003.015 */
+ 	{ 0x220e, "BCM20702A1"  },	/* 001.002.014 */
+ 	{ 0x420d, "BCM4349B1"	},	/* 002.002.013 */
+@@ -534,6 +544,15 @@ static const struct bcm_subver_table bcm_usb_subver_table[] = {
+ 	{ }
+ };
+ 
++static const char * const bcm43569a2_uart_fw_names[] = {
++	"BCM43569A2.hcd",
++	"BCM43569A2_001.003.004.0167.0215.hcd",
++	"brcm/BCM43569A2_001.003.004.0167.0215.hcd",
++	"BCM43569A2_001.003.004.0142.0191.hcd",
++	"brcm/BCM43569A2_001.003.004.0142.0191.hcd",
++	"BCM43569A2_001.003.004.0126.0178_Rook.hcd",
++};
++
+ /*
+  * This currently only looks up the device tree board appendix,
+  * but can be expanded to other mechanisms.
+@@ -622,6 +641,11 @@ int btbcm_initialize(struct hci_dev *hdev, bool *fw_load_done, bool use_autobaud
+ 		}
+ 	}
+ 
++	if (!hw_name && hdev->bus != HCI_USB && hdev->dev.parent &&
++	    of_device_is_compatible(hdev->dev.parent->of_node,
++				    "brcm,bcm43569a2-bt"))
++		hw_name = "BCM43569A2";
++
+ 	bt_dev_info(hdev, "%s (%3.3u.%3.3u.%3.3u) build %4.4u",
+ 		    hw_name ? hw_name : "BCM", (subver & 0xe000) >> 13,
+ 		    (subver & 0x1f00) >> 8, (subver & 0x00ff), rev & 0x0fff);
+@@ -642,7 +666,7 @@ int btbcm_initialize(struct hci_dev *hdev, bool *fw_load_done, bool use_autobaud
+ 		snprintf(postfix, sizeof(postfix), "-%4.4x-%4.4x", vid, pid);
+ 	}
+ 
+-	fw_name = kmalloc(BCM_FW_NAME_COUNT_MAX * BCM_FW_NAME_LEN, GFP_KERNEL);
++	fw_name = kcalloc(BCM_FW_NAME_COUNT_MAX, BCM_FW_NAME_LEN, GFP_KERNEL);
+ 	if (!fw_name)
+ 		return -ENOMEM;
+ 
+@@ -655,6 +679,18 @@ int btbcm_initialize(struct hci_dev *hdev, bool *fw_load_done, bool use_autobaud
+ 		snprintf(fw_name[fw_name_count], BCM_FW_NAME_LEN,
+ 			 "brcm/%s%s.hcd", hw_name, postfix);
+ 		fw_name_count++;
++
++		if (hdev->bus != HCI_USB && !strcmp(hw_name, "BCM43569A2")) {
++			size_t j;
++
++			for (j = 0; j < ARRAY_SIZE(bcm43569a2_uart_fw_names) &&
++			     fw_name_count < BCM_FW_NAME_COUNT_MAX - 2; j++) {
++				strscpy(fw_name[fw_name_count],
++					bcm43569a2_uart_fw_names[j],
++					BCM_FW_NAME_LEN);
++				fw_name_count++;
++			}
++		}
+ 	}
+ 
+ 	if (board_name) {
+diff --git a/drivers/bluetooth/hci_bcm.c b/drivers/bluetooth/hci_bcm.c
+--- a/drivers/bluetooth/hci_bcm.c
++++ b/drivers/bluetooth/hci_bcm.c
+@@ -596,8 +596,19 @@ static int bcm_setup(struct hci_uart *hu)
+ 	if (err)
+ 		return err;
+ 
+-	if (!fw_load_done)
++	if (!fw_load_done) {
++		/* Built-in serdev drivers probe before userspace mounts the
++		 * vendor firmware store. Arm HCI_QUIRK_NON_PERSISTENT_SETUP
++		 * until patchram loads so the next HCI_UP retries setup().
++		 */
++		if (hu->serdev)
++			hci_set_quirk(hu->hdev,
++				      HCI_QUIRK_NON_PERSISTENT_SETUP);
+ 		return 0;
++	}
++
++	if (hu->serdev)
++		hci_clear_quirk(hu->hdev, HCI_QUIRK_NON_PERSISTENT_SETUP);
+ 
+ 	/* Init speed if any */
+ 	if (bcm->dev && bcm->dev->init_speed)
+@@ -1596,6 +1607,7 @@ static const struct of_device_id bcm_bluetooth_of_match[] = {
+ 	{ .compatible = "brcm,bcm43438-bt", .data = &bcm43438_device_data },
+ 	{ .compatible = "brcm,bcm4349-bt", .data = &bcm43438_device_data },
+ 	{ .compatible = "brcm,bcm43540-bt", .data = &bcm4354_device_data },
++	{ .compatible = "brcm,bcm43569a2-bt", .data = &bcm4354_device_data },
+ 	{ .compatible = "brcm,bcm4335a0" },
+ 	{ .compatible = "cypress,cyw4373a0-bt", .data = &cyw4373a0_device_data },
+ 	{ .compatible = "infineon,cyw55572-bt", .data = &cyw55572_device_data },

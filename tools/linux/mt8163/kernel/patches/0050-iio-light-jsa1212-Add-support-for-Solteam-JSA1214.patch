@@ -1,0 +1,261 @@
+From: Jack Matthews <jack@jackmatthe.ws>
+Date: Thu, 26 Feb 2026 15:02:48 -0500
+Subject: [PATCH 50/54] iio: light: jsa1212: Add support for Solteam JSA1214
+
+Add the Solteam vendor prefix, DT binding schema, and IIO driver support
+for the Solteam JSA1214 ambient light sensor (chip ID 0x21, ALS-only
+channel without proximity, and optional vdd regulator supply).
+
+Rebase adjustments for Linux 6.18.56:
+- Preserve i2c_set_clientdata(client, indio_dev) so remove, suspend, and
+  resume do not dereference a NULL clientdata pointer.
+- Keep direct jsa1212_acpi_match assignment (avoiding ACPI_PTR unused
+  variable warnings on ARM64 builds without CONFIG_ACPI).
+- Add "jsa1214" to jsa1212_id[] and clean up tab indentation.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (fa9c9092b2b7, e61dcfcc14b2, d029d25f9492)
+Credit: Jack Matthews <jack@jackmatthe.ws>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A3)
+Signed-off-by: Jack Matthews <jack@jackmatthe.ws>
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/Documentation/devicetree/bindings/iio/light/solteam,jsa1212.yaml b/Documentation/devicetree/bindings/iio/light/solteam,jsa1212.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/iio/light/solteam,jsa1212.yaml
+@@ -0,0 +1,43 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/iio/light/solteam,jsa1212.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Solteam Opto JSA1212/JSA1214 I2C Proximity and Light Sensor
++
++maintainers:
++  - Jack Matthews <jack@jackmatthe.ws>
++
++allOf:
++  - $ref: ../common.yaml#
++
++properties:
++  compatible:
++    enum:
++      - solteam,jsa1212
++      - solteam,jsa1214
++
++  reg:
++    maxItems: 1
++
++  vdd-supply: true
++
++additionalProperties: false
++
++required:
++  - compatible
++  - reg
++
++examples:
++  - |
++    i2c {
++        #address-cells = <1>;
++        #size-cells = <0>;
++
++        light-sensor@44 {
++            compatible = "solteam,jsa1214";
++            reg = <0x44>;
++            vdd-supply = <&mt6323_vcn28_reg>;
++        };
++    };
+diff --git a/Documentation/devicetree/bindings/vendor-prefixes.yaml b/Documentation/devicetree/bindings/vendor-prefixes.yaml
+--- a/Documentation/devicetree/bindings/vendor-prefixes.yaml
++++ b/Documentation/devicetree/bindings/vendor-prefixes.yaml
+@@ -1503,6 +1503,8 @@
+     description: SolidRun
+   "^solomon,.*":
+     description: Solomon Systech Limited
++  "^solteam,.*":
++    description: Solteam Electronics Co, Ltd.
+   "^somfy,.*":
+     description: Somfy Systems Inc.
+   "^sony,.*":
+diff --git a/drivers/iio/light/jsa1212.c b/drivers/iio/light/jsa1212.c
+--- a/drivers/iio/light/jsa1212.c
++++ b/drivers/iio/light/jsa1212.c
+@@ -17,10 +17,13 @@
+ #include <linux/i2c.h>
+ #include <linux/mutex.h>
+ #include <linux/regmap.h>
++#include <linux/regulator/consumer.h>
++
+ #include <linux/iio/iio.h>
+ #include <linux/iio/sysfs.h>
+ 
+ /* JSA1212 reg address */
++#define JSA1212_ID_REG			0x00
+ #define JSA1212_CONF_REG		0x01
+ #define JSA1212_INT_REG			0x02
+ #define JSA1212_PXS_LT_REG		0x03
+@@ -112,15 +115,28 @@
+ 	JSA1212_OPMODE_PXS_EN,
+ };
+ 
++enum {
++	jsa1212 = 0,
++	jsa1214,
++};
++
++struct jsa1212_chip_info {
++	const char *name;
++	u8 chipid;
++	const struct iio_chan_spec *channels;
++	int num_channels;
++};
++
+ struct jsa1212_data {
+ 	struct i2c_client *client;
+ 	struct mutex lock;
++	const struct jsa1212_chip_info *chip_info;
+ 	u8 als_rng_idx;
+ 	bool als_en; /* ALS enable status */
+ 	bool pxs_en; /* proximity enable status */
+ 	struct regmap *regmap;
+ };
+ 
+ /* ALS range idx to val mapping */
+ static const int jsa1212_als_range_val[] = {2048, 1024, 512, 256, 128,
+ 						128, 128, 128};
+@@ -261,10 +277,33 @@
+ 	}
+ };
+ 
++static const struct iio_chan_spec jsa1214_channels[] = {
++	{
++		.type = IIO_LIGHT,
++		.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) |
++			BIT(IIO_CHAN_INFO_SCALE),
++	}
++};
++
+ static const struct iio_info jsa1212_info = {
+ 	.read_raw		= &jsa1212_read_raw,
+ };
+ 
++static const struct jsa1212_chip_info jsa1212_chip_info_tbl[] = {
++	[jsa1212] = {
++		.name = JSA1212_DRIVER_NAME,
++		.chipid = 0x00,
++		.channels = jsa1212_channels,
++		.num_channels = ARRAY_SIZE(jsa1212_channels),
++	},
++	[jsa1214] = {
++		.name = "jsa1214",
++		.chipid = 0x21,
++		.channels = jsa1214_channels,
++		.num_channels = ARRAY_SIZE(jsa1214_channels),
++	},
++};
++
+ static int jsa1212_chip_init(struct jsa1212_data *data)
+ {
+ 	int ret;
+@@ -311,34 +350,50 @@
+ {
+ 	struct jsa1212_data *data;
+ 	struct iio_dev *indio_dev;
+-	struct regmap *regmap;
+-	int ret;
++	int chipid_raw, ret;
+ 
+ 	indio_dev = devm_iio_device_alloc(&client->dev, sizeof(*data));
+ 	if (!indio_dev)
+ 		return -ENOMEM;
+ 
+-	regmap = devm_regmap_init_i2c(client, &jsa1212_regmap_config);
+-	if (IS_ERR(regmap)) {
+-		dev_err(&client->dev, "Regmap initialization failed.\n");
+-		return PTR_ERR(regmap);
+-	}
+-
+ 	data = iio_priv(indio_dev);
+-
+ 	i2c_set_clientdata(client, indio_dev);
+ 	data->client = client;
+-	data->regmap = regmap;
++
++	data->regmap = devm_regmap_init_i2c(client, &jsa1212_regmap_config);
++	if (IS_ERR(data->regmap))
++		return dev_err_probe(&client->dev, PTR_ERR(data->regmap),
++				     "Regmap initialization failed\n");
++
++	data->chip_info = i2c_get_match_data(client);
++	if (!data->chip_info)
++		return dev_err_probe(&client->dev, -ENODEV,
++				     "Could not find matching chip data\n");
+ 
+ 	mutex_init(&data->lock);
+ 
+-	ret = jsa1212_chip_init(data);
++	ret = devm_regulator_get_enable_optional(&client->dev, "vdd");
++	if (ret < 0 && ret != -ENODEV)
++		return dev_err_probe(&client->dev, ret,
++				     "Failed to get regulator\n");
++
++	ret = regmap_read(data->regmap, JSA1212_ID_REG, &chipid_raw);
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	indio_dev->channels = jsa1212_channels;
+-	indio_dev->num_channels = ARRAY_SIZE(jsa1212_channels);
+-	indio_dev->name = JSA1212_DRIVER_NAME;
++	if (chipid_raw != data->chip_info->chipid) {
++		dev_err(&client->dev, "ID mismatch: got 0x%x, expected 0x%x\n",
++			chipid_raw, data->chip_info->chipid);
++		return -ENODEV;
++	}
++
++	ret = jsa1212_chip_init(data);
++	if (ret < 0)
++		return dev_err_probe(&client->dev, ret, "chip init failed\n");
++
++	indio_dev->channels = data->chip_info->channels;
++	indio_dev->num_channels = data->chip_info->num_channels;
++	indio_dev->name = data->chip_info->name;
+ 	indio_dev->modes = INDIO_DIRECT_MODE;
+ 
+ 	indio_dev->info = &jsa1212_info;
+@@ -422,22 +477,31 @@
+ 				jsa1212_resume);
+ 
+ static const struct acpi_device_id jsa1212_acpi_match[] = {
+-	{"JSA1212", 0},
++	{ "JSA1212", (kernel_ulong_t)&jsa1212_chip_info_tbl[jsa1212] },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(acpi, jsa1212_acpi_match);
+ 
+ static const struct i2c_device_id jsa1212_id[] = {
+-	{ JSA1212_DRIVER_NAME },
++	{ JSA1212_DRIVER_NAME, (kernel_ulong_t)&jsa1212_chip_info_tbl[jsa1212] },
++	{ "jsa1214", (kernel_ulong_t)&jsa1212_chip_info_tbl[jsa1214] },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(i2c, jsa1212_id);
+ 
++static const struct of_device_id jsa1212_of_match[] = {
++	{ .compatible = "solteam,jsa1212", .data = &jsa1212_chip_info_tbl[jsa1212] },
++	{ .compatible = "solteam,jsa1214", .data = &jsa1212_chip_info_tbl[jsa1214] },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, jsa1212_of_match);
++
+ static struct i2c_driver jsa1212_driver = {
+ 	.driver = {
+ 		.name	= JSA1212_DRIVER_NAME,
+ 		.pm	= pm_sleep_ptr(&jsa1212_pm_ops),
+ 		.acpi_match_table = jsa1212_acpi_match,
++		.of_match_table = jsa1212_of_match,
+ 	},
+ 	.probe		= jsa1212_probe,
+ 	.remove		= jsa1212_remove,

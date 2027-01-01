@@ -1,0 +1,2420 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 09:35:00 -0700
+Subject: [PATCH 19/22] media: i2c: Add GC0312, OV02B10 and MT8163 OV9734 camera sensor support
+
+Support all three MT8163 camera sensors across the Echo Spot and Echo Show
+product family:
+
+1. GalaxyCore GC0312 (drivers/media/i2c/gc0312.c, CONFIG_VIDEO_GC0312):
+   Hardened V4L2 CCI subdev driver for the 640x480 VGA Raw Bayer
+   (SRGGB8_1X8) parallel DVP sensor in 1st-gen Echo Spot ("rook").
+
+2. OmniVision OV02B10 (drivers/media/i2c/ov02b10.c, CONFIG_VIDEO_OV02B10):
+   Hardened V4L2 CCI subdev driver for the 1600x1200 UXGA 10-bit Raw
+   Bayer (SRGGB10_1X10 with HV mirror 0x12 = 0x03) 1-lane MIPI CSI-2
+   sensor in 2nd-gen Echo Show 5 ("cronos"), supporting 24 MHz XVCLK,
+   page-switched dummy-line / shutter / analog-gain latching (0xfd/0xfe),
+   and VBLANK extension up to 32766 lines (>= 16000-line ~0.43 s frames).
+
+3. OmniVision OV9734 (drivers/media/i2c/ov9734.c, CONFIG_VIDEO_OV9734):
+   Extend the upstream OV9734 driver with Devicetree ("omnivision,ov9734"),
+   24 MHz XVCLK PLL configuration (0x3081 = 0x3c -> 360 Mbps/lane, 180 MHz
+   link frequency, 36 MHz pixel rate), 1280x720 @ 30 fps SBGGR10_1X10 mode
+   (0x3820 = 0x14 vertical mirror), bulk regulators (dovdd/avdd/dvdd), and
+   optional reset/powerdown GPIOs for 1st-gen Echo Show 8 ("crown") and
+   1st-gen Echo Show 5 ("checkers"), while preserving 19.2 MHz ACPI.
+
+Hardened per TECHO5 mainline Rule 11: zero debugfs, zero procfs, zero
+module_param or vidioc_g/s_register debug hooks.
+
+Origin: TECHO5 MT8163 stage A5 (Amazon rook 3.18 / show5g2 & show8 4.9 GPL)
+Credit: MediaTek Inc., OmniVision Technologies, Intel Corp., Hans de Goede
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -79,6 +79,18 @@
+ 
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called gc0310.
++
++config VIDEO_GC0312
++	tristate "GalaxyCore GC0312 sensor support"
++	depends on I2C && VIDEO_DEV
++	depends on GPIOLIB
++	select V4L2_CCI_I2C
++	help
++	  This is a Video4Linux2 sensor-level driver for the GalaxyCore
++	  GC0312 640x480 VGA parallel DVP camera sensor.
++
++	  To compile this driver as a module, choose M here: the
++	  module will be called gc0312.
+ 
+ config VIDEO_GC05A2
+ 	tristate "GalaxyCore gc05a2 sensor support"
+@@ -379,6 +391,17 @@
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called ov02a10.
+ 
++config VIDEO_OV02B10
++	tristate "OmniVision OV02B10 sensor support"
++	depends on I2C && VIDEO_DEV
++	select V4L2_CCI_I2C
++	help
++	  This is a Video4Linux2 sensor driver for the OmniVision
++	  OV02B10 2MP MIPI CSI-2 camera sensor.
++
++	  To compile this driver as a module, choose M here: the
++	  module will be called ov02b10.
++
+ config VIDEO_OV02E10
+ 	tristate "OmniVision OV02E10 sensor support"
+ 	select V4L2_CCI_I2C
+@@ -689,7 +712,6 @@
+ 
+ config VIDEO_OV9734
+ 	tristate "OmniVision OV9734 sensor support"
+-	depends on ACPI || COMPILE_TEST
+ 	help
+ 	  This is a Video4Linux2 sensor driver for the OmniVision
+ 	  OV9734 camera.
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -39,6 +39,7 @@
+ obj-$(CONFIG_VIDEO_ET8EK8) += et8ek8/
+ obj-$(CONFIG_VIDEO_GC0308) += gc0308.o
+ obj-$(CONFIG_VIDEO_GC0310) += gc0310.o
++obj-$(CONFIG_VIDEO_GC0312) += gc0312.o
+ obj-$(CONFIG_VIDEO_GC05A2) += gc05a2.o
+ obj-$(CONFIG_VIDEO_GC08A3) += gc08a3.o
+ obj-$(CONFIG_VIDEO_GC2145) += gc2145.o
+@@ -85,6 +86,7 @@
+ obj-$(CONFIG_VIDEO_OG0VE1B) += og0ve1b.o
+ obj-$(CONFIG_VIDEO_OV01A10) += ov01a10.o
+ obj-$(CONFIG_VIDEO_OV02A10) += ov02a10.o
++obj-$(CONFIG_VIDEO_OV02B10) += ov02b10.o
+ obj-$(CONFIG_VIDEO_OV02C10) += ov02c10.o
+ obj-$(CONFIG_VIDEO_OV02E10) += ov02e10.o
+ obj-$(CONFIG_VIDEO_OV08D10) += ov08d10.o
+diff --git a/drivers/media/i2c/gc0312.c b/drivers/media/i2c/gc0312.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/media/i2c/gc0312.c
+@@ -0,0 +1,793 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * V4L2 subdev driver for the GalaxyCore GC0312 VGA Raw Bayer sensor.
++ *
++ * Register sequences and 4-band analog/digital gain table derived from
++ * MediaTek / Amazon Echo Spot 3.18 GPL kernel source (gc0312mipi_Sensor.c
++ * and rook/kd_camera_hw.c, Copyright (C) 2015 MediaTek Inc.).
++ * V4L2 CCI and active-state subdev structure modeled on drivers/media/i2c/gc0310.c.
++ */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/device.h>
++#include <linux/err.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/minmax.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/pm_runtime.h>
++#include <linux/regmap.h>
++#include <linux/regulator/consumer.h>
++
++#include <media/v4l2-cci.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-device.h>
++#include <media/v4l2-fwnode.h>
++#include <media/v4l2-subdev.h>
++
++#define GC0312_CHIP_ID			0xb310
++
++#define GC0312_NATIVE_WIDTH		648
++#define GC0312_NATIVE_HEIGHT		488
++#define GC0312_ACTIVE_WIDTH		640
++#define GC0312_ACTIVE_HEIGHT		480
++
++/*
++ * With a 24 MHz external master clock and PLL settings f7=0x1b, f8=0x04,
++ * f9=0x0e, fa=0x11, GC0312 runs its pixel clock at 15 MHz:
++ *   line_length  = win_width (648) + hblank (280) + sh_delay (42) + 4 = 974
++ *   frame_length = win_height (488) + vb (16) = 504  (~30.55 fps)
++ */
++#define GC0312_XCLK_FREQ		24000000UL
++#define GC0312_PIXEL_RATE		15000000
++#define GC0312_LINE_LENGTH		974
++#define GC0312_HBLANK_DEFAULT		(GC0312_LINE_LENGTH - GC0312_ACTIVE_WIDTH)
++
++#define GC0312_VBLANK_OFFSET		(GC0312_NATIVE_HEIGHT - GC0312_ACTIVE_HEIGHT)
++#define GC0312_VBLANK_MIN		16
++#define GC0312_VBLANK_DEFAULT		24
++#define GC0312_VBLANK_MAX		(4095 - GC0312_ACTIVE_HEIGHT)
++
++#define GC0312_EXPOSURE_MIN		6
++#define GC0312_EXPOSURE_MAX_HW		4095
++
++/* Gain scale in 1/64 units (64 = 1.0x, 1024 = 16.0x). */
++#define GC0312_GAIN_MIN			64
++#define GC0312_GAIN_MAX			1024
++#define GC0312_GAIN_DEFAULT		64
++#define GC0312_ANALOG_GAIN_1		64
++#define GC0312_ANALOG_GAIN_2		87
++#define GC0312_ANALOG_GAIN_3		125
++#define GC0312_ANALOG_GAIN_4		167
++
++/* Page 0 registers (selected via 0xfe = 0x00). */
++#define GC0312_REG_EXPOSURE		CCI_REG16(0x03)
++#define GC0312_REG_VBLANK		CCI_REG16(0x07)
++#define GC0312_REG_ANALOG_GAIN		CCI_REG8(0x48)
++#define GC0312_REG_TEST_PATTERN		CCI_REG8(0x4c)
++#define GC0312_TEST_PATTERN_OFF		0xa0
++#define GC0312_TEST_PATTERN_BARS	0xa1
++#define GC0312_REG_PREGAIN		CCI_REG8(0x71)
++#define GC0312_REG_CHIP_ID		CCI_REG16(0xf0)
++#define GC0312_REG_OUT_EN		CCI_REG8(0xf3)
++#define GC0312_OUT_EN_ALL		0xff
++#define GC0312_OUT_EN_DISABLE		0x00
++#define GC0312_REG_PAGE_SEL		CCI_REG8(0xfe)
++#define GC0312_PAGE_0			0x00
++
++struct gc0312 {
++	struct device *dev;
++	struct v4l2_subdev sd;
++	struct media_pad pad;
++
++	struct regmap *regmap;
++	struct clk *xclk;
++	struct regulator *vcamio;
++	struct regulator *vcama;
++	struct gpio_desc *powerdown;
++	struct gpio_desc *reset;
++
++	struct {
++		struct v4l2_ctrl_handler handler;
++		struct v4l2_ctrl *exposure;
++		struct v4l2_ctrl *gain;
++		struct v4l2_ctrl *pixel_rate;
++		struct v4l2_ctrl *hblank;
++		struct v4l2_ctrl *vblank;
++		struct v4l2_ctrl *test_pattern;
++	} ctrls;
++};
++
++static inline struct gc0312 *to_gc0312(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct gc0312, sd);
++}
++
++static const struct reg_sequence gc0312_init_regs[] = {
++	/* Soft reset & 24 MHz -> 15 MHz PCLK PLL setup */
++	{ 0xfe, 0xf0 },
++	{ 0xfe, 0xf0 },
++	{ 0xfc, 0x0e },
++	{ 0xfc, 0x0e },
++	{ 0xf2, 0x07 }, /* Enable PCLK, HSYNC, VSYNC outputs */
++	{ 0xf3, 0x00 }, /* Keep parallel data bus tri-stated until stream-on */
++	{ 0xf7, 0x1b },
++	{ 0xf8, 0x04 },
++	{ 0xf9, 0x0e },
++	{ 0xfa, 0x11 },
++
++	/* CISCTL timing & analog bias */
++	{ 0x00, 0x2f },
++	{ 0x01, 0x0f },
++	{ 0x02, 0x04 },
++	{ 0x4f, 0x00 }, /* Internal AEC off; controlled via V4L2 controls */
++	{ 0xfe, 0x01 },
++	{ 0x0a, 0x45 },
++	{ 0xfe, 0x00 },
++	{ 0x48, 0x00 },
++	{ 0x03, 0x01 },
++	{ 0x04, 0xf8 },
++	{ 0x05, 0x01 }, /* Horizontal blanking = 0x0118 (280) -> line = 974 */
++	{ 0x06, 0x18 },
++	{ 0x07, 0x00 }, /* Vertical blanking = 0x0010 (16) -> frame = 504 */
++	{ 0x08, 0x10 },
++	{ 0x09, 0x00 },
++	{ 0x0a, 0x00 },
++	{ 0x0b, 0x00 },
++	{ 0x0c, 0x00 },
++	{ 0x0d, 0x01 }, /* Window height = 0x01e8 (488) */
++	{ 0x0e, 0xe8 },
++	{ 0x0f, 0x02 }, /* Window width = 0x0288 (648) */
++	{ 0x10, 0x88 },
++	{ 0x16, 0x00 },
++	{ 0x17, 0x14 },
++	{ 0x18, 0x1a },
++	{ 0x19, 0x14 },
++	{ 0x1b, 0x48 },
++	{ 0x1c, 0x6c },
++	{ 0x1e, 0x6b },
++	{ 0x1f, 0x28 },
++	{ 0x20, 0x8b },
++	{ 0x21, 0x49 },
++	{ 0x22, 0xd0 },
++	{ 0x23, 0x04 },
++	{ 0x24, 0x16 },
++	{ 0x34, 0x20 },
++
++	/* Black-level calibration (BLK) */
++	{ 0x26, 0x23 },
++	{ 0x28, 0xff },
++	{ 0x29, 0x00 },
++	{ 0x32, 0x04 },
++	{ 0x33, 0x10 },
++	{ 0x37, 0x20 },
++	{ 0x38, 0x10 },
++	{ 0x47, 0x80 },
++	{ 0x4e, 0x66 },
++	{ 0xa8, 0x02 },
++	{ 0xa9, 0x80 },
++
++	/* Raw Bayer output & 640x480 crop window */
++	{ 0x40, 0x02 },
++	{ 0x41, 0x01 },
++	{ 0x42, 0x00 },
++	{ 0x44, 0x17 }, /* Raw Bayer output mode */
++	{ 0x45, 0x00 },
++	{ 0x46, 0x32 }, /* Active-high HSYNC/VSYNC polarity */
++	{ 0x49, 0x03 },
++	{ 0x4c, 0xa0 },
++	{ 0x4d, 0x01 },
++	{ 0x50, 0x01 }, /* Enable output crop window */
++	{ 0x54, 0x04 }, /* Crop origin -> SRGGB8 Bayer phase */
++	{ 0x55, 0x01 }, /* Crop height = 0x01e0 (480) */
++	{ 0x56, 0xe0 },
++	{ 0x57, 0x02 }, /* Crop width = 0x0280 (640) */
++	{ 0x58, 0x80 },
++
++	/* Base channel gains */
++	{ 0x70, 0x70 },
++	{ 0x71, 0x20 },
++	{ 0x72, 0x40 },
++	{ 0x5a, 0x84 },
++	{ 0x5b, 0xc9 },
++	{ 0x5c, 0xed },
++	{ 0x77, 0x40 },
++	{ 0x78, 0x40 },
++	{ 0x79, 0x40 },
++
++	{ 0xfe, 0x01 },
++	{ 0x3e, 0x40 },
++	{ 0x3f, 0x57 },
++	{ 0x40, 0x7d },
++	{ 0x44, 0x02 },
++
++	/* Defect pixel & dark-sun clamping */
++	{ 0xfe, 0x00 },
++	{ 0x80, 0xc1 },
++	{ 0x84, 0x10 },
++	{ 0x86, 0x50 },
++	{ 0x87, 0x30 },
++	{ 0x88, 0x15 },
++	{ 0x89, 0xf0 },
++	{ 0xdd, 0x00 },
++
++	{ 0xfe, 0x01 },
++	{ 0x45, 0xf7 },
++	{ 0x46, 0xff },
++	{ 0x47, 0x15 },
++	{ 0x48, 0x03 },
++	{ 0x4f, 0x60 },
++
++	/* Explicitly disable MIPI CSI-2 PHY (Page 3) for parallel DVP operation */
++	{ 0xfe, 0x03 },
++	{ 0x01, 0x00 },
++	{ 0x02, 0x00 },
++	{ 0x10, 0x00 },
++	{ 0x15, 0x00 },
++	{ 0xfe, 0x00 },
++};
++
++static const char * const gc0312_test_pattern_menu[] = {
++	"Disabled",
++	"Color Bars",
++};
++
++static int gc0312_set_gain(struct gc0312 *sensor, u32 gain)
++{
++	u8 again;
++	u32 dgain;
++	int ret = 0;
++
++	gain = clamp_val(gain, GC0312_GAIN_MIN, GC0312_GAIN_MAX);
++
++	if (gain < GC0312_ANALOG_GAIN_2) {
++		again = 0x00;
++		dgain = gain / 2;
++	} else if (gain < GC0312_ANALOG_GAIN_3) {
++		again = 0x01;
++		dgain = (32 * gain) / GC0312_ANALOG_GAIN_2;
++	} else if (gain < GC0312_ANALOG_GAIN_4) {
++		again = 0x02;
++		dgain = (32 * gain) / GC0312_ANALOG_GAIN_3;
++	} else {
++		again = 0x03;
++		dgain = min_t(u32, (32 * gain) / GC0312_ANALOG_GAIN_4, 255);
++	}
++
++	cci_write(sensor->regmap, GC0312_REG_PAGE_SEL, GC0312_PAGE_0, &ret);
++	cci_write(sensor->regmap, GC0312_REG_ANALOG_GAIN, again, &ret);
++	cci_write(sensor->regmap, GC0312_REG_PREGAIN, (u8)dgain, &ret);
++	return ret;
++}
++
++static int gc0312_update_exposure_range(struct gc0312 *sensor)
++{
++	s32 exp_max = min_t(s32,
++			    GC0312_ACTIVE_HEIGHT + sensor->ctrls.vblank->val,
++			    GC0312_EXPOSURE_MAX_HW);
++	s32 exp_def = min_t(s32, 504, exp_max);
++
++	return __v4l2_ctrl_modify_range(sensor->ctrls.exposure,
++					GC0312_EXPOSURE_MIN, exp_max, 1,
++					exp_def);
++}
++
++static int gc0312_s_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct gc0312 *sensor =
++		container_of(ctrl->handler, struct gc0312, ctrls.handler);
++	int ret = 0;
++
++	if (ctrl->id == V4L2_CID_VBLANK) {
++		ret = gc0312_update_exposure_range(sensor);
++		if (ret)
++			return ret;
++	}
++
++	if (!pm_runtime_get_if_in_use(sensor->dev))
++		return 0;
++
++	switch (ctrl->id) {
++	case V4L2_CID_EXPOSURE:
++		cci_write(sensor->regmap, GC0312_REG_PAGE_SEL,
++			  GC0312_PAGE_0, &ret);
++		cci_write(sensor->regmap, GC0312_REG_EXPOSURE,
++			  ctrl->val, &ret);
++		break;
++	case V4L2_CID_ANALOGUE_GAIN:
++		ret = gc0312_set_gain(sensor, ctrl->val);
++		break;
++	case V4L2_CID_VBLANK:
++		cci_write(sensor->regmap, GC0312_REG_PAGE_SEL,
++			  GC0312_PAGE_0, &ret);
++		cci_write(sensor->regmap, GC0312_REG_VBLANK,
++			  ctrl->val - GC0312_VBLANK_OFFSET, &ret);
++		break;
++	case V4L2_CID_TEST_PATTERN:
++		cci_write(sensor->regmap, GC0312_REG_PAGE_SEL,
++			  GC0312_PAGE_0, &ret);
++		cci_write(sensor->regmap, GC0312_REG_TEST_PATTERN,
++			  ctrl->val ? GC0312_TEST_PATTERN_BARS :
++				      GC0312_TEST_PATTERN_OFF,
++			  &ret);
++		break;
++	default:
++		ret = -EINVAL;
++		break;
++	}
++
++	pm_runtime_put(sensor->dev);
++	return ret;
++}
++
++static const struct v4l2_ctrl_ops gc0312_ctrl_ops = {
++	.s_ctrl = gc0312_s_ctrl,
++};
++
++static void gc0312_fill_format(struct v4l2_mbus_framefmt *fmt)
++{
++	memset(fmt, 0, sizeof(*fmt));
++	fmt->width = GC0312_ACTIVE_WIDTH;
++	fmt->height = GC0312_ACTIVE_HEIGHT;
++	fmt->code = MEDIA_BUS_FMT_SRGGB8_1X8;
++	fmt->field = V4L2_FIELD_NONE;
++	fmt->colorspace = V4L2_COLORSPACE_RAW;
++	fmt->ycbcr_enc = V4L2_YCBCR_ENC_DEFAULT;
++	fmt->quantization = V4L2_QUANTIZATION_FULL_RANGE;
++	fmt->xfer_func = V4L2_XFER_FUNC_NONE;
++}
++
++static int gc0312_init_state(struct v4l2_subdev *sd,
++			     struct v4l2_subdev_state *state)
++{
++	gc0312_fill_format(v4l2_subdev_state_get_format(state, 0));
++	return 0;
++}
++
++static int gc0312_enum_mbus_code(struct v4l2_subdev *sd,
++				 struct v4l2_subdev_state *state,
++				 struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index > 0)
++		return -EINVAL;
++
++	code->code = MEDIA_BUS_FMT_SRGGB8_1X8;
++	return 0;
++}
++
++static int gc0312_enum_frame_size(struct v4l2_subdev *sd,
++				  struct v4l2_subdev_state *state,
++				  struct v4l2_subdev_frame_size_enum *fse)
++{
++	if (fse->index > 0 || fse->code != MEDIA_BUS_FMT_SRGGB8_1X8)
++		return -EINVAL;
++
++	fse->min_width = GC0312_ACTIVE_WIDTH;
++	fse->max_width = GC0312_ACTIVE_WIDTH;
++	fse->min_height = GC0312_ACTIVE_HEIGHT;
++	fse->max_height = GC0312_ACTIVE_HEIGHT;
++	return 0;
++}
++
++static int gc0312_get_selection(struct v4l2_subdev *sd,
++				struct v4l2_subdev_state *state,
++				struct v4l2_subdev_selection *sel)
++{
++	switch (sel->target) {
++	case V4L2_SEL_TGT_CROP:
++	case V4L2_SEL_TGT_CROP_DEFAULT:
++	case V4L2_SEL_TGT_CROP_BOUNDS:
++		sel->r.left = (GC0312_NATIVE_WIDTH - GC0312_ACTIVE_WIDTH) / 2;
++		sel->r.top = (GC0312_NATIVE_HEIGHT - GC0312_ACTIVE_HEIGHT) / 2;
++		sel->r.width = GC0312_ACTIVE_WIDTH;
++		sel->r.height = GC0312_ACTIVE_HEIGHT;
++		return 0;
++	case V4L2_SEL_TGT_NATIVE_SIZE:
++		sel->r.left = 0;
++		sel->r.top = 0;
++		sel->r.width = GC0312_NATIVE_WIDTH;
++		sel->r.height = GC0312_NATIVE_HEIGHT;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int gc0312_power_on(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct gc0312 *sensor = to_gc0312(sd);
++	int ret;
++
++	/*
++	 * Power-on sequence matching rook/kd_camera_hw.c:
++	 * 1. Deassert powerdown (physical HIGH on rook GPIO 90) & assert reset.
++	 * 2. Enable VCAMIO (1.8 V), wait 5 ms, enable VCAMA (2.8 V), wait 3 ms.
++	 * 3. Enable 24 MHz MCLK, wait 5 ms.
++	 * 4. Release reset and pulse powerdown asserted for 5 ms, then deassert.
++	 */
++	gpiod_set_value_cansleep(sensor->reset, 1);
++	gpiod_set_value_cansleep(sensor->powerdown, 0);
++	fsleep(5000);
++
++	ret = regulator_enable(sensor->vcamio);
++	if (ret)
++		return ret;
++	fsleep(5000);
++
++	ret = regulator_enable(sensor->vcama);
++	if (ret)
++		goto err_disable_vcamio;
++	fsleep(3000);
++
++	ret = clk_prepare_enable(sensor->xclk);
++	if (ret)
++		goto err_disable_vcama;
++	fsleep(5000);
++
++	gpiod_set_value_cansleep(sensor->reset, 0);
++	gpiod_set_value_cansleep(sensor->powerdown, 1);
++	fsleep(5000);
++	gpiod_set_value_cansleep(sensor->powerdown, 0);
++	fsleep(2000);
++	return 0;
++
++err_disable_vcama:
++	regulator_disable(sensor->vcama);
++err_disable_vcamio:
++	regulator_disable(sensor->vcamio);
++	gpiod_set_value_cansleep(sensor->powerdown, 1);
++	return ret;
++}
++
++static int gc0312_power_off(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct gc0312 *sensor = to_gc0312(sd);
++
++	gpiod_set_value_cansleep(sensor->powerdown, 1);
++	gpiod_set_value_cansleep(sensor->reset, 1);
++	fsleep(1000);
++
++	clk_disable_unprepare(sensor->xclk);
++	regulator_disable(sensor->vcama);
++	regulator_disable(sensor->vcamio);
++	return 0;
++}
++
++static int gc0312_enable_streams(struct v4l2_subdev *sd,
++				 struct v4l2_subdev_state *state,
++				 u32 pad, u64 streams_mask)
++{
++	struct gc0312 *sensor = to_gc0312(sd);
++	int ret;
++
++	ret = pm_runtime_resume_and_get(sensor->dev);
++	if (ret)
++		return ret;
++
++	ret = regmap_multi_reg_write(sensor->regmap, gc0312_init_regs,
++				     ARRAY_SIZE(gc0312_init_regs));
++	if (ret)
++		goto err_pm_put;
++
++	ret = __v4l2_ctrl_handler_setup(&sensor->ctrls.handler);
++	if (ret)
++		goto err_pm_put;
++
++	cci_write(sensor->regmap, GC0312_REG_PAGE_SEL, GC0312_PAGE_0, &ret);
++	cci_write(sensor->regmap, GC0312_REG_OUT_EN, GC0312_OUT_EN_ALL, &ret);
++	if (ret)
++		goto err_pm_put;
++
++	return 0;
++
++err_pm_put:
++	pm_runtime_put(sensor->dev);
++	return ret;
++}
++
++static int gc0312_disable_streams(struct v4l2_subdev *sd,
++				  struct v4l2_subdev_state *state,
++				  u32 pad, u64 streams_mask)
++{
++	struct gc0312 *sensor = to_gc0312(sd);
++	int ret = 0;
++
++	cci_write(sensor->regmap, GC0312_REG_PAGE_SEL, GC0312_PAGE_0, &ret);
++	cci_write(sensor->regmap, GC0312_REG_OUT_EN, GC0312_OUT_EN_DISABLE, &ret);
++	pm_runtime_put(sensor->dev);
++	return ret;
++}
++
++static const struct v4l2_subdev_video_ops gc0312_video_ops = {
++	.s_stream = v4l2_subdev_s_stream_helper,
++};
++
++static const struct v4l2_subdev_pad_ops gc0312_pad_ops = {
++	.enum_mbus_code = gc0312_enum_mbus_code,
++	.enum_frame_size = gc0312_enum_frame_size,
++	.get_fmt = v4l2_subdev_get_fmt,
++	.set_fmt = v4l2_subdev_get_fmt,
++	.get_selection = gc0312_get_selection,
++	.set_selection = gc0312_get_selection,
++	.enable_streams = gc0312_enable_streams,
++	.disable_streams = gc0312_disable_streams,
++};
++
++static const struct v4l2_subdev_ops gc0312_subdev_ops = {
++	.video = &gc0312_video_ops,
++	.pad = &gc0312_pad_ops,
++};
++
++static const struct v4l2_subdev_internal_ops gc0312_internal_ops = {
++	.init_state = gc0312_init_state,
++};
++
++static int gc0312_detect(struct gc0312 *sensor)
++{
++	u64 chip_id = 0;
++	int ret;
++
++	ret = cci_read(sensor->regmap, GC0312_REG_CHIP_ID, &chip_id, NULL);
++	if (ret)
++		return dev_err_probe(sensor->dev, ret,
++				     "failed to read GC0312 chip ID\n");
++
++	if (chip_id != GC0312_CHIP_ID)
++		return dev_err_probe(sensor->dev, -ENODEV,
++				     "unexpected chip ID 0x%04llx (expected 0x%04x)\n",
++				     chip_id, GC0312_CHIP_ID);
++
++	return 0;
++}
++
++static int gc0312_init_controls(struct gc0312 *sensor)
++{
++	struct v4l2_ctrl_handler *hdl = &sensor->ctrls.handler;
++	struct v4l2_fwnode_device_properties props;
++	s32 exp_max = GC0312_ACTIVE_HEIGHT + GC0312_VBLANK_DEFAULT;
++	int ret;
++
++	ret = v4l2_ctrl_handler_init(hdl, 8);
++	if (ret)
++		return ret;
++
++	sensor->ctrls.exposure =
++		v4l2_ctrl_new_std(hdl, &gc0312_ctrl_ops, V4L2_CID_EXPOSURE,
++				  GC0312_EXPOSURE_MIN, exp_max, 1, exp_max);
++
++	sensor->ctrls.gain =
++		v4l2_ctrl_new_std(hdl, &gc0312_ctrl_ops, V4L2_CID_ANALOGUE_GAIN,
++				  GC0312_GAIN_MIN, GC0312_GAIN_MAX, 1,
++				  GC0312_GAIN_DEFAULT);
++
++	sensor->ctrls.pixel_rate =
++		v4l2_ctrl_new_std(hdl, NULL, V4L2_CID_PIXEL_RATE,
++				  GC0312_PIXEL_RATE, GC0312_PIXEL_RATE, 1,
++				  GC0312_PIXEL_RATE);
++	if (sensor->ctrls.pixel_rate)
++		sensor->ctrls.pixel_rate->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++
++	sensor->ctrls.hblank =
++		v4l2_ctrl_new_std(hdl, NULL, V4L2_CID_HBLANK,
++				  GC0312_HBLANK_DEFAULT, GC0312_HBLANK_DEFAULT,
++				  1, GC0312_HBLANK_DEFAULT);
++	if (sensor->ctrls.hblank)
++		sensor->ctrls.hblank->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++
++	sensor->ctrls.vblank =
++		v4l2_ctrl_new_std(hdl, &gc0312_ctrl_ops, V4L2_CID_VBLANK,
++				  GC0312_VBLANK_MIN, GC0312_VBLANK_MAX, 1,
++				  GC0312_VBLANK_DEFAULT);
++
++	sensor->ctrls.test_pattern =
++		v4l2_ctrl_new_std_menu_items(hdl, &gc0312_ctrl_ops,
++					     V4L2_CID_TEST_PATTERN,
++					     ARRAY_SIZE(gc0312_test_pattern_menu) - 1,
++					     0, 0, gc0312_test_pattern_menu);
++
++	ret = v4l2_fwnode_device_parse(sensor->dev, &props);
++	if (ret)
++		goto err_free_hdl;
++
++	ret = v4l2_ctrl_new_fwnode_properties(hdl, &gc0312_ctrl_ops, &props);
++	if (ret)
++		goto err_free_hdl;
++
++	if (hdl->error) {
++		ret = hdl->error;
++		goto err_free_hdl;
++	}
++
++	sensor->sd.ctrl_handler = hdl;
++	return 0;
++
++err_free_hdl:
++	v4l2_ctrl_handler_free(hdl);
++	return ret;
++}
++
++static int gc0312_check_hwcfg(struct device *dev)
++{
++	struct v4l2_fwnode_endpoint bus_cfg = {
++		.bus_type = V4L2_MBUS_PARALLEL,
++	};
++	struct fwnode_handle *ep;
++	int ret;
++
++	ep = fwnode_graph_get_endpoint_by_id(dev_fwnode(dev), 0, 0, 0);
++	if (!ep)
++		return dev_err_probe(dev, -EINVAL,
++				     "missing parallel video endpoint\n");
++
++	ret = v4l2_fwnode_endpoint_parse(ep, &bus_cfg);
++	fwnode_handle_put(ep);
++	if (ret)
++		return dev_err_probe(dev, ret,
++				     "failed to parse parallel endpoint\n");
++
++	if (bus_cfg.bus.parallel.bus_width != 8)
++		return dev_err_probe(dev, -EINVAL,
++				     "unsupported parallel bus-width %u (expected 8)\n",
++				     bus_cfg.bus.parallel.bus_width);
++
++	return 0;
++}
++
++static int gc0312_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct gc0312 *sensor;
++	unsigned long xclk_rate;
++	int ret;
++
++	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
++		return -ENODEV;
++
++	ret = gc0312_check_hwcfg(dev);
++	if (ret)
++		return ret;
++
++	sensor = devm_kzalloc(dev, sizeof(*sensor), GFP_KERNEL);
++	if (!sensor)
++		return -ENOMEM;
++
++	sensor->dev = dev;
++	v4l2_i2c_subdev_init(&sensor->sd, client, &gc0312_subdev_ops);
++
++	sensor->regmap = devm_cci_regmap_init_i2c(client, 8);
++	if (IS_ERR(sensor->regmap))
++		return dev_err_probe(dev, PTR_ERR(sensor->regmap),
++				     "failed to initialize CCI regmap\n");
++
++	sensor->xclk = devm_clk_get(dev, NULL);
++	if (IS_ERR(sensor->xclk))
++		return dev_err_probe(dev, PTR_ERR(sensor->xclk),
++				     "failed to get sensor clock\n");
++
++	ret = clk_set_rate(sensor->xclk, GC0312_XCLK_FREQ);
++	if (ret)
++		return dev_err_probe(dev, ret,
++				     "failed to set 24 MHz sensor clock\n");
++
++	xclk_rate = clk_get_rate(sensor->xclk);
++	if (xclk_rate != GC0312_XCLK_FREQ)
++		return dev_err_probe(dev, -EINVAL,
++				     "unsupported xclk rate %lu Hz (expected %lu Hz)\n",
++				     xclk_rate, GC0312_XCLK_FREQ);
++
++	sensor->vcamio = devm_regulator_get(dev, "vcamio");
++	if (IS_ERR(sensor->vcamio))
++		return dev_err_probe(dev, PTR_ERR(sensor->vcamio),
++				     "failed to get vcamio supply\n");
++
++	sensor->vcama = devm_regulator_get(dev, "vcama");
++	if (IS_ERR(sensor->vcama))
++		return dev_err_probe(dev, PTR_ERR(sensor->vcama),
++				     "failed to get vcama supply\n");
++
++	sensor->powerdown = devm_gpiod_get(dev, "powerdown", GPIOD_OUT_HIGH);
++	if (IS_ERR(sensor->powerdown))
++		return dev_err_probe(dev, PTR_ERR(sensor->powerdown),
++				     "failed to get powerdown GPIO\n");
++
++	sensor->reset = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(sensor->reset))
++		return dev_err_probe(dev, PTR_ERR(sensor->reset),
++				     "failed to get reset GPIO\n");
++
++	ret = gc0312_power_on(dev);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to power on GC0312\n");
++
++	pm_runtime_set_active(dev);
++	pm_runtime_get_noresume(dev);
++	pm_runtime_enable(dev);
++
++	ret = gc0312_detect(sensor);
++	if (ret)
++		goto err_pm_off;
++
++	sensor->sd.internal_ops = &gc0312_internal_ops;
++	sensor->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	sensor->sd.entity.function = MEDIA_ENT_F_CAM_SENSOR;
++	sensor->pad.flags = MEDIA_PAD_FL_SOURCE;
++
++	ret = gc0312_init_controls(sensor);
++	if (ret)
++		goto err_pm_off;
++
++	ret = media_entity_pads_init(&sensor->sd.entity, 1, &sensor->pad);
++	if (ret)
++		goto err_free_ctrls;
++
++	sensor->sd.state_lock = sensor->ctrls.handler.lock;
++	ret = v4l2_subdev_init_finalize(&sensor->sd);
++	if (ret)
++		goto err_cleanup_entity;
++
++	ret = v4l2_async_register_subdev_sensor(&sensor->sd);
++	if (ret)
++		goto err_cleanup_subdev;
++
++	pm_runtime_set_autosuspend_delay(dev, 1000);
++	pm_runtime_use_autosuspend(dev);
++	pm_runtime_put_autosuspend(dev);
++	return 0;
++
++err_cleanup_subdev:
++	v4l2_subdev_cleanup(&sensor->sd);
++err_cleanup_entity:
++	media_entity_cleanup(&sensor->sd.entity);
++err_free_ctrls:
++	v4l2_ctrl_handler_free(&sensor->ctrls.handler);
++err_pm_off:
++	pm_runtime_disable(dev);
++	pm_runtime_put_noidle(dev);
++	gc0312_power_off(dev);
++	pm_runtime_set_suspended(dev);
++	return ret;
++}
++
++static void gc0312_remove(struct i2c_client *client)
++{
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct gc0312 *sensor = to_gc0312(sd);
++
++	v4l2_async_unregister_subdev(sd);
++	v4l2_subdev_cleanup(sd);
++	media_entity_cleanup(&sd->entity);
++	v4l2_ctrl_handler_free(&sensor->ctrls.handler);
++
++	pm_runtime_disable(sensor->dev);
++	if (!pm_runtime_status_suspended(sensor->dev)) {
++		gc0312_power_off(sensor->dev);
++		pm_runtime_set_suspended(sensor->dev);
++	}
++}
++
++static DEFINE_RUNTIME_DEV_PM_OPS(gc0312_pm_ops, gc0312_power_off,
++				 gc0312_power_on, NULL);
++
++static const struct of_device_id gc0312_of_match[] = {
++	{ .compatible = "galaxycore,gc0312" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, gc0312_of_match);
++
++static struct i2c_driver gc0312_i2c_driver = {
++	.driver = {
++		.name = "gc0312",
++		.pm = pm_ptr(&gc0312_pm_ops),
++		.of_match_table = gc0312_of_match,
++	},
++	.probe = gc0312_probe,
++	.remove = gc0312_remove,
++};
++module_i2c_driver(gc0312_i2c_driver);
++
++MODULE_DESCRIPTION("GalaxyCore GC0312 VGA camera sensor driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/media/i2c/ov02b10.c b/drivers/media/i2c/ov02b10.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/media/i2c/ov02b10.c
+@@ -0,0 +1,856 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * V4L2 subdev driver for the OmniVision OV02B10 2MP Raw Bayer sensor.
++ *
++ * Register initialization, 24 MHz PLL timing, page-switched dummy-line /
++ * shutter / analog-gain latching (0xfd page select, 0xfe = 0x02 sync), and
++ * power-up sequence derived from MediaTek / Amazon Echo Show 5 (2nd gen)
++ * 4.9 GPL kernel source (ov02bmipiraw_Sensor.c and cronos/kd_camera_hw.c,
++ * Copyright (C) 2020 MediaTek Inc.).
++ */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/device.h>
++#include <linux/err.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/minmax.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/pm_runtime.h>
++#include <linux/regmap.h>
++#include <linux/regulator/consumer.h>
++
++#include <media/v4l2-cci.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-device.h>
++#include <media/v4l2-fwnode.h>
++#include <media/v4l2-subdev.h>
++
++#define OV02B10_CHIP_ID			0x002b
++
++#define OV02B10_XVCLK_FREQ		24000000UL
++#define OV02B10_LINK_FREQ_330MHZ	330000000ULL
++
++/*
++ * With 24 MHz XVCLK and PLL settings 0x24=0x02, 0x25=0x06, 0x29=0x01,
++ * 0x2a=0xb4 (multiplier 180), OV02B10 drives 1-lane MIPI CSI-2 at 660 Mbps
++ * (330 MHz DDR link frequency -> 66 MHz RAW10 pixel rate). Internal timing
++ * runs at 16.5 MHz (4 pixels/clock) with 448 cycles/line = 1792 pixels/line
++ * (27.15 us/line) and 1236 lines/frame (~29.80 fps).
++ */
++#define OV02B10_PIXEL_RATE		66000000
++#define OV02B10_NATIVE_WIDTH		1616
++#define OV02B10_NATIVE_HEIGHT		1216
++#define OV02B10_ACTIVE_WIDTH		1600
++#define OV02B10_ACTIVE_HEIGHT		1200
++
++#define OV02B10_HTS			1792
++#define OV02B10_HBLANK_DEFAULT		(OV02B10_HTS - OV02B10_ACTIVE_WIDTH)
++
++/*
++ * Page 1 dummy-line register 0x14:0x15 stores (VTS - 0x04c4).
++ * Hardware requires even VTS and shutter counts; VTS up to 32766 (0x7ffe)
++ * supports >= 16000-line (~0.43 s) dark-room exposures.
++ */
++#define OV02B10_VTS_BASE		0x04c4
++#define OV02B10_VTS_MIN			1220
++#define OV02B10_VTS_DEFAULT		1236
++#define OV02B10_VTS_MAX			0x7ffe
++
++#define OV02B10_VBLANK_MIN		(OV02B10_VTS_MIN - OV02B10_ACTIVE_HEIGHT)
++#define OV02B10_VBLANK_DEFAULT		(OV02B10_VTS_DEFAULT - OV02B10_ACTIVE_HEIGHT)
++#define OV02B10_VBLANK_MAX		(OV02B10_VTS_MAX - OV02B10_ACTIVE_HEIGHT)
++
++#define OV02B10_EXPOSURE_MIN		4
++#define OV02B10_EXPOSURE_MARGIN		7
++
++/* Analog gain register 0x22 uses 1/16x steps: 0x10 (1.0x) .. 0xf8 (15.5x). */
++#define OV02B10_ANA_GAIN_MIN		0x10
++#define OV02B10_ANA_GAIN_MAX		0xf8
++#define OV02B10_ANA_GAIN_STEP		1
++#define OV02B10_ANA_GAIN_DEFAULT	0x10
++
++/* Page select and banked registers */
++#define OV02B10_REG_PAGE_SEL		CCI_REG8(0xfd)
++#define OV02B10_PAGE_0			0x00
++#define OV02B10_PAGE_1			0x01
++#define OV02B10_PAGE_3			0x03
++
++/* Page 0 registers */
++#define OV02B10_REG_CHIP_ID		CCI_REG16(0x02)
++#define OV02B10_REG_SOFT_RESET		CCI_REG8(0xfc)
++#define OV02B10_SOFT_RESET_VAL		0x01
++
++/* Page 1 registers (require 0xfe = 0x02 latch sync after writes) */
++#define OV02B10_REG_TEST_PATTERN	CCI_REG8(0x0d)
++#define OV02B10_TEST_PATTERN_OFF	0x00
++#define OV02B10_TEST_PATTERN_BARS	0x01
++#define OV02B10_REG_EXPOSURE		CCI_REG16(0x0e)
++#define OV02B10_REG_MIRROR		CCI_REG8(0x12)
++#define OV02B10_MIRROR_HV		0x03
++#define OV02B10_REG_DUMMY_LINES		CCI_REG16(0x14)
++#define OV02B10_REG_ANALOG_GAIN		CCI_REG8(0x22)
++#define OV02B10_REG_RESTART		CCI_REG8(0xfe)
++#define OV02B10_RESTART_SYNC		0x02
++
++/* Page 3 registers */
++#define OV02B10_REG_MIPI_CTRL		CCI_REG8(0xc2)
++#define OV02B10_MIPI_STREAM_OFF		0x00
++#define OV02B10_MIPI_STREAM_ON		0x01
++
++static const char * const ov02b10_supply_names[] = {
++	"dovdd",	/* Digital I/O (1.8 V) */
++	"avdd",		/* Analog circuit (2.8 V) */
++	"dvdd",		/* Digital core (1.2 V, optional) */
++};
++
++static const s64 ov02b10_link_freq_menu[] = {
++	OV02B10_LINK_FREQ_330MHZ,
++};
++
++static const char * const ov02b10_test_pattern_menu[] = {
++	"Disabled",
++	"Color Bars",
++};
++
++struct ov02b10 {
++	struct device *dev;
++	struct v4l2_subdev sd;
++	struct media_pad pad;
++
++	struct regmap *regmap;
++	struct clk *xvclk;
++	struct regulator_bulk_data supplies[ARRAY_SIZE(ov02b10_supply_names)];
++	struct gpio_desc *powerdown;
++	struct gpio_desc *reset;
++
++	struct {
++		struct v4l2_ctrl_handler handler;
++		struct v4l2_ctrl *link_freq;
++		struct v4l2_ctrl *pixel_rate;
++		struct v4l2_ctrl *hblank;
++		struct v4l2_ctrl *vblank;
++		struct v4l2_ctrl *exposure;
++		struct v4l2_ctrl *gain;
++		struct v4l2_ctrl *test_pattern;
++	} ctrls;
++};
++
++static inline struct ov02b10 *to_ov02b10(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct ov02b10, sd);
++}
++
++/*
++ * 1600x1200 10-bit RAW Bayer (SRGGB10 with HV mirror 0x12 = 0x03) 1-lane
++ * MIPI CSI-2 initialization sequence from ov02bmipiraw_Sensor.c:sensor_init().
++ */
++static const struct reg_sequence ov02b10_init_regs[] = {
++	{ 0xfd, 0x00 },
++	{ 0x24, 0x02 },
++	{ 0x25, 0x06 },
++	{ 0x29, 0x01 },
++	{ 0x2a, 0xb4 },
++	{ 0x2b, 0x00 },
++	{ 0x1e, 0x17 },
++	{ 0x33, 0x07 },
++	{ 0x35, 0x07 },
++	{ 0x4a, 0x0c },
++	{ 0x3a, 0x05 },
++	{ 0x3b, 0x02 },
++	{ 0x3e, 0x00 },
++	{ 0x46, 0x01 },
++	{ 0x6d, 0x03 },
++	{ 0xfd, 0x01 },
++	{ 0x0e, 0x02 },
++	{ 0x0f, 0x1a },
++	{ 0x18, 0x00 },
++	{ 0x22, 0xff },
++	{ 0x23, 0x02 },
++	{ 0x17, 0x2c },
++	{ 0x19, 0x20 },
++	{ 0x1b, 0x06 },
++	{ 0x1c, 0x04 },
++	{ 0x20, 0x03 },
++	{ 0x30, 0x01 },
++	{ 0x33, 0x01 },
++	{ 0x31, 0x0a },
++	{ 0x32, 0x09 },
++	{ 0x38, 0x01 },
++	{ 0x39, 0x01 },
++	{ 0x3a, 0x01 },
++	{ 0x3b, 0x01 },
++	{ 0x4f, 0x04 },
++	{ 0x4e, 0x05 },
++	{ 0x50, 0x01 },
++	{ 0x35, 0x0c },
++	{ 0x45, 0x2a },
++	{ 0x46, 0x2a },
++	{ 0x47, 0x2a },
++	{ 0x48, 0x2a },
++	{ 0x4a, 0x2c },
++	{ 0x4b, 0x2c },
++	{ 0x4c, 0x2c },
++	{ 0x4d, 0x2c },
++	{ 0x56, 0x3a },
++	{ 0x57, 0x0a },
++	{ 0x58, 0x24 },
++	{ 0x59, 0x20 },
++	{ 0x5a, 0x0a },
++	{ 0x5b, 0xff },
++	{ 0x37, 0x0a },
++	{ 0x42, 0x0e },
++	{ 0x68, 0x90 },
++	{ 0x69, 0xcd },
++	{ 0x6a, 0x8f },
++	{ 0x7c, 0x0a },
++	{ 0x7d, 0x09 },
++	{ 0x7e, 0x09 },
++	{ 0x7f, 0x08 },
++	{ 0x83, 0x14 },
++	{ 0x84, 0x14 },
++	{ 0x86, 0x14 },
++	{ 0x87, 0x07 },
++	{ 0x88, 0x0f },
++	{ 0x94, 0x02 },
++	{ 0x98, 0xd1 },
++	{ 0xfe, 0x02 },
++	{ 0xfd, 0x03 },
++	{ 0x97, 0x6c },
++	{ 0x98, 0x60 },
++	{ 0x99, 0x60 },
++	{ 0x9a, 0x6c },
++	{ 0xa1, 0x40 },
++	{ 0xb1, 0x40 },
++	{ 0xaf, 0x04 },
++	{ 0xae, 0x0d },
++	{ 0x88, 0x5b },
++	{ 0x89, 0x7c },
++	{ 0xb4, 0x05 },
++	{ 0x8c, 0x10 },
++	{ 0x8e, 0x10 },
++	{ 0x90, 0x10 },
++	{ 0x92, 0x10 },
++	{ 0x9b, 0x46 },
++	{ 0xac, 0x40 },
++	{ 0xfd, 0x00 },
++	{ 0x5a, 0x15 },
++	{ 0x74, 0x01 },
++	{ 0x50, 0x40 },
++	{ 0x52, 0xb0 },
++	{ 0xfd, 0x01 },
++	{ 0x03, 0x70 },
++	{ 0x05, 0x10 },
++	{ 0x07, 0x20 },
++	{ 0x09, 0xb0 },
++	{ 0xfd, 0x03 },
++	{ 0xfb, 0x01 },
++	{ 0xfd, 0x01 },
++	{ 0x14, 0x00 },
++	{ 0x15, 0x10 },
++	{ 0x0e, 0x04 },
++	{ 0x0f, 0xcc },
++	{ 0x22, 0x10 },
++	{ 0x12, OV02B10_MIRROR_HV },
++	{ 0xfe, 0x02 },
++	{ 0xfd, 0x03 },
++	{ 0xc2, 0x00 },
++};
++
++static int ov02b10_update_exposure_range(struct ov02b10 *sensor)
++{
++	s32 vts = OV02B10_ACTIVE_HEIGHT + sensor->ctrls.vblank->val;
++	s32 exp_max = max_t(s32, vts - OV02B10_EXPOSURE_MARGIN,
++			    OV02B10_EXPOSURE_MIN);
++	s32 exp_def = min_t(s32, OV02B10_VTS_DEFAULT - OV02B10_EXPOSURE_MARGIN,
++			    exp_max);
++
++	return __v4l2_ctrl_modify_range(sensor->ctrls.exposure,
++					OV02B10_EXPOSURE_MIN, exp_max, 1,
++					exp_def);
++}
++
++static int ov02b10_s_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct ov02b10 *sensor =
++		container_of(ctrl->handler, struct ov02b10, ctrls.handler);
++	u32 vts, shutter;
++	int ret = 0;
++
++	if (ctrl->id == V4L2_CID_VBLANK) {
++		ret = ov02b10_update_exposure_range(sensor);
++		if (ret)
++			return ret;
++	}
++
++	if (!pm_runtime_get_if_in_use(sensor->dev))
++		return 0;
++
++	switch (ctrl->id) {
++	case V4L2_CID_VBLANK:
++		vts = (OV02B10_ACTIVE_HEIGHT + (u32)ctrl->val) & ~1U;
++		vts = clamp_val(vts, OV02B10_VTS_BASE, OV02B10_VTS_MAX);
++		cci_write(sensor->regmap, OV02B10_REG_PAGE_SEL,
++			  OV02B10_PAGE_1, &ret);
++		cci_write(sensor->regmap, OV02B10_REG_DUMMY_LINES,
++			  vts - OV02B10_VTS_BASE, &ret);
++		cci_write(sensor->regmap, OV02B10_REG_RESTART,
++			  OV02B10_RESTART_SYNC, &ret);
++		break;
++	case V4L2_CID_EXPOSURE:
++		shutter = max_t(u32, (u32)ctrl->val & ~1U,
++				OV02B10_EXPOSURE_MIN);
++		cci_write(sensor->regmap, OV02B10_REG_PAGE_SEL,
++			  OV02B10_PAGE_1, &ret);
++		cci_write(sensor->regmap, OV02B10_REG_EXPOSURE,
++			  shutter, &ret);
++		cci_write(sensor->regmap, OV02B10_REG_RESTART,
++			  OV02B10_RESTART_SYNC, &ret);
++		break;
++	case V4L2_CID_ANALOGUE_GAIN:
++		cci_write(sensor->regmap, OV02B10_REG_PAGE_SEL,
++			  OV02B10_PAGE_1, &ret);
++		cci_write(sensor->regmap, OV02B10_REG_ANALOG_GAIN,
++			  ctrl->val, &ret);
++		cci_write(sensor->regmap, OV02B10_REG_RESTART,
++			  OV02B10_RESTART_SYNC, &ret);
++		break;
++	case V4L2_CID_TEST_PATTERN:
++		cci_write(sensor->regmap, OV02B10_REG_PAGE_SEL,
++			  OV02B10_PAGE_1, &ret);
++		cci_write(sensor->regmap, OV02B10_REG_TEST_PATTERN,
++			  ctrl->val ? OV02B10_TEST_PATTERN_BARS :
++				      OV02B10_TEST_PATTERN_OFF,
++			  &ret);
++		cci_write(sensor->regmap, OV02B10_REG_RESTART,
++			  OV02B10_RESTART_SYNC, &ret);
++		break;
++	default:
++		ret = -EINVAL;
++		break;
++	}
++
++	pm_runtime_put(sensor->dev);
++	return ret;
++}
++
++static const struct v4l2_ctrl_ops ov02b10_ctrl_ops = {
++	.s_ctrl = ov02b10_s_ctrl,
++};
++
++static void ov02b10_fill_format(struct v4l2_mbus_framefmt *fmt)
++{
++	memset(fmt, 0, sizeof(*fmt));
++	fmt->width = OV02B10_ACTIVE_WIDTH;
++	fmt->height = OV02B10_ACTIVE_HEIGHT;
++	fmt->code = MEDIA_BUS_FMT_SRGGB10_1X10;
++	fmt->field = V4L2_FIELD_NONE;
++	fmt->colorspace = V4L2_COLORSPACE_RAW;
++	fmt->ycbcr_enc = V4L2_YCBCR_ENC_DEFAULT;
++	fmt->quantization = V4L2_QUANTIZATION_FULL_RANGE;
++	fmt->xfer_func = V4L2_XFER_FUNC_NONE;
++}
++
++static int ov02b10_init_state(struct v4l2_subdev *sd,
++			      struct v4l2_subdev_state *state)
++{
++	ov02b10_fill_format(v4l2_subdev_state_get_format(state, 0));
++	return 0;
++}
++
++static int ov02b10_enum_mbus_code(struct v4l2_subdev *sd,
++				  struct v4l2_subdev_state *state,
++				  struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index > 0)
++		return -EINVAL;
++
++	code->code = MEDIA_BUS_FMT_SRGGB10_1X10;
++	return 0;
++}
++
++static int ov02b10_enum_frame_size(struct v4l2_subdev *sd,
++				   struct v4l2_subdev_state *state,
++				   struct v4l2_subdev_frame_size_enum *fse)
++{
++	if (fse->index > 0 || fse->code != MEDIA_BUS_FMT_SRGGB10_1X10)
++		return -EINVAL;
++
++	fse->min_width = OV02B10_ACTIVE_WIDTH;
++	fse->max_width = OV02B10_ACTIVE_WIDTH;
++	fse->min_height = OV02B10_ACTIVE_HEIGHT;
++	fse->max_height = OV02B10_ACTIVE_HEIGHT;
++	return 0;
++}
++
++static int ov02b10_set_fmt(struct v4l2_subdev *sd,
++			   struct v4l2_subdev_state *state,
++			   struct v4l2_subdev_format *fmt)
++{
++	ov02b10_fill_format(&fmt->format);
++	*v4l2_subdev_state_get_format(state, fmt->pad) = fmt->format;
++	return 0;
++}
++
++static int ov02b10_get_selection(struct v4l2_subdev *sd,
++				 struct v4l2_subdev_state *state,
++				 struct v4l2_subdev_selection *sel)
++{
++	switch (sel->target) {
++	case V4L2_SEL_TGT_CROP:
++	case V4L2_SEL_TGT_CROP_DEFAULT:
++	case V4L2_SEL_TGT_CROP_BOUNDS:
++		sel->r.left = (OV02B10_NATIVE_WIDTH - OV02B10_ACTIVE_WIDTH) / 2;
++		sel->r.top = (OV02B10_NATIVE_HEIGHT - OV02B10_ACTIVE_HEIGHT) / 2;
++		sel->r.width = OV02B10_ACTIVE_WIDTH;
++		sel->r.height = OV02B10_ACTIVE_HEIGHT;
++		return 0;
++	case V4L2_SEL_TGT_NATIVE_SIZE:
++		sel->r.left = 0;
++		sel->r.top = 0;
++		sel->r.width = OV02B10_NATIVE_WIDTH;
++		sel->r.height = OV02B10_NATIVE_HEIGHT;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int ov02b10_power_on(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct ov02b10 *sensor = to_ov02b10(sd);
++	int ret;
++
++	/*
++	 * Power-on sequence matching cronos/kd_camera_hw.c:
++	 * 1. Assert active-low powerdown & reset (physical LOW on GPIOs 23/22).
++	 * 2. Enable DOVDD (1.8 V), AVDD (2.8 V), and optional DVDD (1.2 V).
++	 * 3. Enable 24 MHz XVCLK, wait 5 ms.
++	 * 4. Deassert powerdown (wait 5 ms), then deassert reset (wait 10 ms).
++	 */
++	gpiod_set_value_cansleep(sensor->powerdown, 1);
++	gpiod_set_value_cansleep(sensor->reset, 1);
++	fsleep(5000);
++
++	ret = regulator_bulk_enable(ARRAY_SIZE(sensor->supplies),
++				    sensor->supplies);
++	if (ret)
++		return ret;
++	fsleep(3000);
++
++	ret = clk_prepare_enable(sensor->xvclk);
++	if (ret)
++		goto err_disable_regulators;
++	fsleep(5000);
++
++	gpiod_set_value_cansleep(sensor->powerdown, 0);
++	fsleep(5000);
++
++	gpiod_set_value_cansleep(sensor->reset, 0);
++	fsleep(10000);
++	return 0;
++
++err_disable_regulators:
++	regulator_bulk_disable(ARRAY_SIZE(sensor->supplies), sensor->supplies);
++	return ret;
++}
++
++static int ov02b10_power_off(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct ov02b10 *sensor = to_ov02b10(sd);
++
++	gpiod_set_value_cansleep(sensor->reset, 1);
++	fsleep(1000);
++
++	clk_disable_unprepare(sensor->xvclk);
++	fsleep(1000);
++
++	gpiod_set_value_cansleep(sensor->powerdown, 1);
++	fsleep(1000);
++
++	regulator_bulk_disable(ARRAY_SIZE(sensor->supplies), sensor->supplies);
++	return 0;
++}
++
++static int ov02b10_enable_streams(struct v4l2_subdev *sd,
++				  struct v4l2_subdev_state *state,
++				  u32 pad, u64 streams_mask)
++{
++	struct ov02b10 *sensor = to_ov02b10(sd);
++	int ret = 0;
++
++	ret = pm_runtime_resume_and_get(sensor->dev);
++	if (ret)
++		return ret;
++
++	cci_write(sensor->regmap, OV02B10_REG_PAGE_SEL, OV02B10_PAGE_0, &ret);
++	cci_write(sensor->regmap, OV02B10_REG_SOFT_RESET,
++		  OV02B10_SOFT_RESET_VAL, &ret);
++	if (ret)
++		goto err_pm_put;
++	fsleep(3500);
++
++	ret = regmap_multi_reg_write(sensor->regmap, ov02b10_init_regs,
++				     ARRAY_SIZE(ov02b10_init_regs));
++	if (ret)
++		goto err_pm_put;
++
++	ret = __v4l2_ctrl_handler_setup(&sensor->ctrls.handler);
++	if (ret)
++		goto err_pm_put;
++
++	cci_write(sensor->regmap, OV02B10_REG_PAGE_SEL, OV02B10_PAGE_3, &ret);
++	cci_write(sensor->regmap, OV02B10_REG_MIPI_CTRL,
++		  OV02B10_MIPI_STREAM_ON, &ret);
++	if (ret)
++		goto err_pm_put;
++
++	return 0;
++
++err_pm_put:
++	pm_runtime_put(sensor->dev);
++	return ret;
++}
++
++static int ov02b10_disable_streams(struct v4l2_subdev *sd,
++				   struct v4l2_subdev_state *state,
++				   u32 pad, u64 streams_mask)
++{
++	struct ov02b10 *sensor = to_ov02b10(sd);
++	int ret = 0;
++
++	cci_write(sensor->regmap, OV02B10_REG_PAGE_SEL, OV02B10_PAGE_3, &ret);
++	cci_write(sensor->regmap, OV02B10_REG_MIPI_CTRL,
++		  OV02B10_MIPI_STREAM_OFF, &ret);
++	fsleep(10000);
++	pm_runtime_put(sensor->dev);
++	return ret;
++}
++
++static const struct v4l2_subdev_video_ops ov02b10_video_ops = {
++	.s_stream = v4l2_subdev_s_stream_helper,
++};
++
++static const struct v4l2_subdev_pad_ops ov02b10_pad_ops = {
++	.enum_mbus_code = ov02b10_enum_mbus_code,
++	.enum_frame_size = ov02b10_enum_frame_size,
++	.get_fmt = v4l2_subdev_get_fmt,
++	.set_fmt = ov02b10_set_fmt,
++	.get_selection = ov02b10_get_selection,
++	.set_selection = ov02b10_get_selection,
++	.enable_streams = ov02b10_enable_streams,
++	.disable_streams = ov02b10_disable_streams,
++};
++
++static const struct v4l2_subdev_ops ov02b10_subdev_ops = {
++	.video = &ov02b10_video_ops,
++	.pad = &ov02b10_pad_ops,
++};
++
++static const struct media_entity_operations ov02b10_entity_ops = {
++	.link_validate = v4l2_subdev_link_validate,
++};
++
++static const struct v4l2_subdev_internal_ops ov02b10_internal_ops = {
++	.init_state = ov02b10_init_state,
++};
++
++static int ov02b10_detect(struct ov02b10 *sensor)
++{
++	u64 chip_id = 0;
++	int ret = 0;
++
++	cci_write(sensor->regmap, OV02B10_REG_PAGE_SEL, OV02B10_PAGE_0, &ret);
++	cci_read(sensor->regmap, OV02B10_REG_CHIP_ID, &chip_id, &ret);
++	if (ret)
++		return dev_err_probe(sensor->dev, ret,
++				     "failed to read OV02B10 chip ID\n");
++
++	if (chip_id != OV02B10_CHIP_ID)
++		return dev_err_probe(sensor->dev, -ENODEV,
++				     "unexpected chip ID 0x%04llx (expected 0x%04x)\n",
++				     chip_id, OV02B10_CHIP_ID);
++
++	return 0;
++}
++
++static int ov02b10_init_controls(struct ov02b10 *sensor)
++{
++	struct v4l2_ctrl_handler *hdl = &sensor->ctrls.handler;
++	struct v4l2_fwnode_device_properties props;
++	s32 exp_max = OV02B10_VTS_DEFAULT - OV02B10_EXPOSURE_MARGIN;
++	int ret;
++
++	ret = v4l2_ctrl_handler_init(hdl, 9);
++	if (ret)
++		return ret;
++
++	sensor->ctrls.link_freq =
++		v4l2_ctrl_new_int_menu(hdl, NULL, V4L2_CID_LINK_FREQ,
++				       ARRAY_SIZE(ov02b10_link_freq_menu) - 1,
++				       0, ov02b10_link_freq_menu);
++	if (sensor->ctrls.link_freq)
++		sensor->ctrls.link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++
++	sensor->ctrls.pixel_rate =
++		v4l2_ctrl_new_std(hdl, NULL, V4L2_CID_PIXEL_RATE,
++				  OV02B10_PIXEL_RATE, OV02B10_PIXEL_RATE, 1,
++				  OV02B10_PIXEL_RATE);
++	if (sensor->ctrls.pixel_rate)
++		sensor->ctrls.pixel_rate->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++
++	sensor->ctrls.hblank =
++		v4l2_ctrl_new_std(hdl, NULL, V4L2_CID_HBLANK,
++				  OV02B10_HBLANK_DEFAULT,
++				  OV02B10_HBLANK_DEFAULT, 1,
++				  OV02B10_HBLANK_DEFAULT);
++	if (sensor->ctrls.hblank)
++		sensor->ctrls.hblank->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++
++	sensor->ctrls.vblank =
++		v4l2_ctrl_new_std(hdl, &ov02b10_ctrl_ops, V4L2_CID_VBLANK,
++				  OV02B10_VBLANK_MIN, OV02B10_VBLANK_MAX, 1,
++				  OV02B10_VBLANK_DEFAULT);
++
++	sensor->ctrls.exposure =
++		v4l2_ctrl_new_std(hdl, &ov02b10_ctrl_ops, V4L2_CID_EXPOSURE,
++				  OV02B10_EXPOSURE_MIN, exp_max, 1, exp_max);
++
++	sensor->ctrls.gain =
++		v4l2_ctrl_new_std(hdl, &ov02b10_ctrl_ops,
++				  V4L2_CID_ANALOGUE_GAIN,
++				  OV02B10_ANA_GAIN_MIN, OV02B10_ANA_GAIN_MAX,
++				  OV02B10_ANA_GAIN_STEP,
++				  OV02B10_ANA_GAIN_DEFAULT);
++
++	sensor->ctrls.test_pattern =
++		v4l2_ctrl_new_std_menu_items(hdl, &ov02b10_ctrl_ops,
++					     V4L2_CID_TEST_PATTERN,
++					     ARRAY_SIZE(ov02b10_test_pattern_menu) - 1,
++					     0, 0, ov02b10_test_pattern_menu);
++
++	ret = v4l2_fwnode_device_parse(sensor->dev, &props);
++	if (ret)
++		goto err_free_hdl;
++
++	ret = v4l2_ctrl_new_fwnode_properties(hdl, &ov02b10_ctrl_ops, &props);
++	if (ret)
++		goto err_free_hdl;
++
++	if (hdl->error) {
++		ret = hdl->error;
++		goto err_free_hdl;
++	}
++
++	sensor->sd.ctrl_handler = hdl;
++	return 0;
++
++err_free_hdl:
++	v4l2_ctrl_handler_free(hdl);
++	return ret;
++}
++
++static int ov02b10_check_hwcfg(struct device *dev)
++{
++	struct v4l2_fwnode_endpoint bus_cfg = {
++		.bus_type = V4L2_MBUS_CSI2_DPHY,
++	};
++	struct fwnode_handle *ep;
++	unsigned long link_freq_bitmap;
++	int ret;
++
++	ep = fwnode_graph_get_endpoint_by_id(dev_fwnode(dev), 0, 0, 0);
++	if (!ep)
++		return dev_err_probe(dev, -EINVAL,
++				     "missing MIPI CSI-2 video endpoint\n");
++
++	ret = v4l2_fwnode_endpoint_alloc_parse(ep, &bus_cfg);
++	fwnode_handle_put(ep);
++	if (ret)
++		return dev_err_probe(dev, ret,
++				     "failed to parse MIPI CSI-2 endpoint\n");
++
++	if (bus_cfg.bus.mipi_csi2.num_data_lanes != 1) {
++		ret = dev_err_probe(dev, -EINVAL,
++				    "unsupported CSI-2 data-lanes %u (expected 1)\n",
++				    bus_cfg.bus.mipi_csi2.num_data_lanes);
++		goto out_free;
++	}
++
++	ret = v4l2_link_freq_to_bitmap(dev, bus_cfg.link_frequencies,
++				       bus_cfg.nr_of_link_frequencies,
++				       ov02b10_link_freq_menu,
++				       ARRAY_SIZE(ov02b10_link_freq_menu),
++				       &link_freq_bitmap);
++
++out_free:
++	v4l2_fwnode_endpoint_free(&bus_cfg);
++	return ret;
++}
++
++static int ov02b10_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct ov02b10 *sensor;
++	unsigned long xvclk_rate;
++	unsigned int i;
++	int ret;
++
++	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
++		return -ENODEV;
++
++	ret = ov02b10_check_hwcfg(dev);
++	if (ret)
++		return ret;
++
++	sensor = devm_kzalloc(dev, sizeof(*sensor), GFP_KERNEL);
++	if (!sensor)
++		return -ENOMEM;
++
++	sensor->dev = dev;
++	v4l2_i2c_subdev_init(&sensor->sd, client, &ov02b10_subdev_ops);
++
++	sensor->regmap = devm_cci_regmap_init_i2c(client, 8);
++	if (IS_ERR(sensor->regmap))
++		return dev_err_probe(dev, PTR_ERR(sensor->regmap),
++				     "failed to initialize CCI regmap\n");
++
++	sensor->xvclk = devm_clk_get_optional(dev, "xvclk");
++	if (IS_ERR(sensor->xvclk))
++		return dev_err_probe(dev, PTR_ERR(sensor->xvclk),
++				     "failed to get xvclk\n");
++	if (!sensor->xvclk) {
++		sensor->xvclk = devm_clk_get(dev, NULL);
++		if (IS_ERR(sensor->xvclk))
++			return dev_err_probe(dev, PTR_ERR(sensor->xvclk),
++					     "failed to get sensor clock\n");
++	}
++
++	ret = clk_set_rate(sensor->xvclk, OV02B10_XVCLK_FREQ);
++	if (ret)
++		return dev_err_probe(dev, ret,
++				     "failed to set 24 MHz sensor clock\n");
++
++	xvclk_rate = clk_get_rate(sensor->xvclk);
++	if (xvclk_rate != OV02B10_XVCLK_FREQ)
++		return dev_err_probe(dev, -EINVAL,
++				     "unsupported xvclk rate %lu Hz (expected %lu Hz)\n",
++				     xvclk_rate, OV02B10_XVCLK_FREQ);
++
++	for (i = 0; i < ARRAY_SIZE(ov02b10_supply_names); i++)
++		sensor->supplies[i].supply = ov02b10_supply_names[i];
++
++	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(sensor->supplies),
++				      sensor->supplies);
++	if (ret)
++		return dev_err_probe(dev, ret,
++				     "failed to get regulator supplies\n");
++
++	sensor->powerdown = devm_gpiod_get_optional(dev, "powerdown",
++						    GPIOD_OUT_HIGH);
++	if (IS_ERR(sensor->powerdown))
++		return dev_err_probe(dev, PTR_ERR(sensor->powerdown),
++				     "failed to get powerdown GPIO\n");
++
++	sensor->reset = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(sensor->reset))
++		return dev_err_probe(dev, PTR_ERR(sensor->reset),
++				     "failed to get reset GPIO\n");
++
++	ret = ov02b10_power_on(dev);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to power on OV02B10\n");
++
++	pm_runtime_set_active(dev);
++	pm_runtime_get_noresume(dev);
++	pm_runtime_enable(dev);
++
++	ret = ov02b10_detect(sensor);
++	if (ret)
++		goto err_pm_off;
++
++	sensor->sd.internal_ops = &ov02b10_internal_ops;
++	sensor->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	sensor->sd.entity.ops = &ov02b10_entity_ops;
++	sensor->sd.entity.function = MEDIA_ENT_F_CAM_SENSOR;
++	sensor->pad.flags = MEDIA_PAD_FL_SOURCE;
++
++	ret = ov02b10_init_controls(sensor);
++	if (ret)
++		goto err_pm_off;
++
++	ret = media_entity_pads_init(&sensor->sd.entity, 1, &sensor->pad);
++	if (ret)
++		goto err_free_ctrls;
++
++	sensor->sd.state_lock = sensor->ctrls.handler.lock;
++	ret = v4l2_subdev_init_finalize(&sensor->sd);
++	if (ret)
++		goto err_cleanup_entity;
++
++	ret = v4l2_async_register_subdev_sensor(&sensor->sd);
++	if (ret)
++		goto err_cleanup_subdev;
++
++	pm_runtime_set_autosuspend_delay(dev, 1000);
++	pm_runtime_use_autosuspend(dev);
++	pm_runtime_put_autosuspend(dev);
++	return 0;
++
++err_cleanup_subdev:
++	v4l2_subdev_cleanup(&sensor->sd);
++err_cleanup_entity:
++	media_entity_cleanup(&sensor->sd.entity);
++err_free_ctrls:
++	v4l2_ctrl_handler_free(&sensor->ctrls.handler);
++err_pm_off:
++	pm_runtime_disable(dev);
++	pm_runtime_put_noidle(dev);
++	ov02b10_power_off(dev);
++	pm_runtime_set_suspended(dev);
++	return ret;
++}
++
++static void ov02b10_remove(struct i2c_client *client)
++{
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct ov02b10 *sensor = to_ov02b10(sd);
++
++	v4l2_async_unregister_subdev(sd);
++	v4l2_subdev_cleanup(sd);
++	media_entity_cleanup(&sd->entity);
++	v4l2_ctrl_handler_free(&sensor->ctrls.handler);
++
++	pm_runtime_disable(sensor->dev);
++	if (!pm_runtime_status_suspended(sensor->dev)) {
++		ov02b10_power_off(sensor->dev);
++		pm_runtime_set_suspended(sensor->dev);
++	}
++}
++
++static DEFINE_RUNTIME_DEV_PM_OPS(ov02b10_pm_ops, ov02b10_power_off,
++				 ov02b10_power_on, NULL);
++
++static const struct of_device_id ov02b10_of_match[] = {
++	{ .compatible = "omnivision,ov02b10" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, ov02b10_of_match);
++
++static struct i2c_driver ov02b10_i2c_driver = {
++	.driver = {
++		.name = "ov02b10",
++		.pm = pm_ptr(&ov02b10_pm_ops),
++		.of_match_table = ov02b10_of_match,
++	},
++	.probe = ov02b10_probe,
++	.remove = ov02b10_remove,
++};
++module_i2c_driver(ov02b10_i2c_driver);
++
++MODULE_DESCRIPTION("OmniVision OV02B10 2MP camera sensor driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/media/i2c/ov9734.c b/drivers/media/i2c/ov9734.c
+--- a/drivers/media/i2c/ov9734.c
++++ b/drivers/media/i2c/ov9734.c
+@@ -4,9 +4,14 @@
+ #include <linux/acpi.h>
+ #include <linux/clk.h>
+ #include <linux/delay.h>
++#include <linux/gpio/consumer.h>
+ #include <linux/i2c.h>
++#include <linux/mod_devicetable.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/pm_runtime.h>
++#include <linux/property.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/unaligned.h>
+ 
+ #include <media/v4l2-ctrls.h>
+@@ -16,6 +21,7 @@
+ #define OV9734_LINK_FREQ_180MHZ		180000000ULL
+ #define OV9734_SCLK			36000000LL
+ #define OV9734_MCLK			19200000
++#define OV9734_MCLK_24MHZ		24000000
+ /* ov9734 only support 1-lane mipi output */
+ #define OV9734_DATA_LANES		1
+ #define OV9734_RGB_DEPTH		10
+@@ -26,6 +32,9 @@
+ #define OV9734_REG_MODE_SELECT		0x0100
+ #define OV9734_MODE_STANDBY		0x00
+ #define OV9734_MODE_STREAMING		0x01
++
++#define OV9734_REG_SOFTWARE_RESET	0x0103
++#define OV9734_SOFTWARE_RESET_VAL	0x01
+ 
+ /* vertical-timings from sensor */
+ #define OV9734_REG_VTS			0x380e
+@@ -38,7 +47,7 @@
+ 
+ /* Exposure controls from sensor */
+ #define OV9734_REG_EXPOSURE		0x3500
+-#define OV9734_EXPOSURE_MIN		4
++#define OV9734_EXPOSURE_MIN		1
+ #define OV9734_EXPOSURE_MAX_MARGIN	4
+ #define	OV9734_EXPOSURE_STEP		1
+ 
+@@ -93,6 +102,9 @@
+ 	/* Frame height in pixels */
+ 	u32 height;
+ 
++	/* Media bus format code */
++	u32 code;
++
+ 	/* Horizontal timining size */
+ 	u32 hts;
+ 
+@@ -109,6 +121,7 @@
+ 	const struct ov9734_reg_list reg_list;
+ };
+ 
++/* 19.2 MHz MCLK -> 360 Mbps/lane (180 MHz link freq, 36 MHz SCLK): mul 75 */
+ static const struct ov9734_reg mipi_data_rate_360mbps[] = {
+ 	{0x3030, 0x19},
+ 	{0x3080, 0x02},
+@@ -122,6 +135,28 @@
+ 	{0x308a, 0x00},
+ 	{0x301e, 0x15},
+ 	{0x3103, 0x01},
++};
++
++/* 24 MHz XVCLK -> 360 Mbps/lane (180 MHz link freq, 36 MHz SCLK): mul 60 */
++static const struct ov9734_reg mipi_data_rate_360mbps_24mhz[] = {
++	{0x0100, 0x00},
++	{0x3030, 0x19},
++	{0x3080, 0x02},
++	{0x3081, 0x3c},
++	{0x3082, 0x04},
++	{0x3083, 0x00},
++	{0x3084, 0x02},
++	{0x3085, 0x01},
++	{0x3086, 0x01},
++	{0x3089, 0x01},
++	{0x308a, 0x00},
++	{0x301e, 0x15},
++	{0x3103, 0x01},
++};
++
++static const struct ov9734_reg_list mipi_data_rate_360mbps_24mhz_list = {
++	.num_of_regs = ARRAY_SIZE(mipi_data_rate_360mbps_24mhz),
++	.regs = mipi_data_rate_360mbps_24mhz,
+ };
+ 
+ static const struct ov9734_reg mode_1296x734_regs[] = {
+@@ -307,10 +342,175 @@
+ 	},
+ };
+ 
++/*
++ * 1280x720 @ 30 fps 10-bit RAW Bayer (0x3820 = 0x14 vertical mirror -> SBGGR10)
++ * from MediaTek / Amazon Echo Show 8 & Show 5 (1st gen) ov9734mipiraw_Sensor.c.
++ */
++static const struct ov9734_reg mode_1280x720_regs[] = {
++	{0x3001, 0x00},
++	{0x3002, 0x00},
++	{0x3007, 0x00},
++	{0x3010, 0x00},
++	{0x3011, 0x08},
++	{0x3014, 0x22},
++	{0x3600, 0x55},
++	{0x3601, 0x02},
++	{0x3605, 0x22},
++	{0x3611, 0xe7},
++	{0x3654, 0x10},
++	{0x3655, 0x77},
++	{0x3656, 0x77},
++	{0x3657, 0x07},
++	{0x3658, 0x22},
++	{0x3659, 0x22},
++	{0x365a, 0x02},
++	{0x3784, 0x05},
++	{0x3785, 0x55},
++	{0x37c0, 0x07},
++	{0x3800, 0x00},
++	{0x3801, 0x04},
++	{0x3802, 0x00},
++	{0x3803, 0x04},
++	{0x3804, 0x05},
++	{0x3805, 0x0b},
++	{0x3806, 0x02},
++	{0x3807, 0xdb},
++	{0x3808, 0x05},
++	{0x3809, 0x00},
++	{0x380a, 0x02},
++	{0x380b, 0xd0},
++	{0x380c, 0x05},
++	{0x380d, 0xc6},
++	{0x380e, 0x03},
++	{0x380f, 0x22},
++	{0x3810, 0x00},
++	{0x3811, 0x04},
++	{0x3812, 0x00},
++	{0x3813, 0x04},
++	{0x3816, 0x00},
++	{0x3817, 0x00},
++	{0x3818, 0x00},
++	{0x3819, 0x04},
++	{0x3820, 0x14},
++	{0x3821, 0x00},
++	{0x382c, 0x06},
++	{0x3500, 0x00},
++	{0x3501, 0x31},
++	{0x3502, 0x00},
++	{0x3503, 0x03},
++	{0x3504, 0x00},
++	{0x3505, 0x00},
++	{0x3509, 0x10},
++	{0x350a, 0x00},
++	{0x350b, 0x40},
++	{0x3d00, 0x00},
++	{0x3d01, 0x00},
++	{0x3d02, 0x00},
++	{0x3d03, 0x00},
++	{0x3d04, 0x00},
++	{0x3d05, 0x00},
++	{0x3d06, 0x00},
++	{0x3d07, 0x00},
++	{0x3d08, 0x00},
++	{0x3d09, 0x00},
++	{0x3d0a, 0x00},
++	{0x3d0b, 0x00},
++	{0x3d0c, 0x00},
++	{0x3d0d, 0x00},
++	{0x3d0e, 0x00},
++	{0x3d0f, 0x00},
++	{0x3d80, 0x00},
++	{0x3d81, 0x00},
++	{0x3d82, 0x38},
++	{0x3d83, 0xa4},
++	{0x3d84, 0x00},
++	{0x3d85, 0x00},
++	{0x3d86, 0x1f},
++	{0x3d87, 0x03},
++	{0x3d8b, 0x00},
++	{0x3d8f, 0x00},
++	{0x4001, 0xe0},
++	{0x4009, 0x0b},
++	{0x4300, 0x03},
++	{0x4301, 0xff},
++	{0x4304, 0x00},
++	{0x4305, 0x00},
++	{0x4309, 0x00},
++	{0x4600, 0x00},
++	{0x4601, 0x80},
++	{0x4800, 0x00},
++	{0x4805, 0x00},
++	{0x4821, 0x50},
++	{0x4823, 0x50},
++	{0x4837, 0x2d},
++	{0x4a00, 0x00},
++	{0x4f00, 0x80},
++	{0x4f01, 0x10},
++	{0x4f02, 0x00},
++	{0x4f03, 0x00},
++	{0x4f04, 0x00},
++	{0x4f05, 0x00},
++	{0x4f06, 0x00},
++	{0x4f07, 0x00},
++	{0x4f08, 0x00},
++	{0x4f09, 0x00},
++	{0x5000, 0x2f},
++	{0x500c, 0x00},
++	{0x500d, 0x00},
++	{0x500e, 0x00},
++	{0x500f, 0x00},
++	{0x5010, 0x00},
++	{0x5011, 0x00},
++	{0x5012, 0x00},
++	{0x5013, 0x00},
++	{0x5014, 0x00},
++	{0x5015, 0x00},
++	{0x5016, 0x00},
++	{0x5017, 0x00},
++	{0x5080, 0x00},
++	{0x5180, 0x01},
++	{0x5181, 0x00},
++	{0x5182, 0x01},
++	{0x5183, 0x00},
++	{0x5184, 0x01},
++	{0x5185, 0x00},
++	{0x5708, 0x06},
++	{0x380f, 0x2a},
++	{0x5780, 0x3e},
++	{0x5781, 0x0f},
++	{0x5782, 0x44},
++	{0x5783, 0x02},
++	{0x5784, 0x01},
++	{0x5785, 0x01},
++	{0x5786, 0x00},
++	{0x5787, 0x04},
++	{0x5788, 0x02},
++	{0x5789, 0x0f},
++	{0x578a, 0xfd},
++	{0x578b, 0xf5},
++	{0x578c, 0xf5},
++	{0x578d, 0x03},
++	{0x578e, 0x08},
++	{0x578f, 0x0c},
++	{0x5790, 0x08},
++	{0x5791, 0x04},
++	{0x5792, 0x00},
++	{0x5793, 0x52},
++	{0x5794, 0xa3},
++	{0x5000, 0x3f},
++};
++
++static const char * const ov9734_supply_names[] = {
++	"dovdd",	/* Digital I/O (1.8 V) */
++	"avdd",		/* Analog circuit (2.8 V) */
++	"dvdd",		/* Digital core (1.2 V) */
++};
++
+ static const struct ov9734_mode supported_modes[] = {
+ 	{
+ 		.width = 1296,
+ 		.height = 734,
++		.code = MEDIA_BUS_FMT_SGRBG10_1X10,
+ 		.hts = 0x5c6,
+ 		.vts_def = OV9734_VTS_30FPS,
+ 		.vts_min = OV9734_VTS_30FPS_MIN,
+@@ -320,11 +520,28 @@
+ 		},
+ 		.link_freq_index = OV9734_LINK_FREQ_180MHZ_INDEX,
+ 	},
++	{
++		.width = 1280,
++		.height = 720,
++		.code = MEDIA_BUS_FMT_SBGGR10_1X10,
++		.hts = 0x5c6,
++		.vts_def = OV9734_VTS_30FPS,
++		.vts_min = OV9734_VTS_30FPS_MIN,
++		.reg_list = {
++			.num_of_regs = ARRAY_SIZE(mode_1280x720_regs),
++			.regs = mode_1280x720_regs,
++		},
++		.link_freq_index = OV9734_LINK_FREQ_180MHZ_INDEX,
++	},
+ };
+ 
+ struct ov9734 {
+ 	struct device *dev;
+ 	struct clk *clk;
++	unsigned long mclk_freq;
++	struct regulator_bulk_data supplies[ARRAY_SIZE(ov9734_supply_names)];
++	struct gpio_desc *reset_gpio;
++	struct gpio_desc *powerdown_gpio;
+ 
+ 	struct v4l2_subdev sd;
+ 	struct media_pad pad;
+@@ -602,13 +819,22 @@
+ 	return 0;
+ }
+ 
++static const struct ov9734_mode *ov9734_default_mode(struct ov9734 *ov9734)
++{
++	if (dev_of_node(ov9734->dev))
++		return &supported_modes[1];
++
++	return &supported_modes[0];
++}
++
+ static void ov9734_update_pad_format(const struct ov9734_mode *mode,
+ 				     struct v4l2_mbus_framefmt *fmt)
+ {
+ 	fmt->width = mode->width;
+ 	fmt->height = mode->height;
+-	fmt->code = MEDIA_BUS_FMT_SGRBG10_1X10;
++	fmt->code = mode->code;
+ 	fmt->field = V4L2_FIELD_NONE;
++	fmt->colorspace = V4L2_COLORSPACE_RAW;
+ }
+ 
+ static int ov9734_start_streaming(struct ov9734 *ov9734)
+@@ -616,8 +842,17 @@
+ 	const struct ov9734_reg_list *reg_list;
+ 	int link_freq_index, ret;
+ 
+-	link_freq_index = ov9734->cur_mode->link_freq_index;
+-	reg_list = &link_freq_configs[link_freq_index].reg_list;
++	if (ov9734->mclk_freq == OV9734_MCLK_24MHZ) {
++		ret = ov9734_write_reg(ov9734, OV9734_REG_SOFTWARE_RESET, 1,
++				       OV9734_SOFTWARE_RESET_VAL);
++		if (ret)
++			return ret;
++		fsleep(1000);
++		reg_list = &mipi_data_rate_360mbps_24mhz_list;
++	} else {
++		link_freq_index = ov9734->cur_mode->link_freq_index;
++		reg_list = &link_freq_configs[link_freq_index].reg_list;
++	}
+ 	ret = ov9734_write_reg_list(ov9734, reg_list);
+ 	if (ret) {
+ 		dev_err(ov9734->dev, "failed to set plls");
+@@ -743,10 +978,18 @@
+ 				 struct v4l2_subdev_state *sd_state,
+ 				 struct v4l2_subdev_mbus_code_enum *code)
+ {
+-	if (code->index > 0)
++	struct ov9734 *ov9734 = to_ov9734(sd);
++	const struct ov9734_mode *def_mode = ov9734_default_mode(ov9734);
++
++	if (code->index >= ARRAY_SIZE(supported_modes))
+ 		return -EINVAL;
+ 
+-	code->code = MEDIA_BUS_FMT_SGRBG10_1X10;
++	if (code->index == 0) {
++		code->code = def_mode->code;
++	} else {
++		code->code = (def_mode == &supported_modes[0]) ?
++			supported_modes[1].code : supported_modes[0].code;
++	}
+ 
+ 	return 0;
+ }
+@@ -755,18 +998,22 @@
+ 				  struct v4l2_subdev_state *sd_state,
+ 				  struct v4l2_subdev_frame_size_enum *fse)
+ {
+-	if (fse->index >= ARRAY_SIZE(supported_modes))
+-		return -EINVAL;
+-
+-	if (fse->code != MEDIA_BUS_FMT_SGRBG10_1X10)
+-		return -EINVAL;
+-
+-	fse->min_width = supported_modes[fse->index].width;
+-	fse->max_width = fse->min_width;
+-	fse->min_height = supported_modes[fse->index].height;
+-	fse->max_height = fse->min_height;
+-
+-	return 0;
++	unsigned int i, match = 0;
++
++	for (i = 0; i < ARRAY_SIZE(supported_modes); i++) {
++		if (supported_modes[i].code != fse->code)
++			continue;
++		if (match == fse->index) {
++			fse->min_width = supported_modes[i].width;
++			fse->max_width = supported_modes[i].width;
++			fse->min_height = supported_modes[i].height;
++			fse->max_height = supported_modes[i].height;
++			return 0;
++		}
++		match++;
++	}
++
++	return -EINVAL;
+ }
+ 
+ static int ov9734_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
+@@ -774,7 +1021,7 @@
+ 	struct ov9734 *ov9734 = to_ov9734(sd);
+ 
+ 	mutex_lock(&ov9734->mutex);
+-	ov9734_update_pad_format(&supported_modes[0],
++	ov9734_update_pad_format(ov9734_default_mode(ov9734),
+ 				 v4l2_subdev_state_get_format(fh->state, 0));
+ 	mutex_unlock(&ov9734->mutex);
+ 
+@@ -851,6 +1098,13 @@
+ 		goto check_hwcfg_error;
+ 	}
+ 
++	if (bus_cfg.bus.mipi_csi2.num_data_lanes != OV9734_DATA_LANES) {
++		dev_err(dev, "number of CSI2 data lanes %u is not supported",
++			bus_cfg.bus.mipi_csi2.num_data_lanes);
++		ret = -EINVAL;
++		goto check_hwcfg_error;
++	}
++
+ 	for (i = 0; i < ARRAY_SIZE(link_freq_menu_items); i++) {
+ 		for (j = 0; j < bus_cfg.nr_of_link_frequencies; j++) {
+ 			if (link_freq_menu_items[i] ==
+@@ -872,6 +1126,85 @@
+ 	return ret;
+ }
+ 
++static int ov9734_power_on(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct ov9734 *ov9734 = to_ov9734(sd);
++	int ret;
++
++	gpiod_set_value_cansleep(ov9734->powerdown_gpio, 1);
++	gpiod_set_value_cansleep(ov9734->reset_gpio, 1);
++
++	ret = clk_prepare_enable(ov9734->clk);
++	if (ret) {
++		dev_err(dev, "failed to enable sensor clock: %d\n", ret);
++		return ret;
++	}
++	fsleep(2000);
++
++	ret = regulator_bulk_enable(ARRAY_SIZE(ov9734->supplies),
++				    ov9734->supplies);
++	if (ret) {
++		dev_err(dev, "failed to enable regulators: %d\n", ret);
++		clk_disable_unprepare(ov9734->clk);
++		return ret;
++	}
++	fsleep(5000);
++
++	if (ov9734->powerdown_gpio || ov9734->reset_gpio) {
++		gpiod_set_value_cansleep(ov9734->powerdown_gpio, 0);
++		gpiod_set_value_cansleep(ov9734->reset_gpio, 0);
++		fsleep(5000);
++	}
++
++	return 0;
++}
++
++static int ov9734_power_off(struct device *dev)
++{
++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
++	struct ov9734 *ov9734 = to_ov9734(sd);
++
++	gpiod_set_value_cansleep(ov9734->powerdown_gpio, 1);
++	gpiod_set_value_cansleep(ov9734->reset_gpio, 1);
++	if (ov9734->powerdown_gpio || ov9734->reset_gpio)
++		fsleep(1000);
++
++	regulator_bulk_disable(ARRAY_SIZE(ov9734->supplies), ov9734->supplies);
++	clk_disable_unprepare(ov9734->clk);
++
++	return 0;
++}
++
++static int ov9734_get_pm_resources(struct ov9734 *ov9734)
++{
++	struct device *dev = ov9734->dev;
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < ARRAY_SIZE(ov9734_supply_names); i++)
++		ov9734->supplies[i].supply = ov9734_supply_names[i];
++
++	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(ov9734->supplies),
++				      ov9734->supplies);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to get regulators\n");
++
++	ov9734->reset_gpio = devm_gpiod_get_optional(dev, "reset",
++						     GPIOD_OUT_HIGH);
++	if (IS_ERR(ov9734->reset_gpio))
++		return dev_err_probe(dev, PTR_ERR(ov9734->reset_gpio),
++				     "failed to get reset GPIO\n");
++
++	ov9734->powerdown_gpio = devm_gpiod_get_optional(dev, "powerdown",
++							 GPIOD_OUT_HIGH);
++	if (IS_ERR(ov9734->powerdown_gpio))
++		return dev_err_probe(dev, PTR_ERR(ov9734->powerdown_gpio),
++				     "failed to get powerdown GPIO\n");
++
++	return 0;
++}
++
+ static void ov9734_remove(struct i2c_client *client)
+ {
+ 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
+@@ -881,6 +1214,8 @@
+ 	media_entity_cleanup(&sd->entity);
+ 	v4l2_ctrl_handler_free(sd->ctrl_handler);
+ 	pm_runtime_disable(ov9734->dev);
++	if (!pm_runtime_status_suspended(ov9734->dev))
++		ov9734_power_off(ov9734->dev);
+ 	pm_runtime_set_suspended(ov9734->dev);
+ 	mutex_destroy(&ov9734->mutex);
+ }
+@@ -888,7 +1223,8 @@
+ static int ov9734_probe(struct i2c_client *client)
+ {
+ 	struct ov9734 *ov9734;
+-	unsigned long freq;
++	unsigned long freq = 0;
++	u32 prop_freq = 0;
+ 	int ret;
+ 
+ 	ret = ov9734_check_hwcfg(&client->dev);
+@@ -904,26 +1240,64 @@
+ 
+ 	ov9734->dev = &client->dev;
+ 
+-	ov9734->clk = devm_v4l2_sensor_clk_get(ov9734->dev, NULL);
++	ov9734->clk = devm_clk_get_optional(ov9734->dev, "xvclk");
+ 	if (IS_ERR(ov9734->clk))
+ 		return dev_err_probe(ov9734->dev, PTR_ERR(ov9734->clk),
+-				     "failed to get clock\n");
+-
+-	freq = clk_get_rate(ov9734->clk);
+-	if (freq != OV9734_MCLK)
++				     "failed to get xvclk\n");
++
++	if (!ov9734->clk) {
++		ov9734->clk = devm_v4l2_sensor_clk_get(ov9734->dev, NULL);
++		if (IS_ERR(ov9734->clk)) {
++			if (device_property_read_u32(ov9734->dev,
++						     "clock-frequency",
++						     &prop_freq))
++				return dev_err_probe(ov9734->dev,
++						     PTR_ERR(ov9734->clk),
++						     "failed to get clock\n");
++			ov9734->clk = NULL;
++			freq = prop_freq;
++		}
++	}
++
++	if (ov9734->clk) {
++		device_property_read_u32(ov9734->dev, "clock-frequency",
++					 &prop_freq);
++		if (dev_of_node(ov9734->dev)) {
++			ret = clk_set_rate(ov9734->clk,
++					   prop_freq ? prop_freq :
++						       OV9734_MCLK_24MHZ);
++			if (ret)
++				return dev_err_probe(ov9734->dev, ret,
++						     "failed to set xvclk rate\n");
++		}
++		freq = clk_get_rate(ov9734->clk);
++	}
++
++	if (freq != OV9734_MCLK && freq != OV9734_MCLK_24MHZ)
+ 		return dev_err_probe(ov9734->dev, -EINVAL,
+ 				     "external clock %lu is not supported",
+ 				     freq);
++	ov9734->mclk_freq = freq;
++
++	ret = ov9734_get_pm_resources(ov9734);
++	if (ret)
++		return ret;
+ 
+ 	v4l2_i2c_subdev_init(&ov9734->sd, client, &ov9734_subdev_ops);
++
++	ret = ov9734_power_on(ov9734->dev);
++	if (ret)
++		return dev_err_probe(ov9734->dev, ret,
++				     "failed to power on OV9734\n");
++
+ 	ret = ov9734_identify_module(ov9734);
+ 	if (ret) {
+ 		dev_err(ov9734->dev, "failed to find sensor: %d", ret);
+-		return ret;
++		goto probe_error_power_off;
+ 	}
+ 
+ 	mutex_init(&ov9734->mutex);
+-	ov9734->cur_mode = &supported_modes[0];
++	ov9734->cur_mode = ov9734_default_mode(ov9734);
+ 	ret = ov9734_init_controls(ov9734);
+ 	if (ret) {
+ 		dev_err(ov9734->dev, "failed to init controls: %d", ret);
+@@ -941,13 +1315,9 @@
+ 		goto probe_error_v4l2_ctrl_handler_free;
+ 	}
+ 
+-	/*
+-	 * Device is already turned on by i2c-core with ACPI domain PM.
+-	 * Enable runtime PM and turn off the device.
+-	 */
+ 	pm_runtime_set_active(ov9734->dev);
++	pm_runtime_get_noresume(ov9734->dev);
+ 	pm_runtime_enable(ov9734->dev);
+-	pm_runtime_idle(ov9734->dev);
+ 
+ 	ret = v4l2_async_register_subdev_sensor(&ov9734->sd);
+ 	if (ret < 0) {
+@@ -956,19 +1326,27 @@
+ 		goto probe_error_media_entity_cleanup_pm;
+ 	}
+ 
++	pm_runtime_put(ov9734->dev);
+ 	return 0;
+ 
+ probe_error_media_entity_cleanup_pm:
+ 	pm_runtime_disable(ov9734->dev);
+-	pm_runtime_set_suspended(ov9734->dev);
++	pm_runtime_put_noidle(ov9734->dev);
+ 	media_entity_cleanup(&ov9734->sd.entity);
+ 
+ probe_error_v4l2_ctrl_handler_free:
+ 	v4l2_ctrl_handler_free(ov9734->sd.ctrl_handler);
+ 	mutex_destroy(&ov9734->mutex);
+ 
++probe_error_power_off:
++	ov9734_power_off(ov9734->dev);
++	pm_runtime_set_suspended(ov9734->dev);
++
+ 	return ret;
+ }
++
++static DEFINE_RUNTIME_DEV_PM_OPS(ov9734_pm_ops, ov9734_power_off,
++				 ov9734_power_on, NULL);
+ 
+ static const struct acpi_device_id ov9734_acpi_ids[] = {
+ 	{ "OVTI9734", },
+@@ -977,10 +1355,18 @@
+ 
+ MODULE_DEVICE_TABLE(acpi, ov9734_acpi_ids);
+ 
++static const struct of_device_id ov9734_of_match[] = {
++	{ .compatible = "omnivision,ov9734" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, ov9734_of_match);
++
+ static struct i2c_driver ov9734_i2c_driver = {
+ 	.driver = {
+ 		.name = "ov9734",
++		.pm = pm_ptr(&ov9734_pm_ops),
+ 		.acpi_match_table = ov9734_acpi_ids,
++		.of_match_table = ov9734_of_match,
+ 	},
+ 	.probe = ov9734_probe,
+ 	.remove = ov9734_remove,

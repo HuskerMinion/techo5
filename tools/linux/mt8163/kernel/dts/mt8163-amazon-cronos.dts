@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Device tree for Amazon Echo Show 5 (2nd gen, "cronos", PVT).
+ *
+ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
+ * Copyright (c) 2025-2026 Jack Matthews <jack@jackmatthe.ws>
+ */
+
+/dts-v1/;
+#include "mt8163-amazon-cronos.dtsi"
+
+/ {
+	model = "Amazon Echo Show 5 (2nd gen)";
+	compatible = "amazon,cronos", "amzn,cronos", "mediatek,mt8163";
+	chassis-type = "embedded";
+
+	/* Stock Amazon LK checks /version before booting the DTB. */
+	version = "pvt";
+};
+
+/* TMP103 board thermistors are depopulated on PVT (cronos_pvt.dts). */
+&i2c2 {
+	/delete-node/ tmp103@71;
+	/delete-node/ tmp103@72;
+	/delete-node/ tmp103@73;
+};
+
+&thermal_zones {
+	/delete-node/ board0-thermal;
+	/delete-node/ board1-thermal;
+	/delete-node/ board2-thermal;
+};

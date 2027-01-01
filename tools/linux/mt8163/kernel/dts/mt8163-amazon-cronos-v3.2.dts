@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Device tree for Amazon Echo Show 5 (2nd gen, "cronos", DVT v3.2).
+ *
+ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
+ * Copyright (c) 2025-2026 Jack Matthews <jack@jackmatthe.ws>
+ */
+
+/dts-v1/;
+#include "mt8163-amazon-cronos.dtsi"
+
+/ {
+	model = "Amazon Echo Show 5 (2nd gen, v3.2)";
+	compatible = "amazon,cronos-v3.2", "amazon,cronos", "amzn,cronos", "mediatek,mt8163";
+	chassis-type = "embedded";
+
+	/* Stock Amazon LK checks /version before booting the DTB. */
+	version = "dvt_3_2";
+};

@@ -1,0 +1,148 @@
+spi: mt65xx: a late interrupt after a timed out transfer no longer panics
+
+Issue #917: Echo Show 5 1st gen units (checkers) panicked every one or two
+hours in mtk_spi_interrupt(). The microphone FPGA is read over this SPI bus
+about 290 times a second; when an interrupt comes later than the core's
+200 ms tolerance, the transfer times out and its message is finalized,
+which sets master->cur_msg to NULL. The late interrupt then read
+master->cur_msg->spi:
+
+  mtk_spi_interrupt+0x5c/0x218
+  Kernel panic - not syncing: Fatal exception in interrupt
+
+1. Backport of upstream Linux f83a96e5f033 ("spi: mediatek: Avoid NULL
+   pointer crash in interrupt", Benjamin Gaignard, 2022): can_dma() is
+   called with NULL for the device; mtk_spi_can_dma() never used it.
+
+2. That alone leaves the handler working on mdata->cur_transfer of the
+   timed out transfer, and the microphone driver (amzn-mt-spi-pcm.c,
+   spi_txrx()) keeps its spi_transfer on its stack, so a late interrupt
+   would read and write a dead stack frame. So the handler forgets the
+   transfer (cur_transfer = NULL) before it finalizes it; a new handle_err()
+   hook, which the SPI core calls on a failed message before finalizing it,
+   forgets it too, waits with synchronize_irq() for a handler that already
+   has it, turns DMA off and resets the controller; and the handler returns
+   early when there is no transfer. This part is the same as the fix
+   shipped by the LineageOS Echo Kiosk Satellite project (jxlarrea,
+   issue #78).
+
+3. TECHO5's own, on top of that: handle_err() also reads SPI_STATUS0
+   after the reset to clear an interrupt raised but not yet handled (the
+   line is level triggered, so it cannot end the next transfer early);
+   and the handler reads cur_transfer once with READ_ONCE(), and it is
+   cleared with WRITE_ONCE().
+
+Applies to every MT8163 Show built from this tree (cronos, checkers,
+crown): all three read their microphone FPGA through this driver.
+
+Kernel tree: github.com/amazon-oss/android_kernel_amazon_mt8163 at
+8d928c5176cc. License: GPL-2.0, as the kernel.
+
+diff --git a/drivers/spi/spi-mt65xx.c b/drivers/spi/spi-mt65xx.c
+index bd08bc48..636caff0 100644
+--- a/drivers/spi/spi-mt65xx.c
++++ b/drivers/spi/spi-mt65xx.c
+@@ -115,6 +115,7 @@ struct mtk_spi {
+ 	u32 *pad_sel;
+ 	struct clk *parent_clk, *sel_clk, *spi_clk, *dcm_sel_clk;
+ 	struct spi_transfer *cur_transfer;
++	int irq;
+ 	u32 xfer_len;
+ 	struct scatterlist *tx_sgl, *rx_sgl;
+ 	u32 tx_sgl_len, rx_sgl_len;
+@@ -306,6 +307,36 @@ static int mtk_spi_prepare_hardware(struct spi_master *master)
+ }
+ #endif
+ 
++/*
++ * A transfer that timed out leaves its interrupt behind, and the interrupt
++ * can still arrive once the message is gone. Its transfer often lives on
++ * the caller's stack, so the handler must not find it any more: forget the
++ * transfer, wait for a handler that already has it and stop the controller.
++ */
++static void mtk_spi_handle_err(struct spi_master *master,
++			       struct spi_message *msg)
++{
++	u32 cmd;
++	struct mtk_spi *mdata = spi_master_get_devdata(master);
++
++	WRITE_ONCE(mdata->cur_transfer, NULL);
++	synchronize_irq(mdata->irq);
++
++	cmd = readl(mdata->base + SPI_CMD_REG);
++	cmd &= ~(SPI_CMD_TX_DMA | SPI_CMD_RX_DMA);
++	writel(cmd, mdata->base + SPI_CMD_REG);
++
++	mdata->state = MTK_SPI_IDLE;
++	mtk_spi_reset(mdata);
++
++	/*
++	 * Read the status to clear an interrupt the controller raised but
++	 * the handler has not run for yet: the line is level triggered, so
++	 * it is no longer pending, and cannot end the next transfer early.
++	 */
++	readl(mdata->base + SPI_STATUS0_REG);
++}
++
+ static void mtk_spi_set_cs(struct spi_device *spi, bool enable)
+ {
+ 	u32 reg_val;
+@@ -606,15 +637,24 @@ static irqreturn_t mtk_spi_interrupt(int irq, void *dev_id)
+ 	u32 cmd, reg_val, cnt, remainder;
+ 	struct spi_master *master = dev_id;
+ 	struct mtk_spi *mdata = spi_master_get_devdata(master);
+-	struct spi_transfer *trans = mdata->cur_transfer;
++	struct spi_transfer *trans = READ_ONCE(mdata->cur_transfer);
+ 
+ 	reg_val = readl(mdata->base + SPI_STATUS0_REG);
++
++	/*
++	 * No transfer waits for this interrupt: it timed out and
++	 * mtk_spi_handle_err() gave up on it, or the controller raised one
++	 * interrupt too many. Reading the status cleared it.
++	 */
++	if (!trans)
++		return IRQ_HANDLED;
++
+ 	if (reg_val & MTK_SPI_PAUSE_INT_STATUS)
+ 		mdata->state = MTK_SPI_PAUSED;
+ 	else
+ 		mdata->state = MTK_SPI_IDLE;
+ 
+-	if (!master->can_dma(master, master->cur_msg->spi, trans)) {
++	if (!master->can_dma(master, NULL, trans)) {
+ 		if (trans->rx_buf) {
+ 			cnt = mdata->xfer_len / 4;
+ 			ioread32_rep(mdata->base + SPI_RX_DATA_REG,
+@@ -626,6 +666,7 @@ static irqreturn_t mtk_spi_interrupt(int irq, void *dev_id)
+ 					&reg_val, remainder);
+ 			}
+ 		}
++		WRITE_ONCE(mdata->cur_transfer, NULL);
+ 		spi_finalize_current_transfer(master);
+ 		return IRQ_HANDLED;
+ 	}
+@@ -657,6 +698,7 @@ static irqreturn_t mtk_spi_interrupt(int irq, void *dev_id)
+ 		cmd &= ~SPI_CMD_RX_DMA;
+ 		writel(cmd, mdata->base + SPI_CMD_REG);
+ 
++		WRITE_ONCE(mdata->cur_transfer, NULL);
+ 		spi_finalize_current_transfer(master);
+ 		return IRQ_HANDLED;
+ 	}
+@@ -699,6 +741,7 @@ static int mtk_spi_probe(struct platform_device *pdev)
+ #endif
+ 	master->prepare_message = mtk_spi_prepare_message;
+ 	master->transfer_one = mtk_spi_transfer_one;
++	master->handle_err = mtk_spi_handle_err;
+ 	master->can_dma = mtk_spi_can_dma;
+ 	master->setup = mtk_spi_setup;
+ 
+@@ -770,6 +813,7 @@ static int mtk_spi_probe(struct platform_device *pdev)
+ 	if (!pdev->dev.dma_mask)
+ 		pdev->dev.dma_mask = &pdev->dev.coherent_dma_mask;
+ 
++	mdata->irq = irq;
+ 	ret = devm_request_irq(&pdev->dev, irq, mtk_spi_interrupt,
+ 			       IRQF_TRIGGER_NONE, dev_name(&pdev->dev), master);
+ 	if (ret) {

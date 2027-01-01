@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] soc: mediatek: infracfg: add MT8519 bus protection masks
+
+Add the MT8519 TOP_AXI_PROT_EN{,_1,_2} set/clear/status offsets and the
+two-step bus-protection masks for each SCPSYS domain, taken unchanged from
+the vendor 5.4 kernel.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/include/linux/soc/mediatek/infracfg.h b/include/linux/soc/mediatek/infracfg.h
+index 9956e18c5..49cec6ad4 100644
+--- a/include/linux/soc/mediatek/infracfg.h
++++ b/include/linux/soc/mediatek/infracfg.h
+@@ -2,6 +2,47 @@
+ #ifndef __SOC_MEDIATEK_INFRACFG_H
+ #define __SOC_MEDIATEK_INFRACFG_H
+ 
++#define MT8519_TOP_AXI_PROT_EN_SET			(0x2A0)
++#define MT8519_TOP_AXI_PROT_EN_CLR			(0x2A4)
++#define MT8519_TOP_AXI_PROT_EN_STA			(0x228)
++#define MT8519_TOP_AXI_PROT_EN_1_SET			(0x2A8)
++#define MT8519_TOP_AXI_PROT_EN_1_CLR			(0x2AC)
++#define MT8519_TOP_AXI_PROT_EN_1_STA			(0x258)
++#define MT8519_TOP_AXI_PROT_EN_2_SET			(0x42C)
++#define MT8519_TOP_AXI_PROT_EN_2_CLR			(0x430)
++#define MT8519_TOP_AXI_PROT_EN_2_STA			(0x428)
++
++/* AUDIO */
++#define MT8519_TOP_AXI_PROT_EN_AUDIO_STEP1		(BIT(18))
++#define MT8519_TOP_AXI_PROT_EN_AUDIO_STEP2		(BIT(24))
++/* AUDSRC */
++#define MT8519_TOP_AXI_PROT_EN_AUDSRC_STEP1		(BIT(19))
++#define MT8519_TOP_AXI_PROT_EN_AUDSRC_STEP2		(BIT(28))
++/* ADSP_TOP */
++#define MT8519_TOP_AXI_PROT_EN_ADSP_TOP_STEP1		(GENMASK(15, 14))
++#define MT8519_TOP_AXI_PROT_EN_ADSP_TOP_STEP2		(GENMASK(26, 25))
++/* ADSP_INFRA */
++#define MT8519_TOP_AXI_PROT_EN_ADSP_INFRA_STEP1		(GENMASK(21, 20) | GENMASK(30, 24))
++#define MT8519_TOP_AXI_PROT_EN_ADSP_INFRA_STEP2		(GENMASK(19, 14) | GENMASK(23, 22))
++/* ADSP_AO */
++#define MT8519_TOP_AXI_PROT_EN_ADSP_AO_STEP1		(GENMASK(30, 28))
++#define MT8519_TOP_AXI_PROT_EN_ADSP_AO_STEP2		(BIT(27))
++/* IP0 */
++#define MT8519_TOP_AXI_PROT_EN_1_IP0_STEP1		(BIT(18))
++#define MT8519_TOP_AXI_PROT_EN_1_IP0_STEP2		(BIT(19) | BIT(21))
++/* IP1 */
++#define MT8519_TOP_AXI_PROT_EN_1_IP1_STEP1		(BIT(24))
++#define MT8519_TOP_AXI_PROT_EN_1_IP1_STEP2		(BIT(20) | BIT(22) | BIT(23))
++/* SSUSBX */
++#define MT8519_TOP_AXI_PROT_EN_2_SSUSBX_STEP1		(BIT(15))
++#define MT8519_TOP_AXI_PROT_EN_2_SSUSBX_STEP2		(BIT(12) | BIT(13))
++/* MCUPM and RV33 have no SCPSYS domain in Linux; listed for completeness */
++#define MT8519_TOP_AXI_PROT_EN_1_MCUPM_STEP1		(BIT(29))
++#define MT8519_TOP_AXI_PROT_EN_1_MCUPM_STEP2		(BIT(28))
++#define MT8519_TOP_AXI_PROT_EN_2_MCUPM_STEP3		(BIT(0))
++#define MT8519_TOP_AXI_PROT_EN_2_RV33_STEP1		(BIT(10))
++#define MT8519_TOP_AXI_PROT_EN_2_RV33_STEP2		(BIT(2) | BIT(7))
++
+ #define MT8365_INFRA_TOPAXI_PROTECTEN_STA1				0x228
+ #define MT8365_INFRA_TOPAXI_PROTECTEN_SET				0x2a0
+ #define MT8365_INFRA_TOPAXI_PROTECTEN_CLR				0x2a4

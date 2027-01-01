@@ -1,0 +1,139 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MIT
+# TECHO5 Echo Dot 4th gen (brownie, MT8512) 6.18 first RAM-boot bench init. Read-only: it never writes NAND,
+# never attaches UBI by itself, and carries no Wi-Fi credentials, keys, MACs or serial numbers.
+/bin/busybox --install -s /bin
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /tmp /run
+mount -t devpts -o gid=5,mode=620 devpts /dev/pts
+mount -t tmpfs -o mode=1777 tmpfs /tmp
+mount -t tmpfs -o mode=0755 tmpfs /run
+hostname brownie 2>/dev/null || true
+ip link set lo up 2>/dev/null || true
+[ -c /dev/console ] && exec </dev/console >/dev/console 2>&1
+
+echo
+echo "=== TECHO5 Echo Dot 4th gen (brownie) Linux 6.18 bench ==="
+uname -a
+# A sleep that returns at once (kernel without POSIX_TIMERS / COMPAT_32BIT_TIME) breaks every wait loop.
+# Centiseconds via awk (no leading zeros, so no octal surprises); run in a subshell so nothing here
+# can end PID 1, and any failed read counts as a FAIL.
+if ( cs() { awk '{printf "%d", $1 * 100 + 0.5}' /proc/uptime 2>/dev/null; }
+	u0=$(cs); sleep 1; u1=$(cs)
+	[ -n "$u0" ] && [ -n "$u1" ] && d=$((u1 - u0)) && echo "sleep 1 = $d centiseconds" && [ "$d" -ge 90 ] ); then
+	echo "TIME CHECK: PASS"
+else
+	echo "!!!!!!!! TIME CHECK: FAIL: sleep is broken or uptime unreadable !!!!!!!!"
+fi
+echo "--- cmdline / cpus / memory"
+cat /proc/cmdline
+echo "cpus: online=$(cat /sys/devices/system/cpu/online 2>/dev/null) present=$(cat /sys/devices/system/cpu/present 2>/dev/null)"
+grep -E 'MemTotal:|MemAvailable:' /proc/meminfo 2>/dev/null || true
+want_rw=0
+if [ -f /etc/t5-ubi-rw ] || grep -qx 'T5_WANT_RO=0' /etc/t5-flash 2>/dev/null; then
+	want_rw=1
+fi
+if [ "$want_rw" -eq 1 ]; then
+	echo "--- MTD layout (explicit RW stage: mtd0..mtd6 must stay read-only, ubi0 writeable; flags 0x400 = writeable)"
+else
+	echo "--- MTD layout (read-only stage; flags 0x400 = writeable)"
+fi
+cat /proc/mtd
+n=0; raw_bad=0; ubi_seen=0; ubi_rw=0; unread=0
+for m in /sys/class/mtd/mtd[0-9]*; do
+	[ -d "$m" ] || continue
+	case "$m" in *ro) continue ;; esac
+	mname=$(cat "$m/name" 2>/dev/null)
+	f=$(cat "$m/flags" 2>/dev/null)
+	echo "$(basename "$m") $mname size=$(cat "$m/size" 2>/dev/null) flags=$f"
+	n=$((n + 1))
+	# A failed, empty, non-numeric, or leading-zero decimal flags read is a failure, never octal or pass.
+	case "$f" in
+		0x""|0X"") unread=$((unread + 1)); continue ;;
+		0x*[!0-9a-fA-F]*|0X*[!0-9a-fA-F]*) unread=$((unread + 1)); continue ;;
+		0x*|0X*) ;;
+		0) ;;
+		[1-9]*)
+			case "$f" in
+				*[!0-9]*) unread=$((unread + 1)); continue ;;
+			esac
+			;;
+		*) unread=$((unread + 1)); continue ;;
+	esac
+	if [ "$mname" = "ubi0" ]; then
+		ubi_seen=$((ubi_seen + 1))
+		[ $((f & 0x400)) -ne 0 ] && ubi_rw=$((ubi_rw + 1))
+	else
+		[ $((f & 0x400)) -ne 0 ] && raw_bad=$((raw_bad + 1))
+	fi
+done
+if [ "$want_rw" -eq 0 ]; then
+	if [ "$n" -eq 8 ] && [ "$ubi_seen" -eq 1 ] && [ "$raw_bad" -eq 0 ] && [ "$ubi_rw" -eq 0 ] && [ "$unread" -eq 0 ]; then
+		echo "MTD CHECK: PASS (8 partitions, none writeable)"
+	else
+		echo "!!!!!!!! MTD CHECK: FAIL ($n partitions, raw_writeable=$raw_bad, ubi0_writeable=$ubi_rw, unread=$unread): do not touch the flash, power off !!!!!!!!"
+	fi
+else
+	if [ "$n" -eq 8 ] && [ "$ubi_seen" -eq 1 ] && [ "$raw_bad" -eq 0 ] && [ "$ubi_rw" -eq 1 ] && [ "$unread" -eq 0 ]; then
+		echo "MTD CHECK: PASS (7 raw partitions read-only, ubi0 writeable for RW stage)"
+	else
+		echo "!!!!!!!! MTD CHECK: FAIL ($n partitions, raw_writeable=$raw_bad, ubi0_writeable=$ubi_rw, unread=$unread): unexpected MTD state, power off !!!!!!!!"
+	fi
+fi
+echo "--- UBI"
+if [ -d /sys/class/ubi/ubi0 ]; then
+	ls /sys/class/ubi
+elif [ -f /etc/t5-flash ]; then
+	echo "flash mode: t5-flash attaches ubi0 in the background"
+else
+	echo "no UBI device attached (plain bench stage never attaches it)"
+fi
+echo "--- i2c / regulators / leds / input / iio / hwmon / thermal / tee"
+ls -1 /sys/bus/i2c/devices 2>/dev/null | tr '\n' ' '; echo
+for r in /sys/class/regulator/regulator.*; do
+	[ -e "$r" ] || continue
+	echo "  $(basename "$r"): $(cat "$r/name" 2>/dev/null) state=$(cat "$r/state" 2>/dev/null) uV=$(cat "$r/microvolts" 2>/dev/null)"
+done
+ls -1 /sys/class/leds 2>/dev/null | tr '\n' ' '; echo
+grep -E '^(N:|H:)' /proc/bus/input/devices 2>/dev/null || true
+ls -1 /sys/bus/iio/devices 2>/dev/null | tr '\n' ' '; echo
+for h in /sys/class/hwmon/hwmon*; do
+	[ -e "$h" ] || continue
+	echo "  $(basename "$h"): $(cat "$h/name" 2>/dev/null)"
+done
+for z in /sys/class/thermal/thermal_zone*; do
+	[ -d "$z" ] && echo "  $(basename "$z") $(cat "$z/type" 2>/dev/null) $(cat "$z/temp" 2>/dev/null)"
+done
+ls -1 /dev/tee* 2>/dev/null | tr '\n' ' '; echo
+if [ -f /etc/t5-flash ]; then
+	echo "--- network: flash mode (t5-flash manages watchdog and bench-net from T5CONF_VOL in background)"
+else
+	echo "--- network: nothing is started automatically in plain bench mode; run bench-net for SSH over Wi-Fi"
+fi
+echo "--- mmc / network interfaces (Wi-Fi shows as wlan*) / Bluetooth"
+ls -1 /sys/class/mmc_host 2>/dev/null | tr '\n' ' '; echo
+ls /sys/class/net
+if ls /sys/class/net | grep -q '^wlan'; then echo "Wi-Fi interface: present"; else echo "Wi-Fi interface: absent"; fi
+ls /sys/class/bluetooth 2>/dev/null || echo "none"
+echo "--- driver messages"
+dmesg | grep -iE 'mt8512|mt6395|mtu3|tphy|mmc|mt76|btmtk|bluetooth|snfi|snand|spi-nand|mtd|ubi|tas5805|tlv320|lp50|tsl2|ntc|optee|bl31' | tail -n 45
+
+# USB gadget serial console on micro-USB: ttyGS0 appears when the host enumerates the device.
+(
+	while :; do
+		if [ -c /dev/ttyGS0 ]; then
+			setsid sh -c 'exec /bin/sh </dev/ttyGS0 >/dev/ttyGS0 2>&1' || sleep 1
+		else
+			sleep 1
+		fi
+	done
+) &
+
+echo "--- shell on the UART console (and ttyGS0 when the USB host opens it)"
+while :; do
+	setsid sh -c 'exec /bin/sh </dev/console >/dev/console 2>&1'
+	sleep 1
+done

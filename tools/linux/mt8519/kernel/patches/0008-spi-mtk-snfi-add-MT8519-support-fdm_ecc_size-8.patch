@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] spi: mtk-snfi: add MT8519 support (fdm_ecc_size = 8)
+
+MT8519 uses the same NFI v10 / ECC register map, spare size table, 1024-byte
+sector layout, and BBM swap as MT7986, except the vendor nandx driver sets
+fdm_ecc_size = 8 (covering all 8 FDM bytes per sector with ECC) instead of 1.
+
+Add mt8519_snand_caps with .fdm_ecc_size = 8 and compatible
+"mediatek,mt8519-snand" so mainline spi-mtk-snfi + ecc-mtk can read stock
+MT8519 SPI-NAND flash pages without ECC mismatches.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/drivers/spi/spi-mtk-snfi.c b/drivers/spi/spi-mtk-snfi.c
+index 9e6038a5a..a1aad6e77 100644
+--- a/drivers/spi/spi-mtk-snfi.c
++++ b/drivers/spi/spi-mtk-snfi.c
+@@ -291,6 +291,20 @@ static const struct mtk_snand_caps mt7986_snand_caps = {
+ 	.num_spare_size = ARRAY_SIZE(mt7986_spare_sizes)
+ };
+ 
++static const struct mtk_snand_caps mt8519_snand_caps = {
++	.sector_size = 1024,
++	.max_sectors = 8,
++	.fdm_size = 8,
++	.fdm_ecc_size = 8,
++	.fifo_size = 64,
++	.bbm_swap = true,
++	.empty_page_check = true,
++	.mastersta_mask = NFI_MASTERSTA_MASK_7986,
++	.nandfsm_mask = NFI_NAND_FSM_7986,
++	.spare_sizes = mt7986_spare_sizes,
++	.num_spare_size = ARRAY_SIZE(mt7986_spare_sizes)
++};
++
+ struct mtk_snand_conf {
+ 	size_t page_size;
+ 	size_t oob_size;
+@@ -1330,6 +1344,7 @@ static const struct of_device_id mtk_snand_ids[] = {
+ 	{ .compatible = "mediatek,mt7622-snand", .data = &mt7622_snand_caps },
+ 	{ .compatible = "mediatek,mt7629-snand", .data = &mt7629_snand_caps },
+ 	{ .compatible = "mediatek,mt7986-snand", .data = &mt7986_snand_caps },
++	{ .compatible = "mediatek,mt8519-snand", .data = &mt8519_snand_caps },
+ 	{},
+ };
+ 

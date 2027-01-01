@@ -1,0 +1,105 @@
+{
+  "board": "brownie",
+  "soc": "mediatek-mt8512",
+  "kernel_series": "6.18",
+  "required_enabled": {
+    "CONFIG_IKCONFIG": "y",
+    "CONFIG_IKCONFIG_PROC": "y",
+    "CONFIG_BUG": "y",
+    "CONFIG_STRICT_KERNEL_RWX": "y",
+    "CONFIG_VMAP_STACK": "y",
+    "CONFIG_RANDOMIZE_BASE": "y",
+    "CONFIG_SLAB_FREELIST_RANDOM": "y",
+    "CONFIG_SLAB_FREELIST_HARDENED": "y",
+    "CONFIG_SLAB_BUCKETS": "y",
+    "CONFIG_SHUFFLE_PAGE_ALLOCATOR": "y",
+    "CONFIG_RANDOM_KMALLOC_CACHES": "y",
+    "CONFIG_PAGE_TABLE_CHECK": "y",
+    "CONFIG_PAGE_TABLE_CHECK_ENFORCED": "y",
+    "CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT": "y",
+    "CONFIG_STACKPROTECTOR": "y",
+    "CONFIG_STACKPROTECTOR_STRONG": "y",
+    "CONFIG_HARDENED_USERCOPY": "y",
+    "CONFIG_FORTIFY_SOURCE": "y",
+    "CONFIG_UBSAN": "y",
+    "CONFIG_UBSAN_BOUNDS": "y",
+    "CONFIG_KFENCE": "y",
+    "CONFIG_LIST_HARDENED": "y",
+    "CONFIG_BUG_ON_DATA_CORRUPTION": "y",
+    "CONFIG_INIT_ON_ALLOC_DEFAULT_ON": "y",
+    "CONFIG_INIT_ON_FREE_DEFAULT_ON": "y",
+    "CONFIG_INIT_STACK_ALL_ZERO": "y",
+    "CONFIG_ZERO_CALL_USED_REGS": "y",
+    "CONFIG_IOMMU_SUPPORT": "y",
+    "CONFIG_IOMMU_DEFAULT_DMA_STRICT": "y",
+    "CONFIG_DEVMEM": "y",
+    "CONFIG_STRICT_DEVMEM": "y",
+    "CONFIG_IO_STRICT_DEVMEM": "y",
+    "CONFIG_SECCOMP": "y",
+    "CONFIG_SECCOMP_FILTER": "y",
+    "CONFIG_SYN_COOKIES": "y",
+    "CONFIG_SECURITY": "y",
+    "CONFIG_SECURITY_DMESG_RESTRICT": "y",
+    "CONFIG_SECURITY_YAMA": "y",
+    "CONFIG_TMPFS": "y",
+    "CONFIG_SWAP": "y",
+    "CONFIG_ZRAM": "y",
+    "CONFIG_BLOCK": "y",
+    "CONFIG_MMC": "y"
+  },
+  "required_values": {},
+  "required_disabled": [
+    "CONFIG_MODULES",
+    "CONFIG_DEBUG_FS",
+    "CONFIG_CFG80211_DEBUGFS",
+    "CONFIG_USERFAULTFD",
+    "CONFIG_LEGACY_TIOCSTI",
+    "CONFIG_LDISC_AUTOLOAD",
+    "CONFIG_LEGACY_PTYS",
+    "CONFIG_COMPAT_BRK",
+    "CONFIG_PROC_KCORE",
+    "CONFIG_DEVKMEM",
+    "CONFIG_KGDB",
+    "CONFIG_KEXEC",
+    "CONFIG_KEXEC_FILE",
+    "CONFIG_HIBERNATION",
+    "CONFIG_MAGIC_SYSRQ",
+    "CONFIG_KALLSYMS_ALL",
+    "CONFIG_ZRAM_WRITEBACK",
+    "CONFIG_PSTORE_BLK",
+    "CONFIG_LOCALVERSION_AUTO",
+    "CONFIG_BPF_SYSCALL"
+  ],
+  "documented_exceptions": {
+    "CONFIG_STRICT_MODULE_RWX": {
+      "actual": "n",
+      "upstream_hardening": "y",
+      "reason": "Depends on CONFIG_MODULES; loadable kernel modules are disabled (# CONFIG_MODULES is not set) and every driver is built in (=y) under CONFIG_STRICT_KERNEL_RWX=y."
+    },
+    "CONFIG_CFI": {
+      "actual": "n",
+      "upstream_hardening": "y",
+      "reason": "Kernel kCFI requires Clang (CC_IS_CLANG); TECHO5 cross-builds with GCC (aarch64-linux-gnu-gcc) and keeps ARM64_PTR_AUTH_KERNEL and ARM64_BTI enabled on arm64."
+    },
+    "CONFIG_KSTACK_ERASE": {
+      "actual": "n",
+      "upstream_hardening": "y",
+      "reason": "Requires GCC_PLUGINS host plugin headers or Clang sancov stack-depth instrumentation; stack data lifetime is bounded by CONFIG_INIT_STACK_ALL_ZERO=y, CONFIG_ZERO_CALL_USED_REGS=y, and CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT=y."
+    },
+    "CONFIG_RESET_ATTACK_MITIGATION": {
+      "actual": "n",
+      "upstream_hardening": "y",
+      "reason": "UEFI MemoryOverwriteRequest mitigation requiring CONFIG_EFI; Echo Dot 4th Gen boots raw FIT images via stock MediaTek U-Boot without UEFI."
+    },
+    "CONFIG_EFI_DISABLE_PCI_DMA": {
+      "actual": "n",
+      "upstream_hardening": "y",
+      "reason": "Requires CONFIG_EFI and CONFIG_PCI; MediaTek MT8512 Echo boards have neither UEFI firmware nor a PCIe bus."
+    },
+    "CONFIG_RANDOMIZE_MEMORY": {
+      "actual": "n",
+      "upstream_hardening": "y",
+      "reason": "x86_64/s390/riscv Kconfig symbol not defined on arm or arm64; arm64 linear-map and kernel-base randomization are covered by CONFIG_RANDOMIZE_BASE=y."
+    }
+  }
+}

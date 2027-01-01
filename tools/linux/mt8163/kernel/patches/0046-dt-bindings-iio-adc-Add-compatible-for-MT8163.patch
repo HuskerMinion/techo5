@@ -1,0 +1,26 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sat, 13 Dec 2025 01:33:33 +0000
+Subject: [PATCH 46/49] dt-bindings: iio: adc: Add compatible for MT8163
+
+Add a compatible string for the AUXADC on the MediaTek MT8163 SoC,
+falling back to mediatek,mt8173-auxadc.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (8110f7ad20b1)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+---
+ Documentation/devicetree/bindings/iio/adc/mediatek,mt2701-auxadc.yaml | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Documentation/devicetree/bindings/iio/adc/mediatek,mt2701-auxadc.yaml b/Documentation/devicetree/bindings/iio/adc/mediatek,mt2701-auxadc.yaml
+--- a/Documentation/devicetree/bindings/iio/adc/mediatek,mt2701-auxadc.yaml
++++ b/Documentation/devicetree/bindings/iio/adc/mediatek,mt2701-auxadc.yaml
+@@ -39,6 +39,7 @@ properties:
+       - items:
+           - enum:
+               - mediatek,mt6893-auxadc
++              - mediatek,mt8163-auxadc
+               - mediatek,mt8183-auxadc
+               - mediatek,mt8186-auxadc
+               - mediatek,mt8188-auxadc

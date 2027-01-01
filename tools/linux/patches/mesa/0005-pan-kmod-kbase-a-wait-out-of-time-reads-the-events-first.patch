@@ -1,0 +1,31 @@
+From: TECHO5 contributors
+Subject: [PATCH] pan/kmod: kbase: a wait out of time reads the events first
+
+Completion events are read from the context only while something waits on
+it, so a job that ended while a wait was held up (behind the lock, or with
+a deadline already past) still looked in flight, and a wait with a deadline
+reported a timeout for a job that was done. A wait whose time is up now
+reads what events are there, without blocking, before it answers.
+---
+ src/panfrost/lib/kmod/kbase_kmod.c | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -281,8 +281,14 @@ kbase_wait_seq_locked(struct kbase_kmod_dev *kdev, uint64_t seq,
+          left_ns = INT64_MAX;
+       } else if (abs_timeout_ns > 0) {
+          left_ns = abs_timeout_ns - os_time_get_nano();
+-         if (left_ns <= 0)
+-            return false;
++         if (left_ns <= 0) {
++            /* Out of time, but events are read only when waited for: a job
++             * that ended while this waited for the lock is still seen done.
++             */
++            if (!kdev->reading)
++               kbase_read_events_locked(kdev, 0);
++            return kbase_seq_done(kdev, seq);
++         }
+       }
+ 
+       if (kdev->reading) {

@@ -1,0 +1,182 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MIT
+# TECHO5 Echo Pop (churro) /init of the TECHO5 boot FIT (initramfs-techo5.cpio.xz, in boot_b): boot a TECHO5
+# root filesystem slot from the NAND, or fall back to the flash-mode rescue (init-flash: t5-flash's Wi-Fi + SSH
+# from the tee2 config blob, the watchdog, the USB and UART shells).
+#
+#   1. attach ubi0 read-write with t5-ubiattach (UBI_PROD: proves the kernel's TECHO5 UBI lock first, so only
+#      userdata, system_b and boot_b can be written; it detaches again if the self-test fails)
+#   2. mount ubi0:userdata (UBIFS) on /data. An EMPTY volume is formatted by UBIFS as it mounts; any other
+#      failure goes to rescue and nothing is erased here, ever.
+#   3. the store /data/techo5-store/techo5 (slotctl's layout); with its slot-volumes marker, slot b is
+#      ubi0:system_b (UBIFS) mounted over slots/b; if that will not mount, slots/b is covered read-only so
+#      neither a boot nor an update can use the directory underneath on userdata
+#   4. config seeding: whenever /data lacks the Wi-Fi network or the SSH keys, they come from the tee2 blob
+#      (t5-flash conf, every check of the rescue path), then the blob's copy in /run is removed
+#   5. the try count, the rescue marker, slotctl next, the slot's files; every check BEFORE the first move
+#   6. move /dev /sys /data /proc into the slot and switch_root to its /sbin/init (busybox init, boot.sh)
+#
+# Nothing here opens /dev/watchdog: the kernel keeps the TOPRGU fed (WATCHDOG_HANDLE_BOOT_ENABLED) until a
+# program opens it; on the rescue path t5-flash takes it over. No misc writes, no Fire OS slot changes.
+BB=/bin/busybox
+SLOT_B_COVERED=
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH
+
+$BB mount -t devtmpfs devtmpfs /dev
+# PID 1 starts with fds 0-2 closed (empty /dev in the ramdisk): give them homes before anything opens a file,
+# so no later open lands on 0-2 and every message reaches the kernel log.
+exec < /dev/null > /dev/kmsg 2>&1
+$BB mount -t proc proc /proc
+$BB mount -t sysfs sysfs /sys
+$BB mkdir -p /run /tmp /data
+$BB mount -t tmpfs -o mode=0755 tmpfs /run
+$BB mount -t tmpfs -o mode=1777 tmpfs /tmp
+$BB --install -s /bin
+
+say() { echo "init-churro: $*" > /dev/kmsg; }
+
+STOREDIR=/data/techo5-store
+S=$STOREDIR/techo5
+TRIES_MAX=5
+
+# rescue WHY: leave everything as the flash-mode rescue expects it and hand PID 1 to it. /data stays mounted
+# (SSH from the rescue can then fix or install a slot); /run, /tmp, /proc and /sys go, so init-flash and
+# the bench init make them fresh exactly as on a plain rescue boot.
+rescue() {
+	say "$1: starting the rescue (t5-flash)"
+	$BB rm -rf /run/t5conf
+	$BB umount /run /tmp 2>/dev/null
+	$BB umount /sys 2>/dev/null
+	$BB umount /proc 2>/dev/null
+	exec /init.rescue
+}
+
+# volnode NAME: /dev/ubi0_N of the volume with that name (from sysfs, never a fixed number)
+volnode() {
+	local d
+	for d in /sys/class/ubi/ubi0/ubi0_*; do
+		[ -d "$d" ] || continue
+		[ "$($BB cat "$d/name" 2>/dev/null)" = "$1" ] && { echo "/dev/${d##*/}"; return 0; }
+	done
+	return 1
+}
+
+# --- 1. UBI, read-write behind the kernel's lock.
+/sbin/t5-ubiattach > /dev/kmsg 2>&1 || rescue "UBI attach refused or failed"
+[ "$($BB cat /sys/class/ubi/ubi0/ro_mode 2>/dev/null)" = 0 ] || rescue "ubi0 is not read-write"
+n=0
+while [ $n -lt 50 ] && ! { volnode userdata > /dev/null && [ -c "$(volnode userdata)" ]; }; do $BB sleep 0.1; n=$((n + 1)); done
+
+# --- 2. userdata on /data.
+$BB mount -t ubifs -o noatime ubi0:userdata /data 2> /tmp/data.err ||
+	rescue "userdata will not mount ($($BB cat /tmp/data.err 2>/dev/null))"
+say "userdata mounted"
+
+# --- 3. The store and slot b's own volume.
+[ -e $S/.techo5-store ] || rescue "no store on userdata ($S)"
+if [ -e $S/slot-volumes ]; then
+	$BB mkdir -p $S/slots/b
+	if ! $BB grep -q " $S/slots/b " /proc/mounts; then
+		if [ "$($BB cat $S/slot-volumes 2>/dev/null)" = system_b ] && volnode system_b > /dev/null &&
+			$BB mount -t ubifs -o noatime ubi0:system_b $S/slots/b 2> /tmp/slotb.err; then
+			say "slot b on system_b"
+		else
+			# Never the directory underneath: it is on userdata, which has no room for a second slot.
+			$BB mount -t tmpfs -o ro,size=4k,mode=0755 tmpfs $S/slots/b || rescue "cannot cover slots/b"
+			say "slot b unavailable: system_b would not mount ($($BB cat /tmp/slotb.err 2>/dev/null)); covered read-only"
+			SLOT_B_COVERED=1
+		fi
+	fi
+fi
+
+# --- 4. Config from the tee2 blob whenever /data lacks it (first install, or a wiped /data). t5-flash conf
+# runs every check of the rescue path; nothing secret is printed.
+L=/data/techo5-linux
+KEYS=/data/misc/echolocal/ssh
+if { [ ! -s $L/wpa_supplicant.conf ] && [ ! -s $L/wifi.conf ]; } || { [ ! -s $KEYS/authorized_keys ] && [ ! -s $L/authorized_keys ]; } ||
+	[ ! -s $L/dropbear/dropbear_ed25519_host_key ]; then
+	if /bin/t5-flash conf > /dev/null 2>&1 && [ -d /run/t5conf ]; then
+		( umask 077
+		  $BB mkdir -p $L $L/dropbear
+		  $BB chmod 700 $L $L/dropbear
+		  # TECHO5's techo5-net reads its supplicant file from here, started against /run/wpa.
+		  if [ ! -s $L/wpa_supplicant.conf ] && [ ! -s $L/wifi.conf ] && [ -s /run/t5conf/wpa.conf ]; then
+			$BB rm -f $L/wpa_supplicant.conf.tmp
+			if { printf 'ctrl_interface=/run/wpa\nupdate_config=0\n'
+			  $BB grep -v -e '^[[:space:]]*ctrl_interface=' -e '^[[:space:]]*update_config=' /run/t5conf/wpa.conf; } > $L/wpa_supplicant.conf.tmp &&
+				$BB grep -q 'network=' $L/wpa_supplicant.conf.tmp; then
+				$BB mv -f $L/wpa_supplicant.conf.tmp $L/wpa_supplicant.conf && say "Wi-Fi network seeded from tee2"
+			else
+				$BB rm -f $L/wpa_supplicant.conf.tmp
+				say "tee2's wpa.conf has no network: Wi-Fi not seeded"
+			fi
+		  fi
+		  if [ ! -s $KEYS/authorized_keys ] && [ ! -s $L/authorized_keys ] && [ -s /run/t5conf/authorized_keys ]; then
+			$BB cp /run/t5conf/authorized_keys $L/authorized_keys.tmp && $BB mv -f $L/authorized_keys.tmp $L/authorized_keys &&
+				say "SSH keys seeded from tee2"
+		  fi
+		  if [ ! -s $L/dropbear/dropbear_ed25519_host_key ] && [ -s /run/t5conf/dropbear_ed25519_host_key ]; then
+			$BB cp /run/t5conf/dropbear_ed25519_host_key $L/dropbear/dropbear_ed25519_host_key.tmp &&
+				$BB mv -f $L/dropbear/dropbear_ed25519_host_key.tmp $L/dropbear/dropbear_ed25519_host_key &&
+				say "SSH host key seeded from tee2"
+		  fi )
+		$BB sync
+	else
+		say "no usable config blob in tee2: nothing seeded"
+	fi
+	$BB rm -rf /run/t5conf
+fi
+
+# --- 5. Which slot, and is it whole. Everything is checked here, before the first mount --move.
+# An in-place update (slotctl inplace) only on a store without slot-volumes (one slot on userdata).
+if [ ! -e $S/slot-volumes ] && [ -e $S/inplace.pending ]; then
+	applied=$(STORE=$S /sbin/slotctl inplace-apply 2>&1 | $BB tr '\n' ' ')
+	say "in-place update staged: $applied"
+	case "$applied" in *"in-place install done"*) echo "0 inplace" > $S/tries ;; esac
+fi
+if [ -e $S/rescue ]; then
+	$BB rm -f $S/rescue
+	$BB sync
+	rescue "rescue marker found (slotctl rescue)"
+fi
+tries=$($BB sed -n '1s/^\([0-9][0-9]*\).*/\1/p' $S/tries 2>/dev/null)
+tries=${tries:-0}
+[ "$tries" -lt $TRIES_MAX ] ||
+	rescue "$tries slot boots in a row never became healthy (echo '0 retry' > $S/tries to try again)"
+# The count must stick, or a slot that never becomes healthy would be tried for ever.
+{ echo "$((tries + 1))" > $S/tries.tmp && $BB mv -f $S/tries.tmp $S/tries; } || rescue "cannot write the try count (userdata full or read-only?)"
+$BB sync
+# Slot b covered: boot a good slot a rather than trying b (the plan: a failed system_b leaves slot a bootable).
+if [ -n "$SLOT_B_COVERED" ] && [ "$($BB cat $S/active 2>/dev/null)" = b ] && [ "$($BB cat $S/slots/a.state 2>/dev/null)" = good ]; then
+	echo a > $S/active.tmp && $BB mv -f $S/active.tmp $S/active && $BB sync
+	say "slot b covered: slot a (good) is active instead"
+fi
+slot=$(STORE=$S /sbin/slotctl next 2> /tmp/slotctl.err)
+say "boot try $((tries + 1)) of $TRIES_MAX; slotctl: $($BB tr '\n' ' ' < /tmp/slotctl.err)-> ${slot:-none}"
+case "$slot" in a|b) ;; *) rescue "no slot to boot" ;; esac
+root=$S/slots/$slot
+for f in sbin/init bin/busybox.static etc/techo5/boot.sh usr/local/bin/echod; do
+	[ -e $root/$f ] || rescue "slot $slot has no /$f"
+done
+$BB mkdir -p /newroot
+$BB mount --bind $root /newroot || rescue "bind of slot $slot failed"
+$BB mkdir -p /newroot/run/techo5 /newroot/store /newroot/data /newroot/dev /newroot/sys /newroot/proc ||
+	{ $BB umount /newroot; rescue "slot $slot is not writable"; }
+echo "$slot" > /newroot/run/techo5/slot || { $BB umount /newroot; rescue "cannot write slot $slot's /run/techo5/slot"; }
+if [ ! -e $S/slot-volumes ]; then
+	echo 1 > /newroot/run/techo5/inplace || { $BB umount /newroot; rescue "cannot write slot $slot's /run/techo5/inplace"; }
+fi
+# rbind: slot b's own volume comes along under /store, for slotctl and the updater.
+$BB mount -o rbind $STOREDIR /newroot/store || { $BB umount /newroot; rescue "bind of the store failed"; }
+
+# --- 6. Into the slot. Past the first move there is no way back to the rescue: switch_root or a panic.
+say "switching into slot $slot ($($BB cat $root/etc/techo5-release 2>/dev/null))"
+$BB sync
+$BB umount /run /tmp 2>/dev/null
+for m in dev sys data proc; do
+	$BB grep -q " /$m " /proc/mounts && $BB mount --move /$m /newroot/$m
+done
+exec $BB switch_root /newroot /sbin/init
+echo "init-churro: switch_root failed" > /newroot/dev/kmsg
+exit 1

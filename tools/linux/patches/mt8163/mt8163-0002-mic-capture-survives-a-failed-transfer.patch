@@ -1,0 +1,68 @@
+ASoC: mediatek: amzn-spi-pcm: keep reading the microphones after a failed transfer
+
+Issue #917, the other half: spi_data_read() left its loop on the first
+failed SPI transfer and nothing started it again, so once a transfer timed
+out (which mt8163-0001 makes survivable instead of a panic) the microphones
+went silent until the capture stream was closed and opened again.
+
+A failed transfer costs one FPGA frame. Try again, and give up only after
+25 failures in a row, when the bus is dead (each timed out transfer takes
+over 200 ms, so about five seconds; a transfer that fails at once ends the
+loop after 25 quick tries). The loop still stops as soon as the stream
+stops (get_run_thread()), and the count starts over after a good transfer.
+Each try again is logged rate-limited, so a bus failing every other
+transfer does not flood the console.
+
+Same fix as shipped by the LineageOS Echo Kiosk Satellite project
+(jxlarrea, issue #78).
+
+Kernel tree: github.com/amazon-oss/android_kernel_amazon_mt8163 at
+8d928c5176cc. License: GPL-2.0, as the kernel.
+
+diff --git a/sound/soc/mediatek/mt_soc_audio_8163_amzn/amzn-spi-pcm/amzn-mt-spi-pcm.c b/sound/soc/mediatek/mt_soc_audio_8163_amzn/amzn-spi-pcm/amzn-mt-spi-pcm.c
+index 88527c2e..dab2db19 100644
+--- a/sound/soc/mediatek/mt_soc_audio_8163_amzn/amzn-spi-pcm/amzn-mt-spi-pcm.c
++++ b/sound/soc/mediatek/mt_soc_audio_8163_amzn/amzn-spi-pcm/amzn-mt-spi-pcm.c
+@@ -63,6 +63,8 @@
+ #define SPI_USES_HDMI_BUFFER
+ 
+ #define SPI_SETUP_BUF_SIZE 32
++/* Failed SPI transfers in a row before the capture gives up */
++#define MAX_SPI_RX_FAILURES 25
+ #define FPGA_VCC_DELAY_MS 10
+ 
+ #ifdef CONFIG_CRONOS
+@@ -482,7 +484,7 @@ static void spi_data_read(struct work_struct *work)
+ 	void *dst_ptr, *src_ptr;
+ 	size_t n_bytes, bytes, copied, elapsed_threshold;
+ 	struct sched_param param = { .sched_priority = MAX_RT_PRIO - 2 };
+-	int ret = 0, iter_count = 0;
++	int ret = 0, iter_count = 0, rx_failures = 0;
+ 	uint32_t prev_fpga_ts = 0;
+ 
+ 	pr_info("%s\n", __func__);
+@@ -519,9 +521,22 @@ static void spi_data_read(struct work_struct *work)
+ 				sizeof(struct dough_frame), 0, 0);
+ #endif
+ 		if (ret < 0) {
+-			pr_err("%s: Failed to rx SPI audio\n", __func__);
+-			goto fail;
++			/*
++			 * A failed transfer, such as one that timed out, costs
++			 * one frame. Leaving the loop stops the microphones
++			 * until the stream is opened again, so only give up
++			 * when the bus stays dead.
++			 */
++			if (++rx_failures > MAX_SPI_RX_FAILURES) {
++				pr_err("%s: Failed to rx SPI audio %d times in a row (%d), giving up\n",
++					__func__, rx_failures, ret);
++				goto fail;
++			}
++			pr_err_ratelimited("%s: Failed to rx SPI audio (%d), trying again\n",
++				__func__, ret);
++			continue;
+ 		}
++		rx_failures = 0;
+ 		if (!verify_fpga_frm_ver(rx_df->dsf.fpga_rev)) {
+ 			pr_debug("%s: ts=%u trx_usec=%lu\n", __func__,
+ 				rx_df->dsf.timestamp_48mhz, time_diff_usec);

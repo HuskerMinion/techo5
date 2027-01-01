@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] spi: mtk-snfi: skip BBM swap on plane 1 for MT8512
+
+MediaTek's vendor 4.9 nandx driver and stock U-Boot on MT8512 compute
+start_sector = nb->col / 512 and return early from bad_mark_swap() when
+bad_mark_ctrl.sector (7) < start_sector. On 2-plane 4096-byte SPI-NAND
+(MX35LF4G24AD), plane 1 sets nb->col = 0x2000 (start_sector = 16), so
+vendor 4.9 and stock U-Boot never swap byte 3872 with OOB[0] on plane-1
+reads or writes.
+
+Add bbm_swap_plane0_only = true on mt8512_snand_caps only and gate
+mtk_snand_bm_swap()/mtk_snand_fdm_bm_swap() on
+(!snf->caps->bbm_swap_plane0_only || op_addr == 0) in both read and
+write paths so Linux 6.18 is byte-for-byte compatible with vendor 4.9
+and stock U-Boot on both planes.
+
+---
+diff --git a/drivers/spi/spi-mtk-snfi.c b/drivers/spi/spi-mtk-snfi.c
+--- a/drivers/spi/spi-mtk-snfi.c
++++ b/drivers/spi/spi-mtk-snfi.c
+@@ -241,6 +241,7 @@ struct mtk_snand_caps {
+ 	u16 fifo_size;
+ 
+ 	bool bbm_swap;
++	bool bbm_swap_plane0_only;
+ 	bool empty_page_check;
+ 	u32 mastersta_mask;
+ 	u32 nandfsm_mask;
+@@ -298,6 +299,7 @@ static const struct mtk_snand_caps mt8512_snand_caps = {
+ 	.fdm_ecc_size = 1,
+ 	.fifo_size = 64,
+ 	.bbm_swap = true,
++	.bbm_swap_plane0_only = true,
+ 	.empty_page_check = true,
+ 	.mastersta_mask = NFI_MASTERSTA_MASK_7986,
+ 	.nandfsm_mask = NFI_NAND_FSM_7986,
+@@ -1007,7 +1009,8 @@ static int mtk_snand_read_page_cache(struct mtk_snand *snf,
+ 
+ 	if (snf->autofmt) {
+ 		mtk_snand_read_fdm(snf, buf_fdm);
+-		if (snf->caps->bbm_swap) {
++		if (snf->caps->bbm_swap &&
++		    (!snf->caps->bbm_swap_plane0_only || op_addr == 0)) {
+ 			mtk_snand_bm_swap(snf, buf);
+ 			mtk_snand_fdm_bm_swap(snf);
+ 		}
+@@ -1104,7 +1107,8 @@ static int mtk_snand_write_page_cache(struct mtk_snand *snf,
+ 		if (wr_offset + cap_len < snf->buf_len)
+ 			memset(snf->buf + wr_offset + cap_len, 0xff,
+ 			       snf->buf_len - (wr_offset + cap_len));
+-		if (snf->caps->bbm_swap) {
++		if (snf->caps->bbm_swap &&
++		    (!snf->caps->bbm_swap_plane0_only || op_addr == 0)) {
+ 			mtk_snand_fdm_bm_swap(snf);
+ 			mtk_snand_bm_swap(snf, snf->buf);
+ 		}

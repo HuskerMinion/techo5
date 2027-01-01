@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH 22/22] ASoC: mediatek: wire MT8512 AFE and brownie into
+ Kconfig and Makefile
+
+Add Kconfig symbols SND_SOC_MT8512 and SND_SOC_MT8512_BROWNIE and wire
+sound/soc/mediatek/mt8512/ into sound/soc/mediatek/Makefile.
+
+diff --git a/sound/soc/mediatek/Kconfig b/sound/soc/mediatek/Kconfig
+--- a/sound/soc/mediatek/Kconfig
++++ b/sound/soc/mediatek/Kconfig
+@@ -322,4 +322,29 @@ config SND_SOC_MT8365_MT6357
+ 	  Select Y if you have such device.
+ 	  If unsure select "N".
+ 
++config SND_SOC_MT8512
++	tristate "ASoC support for MediaTek MT8512 chip"
++	depends on ARCH_MEDIATEK || COMPILE_TEST
++	depends on COMMON_CLK
++	select SND_SOC_MEDIATEK
++	select REGMAP_MMIO
++	help
++	  This adds ASoC platform driver support for the MediaTek MT8512
++	  audio front end (memory interfaces and ETDM).
++	  Select Y if you have such device.
++	  If unsure select "N".
++
++config SND_SOC_MT8512_BROWNIE
++	tristate "ASoC Audio driver for MT8512 brownie board"
++	depends on SND_SOC_MT8512 && I2C
++	select SND_SOC_MT8512_CODEC
++	select SND_SOC_TAS5805M
++	select SND_SOC_TLV320ADCX140
++	help
++	  This adds the ASoC machine driver for MediaTek MT8512 Echo Dot
++	  4th Gen (brownie) boards with a TAS5805M speaker amplifier and
++	  TLV320ADC5140 microphone ADC.
++	  Select Y if you have such device.
++	  If unsure select "N".
++
+ endmenu
+diff --git a/sound/soc/mediatek/Makefile b/sound/soc/mediatek/Makefile
+--- a/sound/soc/mediatek/Makefile
++++ b/sound/soc/mediatek/Makefile
+@@ -10,3 +10,4 @@ obj-$(CONFIG_SND_SOC_MT8188) += mt8188/
+ obj-$(CONFIG_SND_SOC_MT8192) += mt8192/
+ obj-$(CONFIG_SND_SOC_MT8195) += mt8195/
+ obj-$(CONFIG_SND_SOC_MT8365) += mt8365/
++obj-$(CONFIG_SND_SOC_MT8512) += mt8512/

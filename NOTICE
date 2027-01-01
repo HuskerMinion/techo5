@@ -1,0 +1,860 @@
+TECHO5 includes code derived from other open-source projects.
+
+echod
+  Derived from EchoLocal, https://github.com/ygelfand/echolocal
+  Copyright (c) 2026 Yuri Gelfand — MIT License
+  echod/ began as EchoLocal's daemon, vendored whole (commit 80228c1, "vendor the EchoLocal daemon as
+  echod/ and port it to cronos"), and has grown a great deal since. Most of EchoLocal's original
+  code is still in it: the wake word engine (internal/lib/wake), the ALSA client (internal/lib/alsa) and
+  the service framework (internal/service), each since added to; the voice satellite, media player, wake
+  word selection and component registry, grown from EchoLocal's own; and many other files.
+  EchoLocal's license applies to that code:
+
+  MIT License
+
+  Copyright (c) 2026 Yuri Gelfand
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+echod: the exact microWakeWord feature front end (echod/internal/lib/mwwfront)
+  Ported to Go from mww_features.c in echo-dot-assist, https://github.com/Gamer92000/echo-dot-assist
+  (commit b9ed1848), MIT License:
+
+  Copyright (c) 2026 Julian Imhof
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+  That code is in turn derived from two others, whose licenses apply to it too:
+  - TensorFlow Lite Micro's audio front end (tensorflow/lite/experimental/microfrontend/lib),
+    https://github.com/tensorflow/tflite-micro, Copyright 2018 The TensorFlow Authors. All Rights
+    Reserved. Licensed under the Apache License, Version 2.0
+    (https://www.apache.org/licenses/LICENSE-2.0). Changes: rewritten in Go with microWakeWord's
+    settings fixed in place of the configurable ones.
+  - KISS FFT's fixed point real FFT, https://github.com/mborgerding/kissfft, Copyright (c) 2003-2010
+    Mark Borgerding. All rights reserved. BSD 3-Clause License: redistribution and use in source and
+    binary forms, with or without modification, are permitted provided that the following conditions
+    are met: redistributions of source code must retain the above copyright notice, this list of
+    conditions and the following disclaimer; redistributions in binary form must reproduce the above
+    copyright notice, this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution; neither the author nor the names of any
+    contributors may be used to endorse or promote products derived from this software without
+    specific prior written permission. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+    CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO
+    EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+    SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
+    EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+echod: the Echo Dot 5th gen's lux from its TSL2540 (echod/internal/hardware/metrics/lux_tsl2540.go)
+  Ported to Go from src/hassmic/lux.h in echo-dot-assist, https://github.com/Gamer92000/echo-dot-assist
+  (commit ae3a42d3), MIT License:
+
+  Copyright (c) 2026 Julian Imhof
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+echod: the frequency-domain echo canceller (echod/internal/lib/aec/freq.go)
+  Ported to Go from SpeexDSP's MDF echo canceller (libspeexdsp/mdf.c), https://github.com/xiph/speexdsp,
+  BSD 3-Clause License. Changes: rewritten in Go in floating point for one microphone and one
+  reference, with a bin-power floor of its own and a pause in learning (SetAdapting).
+
+  Copyright (C) 2003-2008 Jean-Marc Valin
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions
+  are met:
+
+  1. Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+
+  2. Redistributions in binary form must reproduce the above copyright
+  notice, this list of conditions and the following disclaimer in the
+  documentation and/or other materials provided with the distribution.
+
+  3. The name of the author may not be used to endorse or promote products
+  derived from this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+  IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+  WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT,
+  INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+  (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+  SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+  HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+  STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+  ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+  POSSIBILITY OF SUCH DAMAGE.
+
+echod (dependency, vendored and changed)
+  github.com/zserge/microwakeword — MIT License, Copyright (c) 2025 Serge Zaitsev
+  The wake word engine, kept in echod/third_party/microwakeword: the upstream module at commit
+  bfaf3840114e (v0.0.0-20260330234603-bfaf3840114e), its license in that directory's LICENSE, with
+  TECHO5's changes marked "techo5:" in the code. Its testdata (not shipped in any release): the
+  .tflite models are from https://github.com/kahrendt/micro-wake-word-models, Apache License 2.0
+  (testdata/NOTICE), except add_pool.tflite, which testdata/add_pool.py makes up; the test audio is
+  as distributed in upstream's MIT-licensed repository.
+
+echod (dependency, vendored in part)
+  github.com/andybalholm/brotli — MIT License
+  Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
+  Unpacks Fire OS update files. Only the decoder of v1.3.0 is kept, in echod/third_party/brotlidec, its
+  code unchanged and its license in that directory's LICENSE.
+
+echod (dependency)
+  github.com/emiago/diago — Mozilla Public License 2.0
+  SIP calls and their media (feature/phone). Used unmodified; its source is at
+  https://github.com/emiago/diago, as the license requires for the binaries that include it.
+
+echod (dependency)
+  github.com/emiago/sipgo — BSD 2-Clause License
+  Copyright (c) 2022, Emir Aganovic. All rights reserved.
+  The SIP stack under diago.
+
+echod (dependency)
+  github.com/zaf/g711 — BSD 2-Clause License
+  Copyright (c) 2016-2024, Eleftherios (Lefteris) Zafiris. All rights reserved.
+  G.711 encoding and decoding for calls.
+
+  Both BSD 2-Clause licenses: redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the copyright notice, this list of conditions and the
+  following disclaimer are retained. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+  CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES ARE DISCLAIMED. IN NO EVENT SHALL THE
+  COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DAMAGES ARISING IN ANY WAY OUT OF THE USE OF
+  THIS SOFTWARE.
+
+echod (dependency)
+  github.com/go-audio/riff — Apache License 2.0
+  Pulled in by diago for WAV files; not used for calls.
+
+echod (dependency)
+  github.com/hajimehoshi/go-mp3 — Apache License 2.0
+  MP3 decoding for announcements Home Assistant serves unconverted.
+
+echod (dependency)
+  github.com/jfreymuth/oggvorbis v1.0.5 — MIT License, Copyright (c) 2016 Johann Freymuth (the MIT
+  terms as quoted above)
+  Ogg Vorbis stream decoding for Icecast radio and fetched audio (feature/media).
+
+echod (dependency)
+  github.com/jfreymuth/vorbis v1.0.2 — MIT License, Copyright (c) 2016 Johann Freymuth (the MIT terms
+  as quoted above)
+  Vorbis decoding under github.com/jfreymuth/oggvorbis.
+
+echod (dependency)
+  github.com/pion/opus — MIT License, Copyright (c) 2018 (the MIT terms as quoted above)
+  Opus decoding for Ogg Opus streams (feature/media) and Sendspin audio.
+
+echod (dependency)
+  github.com/tphakala/go-flac v1.5.0 — MIT License, Copyright (c) 2026 Tomi P. Hakala (the MIT terms as
+  quoted above)
+  FLAC decoding for Sendspin audio.
+
+echod (dependency)
+  github.com/tphakala/simd v1.16.0 — MIT License, Copyright (c) 2025 Tomi P. Hakala (the MIT terms as
+  quoted above)
+  The vector instructions github.com/tphakala/go-flac uses.
+
+echod (dependency, TECHO5 Panel only)
+  github.com/tetratelabs/wazero v1.12.0 — Apache License 2.0, Copyright 2020-2023 wazero authors
+  Runs add-ons on the Panel as WebAssembly modules (feature/addons).
+
+echod (findings)
+  EchoMuse, https://github.com/wilbowes/EchoMuse — MIT License, Copyright (c) 2026 Wil Bowes
+  The Echo 2nd gen's parametric EQ (echod/internal/lib/asp/peq.go) uses the vendor's own filter
+  designs as EchoMuse PR #687 read them out of the vendor's library: Zölzer's shelf and peak, the
+  shelf taking no Q and root two written as 1.4142. Written here from those findings, not copied.
+
+Prairie skin photo (embedded in the Show's daemon), echod/internal/feature/display/skinphotos/prairie.jpg
+  "Crescent Lake National Wildlife Refuge" by the U.S. Fish and Wildlife Service, Mountain-Prairie
+  region, a work of the U.S. government in the public domain
+  (https://commons.wikimedia.org/wiki/File:Crescent_Lake_National_Wildlife_Refuge_(46254955375).jpg).
+  Cropped and scaled to 1280 by 800.
+
+Earthrise skin photo (embedded in the Show's daemon), echod/internal/feature/display/skinphotos/earthrise.jpg
+  "Earthrise", Apollo 8, December 24, 1968, by Bill Anders, NASA, a work of the U.S. government in the
+  public domain (https://commons.wikimedia.org/wiki/File:NASA-Apollo8-Dec24-Earthrise.jpg). Cropped
+  and scaled to 1280 by 800.
+
+Icon font (embedded in the daemon)
+  Material Design Icons webfont 7.4.47, echod/internal/lib/mdi/materialdesignicons.ttf — Apache License 2.0
+  Pictogrammers, https://pictogrammers.com/library/mdi/. The icons Home Assistant uses, for dashboards
+  the device draws itself. Used unmodified.
+
+Text fonts (embedded in the Show and Spot daemons, not the Dot's)
+  The screen's font choices, echod/internal/lib/fonts/files — SIL Open Font License 1.1
+  (https://openfontlicense.org). Each font's OFL.txt, with its copyright line, is beside its files:
+    Inter, Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+    MuseoModerno, Copyright 2020 The MuseoModerno Project Authors (https://github.com/Omnibus-Type/MuseoModerno)
+    Exo, Copyright 2017 The Exo Project Authors (https://github.com/NDISCOVER/Exo-1.0)
+    Overpass, Copyright 2021 The Overpass Project Authors (https://github.com/RedHatOfficial/Overpass)
+    Saira, Copyright 2020 The Saira Project Authors (https://github.com/Omnibus-Type/Saira)
+    Comic Neue, Copyright 2014 The Comic Neue Project Authors (https://github.com/crozynski/comicneue)
+    Open Sans, Copyright 2020 The Open Sans Project Authors (https://github.com/googlefonts/opensans)
+    Antonio, Copyright 2013 The Antonio Project Authors (https://github.com/googlefonts/antonioFont)
+    Google Sans Flex, Copyright 2015 The Google Sans Flex Authors
+      (https://github.com/googlefonts/googlesans-flex). "Google", "Google Sans" and "Google Sans Flex"
+      are trademarks of Google LLC; see TRADEMARKS.md beside the files. TECHO5 is not affiliated with
+      or endorsed by Google.
+  Taken from Google Fonts (https://github.com/google/fonts) and changed by tools/fonts/make_fonts.py:
+  variable fonts cut to static Regular (400) and Bold (700) instances, every font cut down to the
+  characters the screen draws, with hinting and all layout features but kerning removed. Go Regular
+  and Go Bold, the default, and Go Mono and Go Mono Bold come from golang.org/x/image/font/gofont
+  (BSD 3-Clause, the Go license).
+
+Sounds (embedded in the daemon)
+  Home Assistant Voice sounds, echod/internal/hardware/speaker/sounds — Creative Commons Attribution
+  4.0 International (https://creativecommons.org/licenses/by/4.0/)
+  "Home Assistant Voice Preview Edition Sounds" © 2024 by Clayton Charles Tapp
+  (https://www.cctaudio.com/), from https://github.com/esphome/home-assistant-voice-pe/tree/dev/sounds.
+  Changes: wake_word_triggered, timer_finished, mute_switch_on and mute_switch_off were converted from
+  FLAC to raw 16-bit mono PCM at 48 kHz; the sounds themselves are unchanged. Their license note is
+  sounds/LICENSE.md beside them.
+
+Wake word models (embedded in the daemon)
+  The stop word, echod/internal/feature/detect/assets/stop.tflite — Apache License 2.0
+  microWakeWord, https://github.com/kahrendt/microWakeWord. Embedded because it is not a choice:
+  nothing selects it and a device without it would have no way to be interrupted.
+
+  The openWakeWord front end, echod/internal/lib/oww/assets/melspectrogram.tflite and
+  embedding_model.tflite — Apache License 2.0
+  openWakeWord, https://github.com/dscripka/openWakeWord, whose code is Apache-2.0. The embedding
+  model is Google's speech_embedding (https://tfhub.dev/google/speech_embedding/1, Apache-2.0),
+  re-implemented by openWakeWord; the melspectrogram model is a fixed-parameter implementation of
+  Torch's melspectrogram, not a trained model. openWakeWord's CC BY-NC-SA 4.0 terms cover its six
+  pre-trained wake words, which TECHO5 does not ship — the wake words below come from elsewhere.
+
+Person detection model (downloaded by the daemon when person detection is turned on, Show and Spot)
+  techo5-person-detect.tflite, published with the v1.6.40 release; in the source as
+  echod/internal/feature/person/testdata/person_detect.tflite — Apache License 2.0
+  TensorFlow Lite Micro's person detection example, https://github.com/tensorflow/tflite-micro,
+  tensorflow/lite/micro/models/person_detect.tflite at commit
+  aeac6f39e5c7475cea20c54e86d41e3a38312546: an int8 MobileNet v1 trained on the Visual Wake Words
+  dataset. Unchanged.
+
+Test pictures, echod/internal/feature/person/testdata (not shipped in any release)
+  person.gray and no_person.gray, TensorFlow Lite Micro's person detection test pictures
+  (tensorflow/lite/micro/examples/person_detection/testdata, https://github.com/tensorflow/tflite-micro
+  at commit cefb91622f507275fc6690f475ccec6650edd076), Copyright The TensorFlow Authors, Apache
+  License 2.0. Changes: converted from BMP to raw 96x96 gray, which the model is checked against; a
+  NOTICE beside them says how.
+
+Wake word models (in the root filesystem, /usr/share/techo5/models)
+  okay_nabu, hey_jarvis, hey_mycroft, alexa — Apache License 2.0
+  esphome/micro-wake-word-models, https://github.com/esphome/micro-wake-word-models, at commit
+  05b65922cc433c9df13e98e32a7fe520758c837e. Fetched by tools/fetch-inputs.py.
+
+  computer, jarvis, hey_friday, glados, hal, marvin, home_assistant — MIT License
+  Copyright (c) 2023 Florian Wartner.
+  fwartner/home-assistant-wakewords-collection,
+  https://github.com/fwartner/home-assistant-wakewords-collection, at commit
+  8bcd2f20bb7b76c351b2eff871fa1ce873fe9be2. The repository is MIT-licensed as a whole. It is a
+  community collection: it records no separate license, author or training data for each model, so
+  MIT from the repository is all that can be said about them here.
+
+Test audio, echod/internal/lib/mwwfront/testdata (not shipped in any release)
+  hey_jarvis.wav and hey_jarvis_features.bin, from github.com/zserge/microwakeword's testdata
+  (MIT License, Copyright (c) 2025 Serge Zaitsev): a spoken "Hey Jarvis" and microWakeWord's own
+  features of it, which the front end is checked against. Unchanged.
+
+Linux kernel, https://git.kernel.org (GPL-2.0)
+  Releases ship a kernel inside the boot images techo5-boot-<version>.img (Echo Show 5 2nd gen,
+  cronos), techo5-boot-checkers-<version>.img (1st gen, checkers) and techo5-boot-crown-<version>.img
+  (Echo Show 8 1st gen, crown): Linux 4.9.337 for arm64. It is GPL-2.0, and this is where its source is.
+    - Source: github.com/amazon-oss/android_kernel_amazon_mt8163, branch cronos/lineage-18.1, at
+      commit 8d928c5176cc — the commit the LineageOS 18.1 boot image was built from (`uname -r` on
+      the unit is 4.9.337-g8d928c5176cc). One commit serves all three; the 1st gen Show 5 and the
+      Show 8 have their own device trees in the same tree.
+    - Configuration: cronos_defconfig for the 2nd gen, checkers_defconfig for the 1st and
+      crown_defconfig for the Show 8, from that tree, with Bluetooth added. The configurations are
+      recorded in docs/dumps/cronos-lineage-kernel-4.9.337.config (as LineageOS ships it) and
+      docs/dumps/cronos-techo5-kernel-4.9.337-bt.config (TECHO5's 2nd gen build with Bluetooth added,
+      from before every board carried the patches below; a patched build now also turns
+      LOCALVERSION_AUTO off and sets LOCALVERSION to -g8d928c5176cc, which keeps the release string the
+      vendor modules check); docs/dumps/cronos-twrp-kernel-4.9.77.config is the TWRP kernel's, for
+      comparison. All three are derived from that GPL-2.0 source and are GPL-2.0 themselves.
+    - Changes for every board (cronos, checkers, crown): the patches in tools/linux/patches/mt8163
+      (issue #917). mt8163-0001-spi-late-interrupt-after-timeout.patch changes
+      drivers/spi/spi-mt65xx.c so an SPI interrupt arriving after its transfer timed out no longer
+      panics the kernel. From upstream Linux: a backport of commit f83a96e5f033 ("spi: mediatek:
+      Avoid NULL pointer crash in interrupt"). The same as the fix shipped by the LineageOS Echo
+      Kiosk Satellite project (jxlarrea): the handler forgets a finished or failed transfer, and a new
+      handle_err hook waits for the handler, turns DMA off and resets the controller. TECHO5's own:
+      handle_err reads SPI_STATUS0 after the reset to clear a pending interrupt, and the handler reads
+      the transfer with READ_ONCE and it is cleared with WRITE_ONCE.
+      mt8163-0002-mic-capture-survives-a-failed-transfer.patch changes
+      sound/soc/mediatek/mt_soc_audio_8163_amzn/amzn-spi-pcm/amzn-mt-spi-pcm.c so the microphones
+      keep reading after a failed transfer, the same fix as shipped by that project. They are
+      modifications of that GPL-2.0 source, so they are GPL-2.0 too.
+    - Changes for the 1st gen Show 5 and the Show 8: the patches in tools/linux/patches.
+      checkers-0001-mic-enable-on-capture.patch changes drivers/misc/gating.c, include/misc/gating.h
+      and sound/soc/mediatek/mt_soc_audio_8163_amzn/mt_soc_machine.c so that releasing the mute
+      latch brings the microphone path back; checkers-0002-camera-follows-the-latch.patch changes
+      drivers/misc/gating.c and the checkers and crown kd_camera_hw.c so the camera follows the
+      latch; checkers-0003-mute-button-follows-a-short-press.patch changes drivers/misc/gating.c so
+      a short press that releases the latch is not missed; checkers-0004-jack-plugged-in-at-boot.patch
+      changes drivers/misc/mediatek/accdet/mt8163/accdet_amzn.c so a plug in the headphone jack at
+      power-on no longer stops the boot. They are modifications of that GPL-2.0
+      source, so they are GPL-2.0 too. The appended device trees then have amzn,mic-downmix removed
+      (tools/linux/patch-dtb.py).
+    - The script that does all of it is tools/linux/build-kernel.sh, and docs/building.md is how to
+      run it. A rebuild reproduces the shipped kernel.
+
+Town names, echod/internal/feature/home/places.tsv.gz
+  From GeoNames (https://www.geonames.org/), the cities5000 and cities15000 lists, licensed under
+  the Creative Commons Attribution 4.0 License (https://creativecommons.org/licenses/by/4.0/).
+  Changes: reduced to places of 15,000 people or more, and of 5,000 or more in the U.S. and Canada;
+  each kept as its name (in Latin letters where the screen's font has no others), latitude,
+  longitude and population. The rain map credits GeoNames on screen. tools/places/make_places.py
+  makes the file from GeoNames' download.
+
+MeteoAlarm's warning regions, echod/internal/feature/home/testdata/meteoalarm-* (not shipped in
+any release)
+  From MeteoAlarm (https://meteoalarm.org, EUMETNET), the geocode and alias files published at
+  https://gitlab.com/meteoalarm-pm-group/documents, licensed under terms equivalent to the Creative
+  Commons Attribution 4.0 License (https://creativecommons.org/licenses/by/4.0/). Changes: eight
+  regions kept, their outlines thinned to about 100 m, for the tests. On a device the regions near
+  home are read from MeteoAlarm's own files when they are needed; nothing of them is in the image.
+
+Radar color tables, echod/internal/feature/home/radar_palettes.go
+  The colors RainViewer's API documentation publishes for each radar reflectivity
+  (https://www.rainviewer.com/files/rainviewer_api_colors_table.csv), and the palette of the Iowa
+  Environmental Mesonet's national composite, used to read their tiles back into reflectivity.
+
+Test audio, echod/internal/lib/denoise/testdata (not shipped in any release)
+  Made by testdata/gen.py and this project's own: espeak-ng speech mixed with generated noise. The
+  out_ files are the output of mmse_log_spu.py from
+  https://github.com/vipchengrui/traditional-speech-enhancement (MIT, Copyright (c) 2019
+  vipchengrui), which gen.py fetches and runs; that code is not copied into this repository.
+
+Linux kernel patches for the Echo Show 8 2nd gen, tools/linux/athena/kernel
+  Patches to Linux 6.18.56, the board device tree and an ALSA machine driver (based on MediaTek's
+  mt8183-mt6358-ts3a227-max98357.c), all GPL-2.0 like the kernel (the device tree GPL-2.0 OR MIT).
+  The panel init tables in patches/panel are taken from Amazon's GPL-2.0 kernel for the device
+  (the sequences its LCM drivers send).
+  The camera drivers in src/camera/isp (MediaTek's sensor interface and CAMSV, from BayLibre's
+  MT8365 ISP 3.0 series with MT8183 support) are from https://github.com/vpavlin/mt8183-camera,
+  GPL-2.0, with their copyright and SPDX headers kept; the changes are marked "athena:". The
+  OV13855 driver in src/camera is new, GPL-2.0; its register tables (ov13855-tables.inc) are from
+  Rockchip's GPL-2.0 driver (drivers/media/i2c/ov13855.c in rockchip-linux/kernel, develop-6.1,
+  Copyright (C) 2021 Rockchip Electronics Co., Ltd.).
+  In the boot image built from them the kernel is under the GPL-2.0. MediaTek's MT7663 Wi-Fi and
+  Bluetooth firmware, from linux-firmware, is not linked into the kernel: it ships as separate
+  files in the boot image's ramdisk (lib/firmware), under MediaTek's own license, whose text
+  (LICENCE.mediatek) is in the ramdisk with them.
+  Releases ship it as Linux 6.18.56 for arm64 in techo5-boot-athena-<version>.img; its source is
+  published with each release as linux-6.18.56-techo5-athena-<version>-source.tar.xz. The panel
+  picker, src/panel/panel-athena-select.c (GPL-2.0), is TECHO5's own: it chooses the unit's screen
+  from the name the bootloader passes.
+
+Linux kernel for the Echo Show 5 2nd gen on 6.18, tools/linux/mt8163/kernel
+  Patches to Linux 6.18.56 for MediaTek MT8163 (tools/linux/mt8163/kernel/patches), the board device
+  trees (dts/) and the build's configuration, all GPL-2.0 like the kernel (the device trees GPL-2.0 OR
+  MIT). Releases ship it as Linux 6.18.56 for arm64 in techo5-boot-cronos618-<version>.img and in the
+  6.18 root filesystem (usr/share/techo5/kernel/boot-cronos.img), under the GPL-2.0; its source is
+  published with each release as linux-6.18.56-techo5-cronos618-<version>-source.tar.xz.
+  The root filesystem also carries mt76x8_wlan.ko, MediaTek's MT7668 Wi-Fi driver from Amazon's GPL
+  source release for the device (Echo_Show_5_2nd_Gen_src-6.5.7.1-20251112.tar.bz2), most of its files
+  under MediaTek's dual GPL-2.0 / BSD license (Copyright (C) 2016 MediaTek Inc.), with TECHO5's patches
+  (tools/linux/mainline/mt7668/patches, GPL-2.0) porting it to Linux 6.18. Its license text is in the
+  image as usr/share/licenses/mt76x8_wlan/LICENSE, and its complete source as compiled is published with
+  each release as mt76x8-wlan-techo5-cronos618-<version>-source.tar.xz. The Wi-Fi and Bluetooth firmware
+  and the microphone FPGA program are not shipped: each unit's own are used from its store.
+
+Linux kernel for the Echo Show 5 1st gen on 6.18, tools/linux/mt8163/kernel
+  The same patches, device trees and configuration as the 2nd gen's above, built for this board
+  (BOARD=checkers), under the same licenses, with the same mt76x8_wlan.ko Wi-Fi driver. A release that
+  carries it ships the kernel as techo5-boot-checkers618-<version>.img and in the 6.18 root filesystem
+  (usr/share/techo5/kernel/boot-checkers.img), and publishes its source and the Wi-Fi module's with it.
+  The Wi-Fi and Bluetooth firmware, the microphone FPGA program and the video decoder libraries are not
+  shipped: each unit's own are used.
+
+Linux kernel for the Echo Show 8 1st gen on 6.18, tools/linux/mt8163/kernel
+  The same patches, device trees and configuration as the Show 5 2nd gen's above, built for this board
+  (BOARD=crown), under the same licenses, with the same mt76x8_wlan.ko Wi-Fi driver. A release that
+  carries it ships the kernel as techo5-boot-crown618-<version>.img and in the 6.18 root filesystem
+  (usr/share/techo5/kernel/boot-crown.img), and publishes its source and the Wi-Fi module's with it.
+  The Wi-Fi and Bluetooth firmware, the microphone FPGA program and the video decoder libraries are not
+  shipped: each unit's own are used.
+
+Bluetooth modules for the Lenovo Smart Clock, tools/linux/sparrow/bt-modules
+  compat-4.4.95.h is taken word for word from the CIP 4.4 kernel, and the patches change Linux: all
+  GPL-2.0. stock-symvers-2020.txt and -2021.txt list symbols of the clock's own two kernels. No release ships the
+  modules: tools/linux/sparrow/build-bt-modules.sh builds them on your computer.
+
+Bluetooth modules for the Lenovo Smart Display 7, tools/linux/ivy/build-bt-modules.sh
+  Built with the Smart Clock's compat-4.4.95.h (above) from the CIP 4.4 kernel's Bluetooth code and Lenovo's
+  published kernel source for the display: all GPL-2.0. Neither source is in this repository, and no release
+  ships the modules: the script builds them on your computer. An image with them in it goes to nobody without
+  their source.
+
+Linux kernel for the Skylight Calendar 15, tools/linux/skylight/kernel
+  Releases ship Linux 6.18.56 for arm64 in techo5-boot-skylight-<version>.img and the installer
+  image techo5-installer-skylight-<version>.img, under the GPL-2.0. Its source is published with each
+  release as linux-6.18.56-techo5-skylight-<version>-source.tar.xz: the kernel.org tree with the board
+  files, the panel driver and the build's configuration (techo5-skylight.config) in it.
+  The board device tree, rk3566-skylight-cal150.dts ((GPL-2.0+ OR MIT), like the kernel's Rockchip
+  trees), is TECHO5's, with its PMIC layout following rk3566-bigtreetech-cb2.dtsi and its display path
+  rk3566-pinetab2.dtsi from the kernel's own tree. Its values, and the panel driver's
+  (panel-skylight-cal150.c, GPL-2.0) 38 bridge init writes and timing, are taken from the unit's stock
+  device tree.
+  The Wi-Fi and Bluetooth firmware is not shipped: each unit's own goes into its store at install,
+  from its vendor partition.
+
+Linux kernel for the Lenovo ThinkSmart View, tools/linux/thinksmart/kernel
+  Built from msm8953-mainline (https://github.com/msm8953-mainline/linux, tag v7.1.3-r0), GPL-2.0;
+  build.sh writes the prepared source tree with its configuration (techo5-thinksmart.config) as
+  linux-7.1.3-techo5-thinksmart-source.tar.xz, the complete source of boot-thinksmart.img, which a
+  root filesystem built with it carries as usr/share/techo5/kernel/boot-thinksmart.img. No release
+  carries it yet.
+  The TAS5782M amplifier driver in src/ (tas5782m*) is rickx's
+  (https://github.com/rickx/ubuntu-thinksmart), as changed in
+  https://github.com/m0s4ik/thinksmart-view-debian (commit 02821bc), GPL-2.0, with its debug build
+  layer removed here (src/LICENSE.tas5782m). The S5KC505A sensor driver, src/s5kc505a.c, is Jetha
+  Chan's (https://github.com/jethac/lenovo-thinksmart-view) with flip controls from that project,
+  GPL-2.0. patches/0001-0003 (q6asm-dai, by Vladyslav Tymoshchuk) and patches/0004 (the venus HFI
+  parser) come from the same project, GPL-2.0. patches/0005, the front camera in the board device
+  tree, is TECHO5's own, GPL-2.0-only OR BSD-3-Clause like the file it changes; patches/0006, the
+  video decoder's interrupt, is TECHO5's own, GPL-2.0-only like the file it changes.
+
+Firmware in the Lenovo ThinkSmart View's image, tools/linux/thinksmart/mkstore.sh
+  The store image carries, from Alpine's packages, two pieces of firmware anyone may pass on, each with
+  its license text beside it in the image (tools/linux/thinksmart/firmware-licenses):
+  - the Adreno GPU's microcode, lib/firmware/qcom/a530_pm4.fw, a530_pfp.fw and a530v3_gpmu.fw2, from
+    linux-firmware (https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git),
+    Copyright Qualcomm Technologies, Inc., redistributable under Qualcomm's license as linux-firmware's
+    WHENCE says: lib/firmware/qcom/LICENSE.qcom and lib/firmware/qcom/NOTICE.qcom;
+  - the Wi-Fi regulatory database, lib/firmware/regulatory.db and regulatory.db.p7s, from wireless-regdb
+    (https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git), ISC License, Copyright
+    (c) 2008 Luis R. Rodriguez, Johannes Berg and Michael Green: lib/firmware/LICENSE.wireless-regdb.
+  No other firmware ships: the unit's own is made from its partitions at boot.
+
+lk2nd for the Lenovo ThinkSmart View, tools/linux/thinksmart/lk2nd
+  lk2nd (https://github.com/msm8916-mainline/lk2nd, tag 23.1, commit e9c8b21), built unchanged by
+  build.sh with its own options SIGN_BOOTIMG=1 and LK2ND_QCDTBS="" as its notes for this board say;
+  little kernel's MIT License and lk2nd's BSD-3-Clause, as its source files say, and GPL-2.0-only
+  for this board's device tree and the panel drivers that go into the image. The signature is
+  made with the AOSP test key in lk2nd's own tree (lk2nd/certs), which the board's stock bootloader
+  accepts; it vouches for nothing. A release that publishes the image
+  (techo5-lk2nd-thinksmart-<version>.img) publishes the source it was built from beside it, for the
+  GPL: lk2nd-<tag>-techo5-thinksmart-<version>-source.tar.gz, the tree at that tag as build.sh
+  archives it.
+
+Light sensor, echod/internal/hardware/ambient/em3071x.go
+  The Everlight EM3071X's register addresses and the value that switches it on are the ones Rockchip's
+  GPL-2.0 driver uses (drivers/input/sensors/lsensor/ls_em3071x.c in Rockchip's kernel). They are
+  facts about the chip; the Go code that uses them is TECHO5's own, written fresh.
+
+bootctl, tools/linux/bootctl
+  From u-boot-amazon-echo, https://github.com/nuno407/u-boot-amazon-echo (tools/bootctl, commit
+  011601f) — MIT License, Copyright (c) 2026 The u-boot-amazon-echo authors
+  The boot layer's tool for its A/B record, carried in the root filesystem and the boot images.
+  Copied unchanged but for the comment naming where it comes from. The MIT License's text is as
+  above, under EchoLocal.
+
+pack-uboot.py, tools/linux/athena/uboot/pack-uboot.py
+  From u-boot-amazon-echo, https://github.com/nuno407/u-boot-amazon-echo (tools/pack-uboot.py,
+  commit 011601f) — MIT License, Copyright (c) 2026 The u-boot-amazon-echo authors
+  Packs U-Boot as the kernel of the release's athena boot image, for install-athena.py --boot-layer.
+  Copied unchanged but for the two comment lines naming where it comes from (build.sh there checks
+  it). The MIT License's text is as above, under EchoLocal.
+
+techo5-cheesecake, https://github.com/graetzu/techo5-cheesecake
+  MIT License, Copyright (c) 2026 techo5-cheesecake contributors
+  The LED wiring and the digit and letter shapes of the Echo Dot 5th gen with clock's dot matrix, by
+  graetzu, in echod/internal/hardware/segclock. The MIT License's text is as above, under EchoLocal.
+
+U-Boot, https://u-boot.org (GPL-2.0-or-later), with the boot layer of u-boot-amazon-echo
+  The Echo Show 8 2nd gen's boot layer (opt-in): upstream U-Boot v2026.10 (commit 5508406), with
+  abboot, its patches and the athena board from https://github.com/nuno407/u-boot-amazon-echo at
+  commit 011601f (GPL-2.0-or-later), and TECHO5's settings (tools/linux/athena/uboot/techo5-athena.config).
+  None of that source is in this repository: tools/linux/athena/uboot/build.sh fetches both at those
+  commits and builds it, in the release workflow. Releases ship it as techo5-uboot-athena-<version>.bin,
+  with its whole source as techo5-uboot-athena-<version>-source.tar.gz.
+
+BusyBox, https://busybox.net (GPL-2.0)
+  The Skylight's installer and bench images carry it as bin/busybox, and the Skylight and athena
+  stores as /bin/busybox.static (PID 1's interpreter): Alpine Linux's busybox-static package (armv7,
+  busybox-static-1.37.0-r35 from Alpine v3.24), unmodified. Its source is
+  https://busybox.net/downloads/busybox-1.37.0.tar.bz2 with Alpine's build files and patches,
+  https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable/main/busybox. The Skylight's
+  installer and bench images say so in a SOURCES file beside it.
+
+FFmpeg, https://ffmpeg.org (LGPL-2.1-or-later)
+  Every root filesystem carries ffmpeg 8.1.2 for the video player and live cameras as
+  /usr/local/bin/techo5-ffmpeg (armv7). The Echo Show 8 2nd gen (athena) and Skylight Calendar root
+  filesystems and stores also carry it as /usr/local/bin/techo5-ffmpeg64 (aarch64, statically linked),
+  with the H.265, VP8 and VP9 decoders added. Both are built under the LGPL only: no --enable-gpl, no
+  --enable-nonfree.
+    - Source: ffmpeg's release tarball, https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz (its SHA-256 is
+      in the build scripts).
+    - Changes: one, to libavformat/rtsp.c, so an RTSP camera's Basic login is ignored rather than
+      answered with the password in the clear. It is a modification of that LGPL source, so it is
+      LGPL-2.1-or-later too. The patch and the configure flags are in tools/linux/build-ffmpeg.sh.
+    - Build: tools/linux/build-ffmpeg.sh (armv7) and tools/linux/build-ffmpeg-arm64.sh (aarch64), and
+      docs/building.md is how to run them. They rebuild the shipped binaries from the source above, and
+      the binaries can be relinked or replaced the same way.
+  The armv7 build uses the root filesystem's own Alpine OpenSSL and zlib libraries. The aarch64 build
+  has these linked into it, all from Alpine Linux v3.24's aarch64 packages, unmodified: musl (MIT
+  License), OpenSSL 3 (Apache License 2.0), zlib (zlib License) and GCC's libgcc (GPL-3.0 with the GCC
+  Runtime Library Exception). Their sources are Alpine's,
+  https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable. The build prints the versions it
+  used; the first release's were musl 1.2.6-r2, openssl-libs-static 3.5.9-r0, zlib-static 1.3.2-r1
+  and libgcc 15.2.0-r5.
+  Its license files are in every root filesystem, /usr/share/licenses/ffmpeg.
+
+Shairport Sync, https://github.com/mikebrady/shairport-sync (MIT, with parts under BSD and ISC licenses)
+  Every root filesystem carries Shairport Sync 5.6.3, the AirPlay 2 receiver, as
+  /usr/local/bin/techo5-shairport-sync (armv7). Copyright (c) 2014-2026 Mike Brady,
+  Copyright (c) 2011-2013 James Laird and the other authors its LICENSES file names. FFmpeg's ALAC
+  and AAC decoders and swresample (above, LGPL-2.1-or-later) are linked into it statically; the
+  source of both and tools/linux/build-shairport-sync.sh rebuild or relink it. Its license files are
+  in tools/linux/licenses/shairport-sync and in every root filesystem, /usr/share/licenses/shairport-sync.
+  Changes: three. tools/linux/shairport-sync-stdout-delay.patch gives its stdout output a delay() (how
+  much is still to be heard, which the daemon reports), so it keeps in step with a group; MIT too.
+  tools/linux/shairport-sync-ssrc0-fallback.patch, by iVolt1 (https://github.com/iVolt1, TECHO5 issue
+  #468), lets it play Music Assistant's buffered AirPlay 2 stream, whose sender sends SSRC 0.
+  tools/linux/shairport-sync-ma-format.patch is upstream's own fix (development commit deb83848) for
+  Music Assistant's newer sender, which sends ALAC 44.1 kHz/16-bit as SSRC 0x12000000.
+
+nqptp, https://github.com/mikebrady/nqptp (GPL-2.0)
+  Every root filesystem carries nqptp 1.2.9, the clock AirPlay 2 needs, as /usr/local/bin/techo5-nqptp
+  (armv7, statically linked with musl, which is MIT). Copyright (c) Mike Brady. Changes: one,
+  tools/linux/nqptp-run-as-user.patch, adds -u <user> so it gives up root; it is GPL-2.0 too.
+    - Source: https://github.com/mikebrady/nqptp/archive/refs/tags/1.2.9.tar.gz (its SHA-256 is in
+      tools/linux/build-shairport-sync.sh, which builds it).
+  Its license files are in tools/linux/licenses/nqptp and in every root filesystem,
+  /usr/share/licenses/nqptp.
+
+librespot, https://github.com/librespot-org/librespot (MIT)
+  The Echo Spot's root filesystem carries librespot 0.8.0, the Spotify Connect receiver, as
+  /usr/local/bin/techo5-librespot (armv7, statically linked). Copyright (c) 2015 Paul Lietar. Changes:
+  two. tools/linux/librespot-volume-fifo.patch adds --volume-fifo. tools/linux/librespot-track-uid.patch,
+  librespot's own later fix (PR #1795 by briandet), changes its librespot-connect 0.8.0 crate so a track
+  picked inside a playlist plays that track, not the playlist's first.
+  Its Rust dependencies are the ones its Cargo.lock names, each under its own license (most MIT or
+  Apache-2.0), from crates.io. tools/linux/build-librespot.sh builds it. Its license is in
+  tools/linux/licenses/librespot and, where it is carried, /usr/share/licenses/librespot.
+
+Mesa, https://mesa3d.org (MIT, with some files under other licenses)
+  Every screen model's root filesystem carries Mesa 26.1.6's libraries in /usr/lib for its GPU helper
+  (/usr/local/bin/techo5-gpu, TECHO5's own): built with only the panfrost driver, EGL, GLES and GBM by
+  tools/linux/build-mesa.sh from https://mesa.freedesktop.org/archive/mesa-26.1.6.tar.xz (its SHA-512 is
+  in the build script), with two later fixes of Mesa's own by Takuro Ashie (tools/linux/patches/mesa/fixes).
+  The Echo Spot's and the Shows' on Amazon's kernel are also built with tools/linux/patches/mesa applied
+  (build-mesa.sh --kbase), a backend for Arm's kbase kernel driver. Its patches 0001-0003 are bjakra's,
+  from the sauerkraut5 fork of TECHO5 (https://github.com/bjakra/sauerkraut5), under the same MIT License
+  as TECHO5; 0004 and 0005 are TECHO5's.
+  So are, from the same fork and under the same terms, the GPU helper's framebuffer path (EGL
+  surfaceless onto /dev/fb0 on the kbase boards), the tools that check the kbase path on a unit
+  (tools/gpu/kbase) and the --kbase and --cross builds of build-mesa.sh (with
+  tools/linux/mesa-armv7-cross.ini). Most of Mesa is MIT; each source file names its own license, and
+  the others it uses are with it in tools/linux/licenses/mesa and, where it is carried,
+  /usr/share/licenses/mesa.
+
+libjpeg-turbo, https://libjpeg-turbo.org (IJG License and Modified BSD License)
+  The Echo Show 8 2nd gen's (athena) root filesystem carries /usr/local/bin/techo5-jpeg (TECHO5's own,
+  tools/jpeg), linked statically against libjpeg-turbo 3.1.3, built unmodified by tools/jpeg/build.sh from
+  https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.1.3/libjpeg-turbo-3.1.3.tar.gz (its
+  SHA-512 is in the build script). Its licenses are in tools/linux/licenses/libjpeg-turbo and, where it is
+  carried, /usr/share/licenses/libjpeg-turbo.
+  This software is based in part on the work of the Independent JPEG Group.
+  The libjpeg library is copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.
+  The TurboJPEG API library is under the Modified (3-clause) BSD License:
+
+  Copyright (C)2009-2025 D. R. Commander.  All Rights Reserved.
+  Copyright (C)2015 Viktor Szathmáry.  All Rights Reserved.
+
+  Redistribution and use in source and binary forms, with or without modification, are permitted
+  provided that the following conditions are met: redistributions of source code must retain the
+  above copyright notice, this list of conditions and the following disclaimer; redistributions in
+  binary form must reproduce the above copyright notice, this list of conditions and the following
+  disclaimer in the documentation and/or other materials provided with the distribution; neither the
+  name of the libjpeg-turbo Project nor the names of its contributors may be used to endorse or
+  promote products derived from this software without specific prior written permission. THIS
+  SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS", AND ANY EXPRESS OR IMPLIED
+  WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+  A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDERS OR CONTRIBUTORS BE
+  LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+  (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+  PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+  CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
+  THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The source archives of FFmpeg, Shairport Sync, nqptp, librespot, Mesa and libjpeg-turbo, with the patches,
+licenses and build scripts, are also attached to each release from v1.6.8 on (Mesa's and libjpeg-turbo's
+from the first release that carries them) as techo5-third-party-sources-<version>.tar.gz.
+
+Tailscale, https://github.com/tailscale/tailscale (BSD 3-Clause License)
+  Every root filesystem carries tailscaled, Copyright (c) 2020 Tailscale Inc & contributors, built from its
+  source by tools/linux/build-tailscaled.sh, unmodified. Its license is in every root filesystem,
+  /usr/share/licenses/tailscale.
+
+Noto Sans JP, https://github.com/google/fonts (SIL Open Font License 1.1)
+  Not in any image or daemon: a device whose screen language is Japanese downloads it from TECHO5's
+  release (techo5-noto-sans-jp.tar.gz). Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved
+  Font Name 'Source'. Cut down to the characters the screen draws by tools/fonts/make_cjk_font.py. Its
+  OFL.txt travels with it and is kept on the device with the other licenses.
+
+Noto Emoji, https://github.com/google/fonts (SIL Open Font License 1.1)
+  Not in any image or daemon: a device with a screen downloads it from TECHO5's release
+  (techo5-noto-emoji.tar.gz) the first time it has an emoji to draw. Copyright 2013 Google LLC. Cut
+  down to one weight and the characters it maps by tools/fonts/make_emoji_font.py. Its OFL.txt travels
+  with it and is kept on the device with the other licenses.
+
+Fluent Emoji, https://github.com/microsoft/fluentui-emoji (MIT License)
+  Not in any image or daemon: a device with a screen downloads it from TECHO5's release
+  (techo5-fluent-emoji.tar.gz) with Noto Emoji, and draws emoji from it in color. Copyright (c)
+  Microsoft Corporation. The Flat artwork, made into a color font by tools/fonts/make_color_emoji_font.py:
+  gradients filled with their middle color, and a thin light edge added under the mostly dark emoji.
+  Its LICENSE travels with it and is kept on the device with the other licenses.
+
+echod: Tessera's World clock and Custom card plugins (echod/internal/feature/display/tessera_plugins.go,
+tessera_card.go)
+  Ported to Go from world_clock.cpp in tessera-plugin-world-clock 0.4.0,
+  https://github.com/stofle/tessera-plugin-world-clock, and from custom_card.cpp in
+  tessera-plugin-custom-card 0.7.0, https://github.com/stofle/tessera-plugin-custom-card, both
+  Copyright (c) 2026 StofLE — MIT License. The MIT License's text is as above, under EchoLocal.
+
+Alpine Linux packages
+  The root filesystems and the athena and Skylight stores are built from Alpine Linux v3.24 packages,
+  unmodified, each under its own license (several GPL, among them e2fsprogs, wireless-tools and
+  busybox-extras). The images' package list is tools/linux/packages-rootfs.txt (and each store's
+  mkstore.sh); their sources are Alpine's, https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable,
+  with the source archives at https://dl-cdn.alpinelinux.org/alpine/v3.24/.
+
+Mesa, https://mesa3d.org (MIT License)
+  Every screen model's root filesystem carries a cut-down Mesa (panfrost, EGL, GLES and GBM) for
+  techo5-gpu (tools/gpu), built from the Mesa release tools/linux/build-mesa.sh names, with the kbase
+  patches in tools/linux/patches/mesa for the MT8163 Shows and the Spot; its source is
+  https://archive.mesa3d.org.
+
+echod (dependency)
+  github.com/miekg/dns — BSD 3-Clause License
+  Copyright (c) 2009, The Go Authors. Extensions copyright (c) 2011, Miek Gieben. All rights reserved.
+  Multicast DNS questions for .local names (lib/localname). BSD 3-Clause License: redistribution
+  and use in source and binary forms, with or without modification, are permitted provided that the
+  following conditions are met: redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer; redistributions in binary form must
+  reproduce the above copyright notice, this list of conditions and the following disclaimer in the
+  documentation and/or other materials provided with the distribution; neither the name of the
+  copyright holder nor the names of its contributors may be used to endorse or promote products
+  derived from this software without specific prior written permission. THIS SOFTWARE IS PROVIDED BY
+  THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING,
+  BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+  ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+  INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES ARISING IN ANY WAY OUT OF THE
+  USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+echod (dependency)
+  github.com/libp2p/zeroconf/v2 — MIT License
+  Copyright (c) 2016 Stefan Smarzly, Copyright (c) 2014 Oleksandr Lobunets
+  Finding other TECHO5 devices and the deck's computers, and being found by Music Assistant, over
+  mDNS (feature/announce, feature/deck, feature/sendspin). The MIT License's text is as above, under
+  EchoLocal.
+
+echod (dependency)
+  rsc.io/qr — BSD 3-Clause License
+  Copyright (c) 2009 The Go Authors. All rights reserved.
+  The QR code first run shows beside the Home Assistant key (feature/display). The BSD 3-Clause
+  License's text is as above, under github.com/miekg/dns.
+
+echod (dependency)
+  github.com/makiuchi-d/gozxing — MIT License
+  Copyright (c) 2018 Daisuke MAKIUCHI
+  Reading a QR code held up to the camera (feature/display, the qr_scan action). A port to Go of
+  ZXing, https://github.com/zxing/zxing, Apache License 2.0. The MIT License's text is as above,
+  under EchoLocal.
+
+echod (dependency)
+  github.com/go-text/typesetting — the Unlicense or the BSD 3-Clause License, at the user's choice
+  Copyright the go-text authors.
+  Shaping Khmer, Thai, Lao, Myanmar and the Indic scripts in a font of one's own (lib/fonts). Used
+  here under the BSD 3-Clause License, whose text is as above, under github.com/miekg/dns.
+
+The setup page's file reader (Go)
+  The Go programming language, https://go.dev — BSD 3-Clause License
+  The reader that reads a Fire OS file on the owner's computer (echod/cmd/vendorwake-wasm) is Go built for
+  WebAssembly, so it carries Go's runtime and standard library, and it is loaded by Go's wasm_exec.js,
+  shipped unmodified beside it in /usr/local/lib/techo5 (its own header: "Copyright 2018 The Go
+  Authors. All rights reserved. Use of this source code is governed by a BSD-style license that can be
+  found in the LICENSE file."). Go's LICENSE file:
+
+  Copyright 2009 The Go Authors.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are
+  met:
+
+     * Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+     * Redistributions in binary form must reproduce the above
+  copyright notice, this list of conditions and the following disclaimer
+  in the documentation and/or other materials provided with the
+  distribution.
+     * Neither the name of Google LLC nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+  A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+  OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+  LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+echod (dependency)
+  golang.org/x/net — BSD 3-Clause License
+  Copyright 2009 The Go Authors.
+  Joining the SSDP group on each network (ipv4, feature/dlna) and reading web pages' HTML (html).
+  The BSD 3-Clause License's text is as above, under github.com/miekg/dns.
+
+echod (dependency)
+  github.com/cloudsoda/go-smb2 — BSD 2-Clause License
+  Copyright (c) 2016 Hiroshi Ioka. All rights reserved.
+  SMB client for network libraries (feature/libraries). The BSD 2-Clause License's text is as above,
+  under github.com/emiago/sipgo and github.com/zaf/g711.
+
+echod (dependency)
+  github.com/cloudsoda/sddl — GNU Lesser General Public License v3.0
+  Windows security descriptors, used by go-smb2. Used unmodified; its source is at
+  https://github.com/cloudsoda/sddl. TECHO5's own source is public under the MIT license, so the
+  daemon can be rebuilt and relinked against a changed copy, as the license requires.
+
+echod (dependency)
+  github.com/geoffgarside/ber — BSD 3-Clause License
+  Copyright (c) 2009 The Go Authors. All rights reserved.
+  ASN.1 BER encoding, used by go-smb2's NTLM sign-in. The BSD 3-Clause License's text is as above,
+  under github.com/miekg/dns.
+
+echod (dependency)
+  github.com/hashicorp/go-uuid — Mozilla Public License 2.0
+  Copyright © 2015-2022 HashiCorp, Inc.
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers). Used unmodified; its source is at
+  https://github.com/hashicorp/go-uuid, as the license requires for the binaries that include it.
+
+echod (dependency)
+  github.com/jcmturner/aescts/v2 — Apache License 2.0
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers).
+
+echod (dependency)
+  github.com/jcmturner/dnsutils/v2 — Apache License 2.0
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers).
+
+echod (dependency)
+  github.com/jcmturner/gofork — BSD 3-Clause License
+  Copyright (c) 2009 The Go Authors. All rights reserved.
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers). The BSD 3-Clause License's text
+  is as above, under github.com/miekg/dns.
+
+echod (dependency)
+  github.com/jcmturner/goidentity/v6 — Apache License 2.0
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers).
+
+echod (dependency)
+  github.com/jcmturner/gokrb5/v8 — Apache License 2.0
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers).
+
+echod (dependency)
+  github.com/jcmturner/rpc/v2 — Apache License 2.0
+  Kerberos support pulled in by go-smb2 (gokrb5 and its helpers).
+
+echod (time zone names)
+  Unicode CLDR's windowsZones.xml — Unicode License V3
+  Windows' names for the time zones, for calendars from Outlook (lib/ical/zones.go).
+
+  COPYRIGHT AND PERMISSION NOTICE
+
+  Copyright © 2001–2026 Unicode, Inc.
+
+  NOTICE TO USER: Carefully read the following legal agreement. BY
+  DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+  SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+  TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+  DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+  Permission is hereby granted, free of charge, to any person obtaining a
+  copy of data files and any associated documentation (the "Data Files") or
+  software and any associated documentation (the "Software") to deal in the
+  Data Files or Software without restriction, including without limitation
+  the rights to use, copy, modify, merge, publish, distribute, and/or sell
+  copies of the Data Files or Software, and to permit persons to whom the
+  Data Files or Software are furnished to do so, provided that either (a)
+  this copyright and permission notice appear with all copies of the Data
+  Files or Software, or (b) this copyright and permission notice appear in
+  associated Documentation.
+
+  THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+  KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+  MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+  THIRD PARTY RIGHTS.
+
+  IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+  BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+  OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+  WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+  ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+  FILES OR SOFTWARE.
+
+  Except as contained in this notice, the name of a copyright holder shall
+  not be used in advertising or otherwise to promote the sale, use or other
+  dealings in these Data Files or Software without prior written
+  authorization of the copyright holder.
+
+echod (spoken prompts)
+  The prompts a device with no screen says while it is set up (feature/improv/say) were spoken by
+  Piper with its LJSpeech voice (rhasspy/piper-voices, en_US ljspeech), made from the LJ Speech
+  Dataset, which is in the public domain; so are the prompts. tools/make-dot-prompts.py makes them.

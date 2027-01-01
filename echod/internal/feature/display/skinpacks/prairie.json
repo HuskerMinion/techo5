@@ -1,0 +1,16 @@
+{
+  "skin": 1,
+  "id": "prairie",
+  "name": "Prairie",
+  "colors": {
+    "ground": "#0e1a30",
+    "accent": "#f4c45a",
+    "text": "#fbf5e6",
+    "dim": "#cdd3e0",
+    "rules": "#2f4266"
+  },
+  "font": "overpass",
+  "clock": {
+    "backdrop": "prairie"
+  }
+}

@@ -1,0 +1,719 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MIT
+# TECHO5 Echo Dot 4th Gen (brownie, MT8512) /init of the TECHO5 boot FIT (initramfs-techo5.cpio.xz, in boot_b):
+# boot a TECHO5 root filesystem slot from SPI-NAND UBI, or fall back to the flash-mode rescue (init-flash:
+# t5-flash's Wi-Fi + SSH from the tee2 config blob, the watchdog, the USB and UART shells).
+#
+#   1. attach ubi0 read-write with t5-ubiattach (UBI_PROD: vid_hdr_offset=4096, proves the kernel's TECHO5 UBI
+#      lock first so only userdata, system_b and boot_b can be written; detaches if the self-test fails)
+#   2. mount ubi0:userdata (UBIFS) on /data. An EMPTY volume is formatted by UBIFS as it mounts; any other
+#      failure goes to rescue and nothing is erased here, ever.
+#   3. the store /data/techo5-store/techo5 (slotctl's layout). Image mode only: the marker slot-volumes-618
+#      says both slots are SquashFS images, slot b the system_b volume (ubiblock) and slot a slots/a.img on
+#      userdata (loop); a 6.18 unit is never single-slot and runs no in-place update. A missing marker is the
+#      rescue. The return mode (section 9, the t5-return region below) sits right after the store mount.
+#   4. config seeding: whenever /data lacks the Wi-Fi network or the SSH keys, they come from the tee2 blob
+#      (t5-flash conf, every check of the rescue path), then the blob's copy in /run is removed
+#   5. the rescue marker, the try count, the covered-b redirect, slotctl next, the image checks (state, .meta, hash
+#      on a trial slot, identity of the mounted lower), the overlay (read-only lower, tmpfs upper) on /newroot with
+#      both mounts moved under /newroot/.t5; every check BEFORE the first move
+#   6. move /dev /sys /data /proc into the slot and switch_root to its /sbin/init (busybox init, boot.sh)
+#
+# Nothing here opens /dev/watchdog: the kernel keeps TOPRGU fed (WATCHDOG_HANDLE_BOOT_ENABLED) until a
+# program opens it; on the rescue path t5-flash takes it over. No misc writes, no Fire OS slot changes.
+BB=/bin/busybox
+SLOT_B_COVERED=
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH
+
+$BB mount -t devtmpfs devtmpfs /dev
+# PID 1 starts with fds 0-2 closed (empty /dev in the ramdisk): give them homes before anything opens a file,
+# so no later open lands on 0-2 and every message reaches the kernel log.
+exec < /dev/null > /dev/kmsg 2>&1
+$BB mount -t proc proc /proc
+$BB mount -t sysfs sysfs /sys
+$BB mkdir -p /run /tmp /data
+$BB mount -t tmpfs -o mode=0755 tmpfs /run
+$BB mount -t tmpfs -o mode=1777 tmpfs /tmp
+$BB --install -s /bin
+
+say() { echo "init-brownie: $*" > /dev/kmsg; }
+
+STOREDIR=/data/techo5-store
+S=$STOREDIR/techo5
+TRIES_MAX=5
+
+# rescue WHY: leave everything as the flash-mode rescue expects it and hand PID 1 to it. /data stays mounted
+# (SSH from the rescue can then fix or install a slot); /run, /tmp, /proc and /sys go, so init-flash and
+# the bench init make them fresh exactly as on a plain rescue boot.
+rescue() {
+	say "$1: starting the rescue (t5-flash)"
+	$BB rm -rf /run/t5conf
+	$BB umount /run /tmp 2>/dev/null
+	$BB umount /sys 2>/dev/null
+	$BB umount /proc 2>/dev/null
+	exec /init.rescue
+}
+
+# volnode NAME: /dev/ubi0_N of the volume with that name (from sysfs, never a fixed number)
+volnode() {
+	local d
+	for d in /sys/class/ubi/ubi0/ubi0_*; do
+		[ -d "$d" ] || continue
+		[ "$($BB cat "$d/name" 2>/dev/null)" = "$1" ] && { echo "/dev/${d##*/}"; return 0; }
+	done
+	return 1
+}
+
+# volbytes <node>: the UBI volume's size in bytes (sysfs data_bytes)
+volbytes() { $BB cat /sys/class/ubi/${1##*/}/data_bytes 2>/dev/null; }
+
+# --- t5-image-slots begin (the host tests source this region; keep it to functions and the few variables it needs)
+SLOTCTL=${SLOTCTL:-/sbin/slotctl}
+UBIATTACH=${UBIATTACH:-/sbin/t5-ubiattach}
+KABI_FILE=${KABI_FILE:-/etc/t5-kernel-abi}
+UPPER_SIZE=${UPPER_SIZE:-64m}
+RETURN_HANDBACK=
+LOOPDEV=
+IMGDEV=
+
+# marker618: slot-volumes-618 holds exactly "system_b" (absent or anything else: no image mode)
+marker618() { [ "$($BB cat $S/slot-volumes-618 2>/dev/null)" = system_b ]; }
+
+# slot_usable SLOT: the state word, the .meta and the image bytes (hash when on trial), in that order, by
+# slotctl, the one implementation of 6.2 item 8. Nothing is mounted. The reason goes to /tmp/verify.err.
+slot_usable() { STORE=$S $SLOTCTL verify "$1" > /dev/null 2> /tmp/verify.err; }
+slot_ok() {
+	eval "_v=\$OK_$1"
+	if [ -z "$_v" ]; then
+		if slot_usable "$1"; then _v=1; else _v=0; say "slot $1 not bootable: $($BB tr '\n' ' ' < /tmp/verify.err)"; fi
+		eval "OK_$1=$_v"
+	fi
+	[ "$_v" = 1 ]
+}
+
+# set_active SLOT: the one atomic write of `active` this init makes
+set_active() { echo "$1" > $S/active.tmp && $BB mv -f $S/active.tmp $S/active && $BB sync; }
+
+# redirect_allowed: the covered-b redirect (K3B init:151-155) and its mount-failure form never run while a return
+# phase file exists, nor after the return mode handed back (9.1): the prepared `active` is never rewritten.
+redirect_allowed() { [ ! -e $S/return-49/phase ] && [ -z "$RETURN_HANDBACK" ]; }
+
+# Slot b covered: its image fails the checks, so a good slot a boots instead of spending a try on b. The 4.9
+# slot a has no .meta and never qualifies (the 4.9 slot a fails the identity check by design).
+covered_b_redirect() {
+	slot_ok b && return 0
+	SLOT_B_COVERED=1
+	redirect_allowed || return 0
+	if [ "$($BB cat $S/active 2>/dev/null)" = b ] && [ "$($BB cat $S/slots/a.state 2>/dev/null | $BB sed 's/ .*//')" = good ] && slot_ok a; then
+		set_active a
+		say "slot b covered: slot a (good) is active instead"
+	fi
+}
+
+# elf_aarch64 FILE: a regular ELF64 (class 2) AArch64 (machine 0xB7) file, from the first 20 header bytes
+elf_aarch64() {
+	[ -f "$1" ] || return 1
+	set -- $($BB od -An -tx1 -N20 "$1" 2>/dev/null)
+	[ $# -eq 20 ] && [ "$1$2$3$4" = 7f454c46 ] && [ "$5" = 02 ] && [ "${19}${20}" = b700 ]
+}
+
+# identity_ok ROOT: 6.2 item 2 on the MOUNTED lower tree, after the image hash passed
+identity_ok() {
+	local r=$1 key min abi
+	[ -f $r/etc/techo5/device.conf ] || return 1
+	key=$($BB sed -n 's/^T5_ROOTFS_KEY=//p' $r/etc/techo5/device.conf | $BB head -n 1)
+	[ "$key" = arm64-brownie618 ] || return 1
+	min=$($BB sed -n 's/^T5_MIN_KERNEL_ABI=//p' $r/etc/techo5/device.conf | $BB head -n 1)
+	abi=$($BB sed -n 's/^T5_KERNEL_ABI=//p;/^[0-9][0-9]*$/p' $KABI_FILE 2>/dev/null | $BB head -n 1)
+	case "$min$abi" in ''|*[!0-9]*) return 1;; esac
+	[ -n "$min" ] && [ -n "$abi" ] && [ "$min" -le "$abi" ] || return 1
+	elf_aarch64 $r/bin/busybox.static && elf_aarch64 $r/usr/local/bin/echod || return 1
+	[ -x $r/sbin/init ] && [ -e $r/etc/techo5/boot.sh ] || return 1
+	[ ! -e $r/etc/techo5-payload ] || return 1
+	# the mount points the overlay's lower and upper move to (10.2): the image builder puts them in
+	[ -d $r/.t5/lower ] && [ -d $r/.t5/upper ]
+}
+
+# image_device SLOT: the block device the lower is mounted from. Slot b: ubiblock of system_b; slot a: loop of a.img.
+# The ubiblock device comes from `t5-ubiattach --block system_b` (UBI_IOCVOLCRBLK, an existing one is fine); mdev then
+# makes /dev/ubiblock0_N. Sets IMGDEV (not a subshell, so LOOPDEV survives for the cleanup).
+image_device() {
+	local vol node
+	if [ "$1" = a ]; then
+		# busybox 1.37 losetup has no --show: `-f` alone prints the next free device, then attach read-only to it
+		LOOPDEV=$($BB losetup -f 2>/dev/null) && [ -n "$LOOPDEV" ] || { LOOPDEV=; return 1; }
+		$BB losetup -r $LOOPDEV $S/slots/a.img 2>/dev/null || { LOOPDEV=; return 1; }
+		IMGDEV=$LOOPDEV
+	else
+		vol=$(volnode system_b) || return 1
+		node=${UBIBLK_DIR:-/dev}/ubiblock${vol#/dev/ubi}
+		[ -e $node ] || $UBIATTACH --block system_b > /dev/null 2>&1 || return 1
+		# the node shows up through mdev: a short bound, then a last scan
+		_w=0
+		while [ ! -e $node ] && [ $_w -lt 20 ]; do $BB mdev -s 2>/dev/null; [ -e $node ] || $BB sleep 0.1; _w=$((_w+1)); done
+		[ -e $node ] || return 1
+		IMGDEV=$node
+	fi
+}
+
+unmount_slot() {
+	# innermost first: after the move the lower and upper sit inside the overlay at /newroot/.t5
+	for _m in /newroot/.t5/upper /newroot/.t5/lower /newroot /.t5/upper /.t5/lower; do
+		$BB grep -q " $_m " /proc/mounts && $BB umount $_m 2>/dev/null
+	done
+	[ -n "$LOOPDEV" ] && { $BB losetup -d $LOOPDEV 2>/dev/null; LOOPDEV=; }
+	return 0
+}
+
+# mount_slot SLOT: read-only lower image, identity check on it, tmpfs upper, overlay on /newroot, then the lower
+# and upper mounts moved under /newroot/.t5 (mode 0700, root only, outside /run, which boot.sh remounts), and
+# /run/techo5/overlay.info written for the step-8 proof (5.4). Returns non-zero with nothing left mounted.
+# TODO(U34): that the moved lower and upper stay valid for the overlay after switch_root is untested.
+# TODO(U21), TODO(U22): the upper's size (UPPER_SIZE) and which runtime root writes must persist.
+mount_slot() {
+	local x=$1 dev sha size
+	$BB mkdir -p /.t5 /newroot && $BB chmod 0700 /.t5 && $BB mkdir -p /.t5/lower /.t5/upper || return 1
+	image_device $x || { unmount_slot; return 1; }
+	dev=$IMGDEV
+	$BB mount -t squashfs -o ro $dev /.t5/lower 2> /tmp/lower.err || { say "slot $x: lower will not mount ($($BB cat /tmp/lower.err))"; unmount_slot; return 1; }
+	identity_ok /.t5/lower || { say "slot $x: identity check failed"; unmount_slot; return 1; }
+	$BB mount -t tmpfs -o mode=0700,size=$UPPER_SIZE tmpfs /.t5/upper && $BB mkdir /.t5/upper/u /.t5/upper/w || { unmount_slot; return 1; }
+	$BB mount -t overlay overlay -o lowerdir=/.t5/lower,upperdir=/.t5/upper/u,workdir=/.t5/upper/w /newroot 2> /tmp/ovl.err ||
+		{ say "slot $x: overlay failed ($($BB cat /tmp/ovl.err))"; unmount_slot; return 1; }
+	sha=$($BB sed -n 's/^image_sha256=//p' $S/slots/$x.meta | $BB head -n 1)
+	size=$($BB sed -n 's/^image_size=//p' $S/slots/$x.meta | $BB head -n 1)
+	$BB mkdir -p /newroot/run/techo5 /newroot/store /newroot/data /newroot/dev /newroot/sys /newroot/proc &&
+		$BB chmod 0700 /newroot/.t5 &&
+		$BB mount --move /.t5/lower /newroot/.t5/lower && $BB mount --move /.t5/upper /newroot/.t5/upper || { unmount_slot; return 1; }
+	{ echo "slot=$x"; echo "lower=$dev"; echo "image_sha256=$sha"; echo "image_size=$size"; echo "upper=tmpfs"; } > /newroot/run/techo5/overlay.info &&
+		echo "$x" > /newroot/run/techo5/slot && $BB cp $KABI_FILE /newroot/run/techo5/kernel-abi &&
+		return_tools_list > /newroot/run/techo5/return-tools || { unmount_slot; return 1; }
+	return 0
+}
+# choose_slot SLOT: sets CHOSEN to the slot that passed the checks and is now mounted as /newroot. The slot `next`
+# returned comes first; the other is tried only when it is good and no return phase holds `active` (the same rule
+# as the redirect above), so a failed image never costs the unit its other slot, and never rewrites a prepared `active`.
+choose_slot() {
+	local c o cands
+	CHOSEN=
+	o=a; [ "$1" = a ] && o=b
+	cands=$1
+	redirect_allowed && [ "$($BB cat $S/slots/$o.state 2>/dev/null | $BB sed 's/ .*//')" = good ] && cands="$1 $o"
+	for c in $cands; do
+		slot_ok $c || continue
+		mount_slot $c && { CHOSEN=$c; return 0; }
+		say "slot $c: could not be mounted as the root"
+	done
+	return 1
+}
+# --- t5-image-slots end
+
+# --- t5-return begin (the return mode, INSTALLER-618 section 9; the host tests source this region too)
+# The 6.18 side of the way back to 4.9. Files under $S/return-49/ (the names are this ramdisk's reading of 9.1/9.1b/9.3a;
+# the writers that stage them are echod, slotctl return49 and the installer):
+#   phase     line 1: "<phase> [id=X] [entry=wireless|streamed] [reuse=verified|replacement] [old_active=.. old_astate=..]"
+#   attempts  ramdisk tries used (absent = 0); out at RP_MAX
+#   auth      key=value: id, board, fit_sha256, fit_size, tree_list_sha256, kind=local|manifest, manifest_sha256 (kind=manifest)
+#   fit.img   the staged 4.9 boot FIT          tree.tar  the staged 4.9 rootfs (replacement path, kept until done)
+#   manifest.json, manifest.json.sig           the release's own, as downloaded (kind=manifest): only these say what tree.tar must be
+#   tree.list file list of the 4.9 tree ("<sha256>  <path>", "l  <path>  <target>"), its sha256 is auth's tree_list_sha256
+RP_MAX=${RP_MAX:-3}
+FIT_WRITER=${FIT_WRITER:-/sbin/t5-ubiwrite}
+SIG_VERIFIER=${SIG_VERIFIER:-/sbin/t5-sigverify}
+CHANNEL_TOOL=${CHANNEL_TOOL:-/sbin/t5-back49-channel}
+
+# rp_tools_missing REUSE: names the first tool a later phase needs that this ramdisk lacks (empty = all there). A return must
+# never destroy what it cannot finish, so this runs at `armed`, before anything is touched.
+rp_tools_missing() {
+	[ -x $FIT_WRITER ] || { echo "boot_b writer ($FIT_WRITER)"; return; }
+	[ "$1" = reuse ] && return
+	if [ "$(rp_entry)" = streamed ]; then [ -x $CHANNEL_TOOL ] || echo "installer channel tool ($CHANNEL_TOOL)"
+	else rp_sig_ready || echo "signature verifier ($SIG_VERIFIER)"; fi
+}
+
+rp_line() { $BB sed -n 1p $S/return-49/phase 2>/dev/null; }
+rp_phase() { local l; l=$(rp_line); echo "${l%% *}"; }
+rp_field() { local v; v=$(echo " $(rp_line)" | $BB sed -n "s/.* $1=\([^ ]*\).*/\1/p" | $BB head -n 1); echo "${v:-$2}"; }
+rp_entry() { case "$(rp_field entry wireless)" in streamed) echo streamed;; *) echo wireless;; esac; }
+rp_reuse() { case "$(rp_field reuse replacement)" in verified) echo verified;; *) echo replacement;; esac; }
+rp_auth() { $BB sed -n "s/^$1=//p" $S/return-49/auth 2>/dev/null | $BB head -n 1; }
+first_word() { local l; l=$($BB sed -n 1p "$1" 2>/dev/null); echo "${l%% *}"; }
+
+# rp_put FILE TEXT: aside file, rename, sync, read back
+rp_put() { printf '%s\n' "$2" > "$1.new" && $BB mv -f "$1.new" "$1" && $BB sync && [ "$($BB cat "$1" 2>/dev/null)" = "$2" ]; }
+# rp_set PHASE [REUSE [EXTRA FIELDS]]: the phase file (entry and id carried over; reuse given or carried over)
+rp_set() {
+	local id r l
+	id=$(rp_field id ""); r=${2:-$(rp_reuse)}
+	l="$1${id:+ id=$id} entry=$(rp_entry) reuse=$r${3:+ $3}"
+	rp_put $S/return-49/phase "$l" || rescue "cannot write the return phase $1 (store left as it is)"
+}
+
+rp_sha() { local h; h=$($BB sha256sum < "$1" 2>/dev/null) && echo "${h%% *}"; }
+rp_size() { $BB wc -c < "$1" 2>/dev/null | $BB tr -d ' '; }
+
+# rp_attempts: tries used so far; a missing file is 0, unreadable text counts as used up
+rp_attempts() {
+	[ -e $S/return-49/attempts ] || { echo 0; return; }
+	local n; n=$($BB sed -n '1s/^\([0-9][0-9]*\)$/\1/p' $S/return-49/attempts 2>/dev/null)
+	echo "${n:-$RP_MAX}"
+}
+
+# rp_mode_refuses: 10.7 / 9.1b. usb-only: no way back by any entry; installer-only: not the wireless entry.
+rp_mode_refuses() {
+	local m
+	[ -e $S/return-49-mode ] || return 1
+	# `mode=X` on any line, else the first word of line 1; a mode file this does not understand refuses (fail closed)
+	m=$($BB sed -n 's/^mode=\([^[:space:]]*\).*/\1/p' $S/return-49-mode 2>/dev/null | $BB head -n 1)
+	[ -n "$m" ] || m=$($BB sed -n '1{s/[[:space:]].*//;p}' $S/return-49-mode 2>/dev/null)
+	case "$m" in installer-only) [ "$(rp_entry)" = wireless ];; *) return 0;; esac
+}
+
+rp_gate_state() {
+	[ -e $S/migrating-618 ] || return 0
+	{ $BB grep -v '^state=' $S/migrating-618; echo "state=$1"; } > $S/migrating-618.new && $BB mv -f $S/migrating-618.new $S/migrating-618 && $BB sync
+}
+
+# rp_cancel: a return that destroyed nothing (9.1): gate `cancelling` first, then the PHASE FILE (no phase = no return, so a cut
+# after this point can never turn the cancel into a return), then the staged files, the gate LAST and only if the phase is gone.
+# A boot that finds the gate `cancelling` finishes the same deletion (return_mode_hook).
+rp_cancel() {
+	local f
+	rp_gate_state cancelling || return 1
+	$BB rm -f $S/return-49/phase && [ ! -e $S/return-49/phase ] || return 1
+	$BB sync
+	# every cleanup step must succeed before the gate goes: a failure leaves the gate `cancelling`, and the next boot
+	# runs this again (each step is idempotent)
+	for f in $S/return-49/* $S/return-49/.[!.]* $S/return-49/..?*; do
+		[ -e "$f" ] || [ -L "$f" ] || continue
+		$BB rm -rf "$f" || return 1
+		[ ! -e "$f" ] && [ ! -L "$f" ] || return 1
+	done
+	if [ -d $S/return-49 ]; then $BB rmdir $S/return-49 || return 1; fi
+	[ ! -e $S/return-49 ] || return 1
+	$BB sync
+	$BB rm -f $S/migrating-618 && [ ! -e $S/migrating-618 ] && $BB sync
+}
+# rp_refuse WHY: a refusal before anything was touched: cancel (gate last) and hand back to the normal boot
+rp_refuse() {
+	say "return mode: $1; the return is canceled, nothing was touched"
+	rp_cancel || rescue "cannot cancel the return (store left as it is)"
+	RETURN_HANDBACK=1
+}
+
+# rp_space_ok: 9.3 item 5, free space measured again before a slot is touched. The signed manifest says what the tree takes on
+# flash; RP_MARGIN (the installer's MARGIN and GROWTH_RESERVE) stays free beside it. Slot a's image goes first and gives its size
+# back: a SquashFS image does not compress further. A folder in slot a counts for nothing, its size on flash is not known.
+RP_MARGIN=${RP_MARGIN:-19388608}
+rp_space_ok() {
+	local need avail img
+	need=$($BB sed -n 's/^tree_flash_bytes=//p' ${TMPDIR:-/tmp}/signed 2>/dev/null)
+	case "$need" in ''|*[!0-9]*) return 1;; esac
+	img=0; [ ! -f $S/slots/a.img ] || img=$(rp_size $S/slots/a.img)
+	set -- $($BB df -k $S 2>/dev/null | $BB tail -n 1)
+	case "$4" in ''|*[!0-9]*) return 1;; esac
+	avail=$(( $4 * 1024 + ${img:-0} ))
+	[ "$avail" -ge $((need + RP_MARGIN)) ]
+}
+
+rp_assets_ok() {
+	local fs fz
+	fs=$(rp_auth fit_sha256); fz=$(rp_auth fit_size)
+	[ -n "$fs" ] && [ -n "$(rp_auth tree_list_sha256)" ] && [ "$(rp_sha $S/return-49/fit.img)" = "$fs" ] && [ "$(rp_size $S/return-49/fit.img)" = "$fz" ]
+}
+
+# rp_tree_list DIR: the file list of a tree, sorted. Regular files by sha256, symlinks by target, anything else as "x".
+# TODO(U37): the real way-back-4.9/tree.list is not written by the move yet; this format is the ramdisk's reading.
+rp_tree_list() {
+	( cd "$1" || exit 1
+	  $BB find . ! -type d | $BB sort | while IFS= read -r p; do
+		p=${p#./}
+		if [ -L "./$p" ]; then echo "l  $p  $($BB readlink "./$p")"
+		elif [ -f "./$p" ]; then echo "$(rp_sha "./$p")  $p"
+		else echo "x  $p"; fi
+	  done )
+}
+# rp_want_list: the list slot a must equal. A downloaded tree: read from the signed tarball again, never from a staged file.
+# A tree kept from before the move: the list recorded then, which auth names.
+rp_want_list() {
+	if [ "$(rp_auth kind)" = manifest ]; then rp_sig list $S; return; fi
+	[ -f $S/return-49/tree.list ] && [ "$(rp_sha $S/return-49/tree.list)" = "$(rp_auth tree_list_sha256)" ] && $BB cat $S/return-49/tree.list
+}
+# rp_tree_ok: slot a's tree equals that list (looked at once per boot)
+RP_TREE=
+rp_tree_ok() {
+	[ -n "$RP_TREE" ] && return $((RP_TREE - 1))
+	rp_tree_check; RP_TREE=$(($? + 1)); return $((RP_TREE - 1))
+}
+rp_tree_check() {
+	[ -d $S/slots/a ] && rp_want_list > ${TMPDIR:-/tmp}/tree.want && [ -s ${TMPDIR:-/tmp}/tree.want ] || return 1
+	rp_tree_list $S/slots/a > ${TMPDIR:-/tmp}/tree.now 2>/dev/null && $BB cmp -s ${TMPDIR:-/tmp}/tree.now ${TMPDIR:-/tmp}/tree.want
+}
+
+# Authorization of a downloaded tar (9.3, 9.3b): t5-sigverify has the release key and the oldest release allowed built in. It
+# checks the signature, the binding (one id in auth, phase and gate; the manifest's hash), the release, and the tarball's size,
+# hash and contents against the signed entry. The oldest release and the expiry count only here (-new), before slot a is touched,
+# and the expiry only on trusted time (this ramdisk has no clock, so in practice the one who staged the files checked it). The local 9.3a authorization has no tar and
+# needs none of it.
+# a build that names no oldest release refuses every download, so it does not count as having the tool
+rp_sig_ready() { [ -x $SIG_VERIFIER ] && $SIG_VERIFIER ready 2>/dev/null; }
+rp_sig() { $SIG_VERIFIER "$@" 2> ${TMPDIR:-/tmp}/sig.err; }
+rp_sig_err() { $BB tail -n 1 ${TMPDIR:-/tmp}/sig.err 2>/dev/null; }
+TIME_TRUSTED=${TIME_TRUSTED:-/run/techo5/time-trusted}
+rp_auth_signed() {
+	local t=
+	[ ! -e $TIME_TRUSTED ] || t=-trusted-time
+	rp_sig check -new $t $S > ${TMPDIR:-/tmp}/signed
+}
+# TODO(U31): the installer-only entry: the hello bound to the transaction id over the rescue network or the USB console,
+# and the tree stream from the computer. Until then no hello is ever answered and no stream exists.
+rp_hello() { return 1; }
+# TODO(U31): the real stream must also reset RP_TREE (the tree changes under the cache) and run the 9.1b P1/P2 space checks
+# before a-installing is set (here: at armed, like rp_space_ok).
+rp_stream_tree() { return 1; }
+
+# rp_reuse_possible: slot a is still the install-time 4.9 tree (legacy: a directory, no a.img, state good) and it verifies (S0, 9.3a)
+rp_reuse_possible() {
+	[ "$(rp_auth kind)" != manifest ] && [ -d $S/slots/a ] && [ ! -e $S/slots/a.img ] && [ "$(first_word $S/slots/a.state)" = good ] && rp_tree_ok
+}
+
+# rp_exhausted PH: attempts are out. The ONE dispatch rule of 9.1, in its order. Returns 0 to hand back to the normal
+# boot steps (RETURN_HANDBACK=1), or never returns (rescue); records-started and later fall through to the machine.
+rp_exhausted() {
+	local ph=$1 entry
+	entry=$(rp_entry)
+	say "return mode: attempts out at $ph (entry $entry, reuse $(rp_reuse))"
+	case "$ph" in
+	records-started|records) return 2;;
+	armed)
+		rp_cancel || rescue "cannot cancel the return (store left as it is)"
+		RETURN_HANDBACK=1; return 0;;
+	a-valid)
+		if [ "$(rp_reuse)" = verified ]; then
+			# nothing was destroyed: cancel, but only with active b still verified good
+			if [ "$($BB cat $S/active 2>/dev/null)" = b ] && [ "$(first_word $S/slots/b.state)" = good ] && slot_usable b; then
+				rp_cancel || rescue "cannot cancel the return (store left as it is)"
+				RETURN_HANDBACK=1; return 0
+			fi
+			rescue "return attempts out and slot b is not verified good: store, phase and gate preserved"
+		fi
+		[ "$entry" = streamed ] && { RETURN_HANDBACK=1; return 0; }
+		rescue "return attempts out at $ph (wireless): store, phase and gate preserved";;
+	a-installing)
+		[ "$entry" = streamed ] && { RETURN_HANDBACK=1; return 0; }
+		rescue "return attempts out at $ph (wireless): store, phase and gate preserved";;
+	*) rescue "return attempts out at '$ph': store, phase and gate preserved";;
+	esac
+}
+
+# rp_install_tree: a-installing. Everything staged is checked again first (a resume may find slot a half unpacked; the expiry no
+# longer counts), then state installing (the phase was synced before we got here), a emptied, the tarball unpacked by the tool that
+# checked it, and the tree on the store compared with the tarball's own list.
+rp_install_tree() {
+	local f
+	rp_sig check $S > ${TMPDIR:-/tmp}/signed || rescue "the staged 4.9 system does not verify ($(rp_sig_err))"
+	rp_put $S/slots/a.state installing || rescue "cannot write a.state"
+	for f in a.img a.img.part a.meta; do $BB rm -f $S/slots/$f; done
+	$BB sync
+	$BB rm -rf $S/slots/a && $BB mkdir -p $S/slots/a && $BB sync || rescue "cannot empty slot a"
+	rp_sig unpack $S $S/slots/a || rescue "unpacking the 4.9 tree failed ($(rp_sig_err))"
+	$BB sync
+	RP_TREE=
+	rp_tree_ok || rescue "unpacked tree does not match the signed tarball"
+	$BB cp ${TMPDIR:-/tmp}/tree.want $S/return-49/tree.list.new && $BB mv -f $S/return-49/tree.list.new $S/return-49/tree.list && $BB sync ||
+		rescue "cannot record the tree list"
+}
+
+# rp_rec FILE: the whole record, `none` when the file is absent. rp_esc/rp_unesc carry a record in the mark: spaces are `+`
+# (the characters of a record are checked, so the escape is unambiguous).
+rp_rec() { if [ -e "$1" ]; then $BB cat "$1" 2>/dev/null; else echo none; fi; }
+rp_esc() { printf '%s' "$1" | $BB tr ' ' '+'; }
+rp_unesc() { printf '%s' "$1" | $BB tr '+' ' '; }
+
+# rp_mark: the durable records-started mark with the old values (whole records), BEFORE the first record change (R1)
+rp_mark() {
+	local oa os ot
+	oa=$(rp_rec $S/active); os=$(rp_rec $S/slots/a.state); ot=$(rp_rec $S/tries)
+	case "$oa" in a|b|none) ;; *) rescue "active reads '$oa': the return mark is not written";; esac
+	case "${os%% *}" in good|installing|bad|trial|none) ;; *) rescue "a.state reads '$os': the return mark is not written";; esac
+	case "$os" in ''|*[!A-Za-z0-9._=\ -]*) rescue "a.state reads '$os': the return mark is not written";; esac
+	case "$ot" in ''|*[!A-Za-z0-9._=\ -]*) rescue "tries reads '$ot': the return mark is not written";; esac
+	rp_set records-started "" "old_active=$oa old_astate=$(rp_esc "$os") old_tries=$(rp_esc "$ot")"
+}
+# rp_mark_ok: the mark has every field, nothing else
+rp_mark_ok() {
+	rp_line | $BB grep -Eq '^records-started( id=[A-Za-z0-9._-]+)? entry=(wireless|streamed) reuse=(verified|replacement) old_active=(a|b|none) old_astate=[A-Za-z0-9._=+-]+ old_tries=[A-Za-z0-9._=+-]+$'
+}
+# rp_old_fields: the three old values of the mark as passed on to the phases after it
+rp_old_fields() { echo "old_active=$(rp_field old_active x) old_astate=$(rp_field old_astate x) old_tries=$(rp_field old_tries x)"; }
+
+# rp_records_check: each of the three records (active, a.state, tries) in full is exactly the old value of the mark or the
+# canonical target; anything else rescues with nothing written. Used before the first write and again before the FIT.
+rp_records_check() {
+	local oa os ot ca cs ct
+	oa=$(rp_field old_active x); os=$(rp_unesc "$(rp_field old_astate x)"); ot=$(rp_unesc "$(rp_field old_tries x)")
+	ca=$(rp_rec $S/active); cs=$(rp_rec $S/slots/a.state); ct=$(rp_rec $S/tries)
+	[ "$ca" = a ] || [ "$ca" = "$oa" ] || rescue "active reads '$ca', neither the old '$oa' nor a: store left as it is"
+	[ "$cs" = good ] || [ "$cs" = "$os" ] || rescue "a.state reads '$cs', neither the old '$os' nor good: store left as it is"
+	[ "$ct" = "0 back49" ] || [ "$ct" = "$ot" ] || rescue "tries reads '$ct', neither the old '$ot' nor '0 back49': store left as it is"
+}
+
+# rp_replay: the three records, idempotent. ALL checks first (a stray value writes nothing), then each record aside,
+# renamed, synced, read back, skipping any already at its target.
+rp_replay() {
+	rp_mark_ok || rescue "records-started mark is not complete: store left as it is"
+	rp_records_check
+	[ "$(rp_rec $S/active)" = a ] || rp_put $S/active a || rescue "cannot write active"
+	[ "$(rp_rec $S/slots/a.state)" = good ] || rp_put $S/slots/a.state good || rescue "cannot write a.state"
+	[ "$(rp_rec $S/tries)" = "0 back49" ] || rp_put $S/tries "0 back49" || rescue "cannot write tries"
+}
+
+# rp_bootb_ok: boot_b already holds the staged FIT, read back in full: the first fit_size bytes hash to the staged sha256,
+# and the rest of the volume is 0xFF, with that rest's LENGTH and its 0xFF check taken from ONE byte stream (tee into a
+# fifo), so a read that fails part way is a short count, never an "erased" tail. The FIT prefix is its own read (a short
+# read changes its hash). Anything else is "not ok", so a resumed phase reruns the writer and its own tail read-back.
+rp_bootb_ok() {
+	local node fs vb sum f wp tl bad
+	node=$(volnode boot_b) && [ -n "$node" ] || return 1
+	fs=$(rp_auth fit_size); [ -n "$fs" ] && [ "$fs" -gt 0 ] 2>/dev/null || return 1
+	vb=$(volbytes $node); [ -n "$vb" ] && [ "$vb" -ge "$fs" ] 2>/dev/null || return 1
+	sum=$($BB dd if=$node bs=4096 2>/dev/null | $BB head -c "$fs" | $BB sha256sum | $BB cut -d' ' -f1)
+	f=${TMPDIR:-/tmp}/bootb-ok.$$; $BB rm -f $f $f.n
+	$BB mkfifo $f || return 1
+	$BB wc -c < $f > $f.n &
+	wp=$!
+	bad=$($BB dd if=$node bs=4096 2>/dev/null | $BB tail -c +$((fs + 1)) | $BB tee $f | $BB tr -d '\377' | $BB wc -c)
+	wait $wp
+	tl=$($BB cat $f.n 2>/dev/null); $BB rm -f $f $f.n
+	[ "$tl" = $((vb - fs)) ] && [ "$bad" = 0 ] && [ -n "$sum" ] && [ "$sum" = "$(rp_auth fit_sha256)" ]
+}
+# rp_write_fit: the FIT into boot_b, read back in full. /sbin/t5-ubiwrite boot_b FILE is t5-ubiattach run under that name: it
+# writes boot_b per LEB (the TECHO5 UBI lock refuses UBI_IOCVOLUP), unmaps the LEBs past the file and reads the volume back; it
+# accepts no other volume. The init reads boot_b back again with the staged sha256 before it believes either.
+rp_write_fit() {
+	local node
+	rp_assets_ok || rescue "staged FIT does not match auth: not written"
+	node=$(volnode boot_b) && [ -n "$node" ] || rescue "no boot_b volume"
+	if ! rp_bootb_ok; then
+		[ -x $FIT_WRITER ] || rescue "this ramdisk has no boot_b writer ($FIT_WRITER): records written, FIT not"
+		$FIT_WRITER boot_b $S/return-49/fit.img || rescue "boot_b write failed; the unit may need USB recovery (9.5)"
+		rp_bootb_ok || rescue "boot_b read-back differs; the unit may need USB recovery (9.5)"
+	fi
+}
+
+# return_tools_list: what this ramdisk can do for the return, published to /run/techo5/return-tools for slotctl return49
+return_tools_list() {
+	[ -x $FIT_WRITER ] && echo boot_b_writer
+	rp_sig_ready && echo sig_verifier
+	[ -x $CHANNEL_TOOL ] && echo channel_tool
+	return 0
+}
+
+rp_reboot() {
+	say "return mode: boot_b holds the 4.9 FIT; syncing and rebooting"
+	$BB sync
+	$BB reboot -f
+	rescue "reboot did not happen"
+}
+
+# rp_run: the phase machine. Returns 0 only for a hand-back to the normal boot steps; everything else ends in a reboot or the rescue.
+rp_run() {
+	local ph
+	while :; do
+		ph=$(rp_phase)
+		case "$ph" in
+		armed)
+			rp_assets_ok || { rp_refuse "staged FIT or auth missing or wrong"; return 0; }
+			if rp_reuse_possible; then _k=reuse; else _k=replace; fi
+			_m=$(rp_tools_missing $_k)
+			[ -z "$_m" ] || { rp_refuse "this ramdisk lacks the $_m"; return 0; }
+			if [ "$(rp_entry)" = streamed ] && ! rp_hello; then
+				say "return mode: no installer answered the hello (TODO(U31)); nothing written, booting normally"
+				RETURN_HANDBACK=1; return 0
+			fi
+			slot_usable b || { rp_refuse "slot b is not good ($($BB tr '\n' ' ' < /tmp/verify.err))"; return 0; }
+			if [ $_k = reuse ]; then
+				rp_set a-valid verified
+			else
+				if [ "$(rp_entry)" = streamed ]; then
+					rp_stream_tree || { rp_refuse "the installer stream is not available (TODO(U31))"; return 0; }
+				else
+					rp_auth_signed || { rp_refuse "the staged 4.9 system does not verify ($(rp_sig_err))"; return 0; }
+					rp_space_ok || { rp_refuse "not enough free space for the 4.9 tree"; return 0; }
+				fi
+				rp_set a-installing replacement
+			fi;;
+		a-installing)
+			if [ "$(rp_entry)" = streamed ]; then rp_stream_tree || rescue "the installer stream is not available (TODO(U31)): store left as it is"
+			else rp_install_tree; fi
+			rp_set a-valid replacement;;
+		a-valid)
+			rp_tree_ok || rescue "slot a's 4.9 tree does not verify: store left as it is"
+			rp_mark;;
+		records-started)
+			rp_tree_ok || rescue "slot a's 4.9 tree does not verify: records not touched"
+			rp_replay
+			rp_set records "" "$(rp_old_fields)";;
+		records)
+			rp_tree_ok || rescue "slot a's 4.9 tree does not verify: FIT not written"
+			rp_records_check
+			[ "$(rp_rec $S/active)" = a ] && [ "$(rp_rec $S/slots/a.state)" = good ] && [ "$(rp_rec $S/tries)" = "0 back49" ] ||
+				rescue "records do not read back: FIT not written"
+			rp_write_fit
+			rp_set boot-written;;
+		boot-written) rp_reboot;;
+		*) rescue "return phase '$ph' is not handled here: store left as it is";;
+		esac
+	done
+}
+
+# The hook for the return mode. Sits right after the store mount (before the rescue marker, the tries bump and the slot choice)
+# and decides from the phase file alone, never from slot state. `requested` boots normally (nothing destroyed, gate held).
+# TODO(U16): the 4.9 resume hook side (on-49, payload-restored, done) is not here; the 6.18 ramdisk never runs after boot-written.
+return_mode_hook() {
+	local ph n
+	# a cancel that was cut: finish the same deletion and nothing else (9.1)
+	if [ "$($BB sed -n 's/^state=//p' $S/migrating-618 2>/dev/null | $BB head -n 1)" = cancelling ] &&
+		[ "$($BB sed -n 's/^direction=//p' $S/migrating-618 2>/dev/null | $BB head -n 1)" = return ]; then
+		# only a cancel that destroyed nothing may finish: no phase, armed, or a-valid with a verified reuse; anything later is preserved
+		_cp=$(rp_phase)
+		case "$_cp" in
+		""|requested|armed) ;;
+		a-valid) [ "$(rp_reuse)" = verified ] || rescue "gate says cancelling but the phase is a-valid with a replacement: preserved";;
+		*) rescue "gate says cancelling but the phase is '$_cp': preserved";;
+		esac
+		say "return mode: finishing a canceled return"
+		rp_cancel || rescue "cannot finish the cancel (store left as it is)"
+		RETURN_HANDBACK=1; return 0
+	fi
+	[ -e $S/return-49/phase ] || return 0
+	ph=$(rp_phase)
+	case "$ph" in
+	requested) say "return phase requested: booting normally, gate held"; return 0;;
+	armed|a-installing|a-valid|records-started|records|boot-written) ;;
+	*) rescue "return phase '${ph:-unreadable}' found; this ramdisk does not handle it, store left as it is";;
+	esac
+	# boot_b already holds the 4.9 FIT: only the reboot is left, whatever the attempt count says
+	[ "$ph" != boot-written ] || rp_reboot
+	# a unit without room for this entry: nothing is written, not even the attempt count
+	if [ "$ph" = armed ] && rp_mode_refuses; then
+		rp_refuse "return-49-mode refuses this entry ($(rp_entry))"
+		return 0
+	fi
+	n=$(rp_attempts)
+	if [ "$n" -ge "$RP_MAX" ]; then
+		rp_exhausted "$ph"
+		[ $? -eq 2 ] || return 0
+	else
+		rp_put $S/return-49/attempts "$((n + 1))" || rescue "cannot write the attempt count (store left as it is)"
+	fi
+	rp_run
+}
+# --- t5-return end
+
+# --- 1. UBI, read-write behind the kernel's lock.
+/sbin/t5-ubiattach > /dev/kmsg 2>&1 || rescue "UBI attach refused or failed"
+[ "$($BB cat /sys/class/ubi/ubi0/ro_mode 2>/dev/null)" = 0 ] || rescue "ubi0 is not read-write"
+n=0
+while [ $n -lt 50 ] && ! { volnode userdata > /dev/null && [ -c "$(volnode userdata)" ]; }; do $BB sleep 0.1; n=$((n + 1)); done
+
+# --- 2. userdata on /data. The flash safety latch (kernel patches 0031/0032) must still be clear: it can be set
+# during the attach scan, and nothing may be mounted read-write once it is.
+[ "$($BB cat /sys/kernel/t5safety/fatal 2>/dev/null)" = 0 ] || rescue "flash safety latch is set (or unreadable)"
+$BB mount -t ubifs -o noatime ubi0:userdata /data 2> /tmp/data.err ||
+	rescue "userdata will not mount ($($BB cat /tmp/data.err 2>/dev/null))"
+say "userdata mounted"
+
+# --- 3. The store (slot a on userdata). Image mode only (INSTALLER-618 6.2): both slots are SquashFS images,
+# slot b the system_b volume (through ubiblock), slot a the file slots/a.img on userdata (through loop), each
+# with a read-only lower, a tmpfs upper and an overlay root. The marker is slot-volumes-618 and only that name:
+# the old slot-volumes is never read here (6.3). A 6.18 unit is never single-slot, so a missing or unreadable
+# marker is the rescue, and no in-place update runs.
+[ -e $S/.techo5-store ] || rescue "no store on userdata ($S)"
+marker618 || rescue "no usable slot-volumes-618 marker in the store (a 6.18 unit is never single-slot)"
+
+# --- 3a. RETURN MODE (INSTALLER-618 section 9; the phase machine, the attempts-out dispatch and the records replay are in the
+# t5-return region). It sits right
+# after the store mount, before the config seeding, the rescue marker, the try count, the covered-b redirect
+# and `slotctl next` (K3B init:77-92 versus :139-156), so a return phase decides before any slot state is read.
+return_mode_hook
+
+# --- 4. Config from the tee2 blob whenever /data lacks it (first install, or a wiped /data). t5-flash conf
+# runs every check of the rescue path; nothing secret is printed.
+L=/data/techo5-linux
+KEYS=/data/misc/echolocal/ssh
+if { [ ! -s $L/wpa_supplicant.conf ] && [ ! -s $L/wifi.conf ]; } || { [ ! -s $KEYS/authorized_keys ] && [ ! -s $L/authorized_keys ]; } ||
+	[ ! -s $L/dropbear/dropbear_ed25519_host_key ]; then
+	if /bin/t5-flash conf > /dev/null 2>&1 && [ -d /run/t5conf ]; then
+		( umask 077
+		  $BB mkdir -p $L $L/dropbear
+		  $BB chmod 700 $L $L/dropbear
+		  # TECHO5's techo5-net reads its supplicant file from here, started against /run/wpa.
+		  if [ ! -s $L/wpa_supplicant.conf ] && [ ! -s $L/wifi.conf ] && [ -s /run/t5conf/wpa.conf ]; then
+			$BB rm -f $L/wpa_supplicant.conf.tmp
+			if { printf 'ctrl_interface=/run/wpa\nupdate_config=0\n'
+			  $BB grep -v -e '^[[:space:]]*ctrl_interface=' -e '^[[:space:]]*update_config=' /run/t5conf/wpa.conf; } > $L/wpa_supplicant.conf.tmp &&
+				$BB grep -q 'network=' $L/wpa_supplicant.conf.tmp; then
+				$BB mv -f $L/wpa_supplicant.conf.tmp $L/wpa_supplicant.conf && say "Wi-Fi network seeded from tee2"
+			else
+				$BB rm -f $L/wpa_supplicant.conf.tmp
+				say "tee2's wpa.conf has no network: Wi-Fi not seeded"
+			fi
+		  fi
+		  if [ ! -s $KEYS/authorized_keys ] && [ ! -s $L/authorized_keys ] && [ -s /run/t5conf/authorized_keys ]; then
+			$BB cp /run/t5conf/authorized_keys $L/authorized_keys.tmp && $BB mv -f $L/authorized_keys.tmp $L/authorized_keys &&
+				say "SSH keys seeded from tee2"
+		  fi
+		  if [ ! -s $L/dropbear/dropbear_ed25519_host_key ] && [ -s /run/t5conf/dropbear_ed25519_host_key ]; then
+			$BB cp /run/t5conf/dropbear_ed25519_host_key $L/dropbear/dropbear_ed25519_host_key.tmp &&
+				$BB mv -f $L/dropbear/dropbear_ed25519_host_key.tmp $L/dropbear/dropbear_ed25519_host_key &&
+				say "SSH host key seeded from tee2"
+		  fi )
+		$BB sync
+	else
+		say "no usable config blob in tee2: nothing seeded"
+	fi
+	$BB rm -rf /run/t5conf
+fi
+
+# --- 5. Which slot, and is it whole. Everything is checked here, before the first mount --move.
+# No in-place step on 6.18 (6.2 item 4): inplace.pending, if any, is never run.
+if [ -e $S/rescue ]; then
+	$BB rm -f $S/rescue
+	$BB sync
+	rescue "rescue marker found (slotctl rescue)"
+fi
+tries=$($BB sed -n '1s/^\([0-9][0-9]*\).*/\1/p' $S/tries 2>/dev/null)
+tries=${tries:-0}
+[ "$tries" -lt $TRIES_MAX ] ||
+	rescue "$tries slot boots in a row never became healthy (echo '0 retry' > $S/tries to try again)"
+# The count must stick, or a slot that never becomes healthy would be tried forever.
+{ echo "$((tries + 1))" > $S/tries.tmp && $BB mv -f $S/tries.tmp $S/tries; } || rescue "cannot write the try count (userdata full or read-only?)"
+$BB sync
+# Slot b covered: boot a good slot a rather than trying b. Skipped while a return phase file exists (and after the
+# return mode's hand-back), so the prepared `active` is never rewritten here.
+covered_b_redirect
+slot=$(STORE=$S $SLOTCTL next 2> /tmp/slotctl.err)
+say "boot try $((tries + 1)) of $TRIES_MAX; slotctl: $($BB tr '\n' ' ' < /tmp/slotctl.err)-> ${slot:-none}"
+case "$slot" in a|b) ;; *) rescue "no slot to boot" ;; esac
+# The chosen slot must pass the checks and mount; the other slot is tried only by the rule of choose_slot.
+choose_slot $slot || rescue "no slot passes the image checks"
+if [ "$CHOSEN" != "$slot" ]; then
+	set_active $CHOSEN || { unmount_slot; rescue "cannot write active"; }
+	say "slot $slot unusable: slot $CHOSEN (good) is active instead"
+fi
+slot=$CHOSEN
+# rbind: the store comes along under /store, for slotctl and the updater.
+$BB mount -o rbind $STOREDIR /newroot/store || { unmount_slot; rescue "bind of the store failed"; }
+
+# --- 6. Into the slot. Past the first move there is no way back to the rescue: switch_root or a panic.
+say "switching into slot $slot ($($BB cat /newroot/etc/techo5-release 2>/dev/null))"
+$BB sync
+$BB umount /run /tmp 2>/dev/null
+for m in dev sys data proc; do
+	$BB grep -q " /$m " /proc/mounts && $BB mount --move /$m /newroot/$m
+done
+exec $BB switch_root /newroot /sbin/init
+echo "init-brownie: switch_root failed" > /newroot/dev/kmsg
+exit 1

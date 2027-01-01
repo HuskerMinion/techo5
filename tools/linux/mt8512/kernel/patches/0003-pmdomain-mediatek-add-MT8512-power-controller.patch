@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] pmdomain: mediatek: add MT8512 power controller
+
+Wire mt8512_scpsys_data to "mediatek,mt8512-power-controller" in
+mtk-pm-domains.c. Every MT8512 SCPSYS domain keeps its SRAM power-down
+and ACK bits inside its own ctl_offs register, so no core driver changes
+are needed.
+
+---
+diff --git a/drivers/pmdomain/mediatek/mtk-pm-domains.c b/drivers/pmdomain/mediatek/mtk-pm-domains.c
+--- a/drivers/pmdomain/mediatek/mtk-pm-domains.c
++++ b/drivers/pmdomain/mediatek/mtk-pm-domains.c
+@@ -27,6 +27,7 @@
+ #include "mt8192-pm-domains.h"
+ #include "mt8195-pm-domains.h"
+ #include "mt8365-pm-domains.h"
++#include "mt8512-pm-domains.h"
+ 
+ #define MTK_POLL_DELAY_US		10
+ #define MTK_POLL_TIMEOUT		USEC_PER_SEC
+@@ -930,6 +931,10 @@
+ 		.compatible = "mediatek,mt8365-power-controller",
+ 		.data = &mt8365_scpsys_data,
+ 	},
++	{
++		.compatible = "mediatek,mt8512-power-controller",
++		.data = &mt8512_scpsys_data,
++	},
+ 	{ }
+ };
+ 

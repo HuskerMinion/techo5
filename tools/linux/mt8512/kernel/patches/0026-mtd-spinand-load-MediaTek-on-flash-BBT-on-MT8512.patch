@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mtd: spinand: load MediaTek on-flash BBT on MT8512
+
+MediaTek's vendor 4.9 nandx driver and stock U-Boot on MT8512 (Echo Dot
+4th Gen, Macronix MX35LF4G24AD) manage bad blocks through an on-flash
+Bad Block Table ("Bbt0" / "1tbB" in the last 8 eraseblocks, 2 bits per
+block starting at page 0 offset 5). Because vendor 4.9 does not perform
+BBM swap on plane-1 pages, raw OOB[0] on healthy plane-1 blocks can hold
+non-0xFF data bytes, causing generic lazy OOB scanning to misreport ~100
+healthy blocks as bad.
+
+Add a read-only spinand_load_mtk_bbt() helper gated on
+of_machine_is_compatible("mediatek,mt8512") that reads the highest-version
+Bbt0/1tbB copy with ECC enabled (MTD_OPS_PLACE_OOB), populates
+nand->bbt.cache before mtd_device_register(), marks the last 8 BBT
+blocks reserved if good, and never writes or erases flash.
+
+---
+diff --git a/drivers/mtd/nand/spi/core.c b/drivers/mtd/nand/spi/core.c
+--- a/drivers/mtd/nand/spi/core.c
++++ b/drivers/mtd/nand/spi/core.c
+@@ -1587,6 +1587,122 @@ static void spinand_ecc_cleanup(struct spinand_device *spinand)
+ 	spinand_ecc_enable(spinand, false);
+ }
+ 
++/*
++ * Load MediaTek's on-flash Bad Block Table (Bbt0 / 1tbB in the last 8
++ * eraseblocks, 2 bits per block starting at page 0 offset 5) on MT8512.
++ * Read-only: never writes or erases flash, and falls back to standard lazy
++ * OOB bad-block scanning if no valid MediaTek BBT signature is found.
++ */
++static void spinand_load_mtk_bbt(struct spinand_device *spinand)
++{
++	struct device *dev = &spinand->spimem->spi->dev;
++	struct nand_device *nand = spinand_to_nand(spinand);
++	unsigned int nblocks, pagesize, bbt_bytes, i, b;
++	unsigned int best_blk = 0, bad_cnt = 0, res_cnt = 0;
++	u8 best_ver = 0;
++	bool found = false, best_is_main = false;
++	u8 *buf, *best_buf;
++
++	if (!of_machine_is_compatible("mediatek,mt8512"))
++		return;
++
++	if (!nanddev_bbt_is_initialized(nand))
++		return;
++
++	nblocks = nanddev_neraseblocks(nand);
++	pagesize = nanddev_page_size(nand);
++	bbt_bytes = DIV_ROUND_UP(nblocks, 4);
++	if (nblocks < 8 || 5 + bbt_bytes > pagesize)
++		return;
++
++	buf = kmalloc(pagesize, GFP_KERNEL);
++	best_buf = kmalloc(5 + bbt_bytes, GFP_KERNEL);
++	if (!buf || !best_buf)
++		goto out_free;
++
++	mutex_lock(&spinand->lock);
++	for (i = 0; i < 8; i++) {
++		unsigned int blk = nblocks - 1 - i;
++		struct nand_pos pos;
++		struct nand_page_io_req req;
++		bool is_main, is_mirror;
++		int ret;
++
++		nanddev_offs_to_pos(nand,
++				    (loff_t)blk * nanddev_eraseblock_size(nand),
++				    &pos);
++		ret = spinand_select_target(spinand, pos.target);
++		if (ret)
++			continue;
++
++		memset(&req, 0, sizeof(req));
++		req.pos = pos;
++		req.datalen = pagesize;
++		req.databuf.in = buf;
++		req.mode = MTD_OPS_PLACE_OOB;
++
++		ret = spinand_read_page(spinand, &req);
++		if (ret < 0)
++			continue;
++
++		is_main = !memcmp(buf, "Bbt0", 4);
++		is_mirror = !memcmp(buf, "1tbB", 4);
++		if (!is_main && !is_mirror)
++			continue;
++
++		if (!found || buf[4] > best_ver ||
++		    (buf[4] == best_ver && is_main && !best_is_main)) {
++			memcpy(best_buf, buf, 5 + bbt_bytes);
++			best_ver = buf[4];
++			best_blk = blk;
++			best_is_main = is_main;
++			found = true;
++		}
++	}
++	mutex_unlock(&spinand->lock);
++
++	if (!found)
++		goto out_free;
++
++	for (b = 0; b < nblocks; b++) {
++		u8 mark = (best_buf[5 + (b >> 2)] >> ((b & 3) * 2)) & 0x03;
++		enum nand_bbt_block_status st;
++
++		switch (mark) {
++		case 0x03:
++			st = NAND_BBT_BLOCK_GOOD;
++			break;
++		case 0x02:
++			st = NAND_BBT_BLOCK_WORN;
++			bad_cnt++;
++			break;
++		case 0x01:
++			st = NAND_BBT_BLOCK_RESERVED;
++			res_cnt++;
++			break;
++		default:
++			st = NAND_BBT_BLOCK_FACTORY_BAD;
++			bad_cnt++;
++			break;
++		}
++
++		if (b >= nblocks - 8 && st == NAND_BBT_BLOCK_GOOD) {
++			st = NAND_BBT_BLOCK_RESERVED;
++			res_cnt++;
++		}
++
++		nanddev_bbt_set_block_status(nand, b, st);
++	}
++
++	dev_info(dev,
++		 "loaded MediaTek on-flash BBT from block %u (ver %u, bad=%u, reserved=%u)\n",
++		 best_blk, best_ver, bad_cnt, res_cnt);
++
++out_free:
++	kfree(best_buf);
++	kfree(buf);
++}
++
+ static int spinand_init(struct spinand_device *spinand)
+ {
+ 	struct device *dev = &spinand->spimem->spi->dev;
+@@ -1688,6 +1803,8 @@ static int spinand_init(struct spinand_device *spinand)
+ 		goto err_cleanup_ecc_engine;
+ 	}
+ 
++	spinand_load_mtk_bbt(spinand);
++
+ 	return 0;
+ 
+ err_cleanup_ecc_engine:

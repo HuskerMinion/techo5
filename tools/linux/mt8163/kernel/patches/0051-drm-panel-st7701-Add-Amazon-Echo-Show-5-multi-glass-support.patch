@@ -1,0 +1,1324 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/panel: sitronix-st7701: Add Amazon Echo Show 5 multi-glass support
+
+Amazon Echo Show 5 2nd gen (cronos) and 1st gen (checkers) ship with
+multiple 480x960 2-lane MIPI DSI ST7701S glass modules identified by the
+stock Little Kernel bootloader on the kernel command line via
+lcm=1-<driver_name> and nt35521_id=<vendor_id>:
+
+  - cronos ("amazon,cronos-st7701"): st_truly (id 3), st_kd_inx (id 4),
+    st_kd_hsd (id 5), and board default st_kd_boe (id 2); logs a clear
+    warning before falling back to st_kd_boe if LK reports a GC9503NP
+    panel (gc9503np_wsvga_dsi_vdo_cronos_gc_kd_boe).
+  - checkers ("amazon,checkers-st7701"): st_truly (id 3), board default
+    st_kd_ctp (id 1), st_kd_inx (id 4), st_kd_hsd (id 5), st_protokd
+    (id 0), and st_inx (id 2), using each table's true ARRAY_SIZE rather
+    than the vendor driver's sizeof(lcm_initialization_setting_kd_ctp).
+
+Drive the GPIO_ACTIVE_LOW reset sequence (HIGH 10 ms -> LOW 10 ms ->
+HIGH 120 ms), push each variant's raw ST7701S register and delay table
+verbatim during prepare, skip duplicate 0x29 in enable, and execute the
+vendor 0x28 + 20 ms + 0x10 + 120 ms suspend sequence in disable.
+
+Also provide two command-line-only diagnostic module parameters (mode 0,
+no sysfs nodes) for INX glass investigation (#494): inx_clk_mode to
+override continuous vs. non-continuous DSI HS clock, and inx_hsd_regs to
+apply the HSD-only BK0 0xC6=0x21 and BK1 0xBB=0x00 / 0xC0=0x09 registers
+during INX initialization.
+
+Origin: Amazon Echo Show 5 (cronos / checkers) GPL kernel LCM drivers
+Credit: MediaTek Inc. and Amazon.com, Inc. (ST7701S init tables & timings)
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A3)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/Documentation/devicetree/bindings/display/panel/sitronix,st7701.yaml b/Documentation/devicetree/bindings/display/panel/sitronix,st7701.yaml
+--- a/Documentation/devicetree/bindings/display/panel/sitronix,st7701.yaml
++++ b/Documentation/devicetree/bindings/display/panel/sitronix,st7701.yaml
+@@ -24,6 +24,8 @@ properties:
+   compatible:
+     items:
+       - enum:
++          - amazon,checkers-st7701
++          - amazon,cronos-st7701
+           - anbernic,rg-arc-panel
+           - anbernic,rg28xx-panel
+           - densitron,dmt028vghmcmi-1a
+@@ -82,6 +84,8 @@ allOf:
+             contains:
+               # DSI or SPI without D/CX pin
+               enum:
++                - amazon,checkers-st7701
++                - amazon,cronos-st7701
+                 - anbernic,rg-arc-panel
+                 - anbernic,rg28xx-panel
+                 - densitron,dmt028vghmcmi-1a
+diff --git a/drivers/gpu/drm/panel/panel-sitronix-st7701.c b/drivers/gpu/drm/panel/panel-sitronix-st7701.c
+--- a/drivers/gpu/drm/panel/panel-sitronix-st7701.c
++++ b/drivers/gpu/drm/panel/panel-sitronix-st7701.c
+@@ -10,15 +10,30 @@
+ #include <drm/drm_panel.h>
+ 
+ #include <linux/bitfield.h>
+-#include <linux/gpio/consumer.h>
++#include <linux/ctype.h>
+ #include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/kstrtox.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/spi/spi.h>
++#include <linux/string.h>
+ 
+ #include <video/mipi_display.h>
+ 
++static uint inx_clk_mode;
++module_param(inx_clk_mode, uint, 0);
++MODULE_PARM_DESC(inx_clk_mode,
++		 "Override DSI clock mode on INX glass (0=variant default, 1=continuous HS clock, 2=non-continuous per-line LP)");
++
++static bool inx_hsd_regs;
++module_param(inx_hsd_regs, bool, 0);
++MODULE_PARM_DESC(inx_hsd_regs,
++		 "Apply HSD-only ST7701 registers (BK0 0xC6=0x21, BK1 0xBB=0x00/0xC0=0x09) on INX glass (#494)");
++
+ /* Command2 BKx selection command */
+ #define ST7701_CMD2BKX_SEL			0xFF
+ #define ST7701_CMD1				0
+@@ -102,6 +117,54 @@ enum op_bias {
+ 
+ struct st7701;
+ 
++#define ST7701_AMZ_HDISPLAY		480
++#define ST7701_AMZ_VDISPLAY		960
++#define ST7701_AMZ_WIDTH_MM		63
++#define ST7701_AMZ_HEIGHT_MM		125
++
++struct st7701_amz_cmd {
++	u8 cmd;
++	u8 len;
++	bool is_delay;
++	u16 delay_ms;
++	const u8 *data;
++};
++
++#define ST7701_AMZ_CMD(_cmd, _seq...)					\
++	{								\
++		.cmd = (_cmd),						\
++		.len = sizeof((const u8[]){ _seq }),			\
++		.data = (const u8[]){ _seq },				\
++	}
++
++#define ST7701_AMZ_DELAY(_ms)						\
++	{								\
++		.is_delay = true,					\
++		.delay_ms = (_ms),					\
++	}
++
++struct st7701_amz_variant {
++	const char *name;
++	int vendor_id;
++	const struct st7701_amz_cmd *init_seq;
++	size_t init_len;
++	u16 pll_clock;
++	u16 vsa;
++	u16 vbp;
++	u16 vfp;
++	u16 hsa;
++	u16 hbp;
++	u16 hfp;
++	bool cont_clock;
++	bool is_inx;
++};
++
++struct st7701_amz_board {
++	const struct st7701_amz_variant *variants;
++	size_t num_variants;
++	const struct st7701_amz_variant *default_variant;
++};
++
+ struct st7701_panel_desc {
+ 	const struct drm_display_mode *mode;
+ 	unsigned int lanes;
+@@ -127,6 +190,9 @@ struct st7701_panel_desc {
+ 
+ 	/* GIP sequence, fully custom and undocumented. */
+ 	void		(*gip_sequence)(struct st7701 *st7701);
++
++	/* Multi-glass raw table descriptor for Amazon Echo Show 5 boards. */
++	const struct st7701_amz_board *amz_board;
+ };
+ 
+ struct st7701 {
+@@ -134,6 +200,8 @@ struct st7701 {
+ 	struct mipi_dsi_device *dsi;
+ 	struct mipi_dbi dbi;
+ 	const struct st7701_panel_desc *desc;
++	const struct st7701_amz_variant *amz_variant;
++	struct drm_display_mode amz_mode;
+ 
+ 	struct regulator_bulk_data supplies[2];
+ 	struct gpio_desc *reset;
+@@ -152,7 +220,7 @@ static inline struct st7701 *panel_to_st
+ static int st7701_dsi_write(struct st7701 *st7701, u8 cmd, const u8 *seq,
+ 			    size_t len)
+ {
+-	return mipi_dsi_dcs_write(st7701->dsi, cmd, seq, len);
++	return mipi_dsi_dcs_write(st7701->dsi, cmd, len ? seq : NULL, len);
+ }
+ 
+ static int st7701_dbi_write(struct st7701 *st7701, u8 cmd, const u8 *seq,
+@@ -542,11 +610,100 @@ static void wf40eswaa6mnn0_gip_sequence(
+ 	ST7701_WRITE(st7701, MIPI_DCS_SET_ADDRESS_MODE, 0);
+ }
+ 
++static int st7701_amz_push_table(struct st7701 *st7701)
++{
++	const struct st7701_amz_variant *v = st7701->amz_variant;
++	bool apply_hsd_regs = v->is_inx && inx_hsd_regs;
++	u8 bkx = 0;
++	size_t i;
++	int ret;
++
++	for (i = 0; i < v->init_len; i++) {
++		const struct st7701_amz_cmd *step = &v->init_seq[i];
++
++		if (step->is_delay) {
++			if (step->delay_ms < 20)
++				usleep_range(step->delay_ms * 1000,
++					     step->delay_ms * 1000 + 1000);
++			else
++				msleep(step->delay_ms);
++			continue;
++		}
++
++		if (step->cmd == ST7701_CMD2BKX_SEL && step->len == 5 &&
++		    step->data[0] == 0x77 && step->data[1] == 0x01 &&
++		    step->data[2] == 0x00 && step->data[3] == 0x00)
++			bkx = step->data[4];
++
++		if (apply_hsd_regs && bkx == 0x11 && step->cmd == 0xc0) {
++			const u8 c0_hsd = 0x09;
++
++			ret = st7701->write_command(st7701, 0xc0, &c0_hsd, 1);
++		} else {
++			ret = st7701->write_command(st7701, step->cmd,
++						    step->len ? step->data : NULL,
++						    step->len);
++		}
++		if (ret < 0)
++			return ret;
++
++		if (apply_hsd_regs && bkx == 0x10 && step->cmd == 0xc2) {
++			const u8 c6_hsd = 0x21;
++
++			ret = st7701->write_command(st7701, 0xc6, &c6_hsd, 1);
++			if (ret < 0)
++				return ret;
++		} else if (apply_hsd_regs && bkx == 0x11 && step->cmd == 0xb9) {
++			const u8 bb_hsd = 0x00;
++
++			ret = st7701->write_command(st7701, 0xbb, &bb_hsd, 1);
++			if (ret < 0)
++				return ret;
++		}
++	}
++
++	return 0;
++}
++
+ static int st7701_prepare(struct drm_panel *panel)
+ {
+ 	struct st7701 *st7701 = panel_to_st7701(panel);
+ 	int ret;
+ 
++	if (st7701->amz_variant) {
++		ret = regulator_bulk_enable(ARRAY_SIZE(st7701->supplies),
++					    st7701->supplies);
++		if (ret < 0)
++			return ret;
++		usleep_range(10000, 11000);
++
++		/*
++		 * Amazon Echo Show 5 boards describe reset-gpios as
++		 * GPIO_ACTIVE_LOW (unlike legacy ST7701 boards that used
++		 * GPIO_ACTIVE_HIGH), so logical 0 deasserts RESX (physical
++		 * HIGH) and logical 1 asserts RESX (physical LOW). Match
++		 * vendor lcm_reset(): HIGH 10 ms -> LOW 10 ms -> HIGH 120 ms.
++		 */
++		gpiod_set_value(st7701->reset, 0);
++		usleep_range(10000, 11000);
++		gpiod_set_value(st7701->reset, 1);
++		usleep_range(10000, 11000);
++		gpiod_set_value(st7701->reset, 0);
++		msleep(120);
++
++		ret = st7701_amz_push_table(st7701);
++		if (ret < 0) {
++			dev_err(panel->dev, "Failed to init %s: %d\n",
++				st7701->amz_variant->name, ret);
++			gpiod_set_value(st7701->reset, 1);
++			regulator_bulk_disable(ARRAY_SIZE(st7701->supplies),
++					       st7701->supplies);
++			return ret;
++		}
++
++		return 0;
++	}
++
+ 	gpiod_set_value(st7701->reset, 0);
+ 
+ 	ret = regulator_bulk_enable(ARRAY_SIZE(st7701->supplies),
+@@ -573,6 +730,13 @@ static int st7701_enable(struct drm_pane
+ {
+ 	struct st7701 *st7701 = panel_to_st7701(panel);
+ 
++	/*
++	 * Amazon vendor init sequences already issue 0x11 (Sleep Out) and
++	 * 0x29 (Display On) with panel-specific bank switches and delays.
++	 */
++	if (st7701->amz_variant)
++		return 0;
++
+ 	ST7701_WRITE(st7701, MIPI_DCS_SET_DISPLAY_ON, 0x00);
+ 
+ 	return 0;
+@@ -582,6 +746,16 @@ static int st7701_disable(struct drm_pan
+ {
+ 	struct st7701 *st7701 = panel_to_st7701(panel);
+ 
++	if (st7701->amz_variant) {
++		st7701->write_command(st7701, MIPI_DCS_SET_DISPLAY_OFF,
++				      NULL, 0);
++		msleep(20);
++		st7701->write_command(st7701, MIPI_DCS_ENTER_SLEEP_MODE,
++				      NULL, 0);
++		msleep(120);
++		return 0;
++	}
++
+ 	ST7701_WRITE(st7701, MIPI_DCS_SET_DISPLAY_OFF, 0x00);
+ 
+ 	return 0;
+@@ -591,6 +765,14 @@ static int st7701_unprepare(struct drm_p
+ {
+ 	struct st7701 *st7701 = panel_to_st7701(panel);
+ 
++	if (st7701->amz_variant) {
++		gpiod_set_value(st7701->reset, 1);
++		msleep(20);
++		regulator_bulk_disable(ARRAY_SIZE(st7701->supplies),
++				       st7701->supplies);
++		return 0;
++	}
++
+ 	ST7701_WRITE(st7701, MIPI_DCS_ENTER_SLEEP_MODE, 0x00);
+ 
+ 	msleep(st7701->sleep_delay);
+@@ -617,7 +799,8 @@ static int st7701_get_modes(struct drm_p
+ 			    struct drm_connector *connector)
+ {
+ 	struct st7701 *st7701 = panel_to_st7701(panel);
+-	const struct drm_display_mode *desc_mode = st7701->desc->mode;
++	const struct drm_display_mode *desc_mode = st7701->amz_variant ?
++		&st7701->amz_mode : st7701->desc->mode;
+ 	struct drm_display_mode *mode;
+ 
+ 	mode = drm_mode_duplicate(connector->dev, desc_mode);
+@@ -1258,6 +1441,924 @@ static const struct st7701_panel_desc wf
+ 	.gip_sequence = wf40eswaa6mnn0_gip_sequence,
+ };
+ 
++static const struct st7701_amz_cmd cronos_st_truly_init_seq[] = {
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0xf7, 0x02),
++	ST7701_AMZ_CMD(0xc1, 0x0b, 0x0c),
++	ST7701_AMZ_CMD(0xc2, 0x07, 0x02),
++	ST7701_AMZ_CMD(0xcc, 0x30),
++	ST7701_AMZ_CMD(0xb0,
++		       0x00, 0x1a, 0x19, 0x15, 0x17, 0x08, 0x0f, 0x08,
++		       0x07, 0x2a, 0x04, 0x13, 0x10, 0x2c, 0x39, 0x1f),
++	ST7701_AMZ_CMD(0xb1,
++		       0x00, 0x19, 0x1f, 0x06, 0x0c, 0x05, 0x0e, 0x08,
++		       0x08, 0x29, 0x05, 0x12, 0x10, 0x2d, 0x31, 0x1f),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xb0, 0x75),
++	ST7701_AMZ_CMD(0xb1, 0x40),
++	ST7701_AMZ_CMD(0xb2, 0x8b),
++	ST7701_AMZ_CMD(0xb3, 0x80),
++	ST7701_AMZ_CMD(0xb5, 0x49),
++	ST7701_AMZ_CMD(0xb7, 0x85),
++	ST7701_AMZ_CMD(0xb8, 0x21),
++	ST7701_AMZ_CMD(0xb9, 0x10),
++	ST7701_AMZ_CMD(0xbb, 0x03),
++	ST7701_AMZ_CMD(0xc0, 0x07),
++	ST7701_AMZ_CMD(0xc1, 0x08),
++	ST7701_AMZ_CMD(0xc2, 0x08),
++	ST7701_AMZ_CMD(0xd0, 0x88),
++	ST7701_AMZ_DELAY(100),
++	ST7701_AMZ_CMD(0xe0, 0x00, 0x00, 0x02),
++	ST7701_AMZ_CMD(0xe1,
++		       0x04, 0x8c, 0x00, 0x8c, 0x03, 0x8c, 0x00, 0x8c,
++		       0x01, 0x60, 0x60),
++	ST7701_AMZ_CMD(0xe2,
++		       0x30, 0x30, 0x60, 0x60, 0xcb, 0x8c, 0x00, 0x8c,
++		       0xca, 0x8c, 0x00, 0x8c, 0x00),
++	ST7701_AMZ_CMD(0xe3, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe4, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe5,
++		       0x08, 0xcd, 0xa0, 0x8c, 0x0c, 0xd1, 0xa0, 0x8c,
++		       0x0a, 0xcf, 0xa0, 0x8c, 0x0e, 0xd3, 0xa0, 0x8c),
++	ST7701_AMZ_CMD(0xe6, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe7, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe8,
++		       0x07, 0xcc, 0xa0, 0x8c, 0x0b, 0xd0, 0xa0, 0x8c,
++		       0x09, 0xce, 0xa0, 0x8c, 0x0d, 0xd2, 0xa0, 0x8c),
++	ST7701_AMZ_CMD(0xeb, 0x00, 0x00, 0x1e, 0x1e, 0x88, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xec, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xed,
++		       0x04, 0x65, 0x7f, 0xa2, 0xbf, 0xff, 0xff, 0xff,
++		       0xff, 0xff, 0xff, 0xfb, 0x2a, 0xf7, 0x56, 0x40),
++	ST7701_AMZ_CMD(0xef, 0x10, 0x0d, 0x04, 0x08, 0x3f, 0x1f),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0x11),
++	ST7701_AMZ_DELAY(120),
++	ST7701_AMZ_CMD(0x29),
++	ST7701_AMZ_DELAY(150),
++};
++
++static const struct st7701_amz_cmd cronos_st_kd_inx_init_seq[] = {
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x13),
++	ST7701_AMZ_CMD(0xef, 0x08),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0xf7, 0x02),
++	ST7701_AMZ_CMD(0xc1, 0x0e, 0x02),
++	ST7701_AMZ_CMD(0xc2, 0x07, 0x02),
++	ST7701_AMZ_CMD(0xcc, 0x30),
++	ST7701_AMZ_CMD(0xb0,
++		       0xc0, 0x24, 0x23, 0x10, 0x14, 0x08, 0x11, 0x09,
++		       0x08, 0x29, 0x05, 0x12, 0x10, 0x28, 0x2e, 0x1f),
++	ST7701_AMZ_CMD(0xb1,
++		       0xc0, 0xe1, 0x23, 0x0c, 0x10, 0x05, 0x0b, 0x07,
++		       0x07, 0x22, 0x04, 0x11, 0x0f, 0x22, 0x29, 0x1f),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xb0, 0x7d),
++	ST7701_AMZ_CMD(0xb1, 0x61),
++	ST7701_AMZ_CMD(0xb2, 0x89),
++	ST7701_AMZ_CMD(0xb3, 0x80),
++	ST7701_AMZ_CMD(0xb5, 0x4d),
++	ST7701_AMZ_CMD(0xb7, 0x87),
++	ST7701_AMZ_CMD(0xb8, 0x21),
++	ST7701_AMZ_CMD(0xb9, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0x87),
++	ST7701_AMZ_CMD(0xc1, 0x78),
++	ST7701_AMZ_CMD(0xc2, 0x78),
++	ST7701_AMZ_CMD(0xd0, 0x88),
++	ST7701_AMZ_CMD(0xe0, 0x00, 0x00, 0x02),
++	ST7701_AMZ_CMD(0xe1,
++		       0x03, 0x96, 0x00, 0x96, 0x02, 0x96, 0x00, 0x96,
++		       0x00, 0x40, 0x40),
++	ST7701_AMZ_CMD(0xe2,
++		       0x33, 0x33, 0x44, 0x44, 0xd3, 0x96, 0xd0, 0x96,
++		       0xd2, 0x96, 0xcf, 0x96, 0x00),
++	ST7701_AMZ_CMD(0xe3, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe4, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe5,
++		       0x05, 0xd8, 0x96, 0x96, 0x07, 0xda, 0x96, 0x96,
++		       0x09, 0xd4, 0x96, 0x96, 0x0b, 0xd6, 0x96, 0x96),
++	ST7701_AMZ_CMD(0xe6, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe7, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe8,
++		       0x04, 0xd7, 0x96, 0x96, 0x06, 0xd9, 0x96, 0x96,
++		       0x08, 0xd3, 0x96, 0x96, 0x0a, 0xd5, 0x96, 0x96),
++	ST7701_AMZ_CMD(0xeb, 0x02, 0x00, 0x4e, 0x4e, 0xcc, 0x88, 0x10),
++	ST7701_AMZ_CMD(0xec, 0x40, 0x00),
++	ST7701_AMZ_CMD(0xed,
++		       0xff, 0x0f, 0x45, 0x67, 0xf9, 0xf8, 0xf2, 0x3f,
++		       0xf3, 0x2f, 0x8f, 0x9f, 0x76, 0x54, 0xf0, 0xff),
++	ST7701_AMZ_CMD(0x11),
++	ST7701_AMZ_DELAY(120),
++	ST7701_AMZ_CMD(0x29),
++	ST7701_AMZ_DELAY(20),
++};
++
++static const struct st7701_amz_cmd cronos_st_kd_hsd_init_seq[] = {
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x13),
++	ST7701_AMZ_CMD(0xef, 0x08),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0xf7, 0x01),
++	ST7701_AMZ_CMD(0xc1, 0x0c, 0x02),
++	ST7701_AMZ_CMD(0xc2, 0x07, 0x02),
++	ST7701_AMZ_CMD(0xc6, 0x21),
++	ST7701_AMZ_CMD(0xcc, 0x30),
++	ST7701_AMZ_CMD(0xb0,
++		       0x00, 0x0b, 0x12, 0x0d, 0x11, 0x07, 0x04, 0x08,
++		       0x07, 0x20, 0x05, 0x12, 0x0f, 0x23, 0x2a, 0x1b),
++	ST7701_AMZ_CMD(0xb1,
++		       0x00, 0x0b, 0x12, 0x0d, 0x11, 0x05, 0x03, 0x08,
++		       0x08, 0x20, 0x03, 0x10, 0x10, 0x29, 0x30, 0x1b),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xb0, 0x57),
++	ST7701_AMZ_CMD(0xb1, 0x2d),
++	ST7701_AMZ_CMD(0xb2, 0x87),
++	ST7701_AMZ_CMD(0xb3, 0x80),
++	ST7701_AMZ_CMD(0xb5, 0x49),
++	ST7701_AMZ_CMD(0xb7, 0x87),
++	ST7701_AMZ_CMD(0xb8, 0x21),
++	ST7701_AMZ_CMD(0xb9, 0x10),
++	ST7701_AMZ_CMD(0xbb, 0x00),
++	ST7701_AMZ_CMD(0xc0, 0x09),
++	ST7701_AMZ_CMD(0xc1, 0x78),
++	ST7701_AMZ_CMD(0xc2, 0x78),
++	ST7701_AMZ_CMD(0xd0, 0x88),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xe0, 0x00, 0x19, 0x00),
++	ST7701_AMZ_CMD(0xe1,
++		       0x07, 0x82, 0x00, 0x82, 0x06, 0x82, 0x00, 0x82,
++		       0x00, 0x40, 0x40),
++	ST7701_AMZ_CMD(0xe2,
++		       0x30, 0x30, 0x40, 0x40, 0xcc, 0x82, 0x00, 0x82,
++		       0xcb, 0x82, 0x00, 0x82, 0x00),
++	ST7701_AMZ_CMD(0xe3, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe4, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe5,
++		       0x09, 0xc5, 0xaa, 0x82, 0x0b, 0xc7, 0xaa, 0x82,
++		       0x0d, 0xc9, 0xaa, 0x82, 0x0f, 0xcb, 0xaa, 0x82),
++	ST7701_AMZ_CMD(0xe6, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe7, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe8,
++		       0x08, 0xc4, 0xaa, 0x82, 0x0a, 0xc6, 0xaa, 0x82,
++		       0x0c, 0xc8, 0xaa, 0x82, 0x0e, 0xca, 0xaa, 0x82),
++	ST7701_AMZ_CMD(0xeb, 0x00, 0x00, 0xe4, 0xe4, 0x88, 0x00, 0x10),
++	ST7701_AMZ_CMD(0xec, 0x3d, 0x00),
++	ST7701_AMZ_CMD(0xed,
++		       0xab, 0x98, 0x76, 0x54, 0x02, 0xff, 0xff, 0xff,
++		       0xff, 0xff, 0xff, 0x20, 0x45, 0x67, 0x89, 0xba),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0x11),
++	ST7701_AMZ_DELAY(120),
++	ST7701_AMZ_CMD(0x29),
++	ST7701_AMZ_DELAY(20),
++};
++
++static const struct st7701_amz_cmd cronos_st_kd_boe_init_seq[] = {
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x13),
++	ST7701_AMZ_CMD(0xef, 0x08),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0xf7, 0x01),
++	ST7701_AMZ_CMD(0xc1, 0x0a, 0x02),
++	ST7701_AMZ_CMD(0xc2, 0x07, 0x02),
++	ST7701_AMZ_CMD(0xcc, 0x38),
++	ST7701_AMZ_CMD(0xb0,
++		       0x06, 0x10, 0x16, 0x0d, 0x10, 0x06, 0x01, 0x07,
++		       0x07, 0x19, 0x03, 0x11, 0x10, 0x23, 0x2c, 0x1f),
++	ST7701_AMZ_CMD(0xb1,
++		       0x0a, 0x12, 0x15, 0x0e, 0x11, 0x06, 0x01, 0x08,
++		       0x07, 0x1a, 0x04, 0x12, 0x10, 0x25, 0x2e, 0x1f),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xb0, 0x93),
++	ST7701_AMZ_CMD(0xb1, 0x30),
++	ST7701_AMZ_CMD(0xb2, 0x87),
++	ST7701_AMZ_CMD(0xb3, 0x80),
++	ST7701_AMZ_CMD(0xb5, 0x4e),
++	ST7701_AMZ_CMD(0xb7, 0x87),
++	ST7701_AMZ_CMD(0xb8, 0x21),
++	ST7701_AMZ_CMD(0xc1, 0x78),
++	ST7701_AMZ_CMD(0xc2, 0x78),
++	ST7701_AMZ_CMD(0xd0, 0x88),
++	ST7701_AMZ_CMD(0xe0, 0x00, 0x00, 0x02),
++	ST7701_AMZ_CMD(0xe1,
++		       0x05, 0x8c, 0x00, 0x00, 0x04, 0x8c, 0x00, 0x00,
++		       0x00, 0x20, 0x20),
++	ST7701_AMZ_CMD(0xe2,
++		       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++		       0x00, 0x00, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xe3, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe4, 0x22, 0x00),
++	ST7701_AMZ_CMD(0xe5,
++		       0x09, 0xd5, 0xbb, 0x8c, 0x07, 0xd5, 0xbb, 0x8c,
++		       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xe6, 0x00, 0x00, 0x33, 0x00),
++	ST7701_AMZ_CMD(0xe7, 0x22, 0x00),
++	ST7701_AMZ_CMD(0xe8,
++		       0x08, 0xd5, 0xbb, 0x8c, 0x06, 0xd5, 0xbb, 0x8c,
++		       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xeb, 0x02, 0x00, 0x40, 0x40, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xec, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xed,
++		       0xac, 0x54, 0x0b, 0xff, 0xff, 0xff, 0xff, 0xff,
++		       0xff, 0xff, 0xff, 0xff, 0xff, 0xb0, 0x45, 0xca),
++	ST7701_AMZ_CMD(0xef, 0x10, 0x0d, 0x04, 0x08, 0x3f, 0x1f),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x13),
++	ST7701_AMZ_CMD(0xe8, 0x00, 0x0e),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0x11),
++	ST7701_AMZ_DELAY(120),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x13),
++	ST7701_AMZ_CMD(0xe8, 0x00, 0x0c),
++	ST7701_AMZ_DELAY(10),
++	ST7701_AMZ_CMD(0xe8, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0x29),
++	ST7701_AMZ_DELAY(20),
++};
++
++static const struct st7701_amz_cmd checkers_st_truly_init_seq[] = {
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0xf7, 0x01),
++	ST7701_AMZ_CMD(0xc1, 0x0b, 0x02),
++	ST7701_AMZ_CMD(0xc2, 0x07, 0x02),
++	ST7701_AMZ_CMD(0xcc, 0x30),
++	ST7701_AMZ_CMD(0xb0,
++		       0x00, 0x03, 0x0d, 0x0f, 0x13, 0x07, 0x05, 0x09,
++		       0x08, 0x21, 0x05, 0x12, 0x10, 0x29, 0x30, 0x1f),
++	ST7701_AMZ_CMD(0xb1,
++		       0x00, 0x14, 0x1a, 0x0d, 0x11, 0x07, 0x09, 0x08,
++		       0x07, 0x22, 0x05, 0x14, 0x13, 0x27, 0x30, 0x1f),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xb0, 0x70),
++	ST7701_AMZ_CMD(0xb2, 0x89),
++	ST7701_AMZ_CMD(0xb3, 0x80),
++	ST7701_AMZ_CMD(0xb5, 0x49),
++	ST7701_AMZ_CMD(0xb7, 0x89),
++	ST7701_AMZ_CMD(0xb8, 0x21),
++	ST7701_AMZ_CMD(0xb9, 0x10),
++	ST7701_AMZ_CMD(0xbb, 0x03),
++	ST7701_AMZ_CMD(0xc1, 0x78),
++	ST7701_AMZ_CMD(0xc2, 0x78),
++	ST7701_AMZ_CMD(0xd0, 0x88),
++	ST7701_AMZ_DELAY(100),
++	ST7701_AMZ_CMD(0xe0, 0x00, 0x00, 0x02),
++	ST7701_AMZ_CMD(0xe1,
++		       0x04, 0x8c, 0x00, 0x8c, 0x03, 0x8c, 0x00, 0x8c,
++		       0x01, 0x60, 0x60),
++	ST7701_AMZ_CMD(0xe2,
++		       0x30, 0x30, 0x60, 0x60, 0xcb, 0x8c, 0x00, 0x8c,
++		       0xca, 0x8c, 0x00, 0x8c, 0x00),
++	ST7701_AMZ_CMD(0xe3, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe4, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe5,
++		       0x08, 0xcd, 0xa0, 0x8c, 0x0c, 0xd1, 0xa0, 0x8c,
++		       0x0a, 0xcf, 0xa0, 0x8c, 0x0e, 0xd3, 0xa0, 0x8c),
++	ST7701_AMZ_CMD(0xe6, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe7, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe8,
++		       0x07, 0xcc, 0xa0, 0x8c, 0x0b, 0xd0, 0xa0, 0x8c,
++		       0x09, 0xce, 0xa0, 0x8c, 0x0d, 0xd2, 0xa0, 0x8c),
++	ST7701_AMZ_CMD(0xeb, 0x00, 0x00, 0x1e, 0x1e, 0x88, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xec, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xed,
++		       0x04, 0x65, 0x7f, 0xa2, 0xbf, 0xff, 0xff, 0xff,
++		       0xff, 0xff, 0xff, 0xfb, 0x2a, 0xf7, 0x56, 0x40),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0x11),
++	ST7701_AMZ_DELAY(120),
++	ST7701_AMZ_CMD(0x29),
++	ST7701_AMZ_DELAY(150),
++};
++
++static const struct st7701_amz_cmd checkers_st_kd_ctp_init_seq[] = {
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0xf7, 0x01),
++	ST7701_AMZ_CMD(0xc1, 0x09, 0x02),
++	ST7701_AMZ_CMD(0xc6, 0x21),
++	ST7701_AMZ_CMD(0xc2, 0x27, 0x03),
++	ST7701_AMZ_CMD(0xcc, 0x10),
++	ST7701_AMZ_CMD(0xb0,
++		       0x00, 0x09, 0x13, 0x0c, 0x10, 0x04, 0x01, 0x05,
++		       0x05, 0x1b, 0x03, 0x12, 0x10, 0x2b, 0x33, 0x19),
++	ST7701_AMZ_CMD(0xb1,
++		       0x00, 0x0a, 0x0f, 0x0d, 0x12, 0x08, 0x00, 0x0a,
++		       0x09, 0x1b, 0x05, 0x52, 0x11, 0x2a, 0x32, 0x19),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xb0, 0x6b),
++	ST7701_AMZ_CMD(0xb1, 0x27),
++	ST7701_AMZ_CMD(0xb2, 0x88),
++	ST7701_AMZ_CMD(0xb3, 0x80),
++	ST7701_AMZ_CMD(0xb5, 0x49),
++	ST7701_AMZ_CMD(0xb7, 0x87),
++	ST7701_AMZ_CMD(0xb8, 0x21),
++	ST7701_AMZ_CMD(0xb9, 0x00, 0x13),
++	ST7701_AMZ_CMD(0xc1, 0x78),
++	ST7701_AMZ_CMD(0xc2, 0x78),
++	ST7701_AMZ_CMD(0xd0, 0x88),
++	ST7701_AMZ_CMD(0xef, 0x08, 0x08, 0x08, 0x08, 0x3f, 0x1f),
++	ST7701_AMZ_DELAY(100),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xe0, 0x00, 0x00, 0x02),
++	ST7701_AMZ_CMD(0xe1,
++		       0x02, 0x91, 0x00, 0x00, 0x01, 0x91, 0x00, 0x00,
++		       0x00, 0x60, 0x60),
++	ST7701_AMZ_CMD(0xe2,
++		       0x30, 0x30, 0x40, 0x40, 0xc9, 0x91, 0x00, 0x00,
++		       0xc8, 0x91, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xe3, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe4, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe5,
++		       0x06, 0xca, 0x4b, 0x91, 0x08, 0xcc, 0x4b, 0x91,
++		       0x0a, 0xce, 0x4b, 0x91, 0x0c, 0xd0, 0x4b, 0x91),
++	ST7701_AMZ_CMD(0xe6, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe7, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe8,
++		       0x05, 0xc9, 0x4b, 0x91, 0x07, 0xcb, 0x4b, 0x91,
++		       0x09, 0xcd, 0x4b, 0x91, 0x0b, 0xcf, 0x4b, 0x91),
++	ST7701_AMZ_CMD(0xeb, 0x02, 0x01, 0xe4, 0xe4, 0x88, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xec, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xed,
++		       0xfa, 0xb0, 0x2f, 0xf4, 0x65, 0x7f, 0xff, 0xff,
++		       0xff, 0xff, 0xf7, 0x56, 0x4f, 0xf2, 0x0b, 0xaf),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0x11),
++	ST7701_AMZ_DELAY(120),
++	ST7701_AMZ_CMD(0x29),
++	ST7701_AMZ_DELAY(20),
++};
++
++static const struct st7701_amz_cmd checkers_st_kd_inx_init_seq[] = {
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x13),
++	ST7701_AMZ_CMD(0xef, 0x08),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0xf7, 0x02),
++	ST7701_AMZ_CMD(0xc1, 0x0e, 0x02),
++	ST7701_AMZ_CMD(0xc2, 0x07, 0x02),
++	ST7701_AMZ_CMD(0xcc, 0x30),
++	ST7701_AMZ_CMD(0xb0,
++		       0xc0, 0x24, 0x23, 0x10, 0x14, 0x08, 0x11, 0x09,
++		       0x08, 0x29, 0x05, 0x12, 0x10, 0x28, 0x2e, 0x1f),
++	ST7701_AMZ_CMD(0xb1,
++		       0xc0, 0xe1, 0x23, 0x0c, 0x10, 0x05, 0x0b, 0x07,
++		       0x07, 0x22, 0x04, 0x11, 0x0f, 0x22, 0x29, 0x1f),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xb0, 0x7d),
++	ST7701_AMZ_CMD(0xb1, 0x61),
++	ST7701_AMZ_CMD(0xb2, 0x89),
++	ST7701_AMZ_CMD(0xb3, 0x80),
++	ST7701_AMZ_CMD(0xb5, 0x4d),
++	ST7701_AMZ_CMD(0xb7, 0x87),
++	ST7701_AMZ_CMD(0xb8, 0x21),
++	ST7701_AMZ_CMD(0xb9, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0x87),
++	ST7701_AMZ_CMD(0xc1, 0x78),
++	ST7701_AMZ_CMD(0xc2, 0x78),
++	ST7701_AMZ_CMD(0xd0, 0x88),
++	ST7701_AMZ_CMD(0xe0, 0x00, 0x00, 0x02),
++	ST7701_AMZ_CMD(0xe1,
++		       0x03, 0x96, 0x00, 0x96, 0x02, 0x96, 0x00, 0x96,
++		       0x00, 0x40, 0x40),
++	ST7701_AMZ_CMD(0xe2,
++		       0x33, 0x33, 0x44, 0x44, 0xd3, 0x96, 0xd0, 0x96,
++		       0xd2, 0x96, 0xcf, 0x96, 0x00),
++	ST7701_AMZ_CMD(0xe3, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe4, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe5,
++		       0x05, 0xd8, 0x96, 0x96, 0x07, 0xda, 0x96, 0x96,
++		       0x09, 0xd4, 0x96, 0x96, 0x0b, 0xd6, 0x96, 0x96),
++	ST7701_AMZ_CMD(0xe6, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe7, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe8,
++		       0x04, 0xd7, 0x96, 0x96, 0x06, 0xd9, 0x96, 0x96,
++		       0x08, 0xd3, 0x96, 0x96, 0x0a, 0xd5, 0x96, 0x96),
++	ST7701_AMZ_CMD(0xeb, 0x02, 0x00, 0x4e, 0x4e, 0xcc, 0x88, 0x10),
++	ST7701_AMZ_CMD(0xec, 0x40, 0x00),
++	ST7701_AMZ_CMD(0xed,
++		       0xff, 0x0f, 0x45, 0x67, 0xf9, 0xf8, 0xf2, 0x3f,
++		       0xf3, 0x2f, 0x8f, 0x9f, 0x76, 0x54, 0xf0, 0xff),
++	ST7701_AMZ_CMD(0x11),
++	ST7701_AMZ_DELAY(120),
++	ST7701_AMZ_CMD(0x29),
++	ST7701_AMZ_DELAY(20),
++};
++
++static const struct st7701_amz_cmd checkers_st_kd_hsd_init_seq[] = {
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x13),
++	ST7701_AMZ_CMD(0xef, 0x08),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0xf7, 0x01),
++	ST7701_AMZ_CMD(0xc1, 0x0c, 0x02),
++	ST7701_AMZ_CMD(0xc2, 0x07, 0x02),
++	ST7701_AMZ_CMD(0xc6, 0x21),
++	ST7701_AMZ_CMD(0xcc, 0x30),
++	ST7701_AMZ_CMD(0xb0,
++		       0x00, 0x0b, 0x12, 0x0d, 0x11, 0x07, 0x04, 0x08,
++		       0x07, 0x20, 0x05, 0x12, 0x0f, 0x23, 0x2a, 0x1b),
++	ST7701_AMZ_CMD(0xb1,
++		       0x00, 0x0b, 0x12, 0x0d, 0x11, 0x05, 0x03, 0x08,
++		       0x08, 0x20, 0x03, 0x10, 0x10, 0x29, 0x30, 0x1b),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xb0, 0x57),
++	ST7701_AMZ_CMD(0xb1, 0x2d),
++	ST7701_AMZ_CMD(0xb2, 0x87),
++	ST7701_AMZ_CMD(0xb3, 0x80),
++	ST7701_AMZ_CMD(0xb5, 0x49),
++	ST7701_AMZ_CMD(0xb7, 0x87),
++	ST7701_AMZ_CMD(0xb8, 0x21),
++	ST7701_AMZ_CMD(0xb9, 0x10),
++	ST7701_AMZ_CMD(0xbb, 0x00),
++	ST7701_AMZ_CMD(0xc0, 0x09),
++	ST7701_AMZ_CMD(0xc1, 0x78),
++	ST7701_AMZ_CMD(0xc2, 0x78),
++	ST7701_AMZ_CMD(0xd0, 0x88),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xe0, 0x00, 0x19, 0x00),
++	ST7701_AMZ_CMD(0xe1,
++		       0x07, 0x82, 0x00, 0x82, 0x06, 0x82, 0x00, 0x82,
++		       0x00, 0x40, 0x40),
++	ST7701_AMZ_CMD(0xe2,
++		       0x30, 0x30, 0x40, 0x40, 0xcc, 0x82, 0x00, 0x82,
++		       0xcb, 0x82, 0x00, 0x82, 0x00),
++	ST7701_AMZ_CMD(0xe3, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe4, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe5,
++		       0x09, 0xc5, 0xaa, 0x82, 0x0b, 0xc7, 0xaa, 0x82,
++		       0x0d, 0xc9, 0xaa, 0x82, 0x0f, 0xcb, 0xaa, 0x82),
++	ST7701_AMZ_CMD(0xe6, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe7, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe8,
++		       0x08, 0xc4, 0xaa, 0x82, 0x0a, 0xc6, 0xaa, 0x82,
++		       0x0c, 0xc8, 0xaa, 0x82, 0x0e, 0xca, 0xaa, 0x82),
++	ST7701_AMZ_CMD(0xeb, 0x00, 0x00, 0xe4, 0xe4, 0x88, 0x00, 0x10),
++	ST7701_AMZ_CMD(0xec, 0x3d, 0x00),
++	ST7701_AMZ_CMD(0xed,
++		       0xab, 0x98, 0x76, 0x54, 0x02, 0xff, 0xff, 0xff,
++		       0xff, 0xff, 0xff, 0x20, 0x45, 0x67, 0x89, 0xba),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0x11),
++	ST7701_AMZ_DELAY(120),
++	ST7701_AMZ_CMD(0x29),
++	ST7701_AMZ_DELAY(20),
++};
++
++static const struct st7701_amz_cmd checkers_st_protokd_init_seq[] = {
++	ST7701_AMZ_CMD(0x11),
++	ST7701_AMZ_DELAY(120),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0xf7, 0x01),
++	ST7701_AMZ_CMD(0xc1, 0x09, 0x02),
++	ST7701_AMZ_CMD(0xc6, 0x21),
++	ST7701_AMZ_CMD(0xc2, 0x27, 0x03),
++	ST7701_AMZ_CMD(0xcc, 0x10),
++	ST7701_AMZ_CMD(0xb0,
++		       0x00, 0x09, 0x13, 0x0c, 0x10, 0x04, 0x01, 0x05,
++		       0x05, 0x1b, 0x03, 0x12, 0x10, 0x2b, 0x33, 0x19),
++	ST7701_AMZ_CMD(0xb1,
++		       0x00, 0x0a, 0x0f, 0x0d, 0x12, 0x08, 0x00, 0x0a,
++		       0x09, 0x1b, 0x05, 0x12, 0x11, 0x2a, 0x32, 0x19),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xb0, 0x68),
++	ST7701_AMZ_CMD(0xb1, 0x27),
++	ST7701_AMZ_CMD(0xb2, 0x88),
++	ST7701_AMZ_CMD(0xb3, 0x80),
++	ST7701_AMZ_CMD(0xb5, 0x49),
++	ST7701_AMZ_CMD(0xb7, 0x85),
++	ST7701_AMZ_CMD(0xb8, 0x10),
++	ST7701_AMZ_CMD(0xb9, 0x00, 0x13),
++	ST7701_AMZ_CMD(0xc1, 0x78),
++	ST7701_AMZ_CMD(0xc2, 0x78),
++	ST7701_AMZ_CMD(0xd0, 0x88),
++	ST7701_AMZ_CMD(0xef, 0x08, 0x08, 0x08, 0x08, 0x3f, 0x1f),
++	ST7701_AMZ_DELAY(100),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xe0, 0x00, 0x00, 0x02),
++	ST7701_AMZ_CMD(0xe1,
++		       0x02, 0x91, 0x00, 0x00, 0x01, 0x91, 0x00, 0x00,
++		       0x00, 0x60, 0x60),
++	ST7701_AMZ_CMD(0xe2,
++		       0x30, 0x30, 0x40, 0x40, 0xc9, 0x91, 0x00, 0x00,
++		       0xc8, 0x91, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xe3, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe4, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe5,
++		       0x06, 0xca, 0x4b, 0x91, 0x08, 0xcc, 0x4b, 0x91,
++		       0x0a, 0xce, 0x4b, 0x91, 0x0c, 0xd0, 0x4b, 0x91),
++	ST7701_AMZ_CMD(0xe6, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe7, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe8,
++		       0x05, 0xc9, 0x4b, 0x91, 0x07, 0xcb, 0x4b, 0x91,
++		       0x09, 0xcd, 0x4b, 0x91, 0x0b, 0xcf, 0x4b, 0x91),
++	ST7701_AMZ_CMD(0xeb, 0x02, 0x01, 0xe4, 0xe4, 0x88, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xec, 0x00, 0x00),
++	ST7701_AMZ_CMD(0xed,
++		       0xfa, 0xb0, 0x2f, 0xf4, 0x65, 0x7f, 0xff, 0xff,
++		       0xff, 0xff, 0xf7, 0x56, 0x4f, 0xf2, 0x0b, 0xaf),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0x29),
++	ST7701_AMZ_DELAY(20),
++};
++
++static const struct st7701_amz_cmd checkers_st_inx_init_seq[] = {
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x13),
++	ST7701_AMZ_CMD(0xef, 0x08),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0xf7, 0x01),
++	ST7701_AMZ_CMD(0xc1, 0x0e, 0x02),
++	ST7701_AMZ_CMD(0xc2, 0x07, 0x02),
++	ST7701_AMZ_CMD(0xcc, 0x30),
++	ST7701_AMZ_CMD(0xb0,
++		       0xc0, 0x21, 0x1f, 0x02, 0x15, 0x07, 0x0f, 0x0d,
++		       0x0a, 0x29, 0x06, 0x15, 0x12, 0x6c, 0x34, 0x1f),
++	ST7701_AMZ_CMD(0xb1,
++		       0xc0, 0x11, 0x1d, 0x1b, 0x0f, 0x06, 0x0a, 0x04,
++		       0x05, 0x23, 0x01, 0x0d, 0x0c, 0x27, 0x2e, 0x1f),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x11),
++	ST7701_AMZ_CMD(0xb0, 0x75),
++	ST7701_AMZ_CMD(0xb1, 0x40),
++	ST7701_AMZ_CMD(0xb2, 0x89),
++	ST7701_AMZ_CMD(0xb3, 0x80),
++	ST7701_AMZ_CMD(0xb5, 0x4d),
++	ST7701_AMZ_CMD(0xb7, 0x87),
++	ST7701_AMZ_CMD(0xb8, 0x21),
++	ST7701_AMZ_CMD(0xb9, 0x10),
++	ST7701_AMZ_CMD(0xc0, 0x80),
++	ST7701_AMZ_CMD(0xc1, 0x08),
++	ST7701_AMZ_CMD(0xc2, 0x08),
++	ST7701_AMZ_CMD(0xd0, 0x88),
++	ST7701_AMZ_CMD(0xe0, 0x00, 0x00, 0x02),
++	ST7701_AMZ_CMD(0xe1,
++		       0x03, 0x96, 0x00, 0x96, 0x02, 0x96, 0x00, 0x96,
++		       0x00, 0x40, 0x40),
++	ST7701_AMZ_CMD(0xe2,
++		       0x33, 0x33, 0x44, 0x44, 0xd3, 0x96, 0xd0, 0x96,
++		       0xd2, 0x96, 0xcf, 0x96, 0x00),
++	ST7701_AMZ_CMD(0xe3, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe4, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe5,
++		       0x05, 0xd8, 0x96, 0x96, 0x07, 0xda, 0x96, 0x96,
++		       0x09, 0xd4, 0x96, 0x96, 0x0b, 0xd6, 0x96, 0x96),
++	ST7701_AMZ_CMD(0xe6, 0x00, 0x00, 0x33, 0x33),
++	ST7701_AMZ_CMD(0xe7, 0x44, 0x44),
++	ST7701_AMZ_CMD(0xe8,
++		       0x04, 0xd7, 0x96, 0x96, 0x06, 0xd9, 0x96, 0x96,
++		       0x08, 0xd3, 0x96, 0x96, 0x0a, 0xd5, 0x96, 0x96),
++	ST7701_AMZ_CMD(0xeb, 0x02, 0x00, 0x4e, 0x4e, 0xcc, 0x88, 0x10),
++	ST7701_AMZ_CMD(0xec, 0x40, 0x00),
++	ST7701_AMZ_CMD(0xed,
++		       0xff, 0x0f, 0x45, 0x67, 0xf9, 0xf8, 0xf2, 0x3f,
++		       0xf3, 0x2f, 0x8f, 0x9f, 0x76, 0x54, 0xf0, 0xff),
++	ST7701_AMZ_CMD(0xff, 0x77, 0x01, 0x00, 0x00, 0x00),
++	ST7701_AMZ_CMD(0x11),
++	ST7701_AMZ_DELAY(120),
++	ST7701_AMZ_CMD(0x29),
++};
++
++enum st7701_cronos_variant_idx {
++	CRONOS_VAR_ST_TRULY = 0,
++	CRONOS_VAR_ST_KD_INX,
++	CRONOS_VAR_ST_KD_HSD,
++	CRONOS_VAR_ST_KD_BOE,
++};
++
++static const struct st7701_amz_variant cronos_amz_variants[] = {
++	[CRONOS_VAR_ST_TRULY] = {
++		.name = "st7701s_wsvga_dsi_vdo_cronos_st_truly",
++		.vendor_id = 3,
++		.init_seq = cronos_st_truly_init_seq,
++		.init_len = ARRAY_SIZE(cronos_st_truly_init_seq),
++		.pll_clock = 212,
++		.vsa = 6,
++		.vbp = 16,
++		.vfp = 21,
++		.hsa = 6,
++		.hbp = 20,
++		.hfp = 30,
++		.cont_clock = false,
++	},
++	[CRONOS_VAR_ST_KD_INX] = {
++		.name = "st7701s_wsvga_dsi_vdo_cronos_st_kd_inx",
++		.vendor_id = 4,
++		.init_seq = cronos_st_kd_inx_init_seq,
++		.init_len = ARRAY_SIZE(cronos_st_kd_inx_init_seq),
++		.pll_clock = 212,
++		.vsa = 6,
++		.vbp = 16,
++		.vfp = 21,
++		.hsa = 6,
++		.hbp = 20,
++		.hfp = 30,
++		.cont_clock = true,
++		.is_inx = true,
++	},
++	[CRONOS_VAR_ST_KD_HSD] = {
++		.name = "st7701s_wsvga_dsi_vdo_cronos_st_kd_hsd",
++		.vendor_id = 5,
++		.init_seq = cronos_st_kd_hsd_init_seq,
++		.init_len = ARRAY_SIZE(cronos_st_kd_hsd_init_seq),
++		.pll_clock = 212,
++		.vsa = 6,
++		.vbp = 16,
++		.vfp = 21,
++		.hsa = 6,
++		.hbp = 20,
++		.hfp = 30,
++		.cont_clock = true,
++	},
++	[CRONOS_VAR_ST_KD_BOE] = {
++		.name = "st7701s_wsvga_dsi_vdo_cronos_st_kd_boe",
++		.vendor_id = 2,
++		.init_seq = cronos_st_kd_boe_init_seq,
++		.init_len = ARRAY_SIZE(cronos_st_kd_boe_init_seq),
++		.pll_clock = 212,
++		.vsa = 6,
++		.vbp = 16,
++		.vfp = 21,
++		.hsa = 6,
++		.hbp = 20,
++		.hfp = 30,
++		.cont_clock = false,
++	},
++};
++
++enum st7701_checkers_variant_idx {
++	CHECKERS_VAR_ST_TRULY = 0,
++	CHECKERS_VAR_ST_KD_CTP,
++	CHECKERS_VAR_ST_KD_INX,
++	CHECKERS_VAR_ST_KD_HSD,
++	CHECKERS_VAR_ST_PROTOKD,
++	CHECKERS_VAR_ST_INX,
++};
++
++static const struct st7701_amz_variant checkers_amz_variants[] = {
++	[CHECKERS_VAR_ST_TRULY] = {
++		.name = "st7701s_wsvga_dsi_vdo_checkers_st_truly",
++		.vendor_id = 3,
++		.init_seq = checkers_st_truly_init_seq,
++		.init_len = ARRAY_SIZE(checkers_st_truly_init_seq),
++		.pll_clock = 209,
++		.vsa = 6,
++		.vbp = 20,
++		.vfp = 20,
++		.hsa = 6,
++		.hbp = 20,
++		.hfp = 20,
++		.cont_clock = false,
++	},
++	[CHECKERS_VAR_ST_KD_CTP] = {
++		.name = "st7701s_wsvga_dsi_vdo_checkers_st_kd_ctp",
++		.vendor_id = 1,
++		.init_seq = checkers_st_kd_ctp_init_seq,
++		.init_len = ARRAY_SIZE(checkers_st_kd_ctp_init_seq),
++		.pll_clock = 212,
++		.vsa = 6,
++		.vbp = 16,
++		.vfp = 20,
++		.hsa = 6,
++		.hbp = 20,
++		.hfp = 30,
++		.cont_clock = true,
++	},
++	[CHECKERS_VAR_ST_KD_INX] = {
++		.name = "st7701s_wsvga_dsi_vdo_checkers_st_kd_inx",
++		.vendor_id = 4,
++		.init_seq = checkers_st_kd_inx_init_seq,
++		.init_len = ARRAY_SIZE(checkers_st_kd_inx_init_seq),
++		.pll_clock = 220,
++		.vsa = 4,
++		.vbp = 20,
++		.vfp = 20,
++		.hsa = 10,
++		.hbp = 30,
++		.hfp = 32,
++		.cont_clock = true,
++		.is_inx = true,
++	},
++	[CHECKERS_VAR_ST_KD_HSD] = {
++		.name = "st7701s_wsvga_dsi_vdo_checkers_st_kd_hsd",
++		.vendor_id = 5,
++		.init_seq = checkers_st_kd_hsd_init_seq,
++		.init_len = ARRAY_SIZE(checkers_st_kd_hsd_init_seq),
++		.pll_clock = 212,
++		.vsa = 6,
++		.vbp = 20,
++		.vfp = 16,
++		.hsa = 6,
++		.hbp = 30,
++		.hfp = 20,
++		.cont_clock = true,
++	},
++	[CHECKERS_VAR_ST_PROTOKD] = {
++		.name = "st7701s_wsvga_dsi_vdo_checkers_st_protokd",
++		.vendor_id = 0,
++		.init_seq = checkers_st_protokd_init_seq,
++		.init_len = ARRAY_SIZE(checkers_st_protokd_init_seq),
++		.pll_clock = 213,
++		.vsa = 6,
++		.vbp = 6,
++		.vfp = 6,
++		.hsa = 10,
++		.hbp = 12,
++		.hfp = 50,
++		.cont_clock = true,
++	},
++	[CHECKERS_VAR_ST_INX] = {
++		.name = "st7701s_wsvga_dsi_vdo_checkers_st_inx",
++		.vendor_id = 2,
++		.init_seq = checkers_st_inx_init_seq,
++		.init_len = ARRAY_SIZE(checkers_st_inx_init_seq),
++		.pll_clock = 212,
++		.vsa = 6,
++		.vbp = 16,
++		.vfp = 20,
++		.hsa = 6,
++		.hbp = 20,
++		.hfp = 30,
++		.cont_clock = false,
++		.is_inx = true,
++	},
++};
++
++static const struct st7701_amz_board cronos_amz_board = {
++	.variants = cronos_amz_variants,
++	.num_variants = ARRAY_SIZE(cronos_amz_variants),
++	.default_variant = &cronos_amz_variants[CRONOS_VAR_ST_KD_BOE],
++};
++
++static const struct st7701_panel_desc amazon_cronos_desc = {
++	.lanes = 2,
++	.format = MIPI_DSI_FMT_RGB888,
++	.amz_board = &cronos_amz_board,
++};
++
++static const struct st7701_amz_board checkers_amz_board = {
++	.variants = checkers_amz_variants,
++	.num_variants = ARRAY_SIZE(checkers_amz_variants),
++	.default_variant = &checkers_amz_variants[CHECKERS_VAR_ST_KD_CTP],
++};
++
++static const struct st7701_panel_desc amazon_checkers_desc = {
++	.lanes = 2,
++	.format = MIPI_DSI_FMT_RGB888,
++	.amz_board = &checkers_amz_board,
++};
++
++static const char *st7701_amz_get_cmdline(void)
++{
++	const char *cmdline = NULL;
++
++#ifndef MODULE
++	cmdline = saved_command_line;
++#endif
++	if ((!cmdline || !*cmdline) && of_chosen)
++		of_property_read_string(of_chosen, "bootargs", &cmdline);
++
++	return cmdline;
++}
++
++static const struct st7701_amz_variant *
++st7701_amz_find_by_name(const char *lcm_arg)
++{
++	const char *name = lcm_arg;
++	size_t i;
++
++	if (!strncmp(name, "1-", 2) || !strncmp(name, "0-", 2))
++		name += 2;
++
++	for (i = 0; i < ARRAY_SIZE(cronos_amz_variants); i++) {
++		if (!strcmp(cronos_amz_variants[i].name, name))
++			return &cronos_amz_variants[i];
++	}
++
++	for (i = 0; i < ARRAY_SIZE(checkers_amz_variants); i++) {
++		if (!strcmp(checkers_amz_variants[i].name, name))
++			return &checkers_amz_variants[i];
++	}
++
++	return NULL;
++}
++
++static const struct st7701_amz_variant *
++st7701_amz_select_variant(struct device *dev,
++			  const struct st7701_amz_board *board)
++{
++	const char *cmdline = st7701_amz_get_cmdline();
++	const struct st7701_amz_variant *v;
++	char lcm_val[96] = "";
++	char id_val[32] = "";
++	bool has_lcm = false;
++	bool has_id = false;
++	int vendor_id = -1;
++	size_t i;
++
++	if (cmdline) {
++		const char *p = cmdline;
++
++		while (*p) {
++			const char *tok, *end;
++			size_t len;
++
++			while (*p && isspace((unsigned char)*p))
++				p++;
++			if (!*p)
++				break;
++
++			tok = p;
++			while (*p && !isspace((unsigned char)*p))
++				p++;
++			end = p;
++			len = end - tok;
++
++			if (len > 4 && !strncmp(tok, "lcm=", 4)) {
++				const char *vstart = tok + 4;
++				size_t vlen = len - 4;
++
++				if (vlen >= 2 && vstart[0] == '"' &&
++				    vstart[vlen - 1] == '"') {
++					vstart++;
++					vlen -= 2;
++				}
++				if (vlen > 0 && vlen < sizeof(lcm_val)) {
++					memcpy(lcm_val, vstart, vlen);
++					lcm_val[vlen] = '\0';
++					has_lcm = true;
++				}
++			} else if (len > 11 &&
++				   !strncmp(tok, "nt35521_id=", 11)) {
++				const char *vstart = tok + 11;
++				size_t vlen = len - 11;
++
++				if (vlen >= 2 && vstart[0] == '"' &&
++				    vstart[vlen - 1] == '"') {
++					vstart++;
++					vlen -= 2;
++				}
++				if (vlen > 0 && vlen < sizeof(id_val)) {
++					memcpy(id_val, vstart, vlen);
++					id_val[vlen] = '\0';
++					has_id = !kstrtoint(id_val, 0,
++							    &vendor_id);
++				}
++			}
++		}
++	}
++
++	if (has_lcm) {
++		v = st7701_amz_find_by_name(lcm_val);
++		if (v) {
++			dev_info(dev,
++				 "Selected ST7701S glass %s (via lcm=%s)\n",
++				 v->name, lcm_val);
++			return v;
++		}
++
++		if (strstr(lcm_val, "gc9503np")) {
++			v = board->default_variant;
++			dev_warn(dev,
++				 "Bootloader reported GC9503NP panel (%s); falling back to ST7701 default (%s)\n",
++				 lcm_val, v->name);
++			return v;
++		}
++	}
++
++	if (has_id) {
++		for (i = 0; i < board->num_variants; i++) {
++			if (board->variants[i].vendor_id == vendor_id) {
++				v = &board->variants[i];
++				dev_info(dev,
++					 "Selected ST7701S glass %s (via nt35521_id=%d)\n",
++					 v->name, vendor_id);
++				return v;
++			}
++		}
++	}
++
++	v = board->default_variant;
++	dev_info(dev, "Selected ST7701S glass %s (via board default)\n",
++		 v->name);
++	return v;
++}
++
++static void st7701_amz_fill_mode(const struct st7701_amz_variant *v,
++				 struct drm_display_mode *mode)
++{
++	u32 htotal = ST7701_AMZ_HDISPLAY + v->hfp + v->hsa + v->hbp;
++	u32 vtotal = ST7701_AMZ_VDISPLAY + v->vfp + v->vsa + v->vbp;
++
++	memset(mode, 0, sizeof(*mode));
++	mode->hdisplay = ST7701_AMZ_HDISPLAY;
++	mode->hsync_start = ST7701_AMZ_HDISPLAY + v->hfp;
++	mode->hsync_end = ST7701_AMZ_HDISPLAY + v->hfp + v->hsa;
++	mode->htotal = htotal;
++
++	mode->vdisplay = ST7701_AMZ_VDISPLAY;
++	mode->vsync_start = ST7701_AMZ_VDISPLAY + v->vfp;
++	mode->vsync_end = ST7701_AMZ_VDISPLAY + v->vfp + v->vsa;
++	mode->vtotal = vtotal;
++
++	mode->clock = DIV_ROUND_CLOSEST(htotal * vtotal * 60, 1000);
++	mode->width_mm = ST7701_AMZ_WIDTH_MM;
++	mode->height_mm = ST7701_AMZ_HEIGHT_MM;
++	mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
++}
++
+ static void st7701_cleanup(void *data)
+ {
+ 	struct st7701 *st7701 = (struct st7701 *)data;
+@@ -1317,10 +2418,16 @@ static int st7701_probe(struct device *d
+ 	if (ret)
+ 		return ret;
+ 
++	st7701->desc = desc;
++	if (desc->amz_board) {
++		st7701->amz_variant = st7701_amz_select_variant(dev,
++								desc->amz_board);
++		st7701_amz_fill_mode(st7701->amz_variant, &st7701->amz_mode);
++	}
++
+ 	drm_panel_add(&st7701->panel);
+ 
+ 	dev_set_drvdata(dev, st7701);
+-	st7701->desc = desc;
+ 
+ 	return devm_add_action_or_reset(dev, st7701_cleanup, st7701);
+ }
+@@ -1341,8 +2448,38 @@ static int st7701_dsi_probe(struct mipi_
+ 	if (!st7701->desc->lanes)
+ 		return dev_err_probe(&dsi->dev, -EINVAL, "This panel is not for MIPI DSI\n");
+ 
+-	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
+-			  MIPI_DSI_MODE_LPM | MIPI_DSI_CLOCK_NON_CONTINUOUS;
++	if (st7701->amz_variant) {
++		dsi->mode_flags = MIPI_DSI_MODE_VIDEO |
++				  MIPI_DSI_MODE_VIDEO_BURST |
++				  MIPI_DSI_MODE_LPM;
++		if (!st7701->amz_variant->cont_clock)
++			dsi->mode_flags |= MIPI_DSI_CLOCK_NON_CONTINUOUS;
++
++		if (st7701->amz_variant->is_inx) {
++			if (inx_clk_mode == 1)
++				dsi->mode_flags &= ~MIPI_DSI_CLOCK_NON_CONTINUOUS;
++			else if (inx_clk_mode == 2)
++				dsi->mode_flags |= MIPI_DSI_CLOCK_NON_CONTINUOUS;
++			else if (inx_clk_mode > 2)
++				dev_warn(&dsi->dev,
++					 "Ignoring invalid inx_clk_mode=%u (expected 0..2)\n",
++					 inx_clk_mode);
++
++			if (inx_clk_mode == 1 || inx_clk_mode == 2 ||
++			    inx_hsd_regs)
++				dev_info(&dsi->dev,
++					 "INX #494 overrides on %s: inx_clk_mode=%u inx_hsd_regs=%d (non_continuous=%d)\n",
++					 st7701->amz_variant->name,
++					 inx_clk_mode, inx_hsd_regs,
++					 !!(dsi->mode_flags &
++					    MIPI_DSI_CLOCK_NON_CONTINUOUS));
++		}
++	} else {
++		dsi->mode_flags = MIPI_DSI_MODE_VIDEO |
++				  MIPI_DSI_MODE_VIDEO_BURST |
++				  MIPI_DSI_MODE_LPM |
++				  MIPI_DSI_CLOCK_NON_CONTINUOUS;
++	}
+ 	dsi->format = st7701->desc->format;
+ 	dsi->lanes = st7701->desc->lanes;
+ 
+@@ -1384,6 +2521,8 @@ static void st7701_dsi_remove(struct mip
+ }
+ 
+ static const struct of_device_id st7701_dsi_of_match[] = {
++	{ .compatible = "amazon,checkers-st7701", .data = &amazon_checkers_desc },
++	{ .compatible = "amazon,cronos-st7701", .data = &amazon_cronos_desc },
+ 	{ .compatible = "anbernic,rg-arc-panel", .data = &rg_arc_desc },
+ 	{ .compatible = "densitron,dmt028vghmcmi-1a", .data = &dmt028vghmcmi_1a_desc },
+ 	{ .compatible = "elida,kd50t048a", .data = &kd50t048a_desc },

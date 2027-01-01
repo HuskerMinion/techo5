@@ -1,0 +1,298 @@
+#!/bin/busybox.static sh
+# TECHO5 initramfs init for the Linux image (porting plan M4).
+#
+# Runs as PID 1 from the initramfs in the `boot` partition. Two jobs:
+#
+#  1. Boot a root filesystem slot from the store on the system partition
+#     (see slotctl): mount the store, let slotctl pick the slot and take one
+#     of its trial tries, bind-mount it and switch_root into its busybox init.
+#     This is the normal path and takes a few seconds.
+#
+#  2. Failing that — no store, no bootable slot, a `rescue` marker, or the
+#     slot's init not there — stay up as the rescue environment: root shell
+#     on USB serial, Wi-Fi with Android's saved credentials, dropbear, and the
+#     daemon from whatever slot (or LineageOS system) has a binary, so a
+#     broken unit is still reachable and still answers. Without a network it
+#     reboots after 15 minutes so an unattended unit never stays stuck.
+#
+# Breadcrumbs go to the spare area of the MISC partition (tools/linux/readmisc.sh)
+# and a boot log to userdata; everything is logged to the kernel log, which
+# pstore keeps across a reboot. The interpreter is the static busybox so PID 1
+# does not depend on the dynamic loader.
+
+BB=/bin/busybox.static
+MISC=/dev/mmcblk0p8          # static node from the initramfs, major 179
+STORE_DEV=/dev/mmcblk0p12    # system partition: the store (or a LineageOS system)
+DATA_DEV=/dev/mmcblk0p16     # userdata: daemon state, logs, Wi-Fi credentials
+STAY_MINUTES=${STAY_MINUTES:-15}
+
+exec > /dev/kmsg 2>&1
+CRUMB=0
+crumb() {
+	# one 512-byte block per stage, starting at MISC byte offset 4096
+	CRUMB=$((CRUMB+1))
+	echo "techo5 crumb $CRUMB: $*"
+	printf 'TECHO5 %02d %s\n' "$CRUMB" "$*" | $BB dd of=$MISC bs=512 seek=$((7+CRUMB)) count=1 conv=notrunc,sync 2>/dev/null
+}
+log() { crumb "$*"; }
+crumb "init started, kernel $($BB uname -r) $($BB uname -m)"
+
+$BB mount -t proc proc /proc
+$BB mount -t sysfs sysfs /sys
+
+$BB mount -t tmpfs -o mode=0755 tmpfs /dev
+$BB mkdir -p /dev/pts /dev/graphics /run /tmp /store /data /android /newroot
+$BB mount -t devpts devpts /dev/pts
+# 0755, not the 1777 a tmpfs gets without a mode: root's scripts and the daemon use fixed names in
+# /run, and the root filesystem runs users other than root (feature/addons).
+$BB mount -t tmpfs -o mode=0755 tmpfs /run
+$BB mount -t tmpfs tmpfs /tmp
+$BB mdev -s
+$BB mknod -m 600 /dev/mmcblk0p8 b 179 8 2>/dev/null
+# Recovery bootloader message: clear it first, so a crash later still leaves
+# the unit booting normally next time (and a one-shot boot of the recovery
+# partition stays one-shot). /dev/zero exists only from here on.
+$BB dd if=/dev/zero of=$MISC bs=32 count=1 conv=notrunc 2>/dev/null
+[ -e /dev/fb0 ] && $BB ln -sf /dev/fb0 /dev/graphics/fb0
+echo 7 4 1 7 > /proc/sys/kernel/printk
+crumb "dev populated: $($BB ls /dev | $BB wc -l) nodes, fb0=$([ -e /dev/fb0 ] && echo yes || echo no)"
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+. /lib/techo5-lib.sh
+
+# --- Userdata: persistent log, daemon state, Wi-Fi credentials.
+# Check before mounting (techo5-lib.sh, t5_fsck_dev), and mount with commit=60 to spare the eMMC
+# (t5_data_commit), falling back to the old options if commit=60 is refused.
+t5_fsck_dev "$DATA_DEV"
+if mount -t ext4 -o noatime,commit=60 $DATA_DEV /data 2>/dev/null ||
+	mount -t ext4 -o noatime $DATA_DEV /data 2>/dev/null; then
+	mkdir -p /data/techo5-linux
+	LOGDIR=/data/techo5-linux
+	t5_fsck_flush_log "$LOGDIR"
+	crumb "userdata mounted"
+else
+	LOGDIR=/tmp
+	crumb "userdata mount failed"
+fi
+
+# --- The system partition: a TECHO5 store, or still a LineageOS system.
+MODE=none
+if mount -t ext4 -o noatime $STORE_DEV /store 2>/dev/null; then
+	if [ -e /store/.techo5-store ]; then
+		MODE=store
+		crumb "store mounted: active=$(cat /store/active 2>/dev/null) a=$(cat /store/slots/a.state 2>/dev/null) b=$(cat /store/slots/b.state 2>/dev/null)"
+	else
+		umount /store
+		mount -t ext4 -o ro,noatime $STORE_DEV /android 2>/dev/null && MODE=android && crumb "android system mounted (no store)"
+	fi
+else
+	crumb "system partition mount failed"
+fi
+
+snapshot() {
+	{
+		echo "=== $(date) uptime $(cut -d' ' -f1 /proc/uptime) mode $MODE"
+		echo "--- dmesg tail"; dmesg | tail -60
+		echo "--- ip"; ip addr 2>&1
+		echo "--- mounts"; cat /proc/mounts
+		echo "--- mem"; head -3 /proc/meminfo
+	} > /tmp/snapshot 2>&1
+	cp /tmp/snapshot $LOGDIR/rescue.log 2>/dev/null
+	# also into MISC at byte offset 64 KiB, up to 120 KiB, so it survives without any filesystem
+	head -c 122880 /tmp/snapshot | dd of=$MISC bs=512 seek=128 conv=notrunc 2>/dev/null
+	sync
+}
+
+# --- Normal path: hand over to a slot.
+boot_slot() {
+	slot=$1
+	root=/store/slots/$slot
+	if [ -f /etc/techo5/kernel-release ] &&
+	   [ ! -f "$root/lib/modules/$(uname -r)/extra/mt76x8_wlan.ko" ]; then
+		crumb "slot $slot has no matching kernel modules; staying in rescue"
+		return 1
+	fi
+	[ -x $root/sbin/init ] || [ -L $root/sbin/init ] || { crumb "slot $slot has no /sbin/init"; return 1; }
+	mount --bind $root /newroot || { crumb "bind mount of slot $slot failed"; return 1; }
+	mkdir -p /run/techo5
+	echo $slot > /run/techo5/slot
+	sync
+	# The store stays read-only under the running system; the root shares the flag.
+	mount -o remount,ro /store 2>/dev/null || crumb "store remount ro failed"
+	crumb "switching root to slot $slot ($(cat $root/etc/techo5-release 2>/dev/null))"
+	# Nothing from the initramfs may keep running: its files are about to go.
+	kill -9 -1 2>/dev/null
+	[ -n "$AB_SLOT" ] && t5_watchdog && WATCHDOG=1
+	for m in store data run tmp dev sys proc; do
+		mkdir -p /newroot/$m
+		mount --move /$m /newroot/$m || crumb "moving /$m failed"
+	done
+	exec $BB switch_root /newroot /sbin/init
+	crumb "switch_root failed"
+	return 1
+}
+
+# The boot layer (techo5-lib.sh, t5_ab_slot), where it is installed, has picked the slot, started
+# that slot's own kernel with this initramfs, and counted the try. That slot is booted without
+# slotctl next, which would take a second try and might pick the other slot, whose root does not
+# go with this kernel. If it cannot start, slotctl decides as before. Without ab.slot= on the
+# command line (no boot layer) none of this runs.
+AB_SLOT=$(t5_ab_slot)
+WATCHDOG=
+ab_boot() {
+	crumb "the boot layer booted slot $AB_SLOT: no slotctl next"
+	boot_slot "$AB_SLOT"
+	crumb "slot $AB_SLOT from the boot layer did not start; slotctl decides"
+	mount -o remount,rw /store 2>/dev/null
+	umount /newroot 2>/dev/null
+	return 1
+}
+
+if [ $MODE = store ]; then
+	if [ -e /store/rescue ]; then
+		rm -f /store/rescue; sync
+		crumb "rescue marker found: staying in the initramfs this boot"
+	elif [ -n "$AB_SLOT" ] && ab_boot; then
+		: # not reached: ab_boot only returns when the slot did not start
+	elif slot=$(STORE=/store slotctl next 2>/tmp/slotctl.err); then
+		crumb "slotctl: $(tr '\n' ' ' < /tmp/slotctl.err)"
+		boot_slot "$slot"
+		# only reached when the hand-over failed
+		mount -o remount,rw /store 2>/dev/null
+		umount /newroot 2>/dev/null
+	else
+		crumb "slotctl: $(tr '\n' ' ' < /tmp/slotctl.err)"
+	fi
+fi
+
+# --- Rescue environment.
+crumb "rescue mode ($MODE)"
+# A slot's command line from the boot layer asks for the watchdog to be fed (t5_watchdog): here
+# too, so the rescue environment is not reset under the person using it.
+[ -n "$AB_SLOT" ] && [ -z "$WATCHDOG" ] && t5_watchdog
+snapshot
+
+# Panel: say what has happened and what to do about it.
+#
+# This used to be the test screen - color bars, the word TECHO5 and a clock - which says nothing to
+# the person in front of the device. Somebody sat looking at it for ten minutes on a first install
+# before finding out that the unit was waiting on them, not broken (techo5-checkers issue #2). The
+# splash on a normally booted device now says what it is waiting for; this is the other half, for a
+# device that did not get that far.
+#
+# The clock still ticks, because a screen that moves is how you tell this from a frozen one. Lines
+# are 41 characters at most: fbprobe cuts what is longer rather than running it off the panel.
+rescue_screen() {
+	[ -x /usr/local/bin/fbprobe ] || return 0
+	killall fbprobe 2>/dev/null
+	/usr/local/bin/fbprobe -hold 1000h -title RESCUE -lines \
+"This device could not start its system.|Nothing is lost - your data is intact.|Connect USB and open the serial console.|github.com/HuskerMinion/techo5|$1" \
+		> /tmp/fbprobe.log 2>&1 &
+}
+
+# What the last line says, from what was actually found. "No slot store yet" is the expected state
+# partway through an install and should not read like a fault.
+case "$MODE" in
+store)   WHY="No bootable slot; the store is intact." ;;
+android) WHY="No slot store yet - normal at install." ;;
+*)       WHY="No system partition could be read." ;;
+esac
+rescue_screen "$WHY"
+
+# Root shell on USB serial.
+t5_usb_acm
+(
+	while true; do
+		[ -e /dev/ttyGS0 ] || mdev -s
+		if [ -e /dev/ttyGS0 ]; then
+			setsid sh -c 'exec sh -l < /dev/ttyGS0 > /dev/ttyGS0 2>&1'
+		fi
+		sleep 2
+	done
+) &
+
+# Vendor tree: from a slot when there is one, else from the LineageOS system.
+VENDOR=
+for d in /store/slots/$(cat /store/active 2>/dev/null) /store/slots/a /store/slots/b /store /android/system; do
+	[ -e "$d/vendor/lib/modules/mt76x8_wlan.ko" ] && { VENDOR=$d/vendor; break; }
+done
+if [ -n "$VENDOR" ]; then
+	ln -sfn $VENDOR /vendor
+	crumb "vendor tree: $VENDOR"
+else
+	crumb "no vendor tree found; no Wi-Fi"
+fi
+
+IP=
+if [ -n "$VENDOR" ]; then
+	t5_wifi_conf $LOGDIR/wpa_supplicant.conf
+	t5_wifi_up $VENDOR/lib/modules/mt76x8_wlan.ko $LOGDIR/wpa_supplicant.conf
+fi
+
+# SSH and the daemon, once there is an address. Called again from the wait loop below: a lease
+# that arrives after t5_wifi_up gave up (udhcpc keeps trying in the background) must still make
+# the unit reachable, or a slow DHCP server leaves it in rescue with nothing but the USB console.
+network_up() {
+	[ -e /tmp/network-up ] && return 0
+	[ -n "$IP" ] || return 1
+	: > /tmp/network-up
+	crumb "network: $IP"
+	# Keys only, even here: the key built into this boot image plus the ones Home Assistant gave
+	# the device (userdata). No password logins — an empty root password would let in anyone on
+	# the network while a unit sits in rescue.
+	printf 'root:x:0:0:root:/root:/bin/sh\n' > /etc/passwd
+	printf 'root:*:0:0:99999:7:::\n' > /etc/shadow
+	mkdir -p /root/.ssh
+	[ -r /data/misc/techo5/ssh/authorized_keys ] && cat /data/misc/techo5/ssh/authorized_keys >> /root/.ssh/authorized_keys
+	chmod 700 /root /root/.ssh 2>/dev/null; chmod 600 /root/.ssh/authorized_keys 2>/dev/null
+	# The image published with releases has no key: with none on userdata either, nobody could log
+	# in, so SSH stays closed and the USB serial console is the way in.
+	if [ -s /root/.ssh/authorized_keys ]; then
+		t5_dropbear $LOGDIR/dropbear -s
+	else
+		crumb "ssh: no key in the image or on userdata; USB serial console only"
+	fi
+	t5_ntp
+
+	# The daemon, from the same place as the vendor tree, so a rescue boot still answers.
+	DAEMON=
+	for f in ${VENDOR%/vendor}/usr/local/bin/techo5 ${VENDOR%/vendor}/bin/techo5 \
+		/store/slots/$(cat /store/active 2>/dev/null)/usr/local/bin/techo5 /store/slots/a/usr/local/bin/techo5 /store/slots/b/usr/local/bin/techo5; do
+		[ -x "$f" ] && { DAEMON=$f; break; }
+	done
+	if [ -n "$DAEMON" ]; then
+		killall fbprobe 2>/dev/null
+		mkdir -p /data/misc/techo5/models
+		# TECHO5_RESCUE: the daemon leaves the hardware watchdog alone, as nothing here restarts it.
+		(TECHO5_RESCUE=1 setsid $DAEMON run >> $LOGDIR/techo5.log 2>&1 &)
+		sleep 3
+		if pidof techo5 >/dev/null; then
+			crumb "daemon running from $DAEMON (pid $(pidof techo5)); staying up"
+		else
+			crumb "daemon failed to start: $(tail -2 $LOGDIR/techo5.log | tr '\n' ' ')"
+		fi
+	fi
+	# The daemon takes the panel when it starts, so this only matters when there is none: the screen
+	# is still ours, and now there is an address worth putting on it.
+	pidof techo5 >/dev/null || rescue_screen "SSH or look here: $IP"
+	touch /tmp/stay
+}
+network_up
+
+snapshot
+crumb "rescue ready; reboot in ${STAY_MINUTES} min unless /tmp/stay exists"
+
+i=0
+while true; do
+	sleep 30
+	i=$((i+1))
+	[ -e /tmp/network-up ] || { IP=$(t5_ip); network_up; }
+	snapshot
+	[ -e /tmp/stay ] && continue
+	if [ $((i*30)) -ge $((STAY_MINUTES*60)) ]; then
+		crumb "no network after ${STAY_MINUTES} min; rebooting"
+		sync
+		umount /store /android /data 2>/dev/null
+		$BB reboot -f
+	fi
+done

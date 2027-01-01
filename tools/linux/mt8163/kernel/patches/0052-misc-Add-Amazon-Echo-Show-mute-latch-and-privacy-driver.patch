@@ -1,0 +1,1238 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 00:00:00 +0000
+Subject: [PATCH] misc: Add Amazon Echo Show mute latch and privacy driver
+
+Add a unified, hardened mainline driver (CONFIG_AMAZON_GATING) supporting
+both hardware microphone and camera privacy latch designs across Amazon
+Echo Show devices:
+
+1. "amazon,gpio-privacy" and "gpio-privacy" (Echo Show 5 2nd gen "cronos",
+   Silego latch), exposing /sys/devices/platform/gpio-privacy/{state,
+   enable}, "gpio-privacy-state" (SW_MUTE_DEVICE), and
+   "gpio-privacy-button" (KEY_POWER) with post-release auto-toggle enable
+   pulsing.
+
+2. "amazon,gating" and "amazon-gating" (Echo Show 5 1st gen "checkers"
+   and Echo Show 8 1st gen "crown"), exposing
+   /sys/devices/platform/amazon-gating/{state,enable} and "gating"
+   (KEY_POWER), preserving short-press unlatch catch-up, boot-time
+   hardware latch seeding, and race-free gating_hw_state() plus static
+   SRCU state notifications across all Show boards.
+
+Both modes enforce read-only state (0444), write-only one-way enable
+(0200, rejecting software unmute attempts with -EINVAL),
+suppress_bind_attrs, and ordered IRQ-before-workqueue teardown.
+
+Origin: Amazon Echo Show 5 GPL kernel + TECHO5 checkers-0001..0003
+Credit: Amazon Technologies, Inc. (gating.c, gpio_privacy.c)
+Credit: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A3)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/Documentation/devicetree/bindings/misc/amazon,gating.yaml b/Documentation/devicetree/bindings/misc/amazon,gating.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/misc/amazon,gating.yaml
+@@ -0,0 +1,202 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/misc/amazon,gating.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Amazon Echo Show Hardware Mute Latch and Privacy Controller
++
++maintainers:
++  - HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
++
++description: |
++  Amazon Echo Show devices isolate microphone and camera power behind a
++  one-way hardware privacy latch. Software may pulse the enable GPIO to engage
++  privacy mode (muting microphones and camera), while only a physical button
++  press on the unit can unlatch the circuit.
++
++  Two hardware variants are supported:
++  - "amazon,gating" / "amazon-gating" (Echo Show 5 1st gen, Echo Show 8 1st
++    gen), with top-level state-gpios and enable-gpios and an input_event child
++    node for the mute button.
++  - "amazon,gpio-privacy" / "gpio-privacy" (Echo Show 5 2nd gen Silego latch),
++    with a top-level enable GPIO, pulse/auto-toggle timing properties, and
++    state_event plus button_event child nodes.
++
++properties:
++  compatible:
++    enum:
++      - amazon,gating
++      - amazon-gating
++      - amazon,gpio-privacy
++      - gpio-privacy
++
++  enable-gpios:
++    description: Output GPIO pulsed active to engage the hardware mute latch.
++    maxItems: 1
++
++  enable-gpio:
++    deprecated: true
++    description: Legacy alias for enable-gpios used on gpio-privacy boards.
++    maxItems: 1
++
++  state-gpios:
++    description: Input GPIO reporting hardware mute latch state on gating boards.
++    maxItems: 1
++
++  enable-gpio-toggle-duration:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    default: 0
++    description: |
++      Duration in milliseconds to hold enable-gpios active when engaging the
++      mute latch in gpio-privacy mode. When 0, poll the state GPIO instead.
++
++  auto-toggle-enable-gpio-time:
++    $ref: /schemas/types.yaml#/definitions/int32
++    default: -1
++    description: |
++      Delay in milliseconds after releasing an unmuted button press before
++      automatically pulsing enable-gpios in gpio-privacy mode (-1 disables).
++
++  privacy-event-max-press-duration:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    default: 0
++    description: |
++      Maximum press duration in milliseconds treated as a mute toggle rather
++      than a long-press power event in gpio-privacy mode (0 means unlimited).
++
++  input_event:
++    type: object
++    additionalProperties: false
++    description: Mute button input subnode for amazon-gating boards.
++
++    properties:
++      label:
++        $ref: /schemas/types.yaml#/definitions/string
++
++      gpios:
++        maxItems: 1
++
++      linux,input-type:
++        $ref: /schemas/types.yaml#/definitions/uint32
++        default: 1
++
++      linux,code:
++        $ref: /schemas/types.yaml#/definitions/uint32
++
++      debounce-interval:
++        $ref: /schemas/types.yaml#/definitions/uint32
++        default: 5
++
++      wakeup-source:
++        type: boolean
++
++    required:
++      - gpios
++      - linux,code
++
++  state_event:
++    type: object
++    additionalProperties: false
++    description: Hardware mute latch state switch subnode for gpio-privacy boards.
++
++    properties:
++      label:
++        $ref: /schemas/types.yaml#/definitions/string
++
++      gpios:
++        maxItems: 1
++
++      linux,input-type:
++        $ref: /schemas/types.yaml#/definitions/uint32
++        default: 5
++
++      linux,code:
++        $ref: /schemas/types.yaml#/definitions/uint32
++
++    required:
++      - gpios
++      - linux,code
++
++  button_event:
++    type: object
++    additionalProperties: false
++    description: Mute button input subnode for gpio-privacy boards.
++
++    properties:
++      label:
++        $ref: /schemas/types.yaml#/definitions/string
++
++      gpios:
++        maxItems: 1
++
++      linux,input-type:
++        $ref: /schemas/types.yaml#/definitions/uint32
++        default: 1
++
++      linux,code:
++        $ref: /schemas/types.yaml#/definitions/uint32
++
++      debounce-interval:
++        $ref: /schemas/types.yaml#/definitions/uint32
++        default: 5
++
++      wakeup-source:
++        type: boolean
++
++    required:
++      - gpios
++      - linux,code
++
++required:
++  - compatible
++
++additionalProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/gpio/gpio.h>
++    #include <dt-bindings/input/input.h>
++
++    amazon-gating {
++        compatible = "amazon,gating";
++        state-gpios = <&pio 48 GPIO_ACTIVE_LOW>;
++        enable-gpios = <&pio 27 GPIO_ACTIVE_HIGH>;
++
++        input_event {
++            label = "mute";
++            linux,code = <KEY_POWER>;
++            debounce-interval = <50>;
++            wakeup-source;
++            gpios = <&pio 47 GPIO_ACTIVE_HIGH>;
++        };
++    };
++
++  - |
++    #include <dt-bindings/gpio/gpio.h>
++    #include <dt-bindings/input/input.h>
++
++    gpio-privacy {
++        compatible = "amazon,gpio-privacy";
++        enable-gpios = <&pio 27 GPIO_ACTIVE_HIGH>;
++        enable-gpio-toggle-duration = <1000>;
++        auto-toggle-enable-gpio-time = <50>;
++        privacy-event-max-press-duration = <3000>;
++
++        state_event {
++            label = "mute state";
++            linux,input-type = <EV_SW>;
++            linux,code = <SW_MUTE_DEVICE>;
++            gpios = <&pio 48 GPIO_ACTIVE_LOW>;
++        };
++
++        button_event {
++            label = "power button";
++            linux,input-type = <EV_KEY>;
++            linux,code = <KEY_POWER>;
++            debounce-interval = <50>;
++            wakeup-source;
++            gpios = <&pio 47 GPIO_ACTIVE_LOW>;
++        };
++    };
++...
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -644,6 +644,18 @@ config MCHP_LAN966X_PCI
+ 	    - lan966x-miim (MDIO_MSCC_MIIM)
+ 	    - lan966x-switch (LAN966X_SWITCH)
+ 
++config AMAZON_GATING
++	tristate "Amazon Echo Show hardware mute latch and privacy driver"
++	depends on GPIOLIB && INPUT && OF && SYSFS
++	help
++	  Say Y here to support the hardware privacy mute latch, mute status
++	  input, and mute button on Amazon Echo Show devices, covering both the
++	  gpio-privacy (Silego latch, Echo Show 5 2nd gen) and amazon-gating
++	  (Echo Show 5 1st gen and Echo Show 8 1st gen) designs.
++
++	  To compile this driver as a module, choose M here: the module will
++	  be called amazon_gating.
++
+ source "drivers/misc/c2port/Kconfig"
+ source "drivers/misc/eeprom/Kconfig"
+ source "drivers/misc/cb710/Kconfig"
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -75,3 +75,4 @@ obj-$(CONFIG_MCHP_LAN966X_PCI)	+= lan966x-pci.o
+ obj-y				+= keba/
+ obj-y				+= amd-sbi/
+ obj-$(CONFIG_MISC_RP1)		+= rp1/
++obj-$(CONFIG_AMAZON_GATING)	+= amazon_gating.o
+diff --git a/drivers/misc/amazon_gating.c b/drivers/misc/amazon_gating.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/misc/amazon_gating.c
+@@ -0,0 +1,909 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Amazon Echo Show hardware mute latch and privacy button driver.
++ *
++ * Supports both hardware privacy latch designs used across Echo Show models:
++ * - "amazon,gpio-privacy" / "gpio-privacy" (Echo Show 5 2nd gen Silego latch)
++ * - "amazon,gating" / "amazon-gating" (Echo Show 5 1st gen, Echo Show 8 1st gen)
++ *
++ * Derived from Amazon's GPLv2 drivers/misc/gating.c and
++ * drivers/input/keyboard/gpio_privacy.c (Copyright 2018 Amazon Technologies,
++ * Inc.), ported to modern gpiod/fwnode APIs and hardened for mainline Linux.
++ */
++
++#include <linux/atomic.h>
++#include <linux/delay.h>
++#include <linux/device.h>
++#include <linux/err.h>
++#include <linux/gpio/consumer.h>
++#include <linux/input.h>
++#include <linux/interrupt.h>
++#include <linux/jiffies.h>
++#include <linux/kernel.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/notifier.h>
++#include <linux/platform_device.h>
++#include <linux/pm.h>
++#include <linux/pm_wakeup.h>
++#include <linux/property.h>
++#include <linux/sysfs.h>
++#include <linux/workqueue.h>
++#include <misc/gating.h>
++
++#define AMAZON_GATING_DEFAULT_DEBOUNCE_MS	5
++#define AMAZON_GATING_LONG_PRESS_MS		500
++#define AMAZON_GATING_WAIT_STEPS		1000
++#define AMAZON_PRIVACY_WAIT_STEPS		100
++
++enum amazon_gating_mode {
++	AMAZON_GATING_MODE_GATING = 1,
++	AMAZON_GATING_MODE_PRIVACY = 2,
++};
++
++struct amazon_gating_priv {
++	struct device *dev;
++	enum amazon_gating_mode mode;
++
++	struct gpio_desc *state_gpio;
++	struct gpio_desc *enable_gpio;
++	struct gpio_desc *button_gpio;
++
++	int state_irq;
++	int button_irq;
++
++	/* Protects cur_state, req_state, button press state, and pulse flags */
++	struct mutex mutex;
++	/* Serializes enable_gpio pulses in gpio-privacy mode */
++	struct mutex pulse_lock;
++	/* Serializes SRCU state change notifications in gpio-privacy mode */
++	struct mutex notify_lock;
++
++	enum gating_state cur_state;
++	enum gating_state req_state;
++	enum gating_state notified_state;
++
++	/* gpio-privacy timing parameters and Silego latch state */
++	u32 toggle_duration_ms;
++	s32 auto_toggle_ms;
++	u32 max_press_ms;
++	bool desire_mute_on_release;
++	bool auto_toggle_pending;
++	bool pulse_in_flight;
++
++	/* Input subdevices and button debounce state */
++	struct input_dev *state_input;
++	u32 state_input_type;
++	u32 state_code;
++
++	struct input_dev *button_input;
++	u32 button_input_type;
++	u32 button_code;
++	u32 debounce_ms;
++	bool wakeup_capable;
++	int last_button_event;
++	bool button_press_seen;
++	unsigned long last_press_jiffies;
++
++	struct work_struct state_work;
++	struct work_struct priv_update;
++	struct delayed_work button_work;
++	struct delayed_work auto_toggle_work;
++};
++
++SRCU_NOTIFIER_HEAD_STATIC(amazon_gating_nh);
++static struct amazon_gating_priv *gating_hw_priv;
++
++int register_gating_state_notifier(struct notifier_block *nb)
++{
++	return srcu_notifier_chain_register(&amazon_gating_nh, nb);
++}
++EXPORT_SYMBOL_GPL(register_gating_state_notifier);
++
++int unregister_gating_state_notifier(struct notifier_block *nb)
++{
++	return srcu_notifier_chain_unregister(&amazon_gating_nh, nb);
++}
++EXPORT_SYMBOL_GPL(unregister_gating_state_notifier);
++
++int gating_hw_state(void)
++{
++	struct amazon_gating_priv *priv;
++	int state;
++
++	/* Pairs with smp_store_release() at end of probe and start of remove */
++	priv = smp_load_acquire(&gating_hw_priv);
++	if (!priv)
++		return -ENODEV;
++
++	mutex_lock(&priv->mutex);
++	if (priv->cur_state == ONGOING || priv->req_state == GATED ||
++	    priv->pulse_in_flight || priv->auto_toggle_pending) {
++		state = GATED;
++	} else {
++		state = gpiod_get_value_cansleep(priv->state_gpio);
++		if (state > 0)
++			state = GATED;
++	}
++	mutex_unlock(&priv->mutex);
++
++	return state;
++}
++EXPORT_SYMBOL_GPL(gating_hw_state);
++
++static void amazon_privacy_notify(struct amazon_gating_priv *priv,
++				  enum gating_state state)
++{
++	int ret;
++
++	mutex_lock(&priv->notify_lock);
++	if (priv->notified_state != state) {
++		priv->notified_state = state;
++		ret = srcu_notifier_call_chain(&amazon_gating_nh, state, NULL);
++		if (ret == NOTIFY_BAD)
++			dev_err(priv->dev,
++				"privacy state notification failed: %d\n", ret);
++	}
++	mutex_unlock(&priv->notify_lock);
++}
++
++static int amazon_privacy_pulse_enable(struct amazon_gating_priv *priv)
++{
++	enum gating_state cur_state;
++	int hw_val, i, ret = 0;
++
++	mutex_lock(&priv->pulse_lock);
++
++	mutex_lock(&priv->mutex);
++	priv->pulse_in_flight = true;
++	priv->auto_toggle_pending = false;
++	mutex_unlock(&priv->mutex);
++
++	amazon_privacy_notify(priv, GATED);
++
++	gpiod_set_value_cansleep(priv->enable_gpio, 1);
++
++	if (priv->toggle_duration_ms > 0) {
++		if (priv->toggle_duration_ms < 20)
++			usleep_range(priv->toggle_duration_ms * 1000,
++				     priv->toggle_duration_ms * 1000 + 100);
++		else
++			msleep(priv->toggle_duration_ms);
++	} else {
++		for (i = 0; i < AMAZON_PRIVACY_WAIT_STEPS; i++) {
++			if (gpiod_get_value_cansleep(priv->state_gpio) > 0)
++				break;
++			usleep_range(1000, 1100);
++		}
++		if (i == AMAZON_PRIVACY_WAIT_STEPS)
++			ret = -ETIMEDOUT;
++	}
++
++	gpiod_set_value_cansleep(priv->enable_gpio, 0);
++
++	hw_val = gpiod_get_value_cansleep(priv->state_gpio);
++	cur_state = (hw_val == UNGATED) ? UNGATED : GATED;
++
++	mutex_lock(&priv->mutex);
++	priv->cur_state = cur_state;
++	priv->pulse_in_flight = false;
++	mutex_unlock(&priv->mutex);
++
++	amazon_privacy_notify(priv, cur_state);
++
++	mutex_unlock(&priv->pulse_lock);
++
++	return ret;
++}
++
++static void amazon_privacy_auto_toggle_work(struct work_struct *work)
++{
++	struct amazon_gating_priv *priv =
++		container_of(work, struct amazon_gating_priv,
++			     auto_toggle_work.work);
++	int ret;
++
++	ret = amazon_privacy_pulse_enable(priv);
++	if (ret)
++		dev_err(priv->dev, "auto-toggle enable pulse failed: %d\n",
++			ret);
++}
++
++static void amazon_privacy_state_work(struct work_struct *work)
++{
++	struct amazon_gating_priv *priv =
++		container_of(work, struct amazon_gating_priv, state_work);
++	enum gating_state cur_state;
++	int val;
++
++	val = gpiod_get_value_cansleep(priv->state_gpio);
++	if (val < 0) {
++		dev_err_ratelimited(priv->dev,
++				    "privacy state GPIO read failed: %d\n",
++				    val);
++		return;
++	}
++
++	cur_state = val ? GATED : UNGATED;
++
++	mutex_lock(&priv->mutex);
++	priv->cur_state = cur_state;
++	mutex_unlock(&priv->mutex);
++
++	input_event(priv->state_input, priv->state_input_type,
++		    priv->state_code, cur_state == GATED ? 1 : 0);
++	input_sync(priv->state_input);
++
++	amazon_privacy_notify(priv, cur_state);
++}
++
++static int amazon_gating_pulse_latch(struct amazon_gating_priv *priv)
++{
++	int i;
++
++	gpiod_set_value_cansleep(priv->enable_gpio, 1);
++
++	for (i = 0; i < AMAZON_GATING_WAIT_STEPS; i++) {
++		if (gpiod_get_value_cansleep(priv->state_gpio) > 0)
++			break;
++		usleep_range(1000, 1100);
++	}
++
++	gpiod_set_value_cansleep(priv->enable_gpio, 0);
++
++	return (i == AMAZON_GATING_WAIT_STEPS) ? -ETIMEDOUT : 0;
++}
++
++static void amazon_gating_update_work(struct work_struct *work)
++{
++	struct amazon_gating_priv *priv =
++		container_of(work, struct amazon_gating_priv, priv_update);
++	enum gating_state cur_state, req_state;
++	int ret;
++
++	mutex_lock(&priv->mutex);
++	req_state = priv->req_state;
++	mutex_unlock(&priv->mutex);
++
++	ret = srcu_notifier_call_chain(&amazon_gating_nh, req_state, NULL);
++	if (ret == NOTIFY_BAD) {
++		dev_err(priv->dev, "gating notification failed: %d\n", ret);
++		goto skip;
++	}
++
++	if (req_state == GATED) {
++		ret = amazon_gating_pulse_latch(priv);
++		if (ret)
++			dev_err(priv->dev,
++				"failed to engage hardware mute latch: %d\n",
++				ret);
++	}
++
++skip:
++	/*
++	 * Fail closed to GATED if the pin cannot be read: an UNGATED
++	 * notification re-enables microphones/camera and requires a confirmed
++	 * released pin.
++	 */
++	ret = gpiod_get_value_cansleep(priv->state_gpio);
++	cur_state = (ret == UNGATED) ? UNGATED : GATED;
++
++	if (cur_state != req_state) {
++		ret = srcu_notifier_call_chain(&amazon_gating_nh, cur_state,
++					       NULL);
++		if (ret == NOTIFY_BAD)
++			dev_err(priv->dev, "gating notification failed: %d\n",
++				ret);
++	}
++
++	mutex_lock(&priv->mutex);
++	priv->cur_state = cur_state;
++	priv->req_state = NONE;
++	mutex_unlock(&priv->mutex);
++}
++
++static void amazon_handle_privacy_button(struct amazon_gating_priv *priv,
++					 bool pressed)
++{
++	unsigned long press_jiffies;
++	bool desire_mute;
++	int hw_val;
++
++	hw_val = gpiod_get_value_cansleep(priv->state_gpio);
++
++	if (pressed) {
++		/*
++		 * On the Silego latch, pressing the button while muted releases
++		 * the latch immediately in hardware, so record on press whether
++		 * the unit started unmuted and therefore wants a mute pulse on
++		 * release.
++		 */
++		mutex_lock(&priv->mutex);
++		priv->last_press_jiffies = jiffies;
++		priv->button_press_seen = true;
++		priv->desire_mute_on_release = (hw_val == UNGATED &&
++						!priv->pulse_in_flight &&
++						!priv->auto_toggle_pending);
++		mutex_unlock(&priv->mutex);
++		return;
++	}
++
++	mutex_lock(&priv->mutex);
++	press_jiffies = priv->last_press_jiffies;
++	desire_mute = priv->button_press_seen && priv->desire_mute_on_release;
++	priv->button_press_seen = false;
++	priv->desire_mute_on_release = false;
++
++	if (desire_mute && priv->max_press_ms > 0 &&
++	    time_after(jiffies,
++		       press_jiffies + msecs_to_jiffies(priv->max_press_ms)))
++		desire_mute = false;
++
++	if (desire_mute && priv->auto_toggle_ms >= 0)
++		priv->auto_toggle_pending = true;
++	mutex_unlock(&priv->mutex);
++
++	if (desire_mute && priv->auto_toggle_ms >= 0)
++		schedule_delayed_work(&priv->auto_toggle_work,
++				      msecs_to_jiffies(priv->auto_toggle_ms));
++}
++
++static void amazon_handle_gating_button(struct amazon_gating_priv *priv,
++					bool pressed)
++{
++	unsigned long deadline;
++	int hw_val;
++
++	if (pressed) {
++		mutex_lock(&priv->mutex);
++		priv->last_press_jiffies = jiffies;
++		priv->button_press_seen = true;
++		mutex_unlock(&priv->mutex);
++		return;
++	}
++
++	mutex_lock(&priv->mutex);
++	if (!priv->button_press_seen) {
++		mutex_unlock(&priv->mutex);
++		return;
++	}
++	deadline = priv->last_press_jiffies +
++		   msecs_to_jiffies(AMAZON_GATING_LONG_PRESS_MS);
++	priv->button_press_seen = false;
++	mutex_unlock(&priv->mutex);
++
++	if (time_before(jiffies, deadline)) {
++		/*
++		 * Short press (< 500 ms): when unmuted, only emit KEY_POWER so
++		 * userspace (echod) engages enable. When muted, hardware
++		 * releases the latch on any press; catch up cur_state and
++		 * notify in-kernel listeners once the pin reads UNGATED.
++		 */
++		flush_work(&priv->priv_update);
++
++		mutex_lock(&priv->mutex);
++		if (gpiod_get_value_cansleep(priv->state_gpio) != UNGATED ||
++		    priv->cur_state != GATED || priv->req_state != NONE) {
++			mutex_unlock(&priv->mutex);
++			return;
++		}
++		priv->cur_state = UNGATED;
++		priv->req_state = UNGATED;
++		mutex_unlock(&priv->mutex);
++
++		schedule_work(&priv->priv_update);
++		return;
++	}
++
++	cancel_work_sync(&priv->priv_update);
++
++	hw_val = gpiod_get_value_cansleep(priv->state_gpio);
++	if (hw_val < 0 || hw_val == GATED)
++		return;
++
++	mutex_lock(&priv->mutex);
++	if (priv->req_state == GATED) {
++		priv->cur_state = UNGATED;
++		priv->req_state = NONE;
++		mutex_unlock(&priv->mutex);
++		return;
++	}
++
++	if (priv->cur_state == UNGATED) {
++		priv->cur_state = ONGOING;
++		priv->req_state = GATED;
++	} else {
++		priv->cur_state = UNGATED;
++		priv->req_state = UNGATED;
++	}
++	mutex_unlock(&priv->mutex);
++
++	schedule_work(&priv->priv_update);
++}
++
++static void amazon_gating_handle_button(struct amazon_gating_priv *priv,
++					bool pressed)
++{
++	if (priv->mode == AMAZON_GATING_MODE_PRIVACY)
++		amazon_handle_privacy_button(priv, pressed);
++	else
++		amazon_handle_gating_button(priv, pressed);
++}
++
++static void amazon_gating_button_work(struct work_struct *work)
++{
++	struct amazon_gating_priv *priv =
++		container_of(work, struct amazon_gating_priv, button_work.work);
++	int value;
++
++	value = gpiod_get_value_cansleep(priv->button_gpio);
++	if (unlikely(value < 0)) {
++		dev_warn_ratelimited(priv->dev,
++				     "mute button GPIO read failed: %d\n",
++				     value);
++		value = !priv->last_button_event;
++	} else {
++		value = !!value;
++	}
++
++	if (priv->last_button_event == value) {
++		/*
++		 * A rapid tap inside the debounce interval collapsed the
++		 * intermediate edge; synthesize the missed transition first so
++		 * both kernel latch tracking and userspace receive a full tap.
++		 */
++		amazon_gating_handle_button(priv, !value);
++		input_event(priv->button_input, priv->button_input_type,
++			    priv->button_code, !value);
++		input_sync(priv->button_input);
++	} else {
++		priv->last_button_event = value;
++	}
++
++	amazon_gating_handle_button(priv, value);
++	input_event(priv->button_input, priv->button_input_type,
++		    priv->button_code, value);
++	input_sync(priv->button_input);
++
++	if (priv->wakeup_capable)
++		pm_relax(priv->dev);
++}
++
++static irqreturn_t amazon_privacy_state_irq(int irq, void *data)
++{
++	struct amazon_gating_priv *priv = data;
++
++	schedule_work(&priv->state_work);
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t amazon_gating_button_irq(int irq, void *data)
++{
++	struct amazon_gating_priv *priv = data;
++
++	if (priv->wakeup_capable)
++		pm_stay_awake(priv->dev);
++
++	mod_delayed_work(system_wq, &priv->button_work,
++			 msecs_to_jiffies(priv->debounce_ms));
++	return IRQ_HANDLED;
++}
++
++static ssize_t state_show(struct device *dev, struct device_attribute *attr,
++			  char *buf)
++{
++	struct amazon_gating_priv *priv = dev_get_drvdata(dev);
++	int state;
++
++	mutex_lock(&priv->mutex);
++	if (priv->mode == AMAZON_GATING_MODE_GATING &&
++	    priv->cur_state == ONGOING) {
++		state = ONGOING;
++	} else {
++		state = gpiod_get_value_cansleep(priv->state_gpio);
++		if (state > 0)
++			state = GATED;
++	}
++	mutex_unlock(&priv->mutex);
++
++	if (state < 0)
++		return state;
++
++	return sysfs_emit(buf, "%d\n", state);
++}
++static DEVICE_ATTR_RO(state);
++
++static ssize_t enable_store(struct device *dev, struct device_attribute *attr,
++			    const char *buf, size_t count)
++{
++	struct amazon_gating_priv *priv = dev_get_drvdata(dev);
++	int val, ret;
++
++	ret = kstrtoint(buf, 10, &val);
++	if (ret)
++		return ret;
++
++	/* Software can engage hardware privacy mode, never clear it. */
++	if (val <= 0)
++		return -EINVAL;
++
++	if (priv->mode == AMAZON_GATING_MODE_PRIVACY) {
++		ret = amazon_privacy_pulse_enable(priv);
++		if (ret)
++			return ret;
++		return count;
++	}
++
++	cancel_work_sync(&priv->priv_update);
++
++	mutex_lock(&priv->mutex);
++	priv->cur_state = ONGOING;
++	priv->req_state = GATED;
++	mutex_unlock(&priv->mutex);
++
++	schedule_work(&priv->priv_update);
++
++	return count;
++}
++static DEVICE_ATTR_WO(enable);
++
++static struct attribute *amazon_gating_attrs[] = {
++	&dev_attr_state.attr,
++	&dev_attr_enable.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(amazon_gating);
++
++static int amazon_gating_parse_button_child(struct device *dev,
++					    struct amazon_gating_priv *priv,
++					    const char *child_name,
++					    const char *gpio_label)
++{
++	struct fwnode_handle *child;
++	int ret;
++
++	child = device_get_named_child_node(dev, child_name);
++	if (!child)
++		return dev_err_probe(dev, -EINVAL,
++				     "missing %s child node\n", child_name);
++
++	priv->button_gpio = devm_fwnode_gpiod_get(dev, child, NULL, GPIOD_IN,
++						  gpio_label);
++	if (IS_ERR(priv->button_gpio)) {
++		ret = dev_err_probe(dev, PTR_ERR(priv->button_gpio),
++				    "failed to get %s GPIO\n", child_name);
++		goto out_put;
++	}
++
++	priv->button_input_type = EV_KEY;
++	fwnode_property_read_u32(child, "linux,input-type",
++				 &priv->button_input_type);
++
++	priv->button_code = KEY_POWER;
++	fwnode_property_read_u32(child, "linux,code", &priv->button_code);
++
++	priv->debounce_ms = AMAZON_GATING_DEFAULT_DEBOUNCE_MS;
++	fwnode_property_read_u32(child, "debounce-interval",
++				 &priv->debounce_ms);
++
++	priv->wakeup_capable = fwnode_property_read_bool(child,
++							 "wakeup-source");
++	ret = 0;
++
++out_put:
++	fwnode_handle_put(child);
++	return ret;
++}
++
++static int amazon_privacy_parse_dt(struct device *dev,
++				   struct amazon_gating_priv *priv)
++{
++	struct fwnode_handle *child;
++	u32 auto_toggle_raw;
++	int ret;
++
++	priv->enable_gpio = devm_gpiod_get(dev, "enable", GPIOD_OUT_LOW);
++	if (IS_ERR(priv->enable_gpio))
++		return dev_err_probe(dev, PTR_ERR(priv->enable_gpio),
++				     "failed to get enable GPIO\n");
++
++	priv->toggle_duration_ms = 0;
++	device_property_read_u32(dev, "enable-gpio-toggle-duration",
++				 &priv->toggle_duration_ms);
++
++	priv->auto_toggle_ms = -1;
++	if (!device_property_read_u32(dev, "auto-toggle-enable-gpio-time",
++				      &auto_toggle_raw))
++		priv->auto_toggle_ms = (s32)auto_toggle_raw;
++
++	priv->max_press_ms = 0;
++	device_property_read_u32(dev, "privacy-event-max-press-duration",
++				 &priv->max_press_ms);
++
++	child = device_get_named_child_node(dev, "state_event");
++	if (!child)
++		return dev_err_probe(dev, -EINVAL,
++				     "missing state_event child node\n");
++
++	priv->state_gpio = devm_fwnode_gpiod_get(dev, child, NULL, GPIOD_IN,
++						 "privacy-state");
++	if (IS_ERR(priv->state_gpio)) {
++		ret = dev_err_probe(dev, PTR_ERR(priv->state_gpio),
++				    "failed to get state_event GPIO\n");
++		fwnode_handle_put(child);
++		return ret;
++	}
++
++	priv->state_input_type = EV_SW;
++	fwnode_property_read_u32(child, "linux,input-type",
++				 &priv->state_input_type);
++
++	priv->state_code = SW_MUTE_DEVICE;
++	fwnode_property_read_u32(child, "linux,code", &priv->state_code);
++	fwnode_handle_put(child);
++
++	return amazon_gating_parse_button_child(dev, priv, "button_event",
++						"privacy-button");
++}
++
++static int amazon_gating_parse_dt(struct device *dev,
++				  struct amazon_gating_priv *priv)
++{
++	priv->state_gpio = devm_gpiod_get(dev, "state", GPIOD_IN);
++	if (IS_ERR(priv->state_gpio))
++		return dev_err_probe(dev, PTR_ERR(priv->state_gpio),
++				     "failed to get state GPIO\n");
++
++	priv->enable_gpio = devm_gpiod_get(dev, "enable", GPIOD_OUT_LOW);
++	if (IS_ERR(priv->enable_gpio))
++		return dev_err_probe(dev, PTR_ERR(priv->enable_gpio),
++				     "failed to get enable GPIO\n");
++
++	return amazon_gating_parse_button_child(dev, priv, "input_event",
++						"gating-button");
++}
++
++static void amazon_gating_cancel_works(void *data)
++{
++	struct amazon_gating_priv *priv = data;
++
++	cancel_delayed_work_sync(&priv->button_work);
++	cancel_delayed_work_sync(&priv->auto_toggle_work);
++	cancel_work_sync(&priv->state_work);
++	cancel_work_sync(&priv->priv_update);
++
++	if (priv->wakeup_capable)
++		pm_relax(priv->dev);
++}
++
++static int amazon_gating_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct amazon_gating_priv *priv;
++	enum amazon_gating_mode mode;
++	int hw_val, ret;
++
++	mode = (uintptr_t)device_get_match_data(dev);
++	if (!mode)
++		return -ENODEV;
++
++	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++
++	priv->dev = dev;
++	priv->mode = mode;
++	priv->state_irq = -EINVAL;
++	priv->button_irq = -EINVAL;
++	mutex_init(&priv->mutex);
++	mutex_init(&priv->pulse_lock);
++	mutex_init(&priv->notify_lock);
++	INIT_WORK(&priv->state_work, amazon_privacy_state_work);
++	INIT_WORK(&priv->priv_update, amazon_gating_update_work);
++	INIT_DELAYED_WORK(&priv->button_work, amazon_gating_button_work);
++	INIT_DELAYED_WORK(&priv->auto_toggle_work,
++			  amazon_privacy_auto_toggle_work);
++
++	platform_set_drvdata(pdev, priv);
++
++	if (mode == AMAZON_GATING_MODE_PRIVACY)
++		ret = amazon_privacy_parse_dt(dev, priv);
++	else
++		ret = amazon_gating_parse_dt(dev, priv);
++	if (ret)
++		return ret;
++
++	/*
++	 * Hardware privacy state survives reboots; seed cur_state from the
++	 * hardware pin and fail closed to GATED if the initial read fails.
++	 */
++	hw_val = gpiod_get_value_cansleep(priv->state_gpio);
++	if (hw_val < 0) {
++		dev_warn(dev, "initial state GPIO read failed (%d), assuming GATED\n",
++			 hw_val);
++		priv->cur_state = GATED;
++	} else {
++		priv->cur_state = hw_val ? GATED : UNGATED;
++	}
++	priv->req_state = NONE;
++	priv->notified_state = priv->cur_state;
++
++	if (mode == AMAZON_GATING_MODE_PRIVACY) {
++		priv->state_input = devm_input_allocate_device(dev);
++		if (!priv->state_input)
++			return -ENOMEM;
++
++		priv->state_input->name = "gpio-privacy-state";
++		priv->state_input->dev.parent = dev;
++		input_set_capability(priv->state_input, priv->state_input_type,
++				     priv->state_code);
++
++		ret = input_register_device(priv->state_input);
++		if (ret)
++			return dev_err_probe(dev, ret,
++					     "failed to register state input\n");
++
++		if (priv->state_input_type == EV_SW &&
++		    priv->cur_state == GATED) {
++			input_event(priv->state_input, EV_SW,
++				    priv->state_code, 1);
++			input_sync(priv->state_input);
++		}
++	}
++
++	priv->button_input = devm_input_allocate_device(dev);
++	if (!priv->button_input)
++		return -ENOMEM;
++
++	priv->button_input->name = (mode == AMAZON_GATING_MODE_PRIVACY) ?
++				   "gpio-privacy-button" : "gating";
++	priv->button_input->dev.parent = dev;
++	input_set_capability(priv->button_input, priv->button_input_type,
++			     priv->button_code);
++
++	ret = input_register_device(priv->button_input);
++	if (ret)
++		return dev_err_probe(dev, ret,
++				     "failed to register button input\n");
++
++	/*
++	 * Register workqueue cleanup before requesting IRQs so devres LIFO
++	 * teardown frees all IRQs before canceling pending works.
++	 */
++	ret = devm_add_action_or_reset(dev, amazon_gating_cancel_works, priv);
++	if (ret)
++		return ret;
++
++	device_init_wakeup(dev, priv->wakeup_capable);
++
++	if (mode == AMAZON_GATING_MODE_PRIVACY) {
++		priv->state_irq = gpiod_to_irq(priv->state_gpio);
++		if (priv->state_irq < 0) {
++			ret = dev_err_probe(dev, priv->state_irq,
++					    "failed to map state GPIO IRQ\n");
++			goto err_wakeup;
++		}
++
++		ret = devm_request_irq(dev, priv->state_irq,
++				       amazon_privacy_state_irq,
++				       IRQF_TRIGGER_RISING |
++				       IRQF_TRIGGER_FALLING,
++				       "gpio-privacy-state", priv);
++		if (ret) {
++			ret = dev_err_probe(dev, ret,
++					    "failed to request state IRQ\n");
++			goto err_wakeup;
++		}
++	}
++
++	priv->button_irq = gpiod_to_irq(priv->button_gpio);
++	if (priv->button_irq < 0) {
++		ret = dev_err_probe(dev, priv->button_irq,
++				    "failed to map button GPIO IRQ\n");
++		goto err_wakeup;
++	}
++
++	ret = devm_request_irq(dev, priv->button_irq, amazon_gating_button_irq,
++			       IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
++			       (mode == AMAZON_GATING_MODE_PRIVACY) ?
++			       "gpio-privacy" : "gating",
++			       priv);
++	if (ret) {
++		ret = dev_err_probe(dev, ret,
++				    "failed to request button IRQ\n");
++		goto err_wakeup;
++	}
++
++	/* Pairs with smp_load_acquire() in gating_hw_state() once initialized */
++	smp_store_release(&gating_hw_priv, priv);
++	return 0;
++
++err_wakeup:
++	device_init_wakeup(dev, false);
++	return ret;
++}
++
++static void amazon_gating_remove(struct platform_device *pdev)
++{
++	struct amazon_gating_priv *priv = platform_get_drvdata(pdev);
++	struct device *dev = &pdev->dev;
++
++	if (READ_ONCE(gating_hw_priv) == priv) {
++		/* Pairs with smp_load_acquire() in gating_hw_state() */
++		smp_store_release(&gating_hw_priv, NULL);
++	}
++
++	device_init_wakeup(dev, false);
++
++	if (priv->state_irq >= 0) {
++		devm_free_irq(dev, priv->state_irq, priv);
++		priv->state_irq = -EINVAL;
++	}
++	if (priv->button_irq >= 0) {
++		devm_free_irq(dev, priv->button_irq, priv);
++		priv->button_irq = -EINVAL;
++	}
++
++	amazon_gating_cancel_works(priv);
++}
++
++static int amazon_gating_suspend(struct device *dev)
++{
++	struct amazon_gating_priv *priv = dev_get_drvdata(dev);
++
++	if (device_may_wakeup(dev) && priv->button_irq >= 0)
++		enable_irq_wake(priv->button_irq);
++
++	return 0;
++}
++
++static int amazon_gating_resume(struct device *dev)
++{
++	struct amazon_gating_priv *priv = dev_get_drvdata(dev);
++
++	if (device_may_wakeup(dev) && priv->button_irq >= 0)
++		disable_irq_wake(priv->button_irq);
++
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(amazon_gating_pm_ops,
++				amazon_gating_suspend, amazon_gating_resume);
++
++static const struct of_device_id amazon_gating_of_match[] = {
++	{
++		.compatible = "amazon,gating",
++		.data = (const void *)AMAZON_GATING_MODE_GATING,
++	},
++	{
++		.compatible = "amazon-gating",
++		.data = (const void *)AMAZON_GATING_MODE_GATING,
++	},
++	{
++		.compatible = "amazon,gpio-privacy",
++		.data = (const void *)AMAZON_GATING_MODE_PRIVACY,
++	},
++	{
++		.compatible = "gpio-privacy",
++		.data = (const void *)AMAZON_GATING_MODE_PRIVACY,
++	},
++	{ }
++};
++MODULE_DEVICE_TABLE(of, amazon_gating_of_match);
++
++static struct platform_driver amazon_gating_driver = {
++	.probe = amazon_gating_probe,
++	.remove = amazon_gating_remove,
++	.driver = {
++		.name = "amazon-gating",
++		.dev_groups = amazon_gating_groups,
++		.of_match_table = amazon_gating_of_match,
++		.pm = pm_sleep_ptr(&amazon_gating_pm_ops),
++		.suppress_bind_attrs = true,
++	},
++};
++module_platform_driver(amazon_gating_driver);
++
++MODULE_DESCRIPTION("Amazon Echo Show hardware mute latch and privacy driver");
++MODULE_LICENSE("GPL");
+diff --git a/include/misc/gating.h b/include/misc/gating.h
+new file mode 100644
+--- /dev/null
++++ b/include/misc/gating.h
+@@ -0,0 +1,50 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Amazon Echo Show hardware mute latch and privacy state interface.
++ *
++ * Derived from Amazon's GPLv2 Echo Show gating header (Copyright 2018 Amazon
++ * Technologies, Inc.) with race-free hardware latch query and SRCU notifier
++ * unregistration for mainline Linux.
++ */
++#ifndef _MISC_GATING_H
++#define _MISC_GATING_H
++
++#include <linux/errno.h>
++#include <linux/notifier.h>
++
++enum gating_state {
++	UNGATED = 0,	/* Hardware gating is OFF (microphones/camera live) */
++	GATED = 1,	/* Hardware gating is ON (microphones/camera cut) */
++	ONGOING = 2,	/* Work is pending to turn ON hardware gating */
++	NONE = 3,	/* No transition pending */
++};
++
++#if IS_ENABLED(CONFIG_AMAZON_GATING)
++int register_gating_state_notifier(struct notifier_block *nb);
++int unregister_gating_state_notifier(struct notifier_block *nb);
++
++/*
++ * Return the current hardware mute latch state: GATED (including while a mute
++ * pulse or auto-toggle is in flight), UNGATED, -ENODEV before probe completes,
++ * or a negative errno if the state GPIO cannot be read. Only UNGATED indicates
++ * that the hardware privacy latch is released.
++ */
++int gating_hw_state(void);
++#else
++static inline int register_gating_state_notifier(struct notifier_block *nb)
++{
++	return -ENODEV;
++}
++
++static inline int unregister_gating_state_notifier(struct notifier_block *nb)
++{
++	return -ENODEV;
++}
++
++static inline int gating_hw_state(void)
++{
++	return -ENODEV;
++}
++#endif
++
++#endif /* _MISC_GATING_H */

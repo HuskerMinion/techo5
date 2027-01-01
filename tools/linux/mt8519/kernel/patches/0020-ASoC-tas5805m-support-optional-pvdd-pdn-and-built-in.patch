@@ -1,0 +1,286 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ASoC: tas5805m: support optional pvdd/pdn and built-in
+ mono-mini PBTL bypass mode
+
+Allow boards with an always-on speaker rail to omit pvdd-supply and treat
+pdn-gpios as optional. When ti,mono-mini is set in DT (and no external DSP
+firmware binary is required), initialize PBTL mono DSP-bypass mode using the
+vendor register sequence and adjust page-0 digital volume (REG_VOL_CTL)
+because DSP coefficient scaling is bypassed in that mode.
+
+Signed-off-by: Louis <louis@dnge.de>
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/sound/soc/codecs/tas5805m.c b/sound/soc/codecs/tas5805m.c
+index 4c32500ee..0107d7ff3 100644
+--- a/sound/soc/codecs/tas5805m.c
++++ b/sound/soc/codecs/tas5805m.c
+@@ -58,6 +58,8 @@
+ #define DCTRL2_MUTE		0x08
+ #define DCTRL2_DIS_DSP		0x10
+ 
++#define TAS5805M_VOLUME_0DB	110
++
+ /* This sequence of register writes must always be sent, prior to the
+  * 5ms delay while we wait for the DSP to boot.
+  */
+@@ -166,11 +168,41 @@ struct tas5805m_priv {
+ 	int				vol[2];
+ 	bool				is_powered;
+ 	bool				is_muted;
++	bool				mono_mini;
++	uint8_t				ana_gain;
+ 
+ 	struct work_struct		work;
+ 	struct mutex			lock;
+ };
+ 
++struct tas5805m_reg_step {
++	uint8_t reg;
++	uint8_t val;
++	unsigned int delay_ms;
++};
++
++static const struct tas5805m_reg_step tas5805m_mono_mini_seq[] = {
++	{ REG_PAGE, 0x00, 0 }, { REG_BOOK, 0x00, 0 }, { REG_DEVICE_CTRL_2, DCTRL2_MODE_HIZ, 2 },
++	{ REG_PAGE, 0x00, 0 }, { REG_BOOK, 0x00, 0 }, { 0x01, 0x11, 20 },
++	{ REG_PAGE, 0x00, 0 }, { REG_BOOK, 0x00, 0 }, { REG_DEVICE_CTRL_2, DCTRL2_MODE_HIZ, 2 },
++	{ REG_PAGE, 0x00, 0 }, { REG_BOOK, 0x00, 0 }, { REG_DEVICE_CTRL_2, DCTRL2_MODE_DEEP_SLEEP, 20 },
++	{ REG_PAGE, 0x00, 0 }, { REG_BOOK, 0x00, 0 }, { REG_DEVICE_CTRL_2, DCTRL2_MODE_HIZ, 2 },
++	{ REG_PAGE, 0x00, 0 }, { REG_BOOK, 0x00, 0 },
++	{ 0x50, 0x04, 0 }, /* Auto mute off */
++	{ 0x53, 0x60, 0 }, /* 175 kHz bandwidth */
++	{ REG_AGAIN, 0x10, 0 }, /* Analog gain -8 dB default */
++	{ REG_DEVICE_CTRL_1, 0x04, 0 }, /* PBTL mode */
++	{ 0x5d, 0x98, 0 }, /* Dither off, DEM on */
++	{ 0x66, 0x07, 0 }, /* DSP bypass */
++	{ REG_SAP_CTRL_1, 0x03, 0 }, /* 32-bit I2S */
++	{ REG_ADR_PIN_CONFIG, 0x0b, 0 }, /* ADR as FAULTZ output */
++	{ REG_ADR_PIN_CTRL, 0x01, 0 },
++	{ 0x75, 0x18, 0 }, /* Disable clock fault */
++	{ 0x7d, 0x11, 0 }, { 0x7e, 0xff, 0 }, { 0x3a, 0xf9, 0 }, { 0x3f, 0x0f, 0 },
++	{ REG_PAGE, 0x01, 0 }, { 0x13, 0x20, 0 },
++	{ REG_PAGE, 0x00, 0 }, { REG_BOOK, 0x00, 0 }, { REG_FAULT, 0x80, 0 },
++};
++
+ static void set_dsp_scale(struct regmap *rm, int offset, int vol)
+ {
+ 	uint8_t v[4];
+@@ -192,19 +224,26 @@ static void tas5805m_refresh(struct tas5805m_priv *tas5805m)
+ 	dev_dbg(&tas5805m->i2c->dev, "refresh: is_muted=%d, vol=%d/%d\n",
+ 		tas5805m->is_muted, tas5805m->vol[0], tas5805m->vol[1]);
+ 
+-	regmap_write(rm, REG_PAGE, 0x00);
+-	regmap_write(rm, REG_BOOK, 0x8c);
+-	regmap_write(rm, REG_PAGE, 0x2a);
+-
+-	/* Refresh volume. The actual volume control documented in the
+-	 * datasheet doesn't seem to work correctly. This is a pair of
+-	 * DSP registers which are *not* documented in the datasheet.
+-	 */
+-	set_dsp_scale(rm, 0x24, tas5805m->vol[0]);
+-	set_dsp_scale(rm, 0x28, tas5805m->vol[1]);
+-
+-	regmap_write(rm, REG_PAGE, 0x00);
+-	regmap_write(rm, REG_BOOK, 0x00);
++	if (tas5805m->mono_mini) {
++		int v = max(tas5805m->vol[0], tas5805m->vol[1]);
++		uint8_t dig_vol = v == 0 ? 0xff :
++			clamp_t(int, 0x30 + (TAS5805M_VOLUME_0DB - v) * 2, 0x00, 0xff);
++
++		regmap_write(rm, REG_PAGE, 0x00);
++		regmap_write(rm, REG_BOOK, 0x00);
++		regmap_write(rm, REG_VOL_CTL, dig_vol);
++	} else {
++		regmap_write(rm, REG_PAGE, 0x00);
++		regmap_write(rm, REG_BOOK, 0x8c);
++		regmap_write(rm, REG_PAGE, 0x2a);
++
++		/* Refresh volume via DSP scale registers when DSP is active. */
++		set_dsp_scale(rm, 0x24, tas5805m->vol[0]);
++		set_dsp_scale(rm, 0x28, tas5805m->vol[1]);
++
++		regmap_write(rm, REG_PAGE, 0x00);
++		regmap_write(rm, REG_BOOK, 0x00);
++	}
+ 
+ 	/* Set/clear digital soft-mute */
+ 	regmap_write(rm, REG_DEVICE_CTRL_2,
+@@ -341,9 +380,21 @@ static void do_work(struct work_struct *work)
+ 	 * allow the DSP to boot before configuring it.
+ 	 */
+ 	usleep_range(5000, 10000);
+-	send_cfg(rm, dsp_cfg_preboot, ARRAY_SIZE(dsp_cfg_preboot));
+-	usleep_range(5000, 15000);
+-	send_cfg(rm, tas5805m->dsp_cfg_data, tas5805m->dsp_cfg_len);
++	if (tas5805m->mono_mini) {
++		size_t i;
++
++		for (i = 0; i < ARRAY_SIZE(tas5805m_mono_mini_seq); i++) {
++			uint8_t val = tas5805m_mono_mini_seq[i].reg == REG_AGAIN ?
++				tas5805m->ana_gain : tas5805m_mono_mini_seq[i].val;
++			regmap_write(rm, tas5805m_mono_mini_seq[i].reg, val);
++			if (tas5805m_mono_mini_seq[i].delay_ms)
++				msleep(tas5805m_mono_mini_seq[i].delay_ms);
++		}
++	} else {
++		send_cfg(rm, dsp_cfg_preboot, ARRAY_SIZE(dsp_cfg_preboot));
++		usleep_range(5000, 15000);
++		send_cfg(rm, tas5805m->dsp_cfg_data, tas5805m->dsp_cfg_len);
++	}
+ 
+ 	tas5805m->is_powered = true;
+ 	tas5805m_refresh(tas5805m);
+@@ -465,6 +516,7 @@ static int tas5805m_i2c_probe(struct i2c_client *i2c)
+ 	char filename[128];
+ 	const char *config_name;
+ 	const struct firmware *fw;
++	uint32_t ana_gain;
+ 	int ret;
+ 
+ 	regmap = devm_regmap_init_i2c(i2c, &tas5805m_regmap);
+@@ -479,16 +531,20 @@ static int tas5805m_i2c_probe(struct i2c_client *i2c)
+ 		return -ENOMEM;
+ 
+ 	tas5805m->i2c = i2c;
+-	tas5805m->pvdd = devm_regulator_get(dev, "pvdd");
++	tas5805m->pvdd = devm_regulator_get_optional(dev, "pvdd");
+ 	if (IS_ERR(tas5805m->pvdd)) {
+-		dev_err(dev, "failed to get pvdd supply: %ld\n",
+-			PTR_ERR(tas5805m->pvdd));
+-		return PTR_ERR(tas5805m->pvdd);
++		if (PTR_ERR(tas5805m->pvdd) == -ENODEV) {
++			tas5805m->pvdd = NULL;
++		} else {
++			dev_err(dev, "failed to get pvdd supply: %ld\n",
++				PTR_ERR(tas5805m->pvdd));
++			return PTR_ERR(tas5805m->pvdd);
++		}
+ 	}
+ 
+ 	dev_set_drvdata(dev, tas5805m);
+ 	tas5805m->regmap = regmap;
+-	tas5805m->gpio_pdn_n = devm_gpiod_get(dev, "pdn", GPIOD_OUT_LOW);
++	tas5805m->gpio_pdn_n = devm_gpiod_get_optional(dev, "pdn", GPIOD_OUT_LOW);
+ 	if (IS_ERR(tas5805m->gpio_pdn_n)) {
+ 		dev_err(dev, "error requesting PDN gpio: %ld\n",
+ 			PTR_ERR(tas5805m->gpio_pdn_n));
+@@ -503,31 +559,39 @@ static int tas5805m_i2c_probe(struct i2c_client *i2c)
+ 	 * The fixed portion of PPC3's output prior to the 5ms delay
+ 	 * should be omitted.
+ 	 */
+-	if (device_property_read_string(dev, "ti,dsp-config-name",
+-					&config_name))
+-		config_name = "default";
+-
+-	snprintf(filename, sizeof(filename), "tas5805m_dsp_%s.bin",
+-		 config_name);
+-	ret = request_firmware(&fw, filename, dev);
+-	if (ret)
+-		return ret;
++	tas5805m->mono_mini = device_property_read_bool(dev, "ti,mono-mini");
++	if (!device_property_read_u32(dev, "ana-gain", &ana_gain))
++		tas5805m->ana_gain = ana_gain & 0x1f;
++	else
++		tas5805m->ana_gain = 0x10;
++
++	if (!tas5805m->mono_mini) {
++		if (device_property_read_string(dev, "ti,dsp-config-name",
++						&config_name))
++			config_name = "default";
++
++		snprintf(filename, sizeof(filename), "tas5805m_dsp_%s.bin",
++			 config_name);
++		ret = request_firmware(&fw, filename, dev);
++		if (ret)
++			return ret;
++
++		if ((fw->size < 2) || (fw->size & 1)) {
++			dev_err(dev, "firmware is invalid\n");
++			release_firmware(fw);
++			return -EINVAL;
++		}
+ 
+-	if ((fw->size < 2) || (fw->size & 1)) {
+-		dev_err(dev, "firmware is invalid\n");
+-		release_firmware(fw);
+-		return -EINVAL;
+-	}
++		tas5805m->dsp_cfg_len = fw->size;
++		tas5805m->dsp_cfg_data = devm_kmemdup(dev, fw->data, fw->size, GFP_KERNEL);
++		if (!tas5805m->dsp_cfg_data) {
++			release_firmware(fw);
++			return -ENOMEM;
++		}
+ 
+-	tas5805m->dsp_cfg_len = fw->size;
+-	tas5805m->dsp_cfg_data = devm_kmemdup(dev, fw->data, fw->size, GFP_KERNEL);
+-	if (!tas5805m->dsp_cfg_data) {
+ 		release_firmware(fw);
+-		return -ENOMEM;
+ 	}
+ 
+-	release_firmware(fw);
+-
+ 	/* Do the first part of the power-on here, while we can expect
+ 	 * the I2S interface to be quiet. We must raise PDN# and then
+ 	 * wait 5ms before any I2S clock is sent, or else the internal
+@@ -538,17 +602,20 @@ static int tas5805m_i2c_probe(struct i2c_client *i2c)
+ 	 * incorrectly and the device comes up with an unpredictable I2C
+ 	 * address.
+ 	 */
+-	tas5805m->vol[0] = TAS5805M_VOLUME_MIN;
+-	tas5805m->vol[1] = TAS5805M_VOLUME_MIN;
+-
+-	ret = regulator_enable(tas5805m->pvdd);
+-	if (ret < 0) {
+-		dev_err(dev, "failed to enable pvdd: %d\n", ret);
+-		return ret;
++	tas5805m->vol[0] = tas5805m->mono_mini ? TAS5805M_VOLUME_0DB : TAS5805M_VOLUME_MIN;
++	tas5805m->vol[1] = tas5805m->mono_mini ? TAS5805M_VOLUME_0DB : TAS5805M_VOLUME_MIN;
++
++	if (tas5805m->pvdd) {
++		ret = regulator_enable(tas5805m->pvdd);
++		if (ret < 0) {
++			dev_err(dev, "failed to enable pvdd: %d\n", ret);
++			return ret;
++		}
+ 	}
+ 
+ 	usleep_range(100000, 150000);
+-	gpiod_set_value(tas5805m->gpio_pdn_n, 1);
++	if (tas5805m->gpio_pdn_n)
++		gpiod_set_value_cansleep(tas5805m->gpio_pdn_n, 1);
+ 	usleep_range(10000, 15000);
+ 
+ 	INIT_WORK(&tas5805m->work, do_work);
+@@ -561,8 +628,10 @@ static int tas5805m_i2c_probe(struct i2c_client *i2c)
+ 					 &tas5805m_dai, 1);
+ 	if (ret < 0) {
+ 		dev_err(dev, "unable to register codec: %d\n", ret);
+-		gpiod_set_value(tas5805m->gpio_pdn_n, 0);
+-		regulator_disable(tas5805m->pvdd);
++		if (tas5805m->gpio_pdn_n)
++			gpiod_set_value_cansleep(tas5805m->gpio_pdn_n, 0);
++		if (tas5805m->pvdd)
++			regulator_disable(tas5805m->pvdd);
+ 		return ret;
+ 	}
+ 
+@@ -576,9 +645,11 @@ static void tas5805m_i2c_remove(struct i2c_client *i2c)
+ 
+ 	cancel_work_sync(&tas5805m->work);
+ 	snd_soc_unregister_component(dev);
+-	gpiod_set_value(tas5805m->gpio_pdn_n, 0);
++	if (tas5805m->gpio_pdn_n)
++		gpiod_set_value_cansleep(tas5805m->gpio_pdn_n, 0);
+ 	usleep_range(10000, 15000);
+-	regulator_disable(tas5805m->pvdd);
++	if (tas5805m->pvdd)
++		regulator_disable(tas5805m->pvdd);
+ }
+ 
+ static const struct i2c_device_id tas5805m_i2c_id[] = {

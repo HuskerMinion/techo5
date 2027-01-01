@@ -1,0 +1,22 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MIT
+# TECHO5 Echo Pop (churro) flash-mode /init (only in initramfs-flash.cpio.xz, the boot_b FIT).
+# Starts /bin/t5-flash in the background as soon as the unchanged bench init (/init.bench) has
+# mounted /proc and /run and installed the busybox links, then hands PID 1 to the bench init
+# (checks, USB gadget shell, UART shell). Nothing here writes NAND. /dev starts empty in this initramfs, so
+# devtmpfs is mounted below before anything else (the bench init mounts it again later). The background shell waits
+# for /run and /dev/null, then drops its inherited stdin (`command exec`: a failed redirection does not end it).
+# BusyBox ash reopens a background job's stdin from /dev/null (no job control); with the empty /dev of this
+# initramfs that open fails and the job exits at once (seen on the unit 12-16: t5-flash never started). So mount
+# devtmpfs first (no redirection possible yet); the bench init mounts it again later (same shared instance).
+/bin/busybox mount -t devtmpfs devtmpfs /dev
+# shellcheck disable=SC2016
+/bin/busybox sh -c 'i=0
+while [ $i -lt 600 ]; do
+	if /bin/busybox grep -q " /run tmpfs " /proc/mounts 2>/dev/null && [ -x /bin/sleep ] && [ -c /dev/null ]; then
+		command exec < /dev/null > /dev/null 2>&1
+		exec /bin/t5-flash start
+	fi
+	/bin/busybox sleep 0.1; i=$((i + 1))
+done' &
+exec /init.bench

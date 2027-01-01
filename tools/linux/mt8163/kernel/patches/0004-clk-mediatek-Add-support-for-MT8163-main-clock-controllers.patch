@@ -1,0 +1,1051 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sat, 30 Aug 2025 16:10:36 +0100
+Subject: [PATCH 04/15] clk: mediatek: Add support for MT8163 main clock controllers
+
+Add drivers to support the main clock controllers on the MT8163 SoC,
+including apmixedsys, infracfg, and topckgen.
+
+Rebase adjustments for Linux 6.18.56:
+- Pass struct device * (not device_node *) to mtk_clk_register_plls(),
+  matching the 6.18 clk-pll.h signature.
+- Include <linux/module.h> in all three clock drivers for MODULE_* macros.
+- Remove duplicate RST_NR_PER_BANK macro in clk-mt8163-infracfg.c (already
+  provided by reset.h via clk-mtk.h).
+- Register and unregister infra_divs in clk-mt8163-infracfg.c so its
+  fixed-factor clocks exist for infracfg_muxes parents and do not trigger
+  unused-const-variable warnings.
+- Call platform_set_drvdata() in apmixedsys and infracfg probe and
+  mtk_clk_unregister_gates() in apmixedsys remove.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (f7e100697d88)
+Credit: Ben Grisdale <bengris32@protonmail.ch>, James Liao <jamesjj.liao@mediatek.com>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A1)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+---
+
+diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
+--- a/drivers/clk/mediatek/Kconfig
++++ b/drivers/clk/mediatek/Kconfig
+@@ -476,6 +476,14 @@
+ 	default ARCH_MEDIATEK && ARM
+ 	help
+ 	  This driver supports MediaTek MT8135 clocks.
++
++config COMMON_CLK_MT8163
++	tristate "Clock driver for MediaTek MT8163"
++	depends on (ARCH_MEDIATEK && ARM64) || COMPILE_TEST
++	select COMMON_CLK_MEDIATEK
++	default ARCH_MEDIATEK
++	help
++	  This driver supports MediaTek MT8163 basic clocks.
+ 
+ config COMMON_CLK_MT8167
+ 	tristate "Clock driver for MediaTek MT8167"
+diff --git a/drivers/clk/mediatek/Makefile b/drivers/clk/mediatek/Makefile
+--- a/drivers/clk/mediatek/Makefile
++++ b/drivers/clk/mediatek/Makefile
+@@ -73,6 +73,7 @@
+ obj-$(CONFIG_COMMON_CLK_MT7988) += clk-mt7988-eth.o
+ obj-$(CONFIG_COMMON_CLK_MT7988) += clk-mt7988-xfipll.o
+ obj-$(CONFIG_COMMON_CLK_MT8135) += clk-mt8135-apmixedsys.o clk-mt8135.o
++obj-$(CONFIG_COMMON_CLK_MT8163) += clk-mt8163-apmixedsys.o clk-mt8163-infracfg.o clk-mt8163-topckgen.o
+ obj-$(CONFIG_COMMON_CLK_MT8167) += clk-mt8167-apmixedsys.o clk-mt8167.o
+ obj-$(CONFIG_COMMON_CLK_MT8167_AUDSYS) += clk-mt8167-aud.o
+ obj-$(CONFIG_COMMON_CLK_MT8167_IMGSYS) += clk-mt8167-img.o
+diff --git a/drivers/clk/mediatek/clk-mt8163-apmixedsys.c b/drivers/clk/mediatek/clk-mt8163-apmixedsys.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/clk/mediatek/clk-mt8163-apmixedsys.c
+@@ -0,0 +1,212 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2015 MediaTek Inc.
++ *         James Liao <jamesjj.liao@mediatek.com>
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++
++#include "clk-gate.h"
++#include "clk-mtk.h"
++#include "clk-pll.h"
++
++#include <dt-bindings/clock/mediatek,mt8163-apmixedsys.h>
++
++#define REG_REF2USB		0x8
++
++#define MT8163_PLL_FMAX		(2500UL * MHZ)
++
++#define CON0_MT8163_RST_BAR	BIT(24)
++
++static const struct mtk_gate_regs apmixed_cg_regs = {
++	.set_ofs = 0x0,
++	.clr_ofs = 0x0,
++	.sta_ofs = 0x0,
++};
++
++#define GATE_APMIXED_FLAGS(_id, _name, _parent, _shift, _flags)		\
++	GATE_MTK_FLAGS(_id, _name, _parent, &apmixed_cg_regs,		\
++		       _shift, &mtk_clk_gate_ops_no_setclr_inv, _flags)
++
++#define GATE_APMIXED(_id, _name, _parent, _shift)			\
++	GATE_APMIXED_FLAGS(_id, _name, _parent, _shift,	0)
++
++/*
++ * CRITICAL CLOCK:
++ * apmixed_armpll26m is the toppest clock gate of all PLLs.
++ */
++static const struct mtk_gate apmixed_clks[] = {
++	GATE_APMIXED(CLK_APMIXED_SSUSB_26M, "apmixed_ssusb26m", "clk26m", 4),
++	GATE_APMIXED_FLAGS(CLK_APMIXED_ARMPLL_26M, "apmixed_armpll26m",
++			   "clk26m", 5, CLK_IS_CRITICAL),
++	GATE_APMIXED(CLK_APMIXED_MIPI_26M, "apmixed_mipi26m", "clk26m", 6),
++};
++
++#define _PLL(_id, _name, _reg, _pwr_reg, _en_mask, _flags, _pcwbits,	\
++			_pd_reg, _pd_shift, _tuner_reg, _tuner_en_reg,	\
++			_tuner_en_bit, _pcw_reg, _pcw_shift,		\
++			_div_table) {					\
++		.id = _id,						\
++		.name = _name,						\
++		.reg = _reg,						\
++		.pwr_reg = _pwr_reg,					\
++		.en_mask = _en_mask,					\
++		.flags = _flags,					\
++		.rst_bar_mask = CON0_MT8163_RST_BAR,			\
++		.fmax = MT8163_PLL_FMAX,				\
++		.pcwbits = _pcwbits,					\
++		.pd_reg = _pd_reg,					\
++		.pd_shift = _pd_shift,					\
++		.tuner_reg = _tuner_reg,				\
++		.tuner_en_reg = _tuner_en_reg,				\
++		.tuner_en_bit = _tuner_en_bit,				\
++		.pcw_reg = _pcw_reg,					\
++		.pcw_shift = _pcw_shift,				\
++		.div_table = _div_table,				\
++	}
++
++#define PLL(_id, _name, _reg, _pwr_reg, _en_mask, _flags, _pcwbits,			\
++			_pd_reg, _pd_shift, _tuner_reg, _pcw_reg,			\
++			_pcw_shift)							\
++		_PLL(_id, _name, _reg, _pwr_reg, _en_mask, _flags, _pcwbits,		\
++			_pd_reg, _pd_shift, _tuner_reg, 0, 0, _pcw_reg, _pcw_shift,	\
++			NULL)
++
++#define PLL_B(_id, _name, _reg, _pwr_reg, _en_mask, _flags, _pcwbits,			\
++			_pd_reg, _pd_shift, _tuner_reg, _pcw_reg,			\
++			_pcw_shift, _div_table)						\
++		_PLL(_id, _name, _reg, _pwr_reg, _en_mask, _flags, _pcwbits,		\
++			_pd_reg, _pd_shift, _tuner_reg, 0, 0, _pcw_reg, _pcw_shift,	\
++			_div_table)
++
++#define PLL_C(_id, _name, _reg, _pwr_reg, _en_mask, _flags, _pcwbits,			\
++			_pd_reg, _pd_shift, _tuner_reg, _tuner_en_reg,			\
++			_tuner_en_bit, _pcw_reg,					\
++			_pcw_shift)							\
++		_PLL(_id, _name, _reg, _pwr_reg, _en_mask, _flags, _pcwbits,		\
++			_pd_reg, _pd_shift, _tuner_reg, _tuner_en_reg,			\
++			_tuner_en_bit, _pcw_reg, _pcw_shift,				\
++			NULL)
++
++static const struct mtk_pll_div_table armpll_div_table[] = {
++	{ .div = 0, .freq = MT8163_PLL_FMAX },
++	{ .div = 1, .freq = 1001000000 },
++	{ .div = 2, .freq = 520000000 },
++	{ .div = 3, .freq = 260000000 },
++	{ .div = 4, .freq = 130000000 },
++	{ /* sentinel */}
++};
++
++static const struct mtk_pll_div_table mmpll_div_table[] = {
++	{ .div = 0, .freq = MT8163_PLL_FMAX },
++	{ .div = 1, .freq = 1000000000 },
++	{ .div = 2, .freq = 625000000 },
++	{ .div = 3, .freq = 253500000 },
++	{ .div = 4, .freq = 126750000 },
++	{ /* sentinel */ }
++};
++
++static const struct mtk_pll_data plls[] = {
++	PLL_B(CLK_APMIXED_ARMPLL, "armpll", 0x210, 0x21c, 0x1, PLL_AO, 21, 0x214, 24, 0x0, 0x214, 0, armpll_div_table),
++	PLL(CLK_APMIXED_MAINPLL, "mainpll", 0x220, 0x22c, 0x1, HAVE_RST_BAR, 21, 0x220, 4, 0x0, 0x224, 0),
++	PLL(CLK_APMIXED_UNIVPLL, "univpll", 0x230, 0x23c, 0x1, HAVE_RST_BAR, 21, 0x230, 4, 0x0, 0x234, 0),
++	PLL_B(CLK_APMIXED_MMPLL, "mmpll", 0x240, 0x24c, 0x1, 0, 21, 0x244, 24, 0x0, 0x244, 0, mmpll_div_table),
++	PLL(CLK_APMIXED_MSDCPLL, "msdcpll", 0x250, 0x25c, 0x1, 0, 21, 0x250, 4, 0x0, 0x254, 0),
++	PLL(CLK_APMIXED_VENCPLL, "vencpll", 0x260, 0x26c, 0x1, 0, 21, 0x260, 4, 0x0, 0x264, 0),
++	PLL(CLK_APMIXED_TVDPLL, "tvdpll", 0x270, 0x27c, 0x1, 0, 21, 0x270, 4, 0x0, 0x274, 0),
++	PLL(CLK_APMIXED_MPLL, "mpll", 0x280, 0x28c, 0x1, 0, 21, 0x280, 4, 0x0, 0x284, 0),
++	PLL_C(CLK_APMIXED_AUD1PLL, "aud1pll", 0x2a0, 0x2ac, 0x1, 0, 31, 0x2a0, 4, 0x300, 0x014, 10, 0x2a4, 0),
++	PLL_C(CLK_APMIXED_AUD2PLL, "aud2pll", 0x2b0, 0x2bc, 0x1, 0, 31, 0x2b0, 4, 0x304, 0x014, 11, 0x2b4, 0),
++	PLL(CLK_APMIXED_LVDSPLL, "lvdspll", 0x2c0, 0x2cc, 0x1, 0, 21, 0x2c0, 4, 0x0, 0x2c4, 0),
++};
++
++static const struct of_device_id of_match_clk_mt8163_apmixed[] = {
++	{ .compatible = "mediatek,mt8163-apmixedsys" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, of_match_clk_mt8163_apmixed);
++
++static int clk_mt8163_apmixed_probe(struct platform_device *pdev)
++{
++	struct clk_hw_onecell_data *clk_data;
++	struct device *dev = &pdev->dev;
++	struct device_node *node = dev->of_node;
++	void __iomem *base;
++	struct clk_hw *hw;
++	int ret;
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	clk_data = mtk_alloc_clk_data(CLK_APMIXED_NR_CLK);
++	if (!clk_data)
++		return -ENOMEM;
++
++	ret = mtk_clk_register_plls(dev, plls, ARRAY_SIZE(plls), clk_data);
++	if (ret)
++		goto free_clk_data;
++
++	ret = mtk_clk_register_gates(&pdev->dev, node, apmixed_clks,
++				     ARRAY_SIZE(apmixed_clks), clk_data);
++	if (ret)
++		goto unregister_plls;
++
++	hw = mtk_clk_register_ref2usb_tx("ref2usb_tx", "clk26m", base + REG_REF2USB);
++	if (IS_ERR(hw)) {
++		ret = PTR_ERR(hw);
++		dev_err(dev, "Failed to register ref2usb_tx: %d\n", ret);
++		goto unregister_gates;
++	}
++	clk_data->hws[CLK_APMIXED_REF2USB_TX] = hw;
++
++	ret = of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
++	if (ret) {
++		dev_err(dev, "Cannot register clock provider: %d\n", ret);
++		goto unregister_ref2usb;
++	}
++
++	platform_set_drvdata(pdev, clk_data);
++
++	return 0;
++
++unregister_ref2usb:
++	mtk_clk_unregister_ref2usb_tx(clk_data->hws[CLK_APMIXED_REF2USB_TX]);
++unregister_gates:
++	mtk_clk_unregister_gates(apmixed_clks, ARRAY_SIZE(apmixed_clks), clk_data);
++unregister_plls:
++	mtk_clk_unregister_plls(plls, ARRAY_SIZE(plls), clk_data);
++free_clk_data:
++	mtk_free_clk_data(clk_data);
++	return ret;
++}
++
++static void clk_mt8163_apmixed_remove(struct platform_device *pdev)
++{
++	struct device_node *node = pdev->dev.of_node;
++	struct clk_hw_onecell_data *clk_data = platform_get_drvdata(pdev);
++
++	of_clk_del_provider(node);
++	mtk_clk_unregister_ref2usb_tx(clk_data->hws[CLK_APMIXED_REF2USB_TX]);
++	mtk_clk_unregister_gates(apmixed_clks, ARRAY_SIZE(apmixed_clks), clk_data);
++	mtk_clk_unregister_plls(plls, ARRAY_SIZE(plls), clk_data);
++	mtk_free_clk_data(clk_data);
++}
++
++static struct platform_driver clk_mt8163_apmixed_drv = {
++	.probe = clk_mt8163_apmixed_probe,
++	.remove = clk_mt8163_apmixed_remove,
++	.driver = {
++		.name = "clk-mt8163-apmixed",
++		.of_match_table = of_match_clk_mt8163_apmixed,
++	},
++};
++module_platform_driver(clk_mt8163_apmixed_drv);
++
++MODULE_AUTHOR("James Liao <jamesjj.liao@mediatek.com>");
++MODULE_AUTHOR("Ben Grisdale <bengris32@protonmail.ch>");
++MODULE_DESCRIPTION("MediaTek MT8163 apmixed clocks driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/clk/mediatek/clk-mt8163-infracfg.c b/drivers/clk/mediatek/clk-mt8163-infracfg.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/clk/mediatek/clk-mt8163-infracfg.c
+@@ -0,0 +1,301 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2015 MediaTek Inc.
++ *         James Liao <jamesjj.liao@mediatek.com>
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++
++#include "clk-cpumux.h"
++#include "clk-gate.h"
++#include "clk-mtk.h"
++
++#include <dt-bindings/clock/mediatek,mt8163-infracfg.h>
++#include <dt-bindings/reset/mediatek,mt8163-infracfg.h>
++
++
++static DEFINE_SPINLOCK(mt8163_peri_clk_lock);
++
++static const struct mtk_gate_regs infra0_cg_regs = {
++	.set_ofs = 0x0080,
++	.clr_ofs = 0x0084,
++	.sta_ofs = 0x0090,
++};
++
++static const struct mtk_gate_regs infra1_cg_regs = {
++	.set_ofs = 0x0088,
++	.clr_ofs = 0x008c,
++	.sta_ofs = 0x0094,
++};
++
++#define GATE_ICG0(_id, _name, _parent, _shift)								\
++	GATE_MTK(_id, _name, _parent, &infra0_cg_regs, _shift, &mtk_clk_gate_ops_setclr)
++
++#define GATE_ICG0_FLAGS(_id, _name, _parent, _shift, _flags)				\
++	GATE_MTK_FLAGS(_id, _name, _parent, &infra0_cg_regs, _shift,			\
++		       &mtk_clk_gate_ops_setclr, _flags)
++
++#define GATE_ICG1(_id, _name, _parent, _shift)								\
++	GATE_MTK(_id, _name, _parent, &infra1_cg_regs, _shift, &mtk_clk_gate_ops_setclr)
++
++#define GATE_ICG1_FLAGS(_id, _name, _parent, _shift, _flags)				\
++	GATE_MTK_FLAGS(_id, _name, _parent, &infra1_cg_regs, _shift,			\
++		       &mtk_clk_gate_ops_setclr, _flags)
++
++static const struct mtk_gate infracfg_gates[] = {
++	/* INFRA0 */
++	GATE_ICG0(CLK_INFRA_PMIC_TMR, "infra_pmic_tmr", "clk26m", 0),
++	GATE_ICG0(CLK_INFRA_PMIC_AP, "infra_pmic_ap", "clk26m", 1),
++	GATE_ICG0(CLK_INFRA_PMIC_MD, "infra_pmic_md", "clk26m", 2),
++	GATE_ICG0(CLK_INFRA_PMIC_CONN, "infra_pmic_conn", "clk26m", 3),
++	GATE_ICG0(CLK_INFRA_SCPSYS, "infra_scpsys", "scp_sel", 4),
++	GATE_ICG0(CLK_INFRA_SEJ, "infra_sej", "axi_sel", 5),
++	GATE_ICG0_FLAGS(CLK_INFRA_APXGPT, "infra_apxgpt", "axi_sel",
++		  6, CLK_IS_CRITICAL),
++	GATE_ICG0(CLK_INFRA_USB, "infra_usb", "axi_sel", 7),
++	GATE_ICG0(CLK_INFRA_ICUSB, "infra_icusb", "axi_sel", 8),
++	GATE_ICG0(CLK_INFRA_GCE, "infra_gce", "axi_sel", 9),
++	GATE_ICG0(CLK_INFRA_THERM, "infra_therm", "axi_sel", 10),
++	GATE_ICG0(CLK_INFRA_I2C0, "infra_i2c0", "axi_sel", 11),
++	GATE_ICG0(CLK_INFRA_I2C1, "infra_i2c1", "axi_sel", 12),
++	GATE_ICG0(CLK_INFRA_I2C2, "infra_i2c2", "axi_sel", 13),
++	GATE_ICG0(CLK_INFRA_PWM_HCLK, "infra_pwm_hclk", "axi_sel", 15),
++	GATE_ICG0(CLK_INFRA_PWM1, "infra_pwm1", "axi_sel", 16),
++	GATE_ICG0(CLK_INFRA_PWM2, "infra_pwm2", "axi_sel", 17),
++	GATE_ICG0(CLK_INFRA_PWM3, "infra_pwm3", "axi_sel", 18),
++	GATE_ICG0(CLK_INFRA_PWM, "infra_pwm", "axi_sel", 21),
++	GATE_ICG0(CLK_INFRA_UART0, "infra_uart0", "uart_sel", 22),
++	GATE_ICG0(CLK_INFRA_UART1, "infra_uart1", "uart_sel", 23),
++	GATE_ICG0(CLK_INFRA_UART2, "infra_uart2", "uart_sel", 24),
++	GATE_ICG0(CLK_INFRA_UART3, "infra_uart3", "uart_sel", 25),
++	GATE_ICG0(CLK_INFRA_USB_MCU, "infra_usb_mcu", "axi_sel", 26),
++	GATE_ICG0(CLK_INFRA_NFI_ECC_66M, "infra_nfi_ecc66", "axi_sel", 27),
++	GATE_ICG0(CLK_INFRA_NFI_66M, "infra_nfi_66m", "axi_sel", 28),
++	GATE_ICG0(CLK_INFRA_BTIF, "infra_btif", "axi_sel", 31),
++
++	/* INFRA1 */
++	GATE_ICG1(CLK_INFRA_SPI, "infra_spi", "spi_sel", 1),
++	GATE_ICG1(CLK_INFRA_MSDC3, "infra_msdc3", "msdc50_3_sel", 2),
++	GATE_ICG1(CLK_INFRA_MSDC1, "infra_msdc1", "msdc30_1_sel", 4),
++	GATE_ICG1(CLK_INFRA_MSDC2, "infra_msdc2", "msdc30_2_sel", 5),
++	GATE_ICG1(CLK_INFRA_MSDC0, "infra_msdc0", "msdc30_0_sel", 6),
++	GATE_ICG1(CLK_INFRA_GCPU, "infra_gcpu", "axi_sel", 8),
++	GATE_ICG1(CLK_INFRA_TRNG, "infra_trng", "axi_sel", 9),
++	GATE_ICG1(CLK_INFRA_AUXADC, "infra_auxadc", "clk26m", 10),
++	GATE_ICG1(CLK_INFRA_CPUM, "infra_cpum", "axi_sel", 11),
++	GATE_ICG1(CLK_INFRA_IRRX, "infra_irrx", "rtc_sel", 12),
++	GATE_ICG1(CLK_INFRA_UFO, "infra_ufo", "axi_sel", 13),
++	GATE_ICG1(CLK_INFRA_CEC, "infra_cec", "rtc_sel", 14),
++	GATE_ICG1(CLK_INFRA_CEC_26M, "infra_cec_26m", "clk26m", 15),
++	GATE_ICG1(CLK_INFRA_NFI_BCLK, "infra_nfi_bclk", "spi_sel", 16),
++	GATE_ICG1(CLK_INFRA_NFI_ECC, "infra_nfi_ecc", "spi_sel", 17),
++	GATE_ICG1(CLK_INFRA_AP_DMA, "infra_ap_dma", "axi_sel", 18),
++	GATE_ICG1(CLK_INFRA_XIU, "infra_xiu", "axi_sel", 19),
++	GATE_ICG1(CLK_INFRA_DEVICE_APC, "infra_devapc", "axi_sel", 20),
++	GATE_ICG1(CLK_INFRA_XIU2AHB, "infra_xiu2ahb", "axi_sel", 21),
++	GATE_ICG1(CLK_INFRA_L2C_SRAM, "infra_l2c_sram", "axi_sel", 22),
++	GATE_ICG1(CLK_INFRA_ETH_50M, "infra_eth_50m", "eth_sel", 23),
++	GATE_ICG1(CLK_INFRA_DEBUGSYS, "infra_debugsys", "axi_sel", 24),
++	GATE_ICG1(CLK_INFRA_AUDIO, "infra_audio", "axi_sel", 25),
++	GATE_ICG1(CLK_INFRA_ETH_25M, "infra_eth_25m", "eth_sel", 26),
++	GATE_ICG1(CLK_INFRA_NFI, "infra_nfi", "axi_sel", 27),
++	GATE_ICG1(CLK_INFRA_ONFI, "infra_onfi", "onfi_sel", 28),
++	GATE_ICG1(CLK_INFRA_SNFI, "infra_snfi", "snfi_sel", 29),
++	GATE_ICG1(CLK_INFRA_ETH, "infra_eth", "axi_sel", 30),
++	GATE_ICG1_FLAGS(CLK_INFRA_DRAMC_F26M, "infra_dramc_26m", "clk26m",
++		  31, CLK_IS_CRITICAL),
++};
++
++static const struct mtk_fixed_factor infra_divs[] = {
++	FACTOR(CLK_INFRA_OSC, "osc_ck", "clk26m", 8, 1),
++	FACTOR(CLK_INFRA_OSC_D8, "osc_d8", "osc_ck", 1, 8),
++	FACTOR(CLK_INFRA_OSC_D16, "osc_d16", "osc_ck", 1, 16),
++	FACTOR(CLK_INFRA_CLK26M_D8, "clk26m_d8", "clk26m", 1, 8),
++	FACTOR(CLK_INFRA_ETH_D2, "eth_d2", "eth_sel", 1, 2),
++	FACTOR(CLK_INFRA_ONFI_D2, "onfi_d2", "onfi_sel", 1, 2),
++};
++
++static const char * const infra_uart_parents[] = {
++	"clk26m",
++	"uart_sel"
++};
++
++static const char * const infra_spi_parents[] = {
++	"axi_sel",
++	"spi_sel"
++};
++
++static const char * const infra_dramc_parents[] = {
++	"clk26m",
++	"clk26m_d8"
++};
++
++static const char * const infra_ulp_parents[] = {
++	"osc_d8",
++	"osc_d16"
++};
++
++static const char * const infra_eth_parents[] = {
++	"eth_d2",
++	"eth_sel"
++};
++
++static const char * const infra_nfi_parents[] = {
++	"axi_sel",
++	"onfi_d2"
++};
++
++static const char * const infra_ca53_parents[] = {
++	"clk26m",
++	"armpll",
++	"arm_div_pll1_en",
++	"arm_div_pll2_en",
++};
++
++static const struct mtk_composite infracfg_muxes[] = {
++	MUX(CLK_INFRA_UART0_SEL, "infra_uart0_sel", infra_uart_parents, 0x098, 0, 1),
++	MUX(CLK_INFRA_UART1_SEL, "infra_uart1_sel", infra_uart_parents, 0x098, 1, 1),
++	MUX(CLK_INFRA_UART2_SEL, "infra_uart2_sel", infra_uart_parents, 0x098, 2, 1),
++	MUX(CLK_INFRA_UART3_SEL, "infra_uart3_sel", infra_uart_parents, 0x098, 3, 1),
++	MUX(CLK_INFRA_SPI_SEL, "infra_spi_sel", infra_spi_parents, 0x098, 4, 1),
++	MUX(CLK_INFRA_DRAMC_SEL, "infra_dramc_sel", infra_dramc_parents, 0x098, 7, 1),
++	MUX(CLK_INFRA_ULPOSC_SEL, "infra_ulp_sel", infra_ulp_parents, 0x098, 8, 1),
++	MUX(CLK_INFRA_ETH_25M_SEL, "infra_eth_sel", infra_eth_parents, 0x098, 9, 1),
++	MUX(CLK_INFRA_NFI_SEL, "infra_nfi_sel", infra_nfi_parents, 0x098, 10, 1),
++};
++
++static const struct mtk_composite cpu_muxes[] = {
++	MUX(CLK_INFRA_CA53SEL, "infra_ca53_sel", infra_ca53_parents, 0x0000, 0, 2),
++};
++
++static u16 infracfg_rst_bank_ofs[] = { 0x120, 0x140 };
++
++static u16 infracfg_rst_idx_map[] = {
++	/* INFRA_GLOBALCON_RST_0 */
++	[MT8163_INFRA_RST0_THERM_CTRL]		= 0 * RST_NR_PER_BANK + 0,
++	[MT8163_INFRA_RST0_USB_TOP]			= 0 * RST_NR_PER_BANK + 1,
++	[MT8163_INFRA_RST0_PERI_IOMMU]		= 0 * RST_NR_PER_BANK + 2,
++	[MT8163_INFRA_RST0_MM_IOMMU]		= 0 * RST_NR_PER_BANK + 3,
++	[MT8163_INFRA_RST0_MSDC3]			= 0 * RST_NR_PER_BANK + 4,
++	[MT8163_INFRA_RST0_MSDC2]			= 0 * RST_NR_PER_BANK + 5,
++	[MT8163_INFRA_RST0_MSDC1]			= 0 * RST_NR_PER_BANK + 6,
++	[MT8163_INFRA_RST0_MSDC0]			= 0 * RST_NR_PER_BANK + 7,
++	[MT8163_INFRA_RST0_DRAMC]			= 0 * RST_NR_PER_BANK + 8,
++	[MT8163_INFRA_RST0_AP_DMA]			= 0 * RST_NR_PER_BANK + 9,
++	[MT8163_INFRA_RST0_MIPI_D]			= 0 * RST_NR_PER_BANK + 10,
++	[MT8163_INFRA_RST0_MIPI_C]			= 0 * RST_NR_PER_BANK + 11,
++	[MT8163_INFRA_RST0_BTIF]			= 0 * RST_NR_PER_BANK + 12,
++
++	/* INFRA_GLOBALCON_RST_1 */
++	[MT8163_INFRA_RST1_PMIC_WRAP]		= 1 * RST_NR_PER_BANK + 0,
++	[MT8163_INFRA_RST1_SPM]				= 1 * RST_NR_PER_BANK + 1,
++	[MT8163_INFRA_RST1_USBSIF]			= 1 * RST_NR_PER_BANK + 2,
++	[MT8163_INFRA_RST1_SCP]				= 1 * RST_NR_PER_BANK + 3,
++	[MT8163_INFRA_RST1_CEC]				= 1 * RST_NR_PER_BANK + 4,
++	[MT8163_INFRA_RST1_IRRX]			= 1 * RST_NR_PER_BANK + 5,
++};
++
++static const struct mtk_clk_rst_desc clk_rst_desc = {
++	.version = MTK_RST_SET_CLR,
++	.rst_bank_ofs = infracfg_rst_bank_ofs,
++	.rst_bank_nr = ARRAY_SIZE(infracfg_rst_bank_ofs),
++	.rst_idx_map = infracfg_rst_idx_map,
++	.rst_idx_map_nr = ARRAY_SIZE(infracfg_rst_idx_map)
++};
++
++static int clk_mt8163_infracfg_probe(struct platform_device *pdev)
++{
++	struct clk_hw_onecell_data *clk_data;
++	struct device_node *node = pdev->dev.of_node;
++	void __iomem *base;
++	int ret;
++
++	base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(base))
++		return PTR_ERR(base);
++
++	clk_data = mtk_alloc_clk_data(CLK_INFRA_NR_CLK);
++	if (!clk_data)
++		return -ENOMEM;
++
++	ret = mtk_register_reset_controller_with_dev(&pdev->dev, &clk_rst_desc);
++	if (ret)
++		goto free_clk_data;
++
++	ret = mtk_clk_register_gates(&pdev->dev, node, infracfg_gates,
++				     ARRAY_SIZE(infracfg_gates), clk_data);
++	if (ret)
++		goto free_clk_data;
++
++	ret = mtk_clk_register_factors(infra_divs, ARRAY_SIZE(infra_divs), clk_data);
++	if (ret)
++		goto unregister_gates;
++
++	ret = mtk_clk_register_composites(&pdev->dev, infracfg_muxes,
++					  ARRAY_SIZE(infracfg_muxes), base,
++					  &mt8163_peri_clk_lock, clk_data);
++	if (ret)
++		goto unregister_factors;
++
++	ret = mtk_clk_register_cpumuxes(&pdev->dev, node, cpu_muxes,
++					ARRAY_SIZE(cpu_muxes), clk_data);
++	if (ret)
++		goto unregister_composites;
++
++	ret = of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
++	if (ret)
++		goto unregister_cpumuxes;
++
++	platform_set_drvdata(pdev, clk_data);
++
++	return 0;
++
++unregister_cpumuxes:
++	mtk_clk_unregister_cpumuxes(cpu_muxes, ARRAY_SIZE(cpu_muxes), clk_data);
++unregister_composites:
++	mtk_clk_unregister_composites(infracfg_muxes, ARRAY_SIZE(infracfg_muxes), clk_data);
++unregister_factors:
++	mtk_clk_unregister_factors(infra_divs, ARRAY_SIZE(infra_divs), clk_data);
++unregister_gates:
++	mtk_clk_unregister_gates(infracfg_gates, ARRAY_SIZE(infracfg_gates), clk_data);
++free_clk_data:
++	mtk_free_clk_data(clk_data);
++	return ret;
++}
++
++static void clk_mt8163_infracfg_remove(struct platform_device *pdev)
++{
++	struct device_node *node = pdev->dev.of_node;
++	struct clk_hw_onecell_data *clk_data = platform_get_drvdata(pdev);
++
++	of_clk_del_provider(node);
++	mtk_clk_unregister_cpumuxes(cpu_muxes, ARRAY_SIZE(cpu_muxes), clk_data);
++	mtk_clk_unregister_composites(infracfg_muxes, ARRAY_SIZE(infracfg_muxes), clk_data);
++	mtk_clk_unregister_factors(infra_divs, ARRAY_SIZE(infra_divs), clk_data);
++	mtk_clk_unregister_gates(infracfg_gates, ARRAY_SIZE(infracfg_gates), clk_data);
++	mtk_free_clk_data(clk_data);
++}
++
++static const struct of_device_id of_match_clk_mt8163_infracfg[] = {
++	{ .compatible = "mediatek,mt8163-infracfg" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, of_match_clk_mt8163_infracfg);
++
++static struct platform_driver clk_mt8163_infracfg_drv = {
++	.driver = {
++		.name = "clk-mt8163-infracfg",
++		.of_match_table = of_match_clk_mt8163_infracfg,
++	},
++	.probe = clk_mt8163_infracfg_probe,
++	.remove = clk_mt8163_infracfg_remove,
++};
++module_platform_driver(clk_mt8163_infracfg_drv);
++
++MODULE_AUTHOR("James Liao <jamesjj.liao@mediatek.com>");
++MODULE_AUTHOR("Ben Grisdale <bengris32@protonmail.ch>");
++MODULE_DESCRIPTION("MediaTek MT8163 infracfg clock driver");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/clk/mediatek/clk-mt8163-topckgen.c b/drivers/clk/mediatek/clk-mt8163-topckgen.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/clk/mediatek/clk-mt8163-topckgen.c
+@@ -0,0 +1,469 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2015 MediaTek Inc.
++ *         James Liao <jamesjj.liao@mediatek.com>
++ * Copyright (c) 2025-2026 Ben Grisdale <bengris32@protonmail.ch>
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++
++#include "clk-mtk.h"
++#include "clk-gate.h"
++#include "clk-mux.h"
++
++#include <dt-bindings/clock/mediatek,mt8163-topckgen.h>
++
++static DEFINE_SPINLOCK(mt8163_topckgen_lock);
++
++static const struct mtk_fixed_clk topckgen_fixed_clks[] = {
++	FIXED_CLK(CLK_TOP_DMPLL, "dmpll_ck", NULL, 0),
++	FIXED_CLK(CLK_TOP_DSI0_LNTC_DSICK, "dsi0_lntc_dsick", "clk26m", 75 * MHZ),
++	FIXED_CLK(CLK_TOP_F26M_MEM_CKGEN_OCC, "f26m_mem_ckgen", "clk26m", 26 * MHZ),
++	FIXED_CLK(CLK_TOP_LVDSTX_CLKDIG_CTS, "lvdstx_dig_cts", "clk26m", 52500000),
++};
++
++static const struct mtk_fixed_factor topckgen_factors[] = {
++	FACTOR(CLK_TOP_MAIN_H546M, "main_h546m", "mainpll", 1, 2),
++	FACTOR(CLK_TOP_MAIN_H364M, "main_h364m", "mainpll", 1, 3),
++	FACTOR(CLK_TOP_MAIN_H218P4M, "main_h218p4m", "mainpll", 1, 5),
++	FACTOR(CLK_TOP_MAIN_H156M, "main_h156m", "mainpll", 1, 7),
++
++	FACTOR(CLK_TOP_UNIV_624M, "univ_624m", "univpll", 1, 2),
++	FACTOR(CLK_TOP_UNIV_416M, "univ_416m", "univpll", 1, 3),
++	FACTOR(CLK_TOP_UNIV_249P6M, "univ_249p6m", "univpll", 1, 5),
++	FACTOR(CLK_TOP_UNIV_178P3M, "univ_178p3m", "univpll", 1, 7),
++	FACTOR(CLK_TOP_UNIV_48M, "univ_48m", "univpll", 1, 26),
++
++	FACTOR(CLK_TOP_CLKRTC_INT, "clkrtc_int", "clk26m", 1, 793),
++
++	FACTOR(CLK_TOP_HDMI_CTS, "hdmi_cts_ck", "hdmitx_dig_cts", 1, 1),
++	FACTOR(CLK_TOP_HDMI_CTS_D2, "hdmi_cts_d2", "hdmitx_dig_cts", 1, 2),
++	FACTOR(CLK_TOP_HDMI_CTS_D3, "hdmi_cts_d3", "hdmitx_dig_cts", 1, 3),
++
++	FACTOR(CLK_TOP_LVDSPLL_D2, "lvdspll_d2", "lvdspll", 1, 2),
++	FACTOR(CLK_TOP_LVDSPLL_D4, "lvdspll_d4", "lvdspll", 1, 4),
++	FACTOR(CLK_TOP_LVDSPLL_D8, "lvdspll_d8", "lvdspll", 1, 8),
++	FACTOR(CLK_TOP_LVDSPLL_ETH, "lvdspll_eth_ck", "lvdspll", 1, 4),
++
++	FACTOR(CLK_TOP_MSDCPLL_D2, "msdcpll_d2", "msdcpll", 1, 2),
++	FACTOR(CLK_TOP_MSDCPLL_D4, "msdcpll_d4", "msdcpll", 1, 4),
++
++	FACTOR(CLK_TOP_SYSPLL_D2P5, "syspll_d2p5", "main_h218p4m", 2, 1),
++	FACTOR(CLK_TOP_SYSPLL1_D2, "syspll1_d2", "main_h546m", 1, 2),
++	FACTOR(CLK_TOP_SYSPLL1_D4, "syspll1_d4", "main_h546m", 1, 4),
++	FACTOR(CLK_TOP_SYSPLL1_D8, "syspll1_d8", "main_h546m", 1, 8),
++	FACTOR(CLK_TOP_SYSPLL1_D16, "syspll1_d16", "main_h546m", 1, 16),
++	FACTOR(CLK_TOP_SYSPLL2_D2, "syspll2_d2", "main_h364m", 1, 2),
++	FACTOR(CLK_TOP_SYSPLL2_D4, "syspll2_d4", "main_h364m", 1, 4),
++	FACTOR(CLK_TOP_SYSPLL2_D8, "syspll2_d8", "main_h364m", 1, 8),
++	FACTOR(CLK_TOP_SYSPLL3_D2, "syspll3_d2", "main_h218p4m", 1, 2),
++	FACTOR(CLK_TOP_SYSPLL3_D4, "syspll3_d4", "main_h218p4m", 1, 4),
++	FACTOR(CLK_TOP_SYSPLL4_D2, "syspll4_d2", "main_h156m", 1, 2),
++	FACTOR(CLK_TOP_SYSPLL4_D4, "syspll4_d4", "main_h156m", 1, 4),
++
++	FACTOR(CLK_TOP_TVDPLL_D2, "tvdpll_d2", "tvdpll", 1, 2),
++	FACTOR(CLK_TOP_TVDPLL_D4, "tvdpll_d4", "tvdpll", 1, 4),
++	FACTOR(CLK_TOP_TVDPLL_D8, "tvdpll_d8", "tvdpll", 1, 8),
++	FACTOR(CLK_TOP_TVDPLL_D16, "tvdpll_d16", "tvdpll", 1, 16),
++
++	FACTOR(CLK_TOP_UNIVPLL_D2P5, "univpll_d2p5", "univ_249p6m", 2, 1),
++	FACTOR(CLK_TOP_UNIVPLL1_D2, "univpll1_d2", "univ_624m", 1, 2),
++	FACTOR(CLK_TOP_UNIVPLL1_D4, "univpll1_d4", "univ_624m", 1, 4),
++	FACTOR(CLK_TOP_UNIVPLL2_D2, "univpll2_d2", "univ_416m", 1, 2),
++	FACTOR(CLK_TOP_UNIVPLL2_D4, "univpll2_d4", "univ_416m", 1, 4),
++	FACTOR(CLK_TOP_UNIVPLL2_D8, "univpll2_d8", "univ_416m", 1, 8),
++	FACTOR(CLK_TOP_UNIVPLL3_D2, "univpll3_d2", "univ_249p6m", 1, 2),
++	FACTOR(CLK_TOP_UNIVPLL3_D4, "univpll3_d4", "univ_249p6m", 1, 4),
++	FACTOR(CLK_TOP_UNIVPLL3_D8, "univpll3_d8", "univ_249p6m", 1, 8),
++};
++
++static const char * const axi_parents[] = {
++	"clk26m",
++	"syspll1_d4"
++};
++
++static const char * const mem_parents[] = {
++	"clk26m",
++	"dmpll_ck",
++	"f26m_mem_ckgen"
++};
++
++static const char * const ddrphycfg_parents[] = {
++	"clk26m",
++	"syspll1_d8"
++};
++
++static const char * const mm_parents[] = {
++	"clk26m",
++	"main_h364m",
++	"univ_416m",
++	"vencpll"
++};
++
++static const char * const pwm_parents[] = {
++	"clk26m",
++	"univpll2_d2",
++	"univpll2_d4"
++};
++
++static const char * const vdec_parents[] = {
++	"clk26m",
++	"main_h364m",
++	"syspll1_d2",
++	"univpll1_d2",
++	"syspll1_d4"
++};
++
++static const char * const mfg_parents[] = {
++	"clk26m",
++	"mmpll",
++	"univ_416m",
++	"main_h364m"
++};
++
++static const char * const camtg_parents[] = {
++	"clk26m",
++	"univ_48m",
++	"univpll2_d2"
++};
++
++static const char * const uart_parents[] = {
++	"clk26m",
++	"univpll2_d8"
++};
++
++static const char * const spi_parents[] = {
++	"clk26m",
++	"syspll3_d2"
++};
++
++static const char * const msdc30_0_parents[] = {
++	"clk26m",
++	"univpll2_d2",
++	"msdcpll_d2",
++	"univpll1_d4",
++	"syspll2_d2",
++	"main_h156m",
++	"univ_178p3m"
++};
++
++static const char * const msdc30_1_parents[] = {
++	"clk26m",
++	"univpll2_d2",
++	"msdcpll_d2",
++	"univpll1_d4",
++	"syspll2_d2",
++	"main_h156m",
++	"univ_178p3m"
++};
++
++static const char * const msdc30_2_parents[] = {
++	"clk26m",
++	"univpll2_d2",
++	"msdcpll_d2",
++	"univpll1_d4",
++	"syspll2_d2",
++	"main_h156m",
++	"univ_178p3m"
++};
++
++static const char * const msdc50_3_h_parents[] = {
++	"clk26m",
++	"syspll1_d2",
++	"syspll2_d2",
++	"syspll4_d2"
++};
++
++static const char * const msdc50_3_parents[] = {
++	"clk26m",
++	"msdcpll",
++	"msdcpll_d2",
++	"univpll1_d4",
++	"syspll2_d2",
++	"main_h156m",
++	"msdcpll_d4",
++	"univ_624m",
++	"univpll1_d2"
++};
++
++static const char * const audio_parents[] = {
++	"clk26m",
++	"syspll3_d4",
++	"syspll4_d4",
++	"syspll1_d16"
++};
++
++static const char * const aud_intbus_parents[] = {
++	"clk26m",
++	"syspll1_d4",
++	"syspll4_d2"
++};
++
++static const char * const pmicspi_parents[] = {
++	"clk26m",
++	"univ_48m"
++};
++
++static const char * const scp_parents[] = {
++	"clk26m",
++	"mpll",
++	"syspll1_d4"
++};
++
++static const char * const atb_parents[] = {
++	"clk26m",
++	"syspll1_d2"
++};
++
++static const char * const mjc_parents[] = {
++	"clk26m",
++	"main_h218p4m",
++	"univ_249p6m"
++};
++
++static const char * const dpi0_parents[] = {
++	"clk26m",
++	"lvdspll",
++	"lvdspll_d2",
++	"lvdspll_d4",
++	"lvdspll_d8"
++};
++
++static const char * const scam_parents[] = {
++	"clk26m",
++	"syspll3_d2"
++};
++
++static const char * const aud_1_parents[] = {
++	"clk26m",
++	"aud1pll"
++};
++
++static const char * const aud_2_parents[] = {
++	"clk26m",
++	"aud2pll"
++};
++
++static const char * const dpi1_parents[] = {
++	"clk26m",
++	"tvdpll_d2",
++	"tvdpll_d4",
++	"tvdpll_d8",
++	"tvdpll_d16"
++};
++
++static const char * const ufoenc_parents[] = {
++	"clk26m",
++	"univ_624m",
++	"main_h546m",
++	"univpll_d2p5",
++	"syspll_d2p5",
++	"univ_416m",
++	"main_h364m",
++	"syspll1_d2"
++};
++
++static const char * const ufodec_parents[] = {
++	"clk26m",
++	"main_h546m",
++	"univpll_d2p5",
++	"syspll_d2p5",
++	"univ_416m",
++	"main_h364m",
++	"syspll1_d2"
++};
++
++static const char * const eth_parents[] = {
++	"clk26m",
++	"syspll3_d4",
++	"univpll2_d8",
++	"lvdspll_eth_ck",
++	"univ_48m",
++	"syspll2_d8",
++	"syspll4_d4",
++	"univpll3_d8",
++	"clk26m"
++};
++
++static const char * const onfi_parents[] = {
++	"clk26m",
++	"syspll2_d2",
++	"main_h156m",
++	"univpll3_d2",
++	"syspll2_d4",
++	"univpll3_d4",
++	"syspll4_d4"
++};
++
++static const char * const snfi_parents[] = {
++	"clk26m",
++	"univpll2_d8",
++	"univpll3_d4",
++	"syspll4_d2",
++	"univpll2_d4",
++	"univpll3_d2",
++	"syspll1_d4",
++	"univpll1_d4",
++	"clk26m"
++};
++
++static const char * const hdmi_parents[] = {
++	"clk26m",
++	"hdmi_cts_ck",
++	"hdmi_cts_d2",
++	"hdmi_cts_d3"
++};
++
++static const char * const rtc_parents[] = {
++	"clkrtc_int",
++	"clk32k",
++	"clk26m",
++	"univpll3_d8"
++};
++
++static const struct mtk_mux topckgen_muxes[] = {
++	/* CLK_CFG_0 */
++	MUX_GATE_UPD_FLAGS(CLK_TOP_AXI_SEL, "axi_sel", axi_parents,
++		0x0040, 0, 1, 7, 0x0004, 0,
++		CLK_IS_CRITICAL | CLK_SET_RATE_PARENT),
++	MUX_GATE_UPD_FLAGS(CLK_TOP_MEM_SEL, "mem_sel", mem_parents,
++		0x0040, 8, 2, 15, 0x0004, 1,
++		CLK_IS_CRITICAL | CLK_SET_RATE_PARENT),
++	MUX_GATE_UPD_FLAGS(CLK_TOP_DDRPHYCFG_SEL, "ddrphycfg_sel", ddrphycfg_parents,
++		0x0040, 16, 1, 23, 0x0004, 2,
++		CLK_IS_CRITICAL | CLK_SET_RATE_PARENT),
++	MUX_GATE_UPD(CLK_TOP_MM_SEL, "mm_sel", mm_parents,
++		0x0040, 24, 2, 31, 0x0004, 3),
++
++	/* CLK_CFG_1 */
++	MUX_GATE_UPD(CLK_TOP_PWM_SEL, "pwm_sel", pwm_parents,
++		0x0050, 0, 2, 7, 0x0004, 4),
++	MUX_GATE_UPD(CLK_TOP_VDEC_SEL, "vdec_sel", vdec_parents,
++		0x0050, 8, 3, 15, 0x0004, 5),
++	MUX_GATE_UPD(CLK_TOP_MFG_SEL, "mfg_sel", mfg_parents,
++		0x0050, 24, 2, 31, 0x0004, 7),
++
++	/* CLK_CFG_2 */
++	MUX_GATE_UPD(CLK_TOP_CAMTG_SEL, "camtg_sel", camtg_parents,
++		0x0060, 0, 2, 7, 0x0004, 8),
++	MUX_GATE_UPD(CLK_TOP_UART_SEL, "uart_sel", uart_parents,
++		0x0060, 8, 1, 15, 0x0004, 9),
++	MUX_GATE_UPD(CLK_TOP_SPI_SEL, "spi_sel", spi_parents,
++		0x0060, 16, 1, 23, 0x0004, 10),
++
++	/* CLK_CFG_3 */
++	MUX_GATE_UPD(CLK_TOP_MSDC30_0_SEL, "msdc30_0_sel", msdc30_0_parents,
++		0x0070, 0, 3, 7, 0x0004, 12),
++	MUX_GATE_UPD(CLK_TOP_MSDC30_1_SEL, "msdc30_1_sel", msdc30_1_parents,
++		0x0070, 8, 3, 15, 0x0004, 13),
++	MUX_GATE_UPD(CLK_TOP_MSDC30_2_SEL, "msdc30_2_sel", msdc30_2_parents,
++		0x0070, 16, 3, 23, 0x0004, 14),
++
++	/* CLK_CFG_4 */
++	MUX_GATE_UPD(CLK_TOP_MSDC50_3_HSEL, "msdc50_3_hsel", msdc50_3_h_parents,
++		0x0080, 0, 2, 7, 0x0004, 15),
++	MUX_GATE_UPD(CLK_TOP_MSDC50_3_SEL, "msdc50_3_sel", msdc50_3_parents,
++		0x0080, 8, 4, 15, 0x0004, 16),
++	MUX_GATE_UPD(CLK_TOP_AUDIO_SEL, "audio_sel", audio_parents,
++		0x0080, 16, 2, 23, 0x0004, 17),
++	MUX_GATE_UPD(CLK_TOP_AUD_INTBUS_SEL, "aud_intbus_sel", aud_intbus_parents,
++		0x0080, 24, 2, 31, 0x0004, 18),
++
++	/* CLK_CFG_5 */
++	MUX_GATE_UPD(CLK_TOP_PMICSPI_SEL, "pmicspi_sel", pmicspi_parents,
++		0x0090, 0, 1, 7, 0x0004, 19),
++	MUX_GATE_UPD(CLK_TOP_SCP_SEL, "scp_sel", scp_parents,
++		0x0090, 8, 2, 15, 0x0004, 20),
++	MUX_GATE_UPD(CLK_TOP_ATB_SEL, "atb_sel", atb_parents,
++		0x0090, 16, 1, 23, 0x0004, 21),
++	MUX_GATE_UPD(CLK_TOP_MJC_SEL, "mjc_sel", mjc_parents,
++		0x0090, 24, 2, 31, 0x0004, 22),
++
++	/* CLK_CFG_6 */
++	/*
++	 * The dpi0_sel clock should not propagate rate changes to its parent
++	 * clock so the dpi driver can have full control over PLL and divider.
++	 */
++	MUX_GATE_UPD_FLAGS(CLK_TOP_DPI0_SEL, "dpi0_sel", dpi0_parents,
++		0x00a0, 0, 3, 7, 0x0004, 23,
++		0),
++	MUX_GATE_UPD(CLK_TOP_SCAM_SEL, "scam_sel", scam_parents,
++		0x00a0, 8, 1, 15, 0x0004, 24),
++	MUX_GATE_UPD(CLK_TOP_AUD_1_SEL, "aud_1_sel", aud_1_parents,
++		0x00a0, 16, 1, 23, 0x0004, 25),
++	MUX_GATE_UPD(CLK_TOP_AUD_2_SEL, "aud_2_sel", aud_2_parents,
++		0x00a0, 24, 1, 31, 0x0004, 26),
++
++	/* CLK_CFG_7 */
++	MUX_GATE_UPD(CLK_TOP_DPI1_SEL, "dpi1_sel", dpi1_parents,
++		0x00b0, 0, 3, 7, 0x0004, 6),
++	MUX_GATE_UPD(CLK_TOP_UFOENC_SEL, "ufoenc_sel", ufoenc_parents,
++		0x00b0, 8, 3, 15, 0x0004, 27),
++	MUX_GATE_UPD(CLK_TOP_UFODEC_SEL, "ufodec_sel", ufodec_parents,
++		0x00b0, 16, 3, 23, 0x0004, 28),
++	MUX_GATE_UPD(CLK_TOP_ETH_SEL, "eth_sel", eth_parents,
++		0x00b0, 24, 4, 31, 0x0004, 29),
++
++	/* CLK_CFG_8 */
++	MUX_GATE_UPD(CLK_TOP_ONFI_SEL, "onfi_sel", onfi_parents,
++		0x00c0, 0, 3, 7, 0x0004, 30),
++	MUX_GATE_UPD(CLK_TOP_SNFI_SEL, "snfi_sel", snfi_parents,
++		0x00c0, 8, 4, 15, 0x0004, 31),
++	MUX_GATE_UPD(CLK_TOP_HDMI_SEL, "hdmi_sel", hdmi_parents,
++		0x00c0, 16, 2, 23, 0x0004, 11),
++	MUX_GATE_UPD_FLAGS(CLK_TOP_RTC_SEL, "rtc_sel", rtc_parents,
++		0x00c0, 24, 2, 31, 0x0008, 0,
++		CLK_IS_CRITICAL | CLK_SET_RATE_PARENT),
++};
++
++static const struct mtk_gate_regs top_cg_regs = {
++	.set_ofs = 0x104,
++	.clr_ofs = 0x104,
++	.sta_ofs = 0x104,
++};
++
++#define GATE_TOP(_id, _name, _parent, _shift)				\
++	GATE_MTK(_id, _name, _parent, &top_cg_regs, _shift, &mtk_clk_gate_ops_no_setclr_inv)
++
++static const struct mtk_gate topckgen_gates[] = {
++	/* CLK_MISC_CFG_0 */
++	GATE_TOP(CLK_TOP_ARMPLL_DIVIDER_PLL1_EN,
++		  "arm_div_pll1_en", "mainpll", 4),
++	GATE_TOP(CLK_TOP_ARMPLL_DIVIDER_PLL2_EN,
++		  "arm_div_pll2_en", "univpll", 5),
++};
++
++static const struct mtk_clk_desc topckgen_desc = {
++	.clks = topckgen_gates,
++	.num_clks = ARRAY_SIZE(topckgen_gates),
++	.fixed_clks = topckgen_fixed_clks,
++	.num_fixed_clks = ARRAY_SIZE(topckgen_fixed_clks),
++	.factor_clks = topckgen_factors,
++	.num_factor_clks = ARRAY_SIZE(topckgen_factors),
++	.mux_clks = topckgen_muxes,
++	.num_mux_clks = ARRAY_SIZE(topckgen_muxes),
++	.clk_lock = &mt8163_topckgen_lock,
++};
++
++static const struct of_device_id of_match_mt8163_topckgen[] = {
++	{ .compatible = "mediatek,mt8163-topckgen", .data = &topckgen_desc},
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, of_match_mt8163_topckgen);
++
++static struct platform_driver clk_mt8163_topckgen = {
++	.probe = mtk_clk_simple_probe,
++	.remove = mtk_clk_simple_remove,
++	.driver = {
++		.name = "clk-mt8163-topckgen",
++		.of_match_table = of_match_mt8163_topckgen,
++	},
++};
++module_platform_driver(clk_mt8163_topckgen);
++
++MODULE_AUTHOR("James Liao <jamesjj.liao@mediatek.com>");
++MODULE_AUTHOR("Ben Grisdale <bengris32@protonmail.ch>");
++MODULE_DESCRIPTION("MediaTek MT8163 topckgen clock driver");
++MODULE_LICENSE("GPL");

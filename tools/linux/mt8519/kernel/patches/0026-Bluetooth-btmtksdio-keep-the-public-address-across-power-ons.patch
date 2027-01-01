@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] Bluetooth: btmtksdio: keep the public address across power-ons
+
+btmtksdio sets HCI_QUIRK_NON_PERSISTENT_SETUP, so its setup runs again
+at every power-on and the controller comes back with the chip's own
+address: a public address set over mgmt (MGMT_OP_SET_PUBLIC_ADDRESS,
+stored in hdev->public_addr while powered off) is lost at the next
+power-on. The core re-applies it after setup only with
+HCI_QUIRK_INVALID_BDADDR or USE_BDADDR_PROPERTY, which register the
+controller unconfigured and leave it so after a failed setup. Program
+hdev->public_addr at the end of a successful setup instead; on failure
+log it and keep the chip's own address.
+
+---
+diff --git a/drivers/bluetooth/btmtksdio.c b/drivers/bluetooth/btmtksdio.c
+--- a/drivers/bluetooth/btmtksdio.c
++++ b/drivers/bluetooth/btmtksdio.c
+@@ -1206,6 +1206,19 @@
+ 		return -ENODEV;
+ 	}
+ 
++	/* TECHO5 (Echo Pop): the setup above runs at every power-on
++	 * (HCI_QUIRK_NON_PERSISTENT_SETUP) and the chip comes back with its own
++	 * address. The core re-applies a public address set over mgmt only for
++	 * drivers that mark their address invalid, which would leave hci0
++	 * unconfigured whenever none is set, or after one failed setup. Re-apply
++	 * it here instead; on failure keep the chip's own and carry on.
++	 */
++	if (bacmp(&hdev->public_addr, BDADDR_ANY)) {
++		err = btmtk_set_bdaddr(hdev, &hdev->public_addr);
++		if (err < 0)
++			bt_dev_err(hdev, "Failed to set the public address (%d)", err);
++	}
++
+ 	rettime = ktime_get();
+ 	delta = ktime_sub(rettime, calltime);
+ 	duration = (unsigned long long)ktime_to_ns(delta) >> 10;

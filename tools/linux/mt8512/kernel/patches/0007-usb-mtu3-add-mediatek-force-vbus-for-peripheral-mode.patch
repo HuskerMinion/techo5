@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] usb: mtu3: add mediatek,force-vbus for peripheral mode
+
+Add the optional "mediatek,force-vbus" property: in peripheral mode the controller
+forces its VBUS-valid state on so the device enumerates without a VBUS sense line.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/drivers/usb/mtu3/mtu3.h b/drivers/usb/mtu3/mtu3.h
+index c11840b9a..513c813f6 100644
+--- a/drivers/usb/mtu3/mtu3.h
++++ b/drivers/usb/mtu3/mtu3.h
+@@ -255,6 +255,7 @@ struct ssusb_mtk {
+ 	struct otg_switch_mtk otg_switch;
+ 	enum usb_dr_mode dr_mode;
+ 	bool is_host;
++	bool force_vbus;
+ 	int u2_ports;
+ 	int u3_ports;
+ 	int u2p_dis_msk;
+@@ -415,6 +416,7 @@ static inline void mtu3_clrbits(void __iomem *base, u32 offset, u32 bits)
+ }
+ 
+ int ssusb_check_clocks(struct ssusb_mtk *ssusb, u32 ex_clks);
++void ssusb_set_force_vbus(struct ssusb_mtk *ssusb, bool vbus_on);
+ struct usb_request *mtu3_alloc_request(struct usb_ep *ep, gfp_t gfp_flags);
+ void mtu3_free_request(struct usb_ep *ep, struct usb_request *req);
+ void mtu3_req_complete(struct mtu3_ep *mep,
+diff --git a/drivers/usb/mtu3/mtu3_core.c b/drivers/usb/mtu3/mtu3_core.c
+index ca8cb6c3a..b00a3006f 100644
+--- a/drivers/usb/mtu3/mtu3_core.c
++++ b/drivers/usb/mtu3/mtu3_core.c
+@@ -359,6 +359,7 @@ void mtu3_start(struct mtu3 *mtu)
+ 
+ 	mtu3_dev_power_on(mtu);
+ 	mtu3_csr_init(mtu);
++	ssusb_set_force_vbus(mtu->ssusb, true);
+ 	mtu3_set_speed(mtu, mtu->speed);
+ 
+ 	/* Initialize the default interrupts */
+@@ -661,6 +662,7 @@ static void mtu3_regs_init(struct mtu3 *mtu)
+ 	mtu3_writel(mbase, U3D_DEVICE_CONF, 0);
+ 	/* vbus detected by HW */
+ 	mtu3_clrbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
++	ssusb_set_force_vbus(mtu->ssusb, true);
+ 	/* use new QMU format when HW version >= 0x1003 */
+ 	if (mtu->gen2cp)
+ 		mtu3_writel(mbase, U3D_QFCR, ~0x0);
+diff --git a/drivers/usb/mtu3/mtu3_plat.c b/drivers/usb/mtu3/mtu3_plat.c
+index 7b5a431ac..b0c53c1ee 100644
+--- a/drivers/usb/mtu3/mtu3_plat.c
++++ b/drivers/usb/mtu3/mtu3_plat.c
+@@ -19,6 +19,27 @@
+ #include "mtu3_dr.h"
+ #include "mtu3_debug.h"
+ 
++void ssusb_set_force_vbus(struct ssusb_mtk *ssusb, bool vbus_on)
++{
++	u32 u2ctl;
++	u32 misc;
++
++	if (!ssusb->force_vbus)
++		return;
++
++	u2ctl = mtu3_readl(ssusb->ippc_base, SSUSB_U2_CTRL(0));
++	misc = mtu3_readl(ssusb->mac_base, U3D_MISC_CTRL);
++	if (vbus_on) {
++		u2ctl &= ~SSUSB_U2_PORT_OTG_SEL;
++		misc |= VBUS_FRC_EN | VBUS_ON;
++	} else {
++		u2ctl |= SSUSB_U2_PORT_OTG_SEL;
++		misc &= ~(VBUS_FRC_EN | VBUS_ON);
++	}
++	mtu3_writel(ssusb->ippc_base, SSUSB_U2_CTRL(0), u2ctl);
++	mtu3_writel(ssusb->mac_base, U3D_MISC_CTRL, misc);
++}
++
+ /* u2-port0 should be powered on and enabled; */
+ int ssusb_check_clocks(struct ssusb_mtk *ssusb, u32 ex_clks)
+ {
+@@ -272,6 +293,7 @@ static int get_ssusb_rscs(struct platform_device *pdev, struct ssusb_mtk *ssusb)
+ 		ssusb->dr_mode = USB_DR_MODE_OTG;
+ 
+ 	of_property_read_u32(node, "mediatek,u3p-dis-msk", &ssusb->u3p_dis_msk);
++	ssusb->force_vbus = of_property_read_bool(node, "mediatek,force-vbus");
+ 
+ 	if (ssusb->dr_mode == USB_DR_MODE_PERIPHERAL)
+ 		goto out;

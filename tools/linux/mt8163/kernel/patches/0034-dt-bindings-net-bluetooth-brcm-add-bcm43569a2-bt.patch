@@ -1,0 +1,23 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 34/35] dt-bindings: net: bluetooth: brcm: add bcm43569a2-bt
+
+Document the "brcm,bcm43569a2-bt" compatible string for the UART-attached
+Bluetooth controller half of the Broadcom BCM43569A2 combo chip used on
+the Amazon Echo Spot (1st gen, "rook").
+
+Origin: TECHO5 stage A2 (BCM43569A2 UART Bluetooth)
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/Documentation/devicetree/bindings/net/bluetooth/brcm,bluetooth.yaml b/Documentation/devicetree/bindings/net/bluetooth/brcm,bluetooth.yaml
+--- a/Documentation/devicetree/bindings/net/bluetooth/brcm,bluetooth.yaml
++++ b/Documentation/devicetree/bindings/net/bluetooth/brcm,bluetooth.yaml
+@@ -29,6 +29,7 @@ properties:
+           - brcm,bcm43438-bt
+           - brcm,bcm4345c5
+           - brcm,bcm43540-bt
++          - brcm,bcm43569a2-bt
+           - brcm,bcm4335a0
+           - brcm,bcm4349-bt
+           - cypress,cyw4373a0-bt

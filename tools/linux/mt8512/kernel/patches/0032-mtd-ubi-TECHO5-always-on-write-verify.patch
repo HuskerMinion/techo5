@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mtd: ubi: TECHO5 always-on write verify
+
+self_check_write() only runs with debugfs, which this build does not have, so
+ubi_io_write() would never notice a program that returned success but left
+blank or wrong data. Read back every successful write (one 4096-byte chunk at
+a time through one static, mutex-protected buffer, so no allocation) and compare. A mismatch, an uncorrectable or failed
+read, a short read: set the fatal latch (all later
+program and erase are refused), switch UBI to read-only and return -EROFS
+(never -EIO, which would start recovery writes). Counters write_verify_ok and
+write_verify_fail in /sys/kernel/t5safety/. This is the same kernel reading
+back its own write, not an independent check.
+---
+diff --git a/drivers/mtd/ubi/io.c b/drivers/mtd/ubi/io.c
+--- a/drivers/mtd/ubi/io.c
++++ b/drivers/mtd/ubi/io.c
+@@ -214,6 +214,51 @@ retry:
+ 	return err;
+ }
+ 
++/*
++ * TECHO5: always-on write verify. self_check_write() below is gated by
++ * debugfs, which this build does not have, so every write is read back here
++ * and compared. A mismatch, a read error or an uncorrectable read right
++ * after a successful program is treated as a lost or damaged write: latch
++ * the fatal state (every later program and erase is refused), UBI goes
++ * read-only, and -EROFS (never -EIO, which would start recovery writes) is
++ * returned. A bit-flip the controller corrected (-EUCLEAN) is not a failure.
++ * Note this is the same kernel reading back, not an independent check.
++ * Reads one 4096-byte chunk at a time into one static, mutex-protected buffer
++ * (no allocation, so the check itself cannot fail for lack of memory).
++ */
++#define T5_VERIFY_CHUNK	4096
++static u8 t5_verify_buf[T5_VERIFY_CHUNK];
++static DEFINE_MUTEX(t5_verify_mutex);
++
++static int t5_write_verify(struct ubi_device *ubi, const void *buf, int pnum,
++			   int offset, int len)
++{
++	loff_t addr = (loff_t)pnum * ubi->peb_size + offset;
++	const u8 *src = buf;
++	int done = 0;
++
++	/* one static page buffer, so the check can never fail for lack of memory */
++	mutex_lock(&t5_verify_mutex);
++	while (done < len) {
++		size_t n = min_t(size_t, T5_VERIFY_CHUNK, len - done), got = 0;
++		int err = mtd_read(ubi->mtd, addr + done, n, &got, t5_verify_buf);
++
++		if ((err && !mtd_is_bitflip(err)) || got != n ||
++		    memcmp(t5_verify_buf, src + done, n)) {
++			mutex_unlock(&t5_verify_mutex);
++			t5safety_count(T5S_WV_FAIL);
++			t5safety_fatal("UBI write verify FAILED PEB %d offset %d (write %d bytes at %d, read err %d, got %zu)",
++				       pnum, offset + done, len, offset, err, got);
++			ubi_ro_mode(ubi);
++			return -EROFS;
++		}
++		done += n;
++	}
++	mutex_unlock(&t5_verify_mutex);
++	t5safety_count(T5S_WV_OK);
++	return 0;
++}
++
+ /**
+  * ubi_io_write - write data to a physical eraseblock.
+  * @ubi: UBI device description object
+@@ -290,6 +335,10 @@ int ubi_io_write(struct ubi_device *ubi, const void *buf, int pnum, int offset,
+ 		ubi_assert(written == len);
+ 
+ 	if (!err) {
++		err = t5_write_verify(ubi, buf, pnum, offset, len);
++		if (err)
++			return err;
++
+ 		err = self_check_write(ubi, buf, pnum, offset, len);
+ 		if (err)
+ 			return err;
+-- 
+2.47.0

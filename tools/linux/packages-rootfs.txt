@@ -1,0 +1,44 @@
+# Alpine packages apk installs into the persistent root filesystem
+# (tools/linux/mkrootfs.sh), from the repositories the minirootfs points at
+# (v3.24 main + community). One per line; # starts a comment.
+dropbear
+dropbear-scp
+iw
+wireless-tools
+# The Wi-Fi regulatory database (/lib/firmware/regulatory.db), which a mainline kernel's cfg80211 reads
+# for the country t5_wifi_country sets; without it the radio stays on the world domain, where most
+# 5 GHz channels cannot be joined.
+wireless-regdb
+e2fsprogs
+tzdata
+alsa-utils
+# Bluetooth: BlueZ over the kernel's vhci (btbridge feeds it from the vendor
+# driver's /dev/stpbt); bluez-alsa is the A2DP source the daemon plays into.
+dbus
+bluez
+bluez-alsa
+bluez-btmon      # HCI trace, for the console
+bluez-btmgmt
+# wpa_supplicant 2.9 comes from local v3.12 packages (see README.md, "Why these
+# choices"); apk resolves its libnl3 / dbus-libs / pcsc-lite-libs dependencies
+# from v3.24 and its libssl1.1 / libcrypto1.1 ones from the same local set.
+# WebRTC echo canceller for the techo5-aec helper (tools/aec).
+webrtc-audio-processing-1
+# AirPlay receiver (feature/streaming); pulls in avahi, which it announces itself through.
+shairport-sync
+# AirPlay 2 (tools/linux/build-shairport-sync.sh, bin/techo5-shairport-sync and bin/techo5-nqptp): what its
+# receiver links to beyond what the classic one brings (libgcrypt brings libgpg-error). Its FFmpeg is built
+# in; nqptp is static.
+libplist
+libsodium
+libgcrypt
+libuuid
+# The Wi-Fi firewall (usr/local/sbin/techo5-firewall): the kernel has iptables, not nftables.
+iptables          # the extensions (/usr/lib/xtables), which the legacy tools load too
+iptables-legacy
+# Signing in to a hotel's or guest network's web page (echod feature/portal): a hotspot of ten minutes at most
+# on the access point the Wi-Fi driver has beside wlan0 (ap0), with DHCP and DNS for the phone that signs
+# in. hostapd 2.11-r4 and dnsmasq 2.92_p2-r0 at v3.24; both use only libraries already here (libnl3 from
+# wpa_supplicant, libssl3). About 1.9 MB installed.
+hostapd
+dnsmasq

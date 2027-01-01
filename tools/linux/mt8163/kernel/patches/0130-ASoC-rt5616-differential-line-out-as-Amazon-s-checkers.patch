@@ -1,0 +1,112 @@
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 12:00:00 +0000
+Subject: [PATCH] ASoC: rt5616: differential line-out as Amazon's checkers
+
+The Echo Show 5 1st gen (checkers) wires the RT5616's line-out differentially to its amplifier. Amazon's
+4.9 (hw_mode = <1>) sets EN_DFO in LOUT_CTRL2 and plays the line-out with every input of the stereo DAC
+mixer at -6 dB, headphones at 0 dB. Without this the input of the amplifier sees half of the signal wiring,
+and the speaker can be up to 6 dB hotter than on 4.9.
+
+With "amzn,differential-lineout" on the codec node: EN_DFO and -6 dB are written at probe, through the
+register cache, so resume restores them; the line-out's power-up sets -6 dB before it unmutes; the
+headphone amplifier's power-up sets 0 dB and its power-down -6 dB again. Without the property nothing
+changes.
+
+The probe also makes the codec's GPIO1 an output, low (GPIO_CTRL2 0x0004). Amazon's 4.9 ends up there: its
+start list writes 0x0006, and its codec probe then writes 0x0004 from the register cache. Where the pin goes
+on the board is not known; until now it was a floating input here.
+
+depop_mode, which Amazon also sets, is not taken over: it keeps the DACs and the analog references powered
+while nothing plays and does not touch the line-out's own power sequence.
+
+Origin: TECHO5
+---
+--- a/sound/soc/codecs/rt5616.c
++++ b/sound/soc/codecs/rt5616.c
+@@ -154,8 +154,33 @@
+ 	int pll_in;
+ 	int pll_out;
+ 
++	bool diff_lineout;
+ };
+ 
++/*
++ * A line-out wired differentially to the amplifier, set up as Amazon's 4.9 does on checkers (hw_mode 1):
++ * differential outputs, and every input of the stereo DAC mixer at -6 dB (its gain bit set) while the
++ * line-out plays, since both DACs feed each side. Headphones play at 0 dB. -6 dB is also what the mixer
++ * holds whenever the headphone amplifier is off; 4.9 leaves it at 0 dB there until the line-out next
++ * powers up. The codec's GPIO1 is an output held low, as 4.9 leaves it (GPIO_CTRL2 0x0004).
++ */
++#define RT5616_STO_DAC_M6DB	(RT5616_DAC_L1_STO_L_VOL_MASK | RT5616_DAC_R1_STO_L_VOL_MASK | \
++				 RT5616_DAC_R1_STO_R_VOL_MASK | RT5616_DAC_L1_STO_R_VOL_MASK)
++
++static void rt5616_diff_lineout_init(struct rt5616_priv *rt5616)
++{
++	if (!rt5616->diff_lineout)
++		return;
++
++	regmap_update_bits(rt5616->regmap, RT5616_LOUT_CTRL2, RT5616_EN_DFO,
++			   RT5616_EN_DFO);
++	regmap_update_bits(rt5616->regmap, RT5616_STO_DAC_MIXER,
++			   RT5616_STO_DAC_M6DB, RT5616_STO_DAC_M6DB);
++	regmap_update_bits(rt5616->regmap, RT5616_GPIO_CTRL2,
++			   RT5616_GP1_DR_MASK | RT5616_GP1_OUT_MASK,
++			   RT5616_GP1_DR_OUT | RT5616_GP1_OUT_LO);
++}
++
+ static bool rt5616_volatile_register(struct device *dev, unsigned int reg)
+ {
+ 	int i;
+@@ -554,10 +579,14 @@
+ 			   struct snd_kcontrol *kcontrol, int event)
+ {
+ 	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
++	struct rt5616_priv *rt5616 = snd_soc_component_get_drvdata(component);
+ 
+ 	switch (event) {
+ 	case SND_SOC_DAPM_POST_PMU:
+ 		/* headphone unmute sequence */
++		if (rt5616->diff_lineout)
++			snd_soc_component_update_bits(component, RT5616_STO_DAC_MIXER,
++						      RT5616_STO_DAC_M6DB, 0);
+ 		snd_soc_component_update_bits(component, RT5616_DEPOP_M3,
+ 				    RT5616_CP_FQ1_MASK | RT5616_CP_FQ2_MASK |
+ 				    RT5616_CP_FQ3_MASK,
+@@ -611,6 +640,10 @@
+ 				    RT5616_L_MUTE | RT5616_R_MUTE,
+ 				    RT5616_L_MUTE | RT5616_R_MUTE);
+ 		msleep(30);
++		if (rt5616->diff_lineout)
++			snd_soc_component_update_bits(component, RT5616_STO_DAC_MIXER,
++						      RT5616_STO_DAC_M6DB,
++						      RT5616_STO_DAC_M6DB);
+ 		break;
+ 
+ 	default:
+@@ -624,9 +657,15 @@
+ 			     struct snd_kcontrol *kcontrol, int event)
+ {
+ 	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
++	struct rt5616_priv *rt5616 = snd_soc_component_get_drvdata(component);
+ 
+ 	switch (event) {
+ 	case SND_SOC_DAPM_POST_PMU:
++		/* before the line-out is powered and unmuted */
++		if (rt5616->diff_lineout)
++			snd_soc_component_update_bits(component, RT5616_STO_DAC_MIXER,
++						      RT5616_STO_DAC_M6DB,
++						      RT5616_STO_DAC_M6DB);
+ 		snd_soc_component_update_bits(component, RT5616_PWR_ANLG1,
+ 				    RT5616_PWR_LM, RT5616_PWR_LM);
+ 		snd_soc_component_update_bits(component, RT5616_LOUT_CTRL1,
+@@ -1380,6 +1419,10 @@
+ 	regmap_update_bits(rt5616->regmap, RT5616_PWR_ANLG1,
+ 			   RT5616_PWR_LDO_DVO_MASK, RT5616_PWR_LDO_DVO_1_2V);
+ 
++	rt5616->diff_lineout = device_property_read_bool(&i2c->dev,
++						     "amzn,differential-lineout");
++	rt5616_diff_lineout_init(rt5616);
++
+ 	return devm_snd_soc_register_component(&i2c->dev,
+ 				      &soc_component_dev_rt5616,
+ 				      rt5616_dai, ARRAY_SIZE(rt5616_dai));

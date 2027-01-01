@@ -1,0 +1,16 @@
+{
+  "skin": 1,
+  "id": "synthwave",
+  "name": "Synthwave",
+  "colors": {
+    "ground": "#1a0b2e",
+    "accent": "#ff3b79",
+    "text": "#fde7ff",
+    "dim": "#b967ff",
+    "rules": "#05d9e8"
+  },
+  "font": "exo",
+  "clock": {
+    "backdrop": "synthwave"
+  }
+}

@@ -1,0 +1,191 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 61/64] video: fbdev: mt8163_lk_earlyfb: real console, heartbeat, watchdog status
+
+Try 3 showed pills 1..4 but a blank text window and no init output.
+Cause: console=tty0 makes the VT a real console during console_init(),
+so printk refused our CON_BOOT console at early_initcall ("Too late to
+register bootconsole"); fbcon never drew either (nothing after "4:FB0").
+
+- Register the screen console as a normal console (no CON_BOOT), so the
+  whole kernel log (replayed from the start) and any panic text appear
+  in the window for the entire boot.
+- Stop registering simple-framebuffer (fbcon is one variable too many);
+  the 4th pill becomes "4:CON".
+- Add a once-per-second heartbeat on a second pill row: "H:nnnn" (uptime,
+  alternating color), "W<E|-><sec><K|->" (TOPRGU enabled, timeout seconds,
+  kicked by the heartbeat) and "R:INIT" once system_state reaches RUNNING
+  (PID 1 about to start). If the heartbeat stops, the kernel (or its timer
+  tick) is stuck; if it keeps going, the stall is in init or a sleeper.
+- Keep TOPRGU fed from the heartbeat for the first 100 s of uptime when
+  LK left it enabled, so a filmed stall can be read; after that the normal
+  reset-to-4.9 fallback applies. A line with uptime, CPU count and TOPRGU
+  MODE/LENGTH is logged at 1 s and every 10 s.
+
+Origin: TECHO5 stage A1 diagnostic work
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/drivers/video/fbdev/mt8163_lk_earlyfb.c b/drivers/video/fbdev/mt8163_lk_earlyfb.c
+--- a/drivers/video/fbdev/mt8163_lk_earlyfb.c
++++ b/drivers/video/fbdev/mt8163_lk_earlyfb.c
+@@ -22,6 +22,11 @@
+ #include <linux/kernel.h>
+ #include <linux/memblock.h>
+ #include <linux/mm.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/timer.h>
++#include <linux/timekeeping.h>
++#include <linux/bits.h>
+ #include <linux/mt8163_earlyfb.h>
+ #include <linux/of_fdt.h>
+ #include <linux/platform_data/simplefb.h>
+@@ -175,11 +180,9 @@
+ 	}
+ }
+ 
+-static void diag_draw_pill(const struct diag_surf *s, unsigned int idx,
+-			   const char *label, u32 bg)
++static void diag_draw_pill_at(const struct diag_surf *s, unsigned int x0,
++			      unsigned int y0, const char *label, u32 bg)
+ {
+-	unsigned int x0 = 102U + idx * 70U;
+-	unsigned int y0 = 64U;
+ 	size_t len = strlen(label);
+ 	unsigned int tx;
+ 
+@@ -190,6 +193,19 @@
+ 	diag_draw_str(s, tx, y0, label, COL_FG_HEADER, bg);
+ }
+ 
++static void diag_draw_pill(const struct diag_surf *s, unsigned int idx,
++			   const char *label, u32 bg)
++{
++	diag_draw_pill_at(s, 102U + idx * 70U, 64U, label, bg);
++}
++
++/* Second pill row (y = 44, inside the circle): heartbeat, watchdog, init. */
++static void diag_draw_pill2(const struct diag_surf *s, unsigned int idx,
++			    const char *label, u32 bg)
++{
++	diag_draw_pill_at(s, 104U + idx * 70U, 44U, label, bg);
++}
++
+ static void diag_redraw_console(const struct diag_surf *s)
+ {
+ 	unsigned int r, c;
+@@ -280,7 +296,7 @@
+ static struct console mt8163_lk_bootcon = {
+ 	.name	= "mt8163fb",
+ 	.write	= diag_bootcon_write,
+-	.flags	= CON_PRINTBUFFER | CON_BOOT | CON_ANYTIME,
++	.flags	= CON_PRINTBUFFER | CON_ANYTIME,
+ 	.index	= -1,
+ };
+ 
+@@ -691,31 +707,86 @@
+ }
+ subsys_initcall(mt8163_earlyfb_mark_smp);
+ 
+-static int __init mt8163_earlyfb_register_simplefb(void)
++/*
++ * Try 4: fbcon/simple-framebuffer are not used. In try 3 console=tty0 made the
++ * VT a real console before our CON_BOOT console registered, so printk refused it
++ * ("Too late to register bootconsole") and the window stayed blank. The console
++ * above is now a normal console (kept for the whole boot, also during a panic)
++ * and a once-per-second heartbeat shows whether the kernel is still alive.
++ */
++#define DIAG_WDT_BASE_COMPAT	"mediatek,mt8163-wdt"
++#define DIAG_WDT_MODE		0x00
++#define DIAG_WDT_LENGTH		0x04
++#define DIAG_WDT_RST		0x08
++#define DIAG_WDT_RST_RELOAD	0x1971U
++#define DIAG_WDT_MODE_EN	BIT(0)
++/* Keep TOPRGU fed for this many seconds so a filmed stall can be read. */
++#define DIAG_WDT_KICK_MAX_S	100U
++
++static struct timer_list diag_hb_timer;
++static void __iomem *diag_wdt;
++
++static void diag_hb_fn(struct timer_list *t)
+ {
+-	static const struct simplefb_platform_data pdata = {
+-		.width	= DIAG_WIN_W,
+-		.height	= DIAG_WIN_H,
+-		.stride	= MT8163_LK_FB_STRIDE,
+-		.format	= "x8r8g8b8",
+-	};
+-	struct resource res = DEFINE_RES_MEM(diag_fb_phys + DIAG_WIN_PAGE_OFF,
+-					     MT8163_LK_FB_BYTES - DIAG_WIN_PAGE_OFF);
+ 	struct diag_surf s = { .y_base = 0, .lines = MT8163_LK_FB_HEIGHT };
+-	struct platform_device *pdev;
++	u64 up = ktime_get_boottime_seconds();
++	u32 mode = 0, len = 0;
++	bool kick = false;
++	char label[12];
++
++	unsigned long flags;
+ 
+ 	s.p = READ_ONCE(diag_fb_va);
+-	if (!diag_enabled || !diag_fb_phys)
+-		return 0;
++	if (diag_wdt) {
++		mode = readl(diag_wdt + DIAG_WDT_MODE);
++		len = readl(diag_wdt + DIAG_WDT_LENGTH);
++		if ((mode & DIAG_WDT_MODE_EN) && up < DIAG_WDT_KICK_MAX_S) {
++			writel(DIAG_WDT_RST_RELOAD, diag_wdt + DIAG_WDT_RST);
++			kick = true;
++		}
++	}
+ 
+ 	if (s.p) {
+-		diag_draw_pill(&s, 3U, "4:FB0", COL_PILL_FB0);
+-		/* Flush Stage 4 FB0 badge update before simplefb probes. */
++		spin_lock_irqsave(&diag_lock, flags);
++		snprintf(label, sizeof(label), "H:%04llu", up % 10000);
++		diag_draw_pill2(&s, 0U, label,
++				(up & 1) ? COL_PILL_FB0 : COL_PILL_MM);
++		snprintf(label, sizeof(label), "W%c%02u%c",
++			 (mode & DIAG_WDT_MODE_EN) ? 'E' : '-',
++			 (len & 0xffffU) >> 11, kick ? 'K' : '-');
++		diag_draw_pill2(&s, 1U, label,
++				(mode & DIAG_WDT_MODE_EN) ? COL_PILL_SMP_WARN : COL_PILL_IDLE);
++		diag_draw_pill2(&s, 2U, system_state >= SYSTEM_RUNNING ? "R:INIT" : "R:----",
++				system_state >= SYSTEM_RUNNING ? COL_PILL_SMP_OK : COL_PILL_IDLE);
+ 		wmb();
++		spin_unlock_irqrestore(&diag_lock, flags);
+ 	}
+ 
+-	pdev = platform_device_register_resndata(NULL, "simple-framebuffer", 0,
+-						 &res, 1, &pdata, sizeof(pdata));
+-	return PTR_ERR_OR_ZERO(pdev);
++	if (up == 1 || up % 10 == 0)
++		pr_info("mt8163_earlyfb: hb %llus cpus=%u wdt mode=%#x len=%#x kick=%d\n",
++			up, num_online_cpus(), mode, len, kick);
++	mod_timer(&diag_hb_timer, jiffies + HZ);
++}
++
++static int __init mt8163_earlyfb_start_heartbeat(void)
++{
++	struct diag_surf s = { .y_base = 0, .lines = MT8163_LK_FB_HEIGHT };
++	struct device_node *np;
++
++	s.p = READ_ONCE(diag_fb_va);
++	if (!diag_enabled || !s.p)
++		return 0;
++
++	diag_draw_pill(&s, 3U, "4:CON", COL_PILL_FB0);
++	np = of_find_compatible_node(NULL, NULL, DIAG_WDT_BASE_COMPAT);
++	if (np) {
++		diag_wdt = of_iomap(np, 0);
++		of_node_put(np);
++	}
++	if (!diag_wdt)
++		pr_warn("mt8163_earlyfb: TOPRGU not mapped, no watchdog status or kick\n");
++	timer_setup(&diag_hb_timer, diag_hb_fn, 0);
++	diag_hb_fn(&diag_hb_timer);
++	return 0;
+ }
+-fs_initcall(mt8163_earlyfb_register_simplefb);
++subsys_initcall(mt8163_earlyfb_start_heartbeat);

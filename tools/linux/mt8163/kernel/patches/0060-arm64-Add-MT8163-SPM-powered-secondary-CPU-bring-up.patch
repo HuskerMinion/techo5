@@ -1,0 +1,281 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:00:00 +0000
+Subject: [PATCH 60/64] arm64: Add MT8163 SPM-powered secondary CPU bring-up
+
+The MT8163 BL31 (tee1) only stores the secondary entry point on PSCI
+CPU_ON; it does not power the core. Amazon's vendor kernels therefore use
+enable-method "mt-boot": PSCI CPU_ON followed by powering the core's MTCMOS
+domain through the SPM in the kernel. With plain "psci", try 3 spent 5 s
+per secondary core (3 x 5 s = the 15 s gap on screen) and booted with one
+CPU.
+
+Add cpu_operations "mediatek,mt8163-smp": it wraps cpu_psci_ops and, after
+CPU_ON, runs the power-on sequence of spm_mtcmos_ctrl_cpu1..3 (SPM at
+0x10006000, "mediatek,mt8163-scpsys"): project-code key write to
+POWERON_CONFIG_SET, PWR_ON, 1 us, PWR_ON_2ND, wait PWR_STATUS and
+PWR_STATUS_2ND, clear PWR_ISO, clear L1_PDN and wait for L1_PDN_ACK to
+drop, 1 us, set SRAM_ISOINT_B, clear SRAM_CKISO, clear PWR_CLK_DIS, set
+PWR_RST_B. All waits are bounded (100 ms) and return -ETIMEDOUT instead of
+hanging. Hotplug-out leaves the domain powered (the vendor power-down is
+not ported); re-online skips the power sequence. All callbacks keep the
+exact cpu_operations prototypes, so kCFI indirect calls are unaffected.
+
+Register sequence derived from Amazon's GPL kernel source for the Echo Spot
+(3.18, drivers/misc/mediatek/base/power/mt8163/mt_psci.c and mtcmos.c,
+Copyright (c) 2015 MediaTek Inc., GPL-2.0).
+
+Origin: TECHO5 stage A1 (Amazon GPL source, MediaTek mt_psci.c / mtcmos.c)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/arch/arm64/kernel/cpu_ops.c b/arch/arm64/kernel/cpu_ops.c
+--- a/arch/arm64/kernel/cpu_ops.c
++++ b/arch/arm64/kernel/cpu_ops.c
+@@ -19,12 +19,16 @@
+ extern const struct cpu_operations acpi_parking_protocol_ops;
+ #endif
+ extern const struct cpu_operations cpu_psci_ops;
++extern const struct cpu_operations mt8163_smp_ops;
+ 
+ static const struct cpu_operations *cpu_ops[NR_CPUS] __ro_after_init;
+ 
+ static const struct cpu_operations *const dt_supported_cpu_ops[] __initconst = {
+ 	&smp_spin_table_ops,
+ 	&cpu_psci_ops,
++#ifdef CONFIG_ARCH_MEDIATEK
++	&mt8163_smp_ops,
++#endif
+ 	NULL,
+ };
+ 
+diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
+--- a/arch/arm64/kernel/Makefile
++++ b/arch/arm64/kernel/Makefile
+@@ -36,6 +36,7 @@
+ 			   syscall.o proton-pack.o idle.o patching.o pi/	\
+ 			   rsi.o jump_label.o
+ 
++obj-$(CONFIG_ARCH_MEDIATEK)		+= smp_mt8163.o
+ obj-$(CONFIG_COMPAT)			+= sys32.o signal32.o			\
+ 					   sys_compat.o
+ obj-$(CONFIG_COMPAT)			+= sigreturn32.o
+diff --git a/arch/arm64/kernel/smp_mt8163.c b/arch/arm64/kernel/smp_mt8163.c
+new file mode 100644
+--- /dev/null
++++ b/arch/arm64/kernel/smp_mt8163.c
+@@ -0,0 +1,215 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * MediaTek MT8163 secondary CPU bring-up ("mediatek,mt8163-smp")
++ *
++ * The MT8163 BL31 only records the secondary entry point on PSCI CPU_ON;
++ * it does not switch the core's power domain on. The kernel must do that
++ * itself through the SPM (SCPSYS, 0x10006000) after the CPU_ON call. This
++ * mirrors the vendor "mt-boot" cpu_operations in Amazon's GPL kernel source
++ * (Echo Spot / rook, 3.18 tree): mt_psci.c (mt_psci_cpu_boot) and
++ * mtcmos.c (spm_mtcmos_ctrl_cpu1..3, STA_POWER_ON branch).
++ *
++ * All polling is bounded; a core that does not power up makes cpu_boot()
++ * fail with -ETIMEDOUT instead of hanging the boot CPU.
++ *
++ * Copyright (c) 2015 MediaTek Inc. (register sequence, from the vendor source)
++ */
++
++#include <linux/bitops.h>
++#include <linux/bits.h>
++#include <linux/cpumask.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/printk.h>
++#include <linux/spinlock.h>
++#include <linux/delay.h>
++#include <asm/cpu_ops.h>
++
++extern const struct cpu_operations cpu_psci_ops;
++
++#define SPM_POWERON_CONFIG_SET		0x000
++#define SPM_PROJECT_CODE		0x0b16
++#define SPM_PWR_STATUS			0x60c
++#define SPM_PWR_STATUS_2ND		0x610
++
++#define SRAM_ISOINT_B			BIT(6)
++#define SRAM_CKISO			BIT(5)
++#define PWR_CLK_DIS			BIT(4)
++#define PWR_ON_2ND			BIT(3)
++#define PWR_ON				BIT(2)
++#define PWR_ISO				BIT(1)
++#define PWR_RST_B			BIT(0)
++#define L1_PDN_ACK			BIT(8)
++#define L1_PDN				BIT(0)
++
++#define MT8163_NR_CPUS			4
++#define POLL_TIMEOUT_US			100000
++
++static const struct {
++	u16 pwr_con;
++	u16 l1_pdn;
++	u32 sta;
++} mt8163_cpu_mtcmos[MT8163_NR_CPUS] = {
++	{ 0x200, 0x25c, BIT(9) },	/* CA7_CPU0 */
++	{ 0x218, 0x264, BIT(10) },	/* CA7_CPU1 */
++	{ 0x21c, 0x26c, BIT(11) },	/* CA7_CPU2 */
++	{ 0x220, 0x274, BIT(12) },	/* CA7_CPU3 */
++};
++
++static void __iomem *spm_base;
++static DEFINE_RAW_SPINLOCK(spm_cpu_lock);
++
++static void spm_set(unsigned int off, u32 bits)
++{
++	writel(readl(spm_base + off) | bits, spm_base + off);
++}
++
++static void spm_clr(unsigned int off, u32 bits)
++{
++	writel(readl(spm_base + off) & ~bits, spm_base + off);
++}
++
++static unsigned long mt8163_powered;	/* cores this driver already powered */
++
++/* Power on the MTCMOS domain of one core (vendor spm_mtcmos_ctrl_cpuN). */
++static int mt8163_cpu_power_on(unsigned int cpu)
++{
++	unsigned int pwr = mt8163_cpu_mtcmos[cpu].pwr_con;
++	unsigned int l1 = mt8163_cpu_mtcmos[cpu].l1_pdn;
++	u32 sta = mt8163_cpu_mtcmos[cpu].sta;
++	unsigned long flags;
++	u32 val;
++	int ret;
++
++	/* Re-online after hotplug: the domain was left powered, nothing to do. */
++	if (test_bit(cpu, &mt8163_powered))
++		return 0;
++
++	/* Enable register control: project code in [31:16], bit 0 set. */
++	writel((SPM_PROJECT_CODE << 16) | BIT(0),
++	       spm_base + SPM_POWERON_CONFIG_SET);
++
++	raw_spin_lock_irqsave(&spm_cpu_lock, flags);
++
++	spm_set(pwr, PWR_ON);
++	udelay(1);
++	spm_set(pwr, PWR_ON_2ND);
++
++	ret = readl_poll_timeout_atomic(spm_base + SPM_PWR_STATUS, val,
++					(val & sta) == sta, 1, POLL_TIMEOUT_US);
++	if (!ret)
++		ret = readl_poll_timeout_atomic(spm_base + SPM_PWR_STATUS_2ND,
++						val, (val & sta) == sta, 1,
++						POLL_TIMEOUT_US);
++	if (ret)
++		goto out;
++
++	spm_clr(pwr, PWR_ISO);
++	spm_clr(l1, L1_PDN);
++
++	ret = readl_poll_timeout_atomic(spm_base + l1, val,
++					!(val & L1_PDN_ACK), 1,
++					POLL_TIMEOUT_US);
++	if (ret)
++		goto out;
++
++	udelay(1);
++	spm_set(pwr, SRAM_ISOINT_B);
++	spm_clr(pwr, SRAM_CKISO);
++	spm_clr(pwr, PWR_CLK_DIS);
++	spm_set(pwr, PWR_RST_B);
++	set_bit(cpu, &mt8163_powered);
++out:
++	raw_spin_unlock_irqrestore(&spm_cpu_lock, flags);
++	return ret ? -ETIMEDOUT : 0;
++}
++
++static int __init mt8163_smp_cpu_init(unsigned int cpu)
++{
++	return cpu_psci_ops.cpu_init(cpu);
++}
++
++static int __init mt8163_smp_cpu_prepare(unsigned int cpu)
++{
++	if (cpu >= MT8163_NR_CPUS)
++		return -ENODEV;
++
++	if (!spm_base) {
++		struct device_node *np;
++
++		np = of_find_compatible_node(NULL, NULL,
++					     "mediatek,mt8163-scpsys");
++		if (np) {
++			spm_base = of_iomap(np, 0);
++			of_node_put(np);
++		}
++		if (!spm_base) {
++			pr_err("mt8163-smp: no SCPSYS registers, not booting CPU%u\n",
++			       cpu);
++			return -ENODEV;
++		}
++	}
++
++	return cpu_psci_ops.cpu_prepare(cpu);
++}
++
++static int mt8163_smp_cpu_boot(unsigned int cpu)
++{
++	int err;
++
++	pr_info("mt8163-smp: CPU%u CPU_ON, sta before %#x/%#x\n", cpu,
++		readl(spm_base + SPM_PWR_STATUS),
++		readl(spm_base + SPM_PWR_STATUS_2ND));
++	err = cpu_psci_ops.cpu_boot(cpu);
++	if (err && err != -EPERM)
++		return err;
++
++	err = mt8163_cpu_power_on(cpu);
++	if (err)
++		pr_err("mt8163-smp: CPU%u power domain did not come up (%d)\n",
++		       cpu, err);
++	else
++		pr_info("mt8163-smp: CPU%u powered (sta %#x/%#x)\n", cpu,
++			readl(spm_base + SPM_PWR_STATUS),
++			readl(spm_base + SPM_PWR_STATUS_2ND));
++	return err;
++}
++
++#ifdef CONFIG_HOTPLUG_CPU
++static bool mt8163_smp_cpu_can_disable(unsigned int cpu)
++{
++	return cpu_psci_ops.cpu_can_disable(cpu);
++}
++
++static int mt8163_smp_cpu_disable(unsigned int cpu)
++{
++	return cpu_psci_ops.cpu_disable(cpu);
++}
++
++static void mt8163_smp_cpu_die(unsigned int cpu)
++{
++	cpu_psci_ops.cpu_die(cpu);
++}
++
++static int mt8163_smp_cpu_kill(unsigned int cpu)
++{
++	/* The domain stays powered; a later CPU_ON reuses it. */
++	return cpu_psci_ops.cpu_kill(cpu);
++}
++#endif
++
++const struct cpu_operations mt8163_smp_ops = {
++	.name		= "mediatek,mt8163-smp",
++	.cpu_init	= mt8163_smp_cpu_init,
++	.cpu_prepare	= mt8163_smp_cpu_prepare,
++	.cpu_boot	= mt8163_smp_cpu_boot,
++#ifdef CONFIG_HOTPLUG_CPU
++	.cpu_can_disable = mt8163_smp_cpu_can_disable,
++	.cpu_disable	= mt8163_smp_cpu_disable,
++	.cpu_die	= mt8163_smp_cpu_die,
++	.cpu_kill	= mt8163_smp_cpu_kill,
++#endif
++};

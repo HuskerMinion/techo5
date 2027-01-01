@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mtd: spinand, ubi: TECHO5 read-write attach needs a positive MediaTek BBT load
+
+Patch 0026 loads the MediaTek on-flash bad block table on MT8512, but falls back
+to lazy OOB scanning when no valid table is found, and that scan misreports
+about 100 healthy plane-1 blocks as bad. A read-write attach on such a
+fallback would let UBI wear-level and erase against a wrong bad block view.
+
+spinand_load_mtk_bbt() now records a successful load with
+t5safety_set_bbt_loaded() (read-only sysfs file /sys/kernel/t5safety/bbt_loaded).
+ubi_attach_mtd_dev() on MT8512 NAND attaches read-only (pr_crit, counter
+ro_attach_forced) unless that flag is set and the fatal latch is clear, so the
+kernel itself is fail-closed no matter which userspace attaches. The latch is
+checked again right after ubi_attach() returns, since it can be set during the
+attach scan itself; UBI then goes read-only before anything is mounted.
+---
+diff --git a/drivers/mtd/nand/spi/core.c b/drivers/mtd/nand/spi/core.c
+--- a/drivers/mtd/nand/spi/core.c
++++ b/drivers/mtd/nand/spi/core.c
+@@ -14,6 +14,7 @@
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/mtd/spinand.h>
++#include <linux/mtd/t5safety.h>
+ #include <linux/of.h>
+ #include <linux/slab.h>
+ #include <linux/string.h>
+@@ -1697,6 +1698,8 @@ static void spinand_load_mtk_bbt(struct spinand_device *spinand)
+ 	dev_info(dev,
+ 		 "loaded MediaTek on-flash BBT from block %u (ver %u, bad=%u, reserved=%u)\n",
+ 		 best_blk, best_ver, bad_cnt, res_cnt);
++	/* TECHO5: UBI may attach read-write only after this positive load */
++	t5safety_set_bbt_loaded();
+ 
+ out_free:
+ 	kfree(best_buf);
+diff --git a/drivers/mtd/ubi/build.c b/drivers/mtd/ubi/build.c
+--- a/drivers/mtd/ubi/build.c
++++ b/drivers/mtd/ubi/build.c
+@@ -756,6 +756,22 @@ static int io_init(struct ubi_device *ubi, int max_beb_per1024)
+ 		ubi->ro_mode = 1;
+ 	}
+ 
++	/*
++	 * TECHO5 (fail-closed): on MT8512 a read-write attach needs the
++	 * MediaTek on-flash bad block table to have been loaded (without it
++	 * the lazy OOB scan misreports healthy plane-1 blocks as bad), and
++	 * the fatal latch must be clear. Otherwise attach read-only.
++	 */
++	if (!ubi->ro_mode && of_machine_is_compatible("mediatek,mt8512") &&
++	    ubi->mtd->type == MTD_NANDFLASH &&
++	    (!t5safety_bbt_loaded() || t5safety_is_fatal())) {
++		t5safety_count(T5S_RO_ATTACH);
++		pr_crit("t5safety: MTD device %d: %s, attaching read-only\n",
++			ubi->mtd->index,
++			t5safety_is_fatal() ? "fatal latch is set" : "no MediaTek BBT loaded");
++		ubi->ro_mode = 1;
++	}
++
+ 	/*
+ 	 * Note, ideally, we have to initialize @ubi->bad_peb_count here. But
+ 	 * unfortunately, MTD does not provide this information. We should loop
+@@ -1008,6 +1024,14 @@ int ubi_attach_mtd_dev(struct mtd_info *mtd, int ubi_num,
+ 		goto out_free;
+ 	}
+ 
++	/* TECHO5: the fatal latch can be set during the attach scan itself */
++	if (!ubi->ro_mode && t5safety_is_fatal()) {
++		t5safety_count(T5S_RO_ATTACH);
++		pr_crit("t5safety: MTD device %d: fatal latch set during attach, switching to read-only\n",
++			mtd->index);
++		ubi->ro_mode = 1;
++	}
++
+ 	if (ubi->autoresize_vol_id != -1) {
+ 		err = autoresize(ubi, ubi->autoresize_vol_id);
+ 		if (err)
+-- 
+2.47.0

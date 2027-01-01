@@ -1,0 +1,730 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Subject: [PATCH] ASoC: mediatek: add Amazon Echo Spot (rook) machine driver
+
+Add the ASoC machine driver for the Amazon Echo Spot 1st gen
+(amzn,mt8163-rook-sound, card ID "mt8163rook"):
+
+- Connect MT8163 AFE DL1 playback ("MultiMedia1_Playback", pcmC0D0p) to
+  TLV320AIC32x4 via I2S3 + shared I2S1/ADDA with continuous 24.576 MHz
+  I2S2_MCK (GPIO6) and 64-fs I2S framing (GPIO72..74) so both the DAC and
+  FPGA loopback receive uninterrupted clocks.
+- Connect Lattice FPGA SPI capture ("Microphones", pcmC0D1c) to the dual
+  TLV320AIC3101 ADCs in 24.576 MHz MCLK -> 6.144 MHz BCLK DSP_B TDM mode.
+- Expose "Ext_Speaker_Amp_Switch" (GPIO 122 active-high),
+  "Audio_LineOut_Setting" (GPIO 124 active-low), and "Amp Fault Enable"
+  (GPIO 121 falling-edge 1.5 s recovery).
+- Expose 3.5 mm jack detection on GPIO 26 via standard ASoC jack
+  ("Headphone Jack") plus a strictly read-only (0444)
+  /sys/class/switch/h2w/state sysfs node.
+
+Origin: TECHO5 mainline port for Amazon Echo Spot (rook)
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+diff --git a/sound/soc/mediatek/Kconfig b/sound/soc/mediatek/Kconfig
+--- a/sound/soc/mediatek/Kconfig
++++ b/sound/soc/mediatek/Kconfig
+@@ -86,6 +86,20 @@
+ 	  Select Y if you have such device.
+ 	  If unsure select "N".
+ 
++config SND_SOC_MT8163_ROOK
++	tristate "ASoC Audio driver for Amazon Echo Spot (rook)"
++	depends on SND_SOC_MT8163 && I2C && SPI && GPIOLIB
++	select SND_SOC_MT8163_AMZN_SPI
++	select SND_SOC_TLV320AIC32X4
++	select SND_SOC_TLV320AIC32X4_I2C
++	select SND_SOC_TLV320AIC3101
++	help
++	  This adds ASoC machine driver support for the Amazon Echo Spot
++	  (rook, MediaTek MT8163) connecting AFE I2S playback to the
++	  TLV320AIC32x4 DAC, speaker amp, active-low line-out switch, 3.5 mm
++	  jack detection, and Lattice FPGA SPI 6-channel capture from dual
++	  TLV320AIC3101 microphone ADCs.
++
+ config SND_SOC_MT8163_AMZN_SPI
+ 	tristate "Amazon MT8163 Lattice FPGA SPI microphone capture driver"
+ 	depends on (ARCH_MEDIATEK || COMPILE_TEST) && SPI
+diff --git a/sound/soc/mediatek/mt8163/Makefile b/sound/soc/mediatek/mt8163/Makefile
+--- a/sound/soc/mediatek/mt8163/Makefile
++++ b/sound/soc/mediatek/mt8163/Makefile
+@@ -7,3 +7,7 @@
+ 	mt8163-dai-i2s.o
+ 
+ obj-$(CONFIG_SND_SOC_MT8163) += snd-soc-mt8163-afe.o
++
++# Machine Support
++snd-soc-mt8163-rook-y := mt8163-rook.o
++obj-$(CONFIG_SND_SOC_MT8163_ROOK) += snd-soc-mt8163-rook.o
+diff --git a/sound/soc/mediatek/mt8163/mt8163-rook.c b/sound/soc/mediatek/mt8163/mt8163-rook.c
+--- /dev/null
++++ b/sound/soc/mediatek/mt8163/mt8163-rook.c
+@@ -0,0 +1,669 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * ASoC machine driver for Amazon Echo Spot 1st gen (rook, MediaTek MT8163)
++ *
++ * Connects:
++ *   - Playback (pcmC0D0p, "MultiMedia1_Playback"):
++ *       MT8163 AFE DL1 -> I2S3 + shared I2S1/ADDA -> TLV320AIC32x4 DAC
++ *       with continuous 24.576 MHz I2S2_MCK (GPIO6) and 64-fs I2S1 framing
++ *       (GPIO72..74) feeding both the DAC and the Lattice FPGA loopback.
++ *   - Capture (pcmC0D1c, "Microphones"):
++ *       mt8163-amzn-spi ("amzn-mt-spi-pcm") <- Lattice FPGA <- dual
++ *       TLV320AIC3101 ADCs (0x18 & 0x1a, 4 mics + 2 echo-ref = 6ch S24_3LE).
++ *   - Board controls & 3.5 mm jack:
++ *       "Ext_Speaker_Amp_Switch" (GPIO 122, active-high)
++ *       "Audio_LineOut_Setting"  (GPIO 124, active-low: On -> physical 0)
++ *       "Amp Fault Enable"       (GPIO 121, falling-edge 1.5 s amp recovery)
++ *       "Headphone Jack"         (GPIO 26, active-high) + read-only (0444)
++ *                                /sys/class/switch/h2w/state compatibility.
++ */
++
++#include <linux/device.h>
++#include <linux/device/class.h>
++#include <linux/gpio/consumer.h>
++#include <linux/interrupt.h>
++#include <linux/kdev_t.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/notifier.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++#include <linux/sysfs.h>
++#include <linux/workqueue.h>
++#include <sound/jack.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++
++#include "../../codecs/tlv320aic3101.h"
++#include "../common/mtk-base-afe.h"
++#include "mt8163-afe-common.h"
++
++#define ROOK_MCLK_FREQ_HZ		24576000
++#define ROOK_DEFAULT_PLAYBACK_RATE	48000
++#define ROOK_AMP_FAULT_RECOVERY_MS	1500
++#define ROOK_JACK_DEBOUNCE_MS		200
++#define ROOK_ADC_TDM_RX_MASK		0x7f
++
++struct mt8163_rook_priv {
++	struct snd_soc_card *card;
++	struct mtk_base_afe *afe;
++	struct gpio_desc *extamp_gpiod;
++	struct gpio_desc *lineout_gpiod;
++	struct gpio_desc *amp_fault_gpiod;
++	int amp_fault_irq;
++
++	struct mutex amp_lock;
++	struct delayed_work fault_work;
++	bool spk_amp_en;
++	bool lineout_en;
++	bool amp_fault_en;
++	bool continuous_clks_on;
++
++	struct snd_soc_jack hp_jack;
++	struct snd_soc_jack_gpio hp_jack_gpio;
++	struct notifier_block hp_jack_nb;
++	bool hp_jack_registered;
++
++	struct device *h2w_dev;
++	bool switch_class_registered;
++};
++
++static const char * const rook_off_on_text[] = { "Off", "On" };
++static SOC_ENUM_SINGLE_EXT_DECL(rook_off_on_enum, rook_off_on_text);
++
++static int rook_extamp_get(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct mt8163_rook_priv *priv = snd_soc_card_get_drvdata(card);
++
++	ucontrol->value.enumerated.item[0] = priv->spk_amp_en ? 1 : 0;
++	return 0;
++}
++
++static int rook_extamp_put(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct mt8163_rook_priv *priv = snd_soc_card_get_drvdata(card);
++	unsigned int item = ucontrol->value.enumerated.item[0];
++	bool enable;
++
++	if (item >= ARRAY_SIZE(rook_off_on_text))
++		return -EINVAL;
++
++	enable = (item != 0);
++	mutex_lock(&priv->amp_lock);
++	if (priv->spk_amp_en == enable) {
++		mutex_unlock(&priv->amp_lock);
++		return 0;
++	}
++	priv->spk_amp_en = enable;
++	if (priv->extamp_gpiod)
++		gpiod_set_value_cansleep(priv->extamp_gpiod, enable ? 1 : 0);
++	mutex_unlock(&priv->amp_lock);
++
++	if (!enable)
++		cancel_delayed_work_sync(&priv->fault_work);
++
++	return 1;
++}
++
++/*
++ * "Audio_LineOut_Setting" drives GPIO 124 (declared GPIO_ACTIVE_LOW in DT):
++ *   - "Off" (0) -> logical 0 -> physical HIGH (1)
++ *   - "On"  (1) -> logical 1 -> physical LOW  (0)
++ */
++static int rook_lineout_get(struct snd_kcontrol *kcontrol,
++			    struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct mt8163_rook_priv *priv = snd_soc_card_get_drvdata(card);
++
++	ucontrol->value.enumerated.item[0] = priv->lineout_en ? 1 : 0;
++	return 0;
++}
++
++static int rook_lineout_put(struct snd_kcontrol *kcontrol,
++			    struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct mt8163_rook_priv *priv = snd_soc_card_get_drvdata(card);
++	unsigned int item = ucontrol->value.enumerated.item[0];
++	bool enable;
++
++	if (item >= ARRAY_SIZE(rook_off_on_text))
++		return -EINVAL;
++
++	enable = (item != 0);
++	if (priv->lineout_en == enable)
++		return 0;
++
++	priv->lineout_en = enable;
++	if (priv->lineout_gpiod)
++		gpiod_set_value_cansleep(priv->lineout_gpiod, enable ? 1 : 0);
++
++	return 1;
++}
++
++static int rook_amp_fault_get(struct snd_kcontrol *kcontrol,
++			      struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct mt8163_rook_priv *priv = snd_soc_card_get_drvdata(card);
++
++	ucontrol->value.enumerated.item[0] = priv->amp_fault_en ? 1 : 0;
++	return 0;
++}
++
++static int rook_amp_fault_put(struct snd_kcontrol *kcontrol,
++			      struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct mt8163_rook_priv *priv = snd_soc_card_get_drvdata(card);
++	unsigned int item = ucontrol->value.enumerated.item[0];
++	bool enable;
++
++	if (item >= ARRAY_SIZE(rook_off_on_text))
++		return -EINVAL;
++
++	enable = (item != 0);
++	mutex_lock(&priv->amp_lock);
++	if (priv->amp_fault_en == enable) {
++		mutex_unlock(&priv->amp_lock);
++		return 0;
++	}
++	priv->amp_fault_en = enable;
++	mutex_unlock(&priv->amp_lock);
++
++	if (!enable)
++		cancel_delayed_work_sync(&priv->fault_work);
++
++	return 1;
++}
++
++static const struct snd_kcontrol_new mt8163_rook_controls[] = {
++	SOC_ENUM_EXT("Ext_Speaker_Amp_Switch", rook_off_on_enum,
++		     rook_extamp_get, rook_extamp_put),
++	SOC_ENUM_EXT("Audio_LineOut_Setting", rook_off_on_enum,
++		     rook_lineout_get, rook_lineout_put),
++	SOC_ENUM_EXT("Amp Fault Enable", rook_off_on_enum,
++		     rook_amp_fault_get, rook_amp_fault_put),
++};
++
++static void mt8163_rook_amp_fault_work(struct work_struct *work)
++{
++	struct mt8163_rook_priv *priv =
++		container_of(to_delayed_work(work), struct mt8163_rook_priv,
++			     fault_work);
++
++	mutex_lock(&priv->amp_lock);
++	if (priv->spk_amp_en && priv->extamp_gpiod)
++		gpiod_set_value_cansleep(priv->extamp_gpiod, 1);
++	mutex_unlock(&priv->amp_lock);
++}
++
++static irqreturn_t mt8163_rook_amp_fault_irq(int irq, void *data)
++{
++	struct mt8163_rook_priv *priv = data;
++
++	mutex_lock(&priv->amp_lock);
++	if (priv->amp_fault_en && priv->spk_amp_en && priv->extamp_gpiod) {
++		dev_warn_ratelimited(priv->card->dev,
++				     "speaker amp fault detected; resetting for %u ms\n",
++				     ROOK_AMP_FAULT_RECOVERY_MS);
++		gpiod_set_value_cansleep(priv->extamp_gpiod, 0);
++		mod_delayed_work(system_wq, &priv->fault_work,
++				 msecs_to_jiffies(ROOK_AMP_FAULT_RECOVERY_MS));
++	}
++	mutex_unlock(&priv->amp_lock);
++
++	return IRQ_HANDLED;
++}
++
++/*
++ * Strictly read-only (0444) /sys/class/switch/h2w/state compatibility node
++ * for userspace jack polling ("1\n" plugged, "0\n" unplugged).
++ */
++static ssize_t state_show(struct device *dev, struct device_attribute *attr,
++			  char *buf)
++{
++	struct mt8163_rook_priv *priv = dev_get_drvdata(dev);
++	int plugged = 0;
++
++	if (priv && (priv->hp_jack.status & SND_JACK_HEADPHONE))
++		plugged = 1;
++
++	return sysfs_emit(buf, "%d\n", plugged);
++}
++static DEVICE_ATTR_RO(state);
++
++static struct attribute *rook_h2w_attrs[] = {
++	&dev_attr_state.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(rook_h2w);
++
++static const struct class rook_switch_class = {
++	.name = "switch",
++};
++
++static int mt8163_rook_jack_notifier(struct notifier_block *nb,
++				     unsigned long event, void *data)
++{
++	struct mt8163_rook_priv *priv =
++		container_of(nb, struct mt8163_rook_priv, hp_jack_nb);
++
++	if (priv->h2w_dev) {
++		sysfs_notify(&priv->h2w_dev->kobj, NULL, "state");
++		kobject_uevent(&priv->h2w_dev->kobj, KOBJ_CHANGE);
++	}
++
++	return NOTIFY_OK;
++}
++
++static struct snd_soc_jack_pin mt8163_rook_hp_jack_pins[] = {
++	{
++		.pin	= "Headphone",
++		.mask	= SND_JACK_HEADPHONE,
++	},
++};
++
++static const struct snd_soc_dapm_widget mt8163_rook_widgets[] = {
++	SND_SOC_DAPM_SPK("Speaker", NULL),
++	SND_SOC_DAPM_HP("Headphone", NULL),
++};
++
++static const struct snd_soc_dapm_route mt8163_rook_routes[] = {
++	{ "Speaker", NULL, "HPR" },
++	{ "Headphone", NULL, "HPL" },
++	{ "Headphone", NULL, "HPR" },
++};
++
++static int mt8163_rook_be_i2s_init(struct snd_soc_pcm_runtime *rtd)
++{
++	struct snd_soc_card *card = rtd->card;
++	struct mt8163_rook_priv *priv = snd_soc_card_get_drvdata(card);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(cpu_dai);
++	int ret;
++
++	priv->afe = afe;
++
++	/* Share I2S1 (internal ADDA bridge) with external I2S3 serializer. */
++	ret = mt8163_dai_i2s_set_share(afe, "I2S1", "I2S3");
++	if (ret)
++		return ret;
++
++	ret = mt8163_afe_enable_continuous_i2s(afe, MT8163_I2S2_MCK,
++					       ROOK_MCLK_FREQ_HZ,
++					       ROOK_DEFAULT_PLAYBACK_RATE);
++	if (ret)
++		return ret;
++
++	priv->continuous_clks_on = true;
++	return 0;
++}
++
++static int mt8163_rook_be_i2s_hw_params(struct snd_pcm_substream *substream,
++					struct snd_pcm_hw_params *params)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
++	int ret;
++
++	ret = snd_soc_dai_set_sysclk(cpu_dai, MT8163_I2S2_MCK,
++				     ROOK_MCLK_FREQ_HZ, SND_SOC_CLOCK_OUT);
++	if (ret < 0)
++		return ret;
++
++	return snd_soc_dai_set_sysclk(codec_dai, 0, ROOK_MCLK_FREQ_HZ,
++				      SND_SOC_CLOCK_IN);
++}
++
++static const struct snd_soc_ops mt8163_rook_be_i2s_ops = {
++	.hw_params = mt8163_rook_be_i2s_hw_params,
++};
++
++static int mt8163_rook_spi_capture_hw_params(struct snd_pcm_substream *substream,
++					     struct snd_pcm_hw_params *params)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
++	int width = snd_pcm_format_width(params_format(params));
++	int ret;
++
++	ret = snd_soc_component_set_sysclk(codec_dai->component,
++					   AIC3101_PLL_ADC_FS,
++					   AIC3101_PLL_ADC_FS_CLKIN_MCLK,
++					   ROOK_MCLK_FREQ_HZ,
++					   SND_SOC_CLOCK_IN);
++	if (ret < 0)
++		return ret;
++
++	ret = snd_soc_dai_set_pll(codec_dai, AIC3101_PLL_BCLK,
++				  AIC3101_PLL_ADC_FS_CLKIN_MCLK,
++				  ROOK_MCLK_FREQ_HZ, params_rate(params));
++	if (ret < 0)
++		return ret;
++
++	ret = snd_soc_dai_set_fmt(codec_dai,
++				  SND_SOC_DAIFMT_CBP_CFP |
++				  SND_SOC_DAIFMT_DSP_B |
++				  SND_SOC_DAIFMT_NB_NF);
++	if (ret < 0)
++		return ret;
++
++	return snd_soc_dai_set_tdm_slot(codec_dai, 0x00, ROOK_ADC_TDM_RX_MASK,
++					params_channels(params),
++					width > 0 ? width : 24);
++}
++
++static const struct snd_soc_ops mt8163_rook_spi_capture_ops = {
++	.hw_params = mt8163_rook_spi_capture_hw_params,
++};
++
++SND_SOC_DAILINK_DEFS(playback_fe,
++	DAILINK_COMP_ARRAY(COMP_CPU("DL1")),
++	DAILINK_COMP_ARRAY(COMP_DUMMY()),
++	DAILINK_COMP_ARRAY(COMP_EMPTY()));
++
++SND_SOC_DAILINK_DEFS(spi_capture,
++	DAILINK_COMP_ARRAY(COMP_CPU("amzn-mt-spi-pcm")),
++	DAILINK_COMP_ARRAY(COMP_CODEC(NULL, "tlv320aic3101-codec")),
++	DAILINK_COMP_ARRAY(COMP_EMPTY()));
++
++SND_SOC_DAILINK_DEFS(i2s_be,
++	DAILINK_COMP_ARRAY(COMP_CPU("I2S3")),
++	DAILINK_COMP_ARRAY(COMP_CODEC(NULL, "tlv320aic32x4-hifi")),
++	DAILINK_COMP_ARRAY(COMP_EMPTY()));
++
++static struct snd_soc_dai_link mt8163_rook_dai_links[] = {
++	/* FE: pcmC0D0p ("MultiMedia1_Playback") */
++	{
++		.name = "MultiMedia1_FE",
++		.stream_name = "MultiMedia1_Playback",
++		.dynamic = 1,
++		.playback_only = 1,
++		.trigger = {
++			SND_SOC_DPCM_TRIGGER_POST,
++			SND_SOC_DPCM_TRIGGER_POST,
++		},
++		SND_SOC_DAILINK_REG(playback_fe),
++	},
++	/* Capture: pcmC0D1c ("Microphones") */
++	{
++		.name = "FPGA_SPI_Capture",
++		.stream_name = "Microphones",
++		.capture_only = 1,
++		.ops = &mt8163_rook_spi_capture_ops,
++		SND_SOC_DAILINK_REG(spi_capture),
++	},
++	/* BE: DL1 -> I2S3 (+ shared I2S1) -> TLV320AIC32x4 */
++	{
++		.name = "I2S_OUT_BE",
++		.no_pcm = 1,
++		.playback_only = 1,
++		.dai_fmt = SND_SOC_DAIFMT_I2S |
++			   SND_SOC_DAIFMT_NB_NF |
++			   SND_SOC_DAIFMT_CBC_CFC,
++		.init = mt8163_rook_be_i2s_init,
++		.ops = &mt8163_rook_be_i2s_ops,
++		SND_SOC_DAILINK_REG(i2s_be),
++	},
++};
++
++static void mt8163_rook_enable_default_switch(struct snd_soc_card *card,
++					      const char *name)
++{
++	struct snd_kcontrol *kctl;
++	struct snd_ctl_elem_value uval = {};
++
++	kctl = snd_soc_card_get_kcontrol(card, name);
++	if (!kctl || !kctl->put)
++		return;
++
++	uval.value.integer.value[0] = 1;
++	kctl->put(kctl, &uval);
++}
++
++static int mt8163_rook_late_probe(struct snd_soc_card *card)
++{
++	struct mt8163_rook_priv *priv = snd_soc_card_get_drvdata(card);
++	int ret;
++
++	/*
++	 * Pre-connect AFE DL1 to both external I2S3 (O00/O01) and internal
++	 * I2S1/ADDA bridge (O03/O04) so playback works out of the box without
++	 * Android/UCM DPCM routing scripts.
++	 */
++	mt8163_rook_enable_default_switch(card, "I2S3_CH1 DL1_CH1");
++	mt8163_rook_enable_default_switch(card, "I2S3_CH2 DL1_CH2");
++	mt8163_rook_enable_default_switch(card, "I2S1_CH1 DL1_CH1");
++	mt8163_rook_enable_default_switch(card, "I2S1_CH2 DL1_CH2");
++
++	if (of_property_present(card->dev->of_node, "hp-det-gpios")) {
++		ret = snd_soc_card_jack_new_pins(card, "Headphone Jack",
++				SND_JACK_HEADPHONE, &priv->hp_jack,
++				mt8163_rook_hp_jack_pins,
++				ARRAY_SIZE(mt8163_rook_hp_jack_pins));
++		if (ret)
++			return ret;
++
++		priv->hp_jack_nb.notifier_call = mt8163_rook_jack_notifier;
++		snd_soc_jack_notifier_register(&priv->hp_jack,
++					       &priv->hp_jack_nb);
++
++		priv->hp_jack_gpio.name = "hp-det";
++		priv->hp_jack_gpio.report = SND_JACK_HEADPHONE;
++		priv->hp_jack_gpio.debounce_time = ROOK_JACK_DEBOUNCE_MS;
++		priv->hp_jack_gpio.invert = 0;
++
++		ret = snd_soc_jack_add_gpiods(card->dev, &priv->hp_jack,
++					      1, &priv->hp_jack_gpio);
++		if (ret)
++			return ret;
++
++		priv->hp_jack_registered = true;
++	}
++
++	ret = class_register(&rook_switch_class);
++	if (ret)
++		return ret;
++	priv->switch_class_registered = true;
++
++	priv->h2w_dev = device_create_with_groups(&rook_switch_class,
++						  card->dev, MKDEV(0, 0),
++						  priv, rook_h2w_groups,
++						  "h2w");
++	if (IS_ERR(priv->h2w_dev)) {
++		ret = PTR_ERR(priv->h2w_dev);
++		priv->h2w_dev = NULL;
++		class_unregister(&rook_switch_class);
++		priv->switch_class_registered = false;
++		return ret;
++	}
++
++	return 0;
++}
++
++static struct snd_soc_card mt8163_rook_card = {
++	.name = "mt8163-rook",
++	.owner = THIS_MODULE,
++	.dai_link = mt8163_rook_dai_links,
++	.num_links = ARRAY_SIZE(mt8163_rook_dai_links),
++	.controls = mt8163_rook_controls,
++	.num_controls = ARRAY_SIZE(mt8163_rook_controls),
++	.dapm_widgets = mt8163_rook_widgets,
++	.num_dapm_widgets = ARRAY_SIZE(mt8163_rook_widgets),
++	.dapm_routes = mt8163_rook_routes,
++	.num_dapm_routes = ARRAY_SIZE(mt8163_rook_routes),
++	.late_probe = mt8163_rook_late_probe,
++};
++
++static int mt8163_rook_dev_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct snd_soc_card *card = &mt8163_rook_card;
++	struct snd_soc_dai_link *dai_link;
++	struct mt8163_rook_priv *priv;
++	struct device_node *afe_node, *spi_node, *dac_node, *adc_node;
++	int ret, i;
++
++	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++
++	mutex_init(&priv->amp_lock);
++	INIT_DELAYED_WORK(&priv->fault_work, mt8163_rook_amp_fault_work);
++
++	afe_node = of_parse_phandle(dev->of_node, "mediatek,platform", 0);
++	spi_node = of_parse_phandle(dev->of_node, "amzn,spi-platform", 0);
++	dac_node = of_parse_phandle(dev->of_node, "amzn,dac-codec", 0);
++	adc_node = of_parse_phandle(dev->of_node, "amzn,adc-codec", 0);
++	if (!afe_node || !spi_node || !dac_node || !adc_node) {
++		ret = -EINVAL;
++		dev_err(dev, "missing required audio phandles in DT\n");
++		goto err_put_nodes;
++	}
++
++	priv->extamp_gpiod = devm_gpiod_get_optional(dev, "extamp",
++						     GPIOD_OUT_LOW);
++	if (IS_ERR(priv->extamp_gpiod)) {
++		ret = dev_err_probe(dev, PTR_ERR(priv->extamp_gpiod),
++				    "failed to get extamp-gpios\n");
++		goto err_put_nodes;
++	}
++
++	/*
++	 * lineout-gpios is GPIO_ACTIVE_LOW in DT: GPIOD_OUT_LOW drives
++	 * inactive (physical HIGH = Off) at boot.
++	 */
++	priv->lineout_gpiod = devm_gpiod_get_optional(dev, "lineout",
++						      GPIOD_OUT_LOW);
++	if (IS_ERR(priv->lineout_gpiod)) {
++		ret = dev_err_probe(dev, PTR_ERR(priv->lineout_gpiod),
++				    "failed to get lineout-gpios\n");
++		goto err_put_nodes;
++	}
++
++	priv->amp_fault_gpiod = devm_gpiod_get_optional(dev, "amp-fault",
++							GPIOD_IN);
++	if (IS_ERR(priv->amp_fault_gpiod)) {
++		ret = dev_err_probe(dev, PTR_ERR(priv->amp_fault_gpiod),
++				    "failed to get amp-fault-gpios\n");
++		goto err_put_nodes;
++	}
++
++	for_each_card_prelinks(card, i, dai_link) {
++		if (strcmp(dai_link->name, "MultiMedia1_FE") == 0) {
++			dai_link->platforms->of_node = afe_node;
++		} else if (strcmp(dai_link->name, "FPGA_SPI_Capture") == 0) {
++			dai_link->platforms->of_node = spi_node;
++			dai_link->codecs->of_node = adc_node;
++		} else if (strcmp(dai_link->name, "I2S_OUT_BE") == 0) {
++			dai_link->platforms->of_node = afe_node;
++			dai_link->codecs->of_node = dac_node;
++		}
++	}
++
++	card->dev = dev;
++	priv->card = card;
++	snd_soc_card_set_drvdata(card, priv);
++	platform_set_drvdata(pdev, priv);
++
++	if (priv->amp_fault_gpiod) {
++		priv->amp_fault_irq = gpiod_to_irq(priv->amp_fault_gpiod);
++		if (priv->amp_fault_irq > 0) {
++			ret = devm_request_threaded_irq(dev,
++					priv->amp_fault_irq, NULL,
++					mt8163_rook_amp_fault_irq,
++					IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
++					"rook-amp-fault", priv);
++			if (ret) {
++				dev_err_probe(dev, ret,
++					      "failed to request amp-fault IRQ\n");
++				goto err_put_nodes;
++			}
++		}
++	}
++
++	ret = snd_soc_register_card(card);
++	if (ret) {
++		dev_err_probe(dev, ret, "failed to register rook sound card\n");
++		goto err_cleanup;
++	}
++
++	of_node_put(adc_node);
++	of_node_put(dac_node);
++	of_node_put(spi_node);
++	of_node_put(afe_node);
++	return 0;
++
++err_cleanup:
++	cancel_delayed_work_sync(&priv->fault_work);
++	if (priv->h2w_dev) {
++		device_destroy(&rook_switch_class, MKDEV(0, 0));
++		priv->h2w_dev = NULL;
++	}
++	if (priv->switch_class_registered) {
++		class_unregister(&rook_switch_class);
++		priv->switch_class_registered = false;
++	}
++	if (priv->continuous_clks_on && priv->afe) {
++		mt8163_afe_disable_continuous_i2s(priv->afe, MT8163_I2S2_MCK);
++		priv->continuous_clks_on = false;
++	}
++err_put_nodes:
++	of_node_put(adc_node);
++	of_node_put(dac_node);
++	of_node_put(spi_node);
++	of_node_put(afe_node);
++	return ret;
++}
++
++static void mt8163_rook_dev_remove(struct platform_device *pdev)
++{
++	struct mt8163_rook_priv *priv = platform_get_drvdata(pdev);
++
++	cancel_delayed_work_sync(&priv->fault_work);
++
++	if (priv->h2w_dev) {
++		device_destroy(&rook_switch_class, MKDEV(0, 0));
++		priv->h2w_dev = NULL;
++	}
++	if (priv->switch_class_registered) {
++		class_unregister(&rook_switch_class);
++		priv->switch_class_registered = false;
++	}
++
++	snd_soc_unregister_card(priv->card);
++
++	if (priv->continuous_clks_on && priv->afe) {
++		mt8163_afe_disable_continuous_i2s(priv->afe, MT8163_I2S2_MCK);
++		priv->continuous_clks_on = false;
++	}
++}
++
++static const struct of_device_id mt8163_rook_dt_match[] = {
++	{ .compatible = "amzn,mt8163-rook-sound" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt8163_rook_dt_match);
++
++static struct platform_driver mt8163_rook_driver = {
++	.driver = {
++		.name = "mt8163-rook",
++		.of_match_table = mt8163_rook_dt_match,
++	},
++	.probe = mt8163_rook_dev_probe,
++	.remove = mt8163_rook_dev_remove,
++};
++module_platform_driver(mt8163_rook_driver);
++
++MODULE_AUTHOR("TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>");
++MODULE_DESCRIPTION("ASoC machine driver for Amazon Echo Spot (rook)");
++MODULE_LICENSE("GPL");

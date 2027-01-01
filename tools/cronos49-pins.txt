@@ -1,0 +1,7 @@
+# The 4.9 TECHO5 cronos boot images install-cronos618.py may put back: sha256 of the image at its own length
+# (its header's extent), two spaces, the releases that shipped it. Made with tools/cronos49-pins.py from the
+# release images (techo5-boot-<tag>.img). Each must also be in pinnedCronos49 in
+# echod/internal/update/kernel/image.go (the 6.18 daemon rolls back only to images it knows).
+7e9ce93a54fc613cbfab5d15929aa06bfd6f63c2c432d6f8261b3599fc3cd791  v1.6.1-v1.6.59
+3af79f059e23ca89a0529b158c009752babd9b3ef0f761ed1f0846016c93aff1  v1.6.60-v1.6.65
+795b56326fe11a266b0dc0cc888063f7c8af43dbb4aa5fbdaef3d792a545c531  v1.6.66-v1.6.85

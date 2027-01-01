@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Derived from echo64 (b0bs0n) (GPL-2.0), ported to Linux 6.18. */
+/dts-v1/;
+/include/ "mt8519.dtsi"
+
+/ {
+	model = "Echo Pop (churro)";
+	compatible = "amazon,churro", "mediatek,mt8519";
+
+	/* Defined in mt8519-amazon-common.dtsi; listed first only to fix its place in the tree. */
+	fixedregulator@6 { };
+
+	therm0: thermistor-0 {
+		compatible = "murata,ncp03wf104";
+		#thermal-sensor-cells = <0>;
+		pullup-uv = <1800000>;
+		pullup-ohm = <100000>;
+		pulldown-ohm = <0>;
+		io-channels = <&auxadc 0>;
+	};
+
+	therm1: thermistor-1 {
+		compatible = "murata,ncp03wf104";
+		#thermal-sensor-cells = <0>;
+		pullup-uv = <1800000>;
+		pullup-ohm = <100000>;
+		pulldown-ohm = <0>;
+		io-channels = <&auxadc 2>;
+	};
+
+	therm2: thermistor-2 {
+		compatible = "murata,ncp03wf104";
+		#thermal-sensor-cells = <0>;
+		pullup-uv = <1800000>;
+		pullup-ohm = <100000>;
+		pulldown-ohm = <0>;
+		io-channels = <&auxadc 3>;
+	};
+
+	sound: sound {
+		compatible = "mediatek,mt8519-mendocino";
+		mediatek,platform = <&afe>;
+		mediatek,etdm2-out-audio-codec = <&tas5805m>;
+		mediatek,etdm2-out-codec-dai-name = "tas5805m-amplifier";
+		mediatek,etdm2-out-fix-rate = <48000>;
+		mediatek,etdm2-out-fix-channels = <2>;
+		mediatek,etdm2-out-fix-bit-width = <32>;
+		mediatek,etdm1-in-format = "dsp_a";
+		mediatek,etdm1-in-bck-inverse = <1>;
+		mediatek,etdm1-in-mclk-multiplier = <128>;
+		mediatek,etdm1-in-master-clock = <1>;
+		mediatek,etdm1-in-lrck-width = <32>;
+		mediatek,etdm1-in-fix-channels = <4>;
+		mediatek,etdm1-in-fix-rate = <48000>;
+		mediatek,etdm1-in-fix-bit-width = <32>;
+		mediatek,etdm2-in-fix-rate = <48000>;
+		mediatek,etdm2-in-fix-channels = <2>;
+		mediatek,etdm2-in-fix-bit-width = <32>;
+		pinctrl-names = "default", "ext_spk_amp_on", "ext_spk_amp_off";
+		pinctrl-0 = <&aud_pins_default>;
+		pinctrl-1 = <&aud_pins_default>, <&aud_pins_extspkamp_on>;
+		pinctrl-2 = <&aud_pins_default>, <&aud_pins_extspkamp_off>;
+		/* Enabled by board-probe once fitted speaker amp and mic ADCs are detected */
+		status = "disabled";
+	};
+
+	churro_board: churro-board {
+		compatible = "amazon,churro-board";
+		ring-aw21018 = <&aw21018>;
+		ring-lp5018 = <&lp5018>;
+		vled-supply = <&led_power>;
+		amp-tas5805m = <&tas5805m>;
+		amp-max98396 = <&max98396>;
+		amp-reset-gpios = <&pio 46 0>;
+		adc-tlv320-0 = <&tlv320adc5120_0>;
+		adc-tlv320-1 = <&tlv320adc5120_1>;
+		adc-es7243l-0 = <&es7243l_0>;
+		adc-es7243l-1 = <&es7243l_1>;
+		hwmon-ina231 = <&ina231>;
+		hwmon-tmp108 = <&tmp108>;
+		sound-card = <&sound>;
+	};
+};
+
+/include/ "mt8519-amazon-common.dtsi"
+
+/* Not wired on this board. */
+/delete-node/ &i2c4;
+
+&gpio_keys {
+	mute_button: button@2 {
+		debounce-interval = <0>;
+		label = "mute";
+		linux,input-type = <1>;
+		linux,code = <113>;
+		gpios = <&cpld 3 1>;
+	};
+
+	mute_switch: button@3 {
+		debounce-interval = <50>;
+		label = "mute_state";
+		linux,input-type = <5>;
+		linux,code = <14>;
+		gpios = <&cpld 4 1>;
+	};
+};
+
+&pio {
+	sirq_pin: sirq-pin {
+		pins_dat {
+			pinmux = <0x5600>;
+			input-enable;
+			bias-disable;
+		};
+	};
+
+	i2c2_pin: i2c2-pin {
+		pins_bus {
+			pinmux = <0x4201 0x4301>;
+			bias-pull-up;
+		};
+	};
+
+	pwm_pins_default: pwmdefault {
+		pins_cmd_dat {
+			pinmux = <0x605 0x5a04 0x5b04 0x5c04>;
+		};
+	};
+
+	aud_pins_default: audiodefault {
+		pins_cmd_dat {
+			pinmux = <0x5701 0x5801 0x5d01 0x6801 0x4901 0x4a01 0x4b01 0x4c01 0x3802 0x3902 0x3a02 0x3b02 0x2e00>;
+		};
+	};
+
+	aud_pins_extspkamp_on: audspkampon {
+		pins_cmd_dat {
+			pinmux = <0x400>;
+			output-low;
+		};
+	};
+
+	aud_pins_extspkamp_off: audspkampoff {
+		pins_cmd_dat {
+			pinmux = <0x400>;
+			output-high;
+		};
+	};
+};
+
+&i2c2 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pin>;
+	status = "okay";
+
+	ina231: power-sensor@40 {
+		compatible = "ti,ina231";
+		reg = <0x40>;
+		shunt-resistor = <30000>;
+		status = "disabled";
+	};
+
+	tmp108: temperature-sensor@48 {
+		compatible = "ti,tmp108";
+		reg = <0x48>;
+		status = "disabled";
+	};
+};
+
+&i2c0 {
+	clock-frequency = <400000>;
+
+	tas5805m: amplifier@2d {
+		compatible = "ti,tas5805m";
+		reg = <0x2d>;
+		#sound-dai-cells = <0>;
+		pdn-gpios = <&pio 46 0>;
+		ti,mono-mini;
+		ana-gain = <0x10>;
+		status = "disabled";
+	};
+
+	max98396: amplifier@38 {
+		compatible = "adi,max98396";
+		reg = <0x38>;
+		#sound-dai-cells = <0>;
+		reset-gpios = <&pio 46 1>;
+		avdd-supply = <&mt6395_vio18>;
+		dvdd-supply = <&mt6395_vio18>;
+		dvddio-supply = <&mt6395_vio18>;
+		status = "disabled";
+	};
+
+	aw21018: aw21018@20 {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		compatible = "aw,aw21018";
+		reg = <0x20>;
+		vled-supply = <&led_power>;
+		status = "disabled";
+
+		led@0 { reg = <0>; label = "ledmod_0"; aw,led-module = <4>; rgb-map = [00 01 02]; };
+		led@1 { reg = <1>; label = "ledmod_1"; aw,led-module = <3>; rgb-map = [00 01 02]; };
+		led@2 { reg = <2>; label = "ledmod_2"; aw,led-module = <2>; rgb-map = [00 01 02]; };
+		led@3 { reg = <3>; label = "ledmod_3"; aw,led-module = <1>; rgb-map = [00 01 02]; };
+		led@4 { reg = <4>; label = "ledmod_4"; aw,led-module = <0>; rgb-map = [00 01 02]; };
+	};
+
+	lp5018: lp5018@28 {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		compatible = "ti,lp5018";
+		reg = <0x28>;
+		vled-supply = <&led_power>;
+		status = "disabled";
+
+		multi-led@4 { #address-cells = <1>; #size-cells = <0>; reg = <4>; color = <9>; label = "lp5018:ledmod_0"; led@0 { reg = <0>; color = <1>; }; led@1 { reg = <1>; color = <2>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@3 { #address-cells = <1>; #size-cells = <0>; reg = <3>; color = <9>; label = "lp5018:ledmod_1"; led@0 { reg = <0>; color = <1>; }; led@1 { reg = <1>; color = <2>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@2 { #address-cells = <1>; #size-cells = <0>; reg = <2>; color = <9>; label = "lp5018:ledmod_2"; led@0 { reg = <0>; color = <1>; }; led@1 { reg = <1>; color = <2>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@1 { #address-cells = <1>; #size-cells = <0>; reg = <1>; color = <9>; label = "lp5018:ledmod_3"; led@0 { reg = <0>; color = <1>; }; led@1 { reg = <1>; color = <2>; }; led@2 { reg = <2>; color = <3>; }; };
+		multi-led@0 { #address-cells = <1>; #size-cells = <0>; reg = <0>; color = <9>; label = "lp5018:ledmod_4"; led@0 { reg = <0>; color = <1>; }; led@1 { reg = <1>; color = <2>; }; led@2 { reg = <2>; color = <3>; }; };
+	};
+
+	tlv320adc5120_1: adc@4e {
+		compatible = "ti,tlv320adc5120";
+		reg = <0x4e>;
+		#sound-dai-cells = <0>;
+		sound-name-prefix = "ADC1";
+		/* both ADCs share ETDM1 TDMIN_DI: Hi-Z outside their own slots */
+		ti,asi-tx-drive;
+		status = "disabled";
+	};
+};
+
+&pwm {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pwm_pins_default>;
+	status = "okay";
+};
+
+&i2c3 {
+	cpld: cpld@8 {
+		compatible = "amzn,cpld45575";
+		gpio-controller;
+		#gpio-cells = <2>;
+		reg = <0x08>;
+		interrupt-parent = <&pio>;
+		interrupts = <86 3>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		swdebounce-interval = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sirq_pin>;
+	};
+
+	es7243l_0: adc@10 {
+		compatible = "MicArray_0";
+		reg = <0x10>;
+		#sound-dai-cells = <0>;
+		sound-name-prefix = "ADC0";
+		status = "disabled";
+	};
+
+	es7243l_1: adc@11 {
+		compatible = "MicArray_1";
+		reg = <0x11>;
+		#sound-dai-cells = <0>;
+		sound-name-prefix = "ADC1";
+		status = "disabled";
+	};
+
+	tlv320adc5120_0: adc@4e {
+		compatible = "ti,tlv320adc5120";
+		reg = <0x4e>;
+		#sound-dai-cells = <0>;
+		sound-name-prefix = "ADC0";
+		/* both ADCs share ETDM1 TDMIN_DI: Hi-Z outside their own slots */
+		ti,asi-tx-drive;
+		status = "disabled";
+	};
+};
+
+&afe {
+	mediatek,etdm-clock-modes = <0 1>;
+	mediatek,etdm-out-data-modes = <0 1>;
+	mediatek,etdm-in-data-modes = <0 1>;
+	mediatek,etdm2-out-force-on;
+	mediatek,etdm2-in-force-on;
+	mediatek,etdm2-out-force-format = "i2s";
+	mediatek,etdm2-out-force-rate = <48000>;
+	mediatek,etdm2-out-force-channels = <2>;
+	mediatek,etdm2-out-force-bit-width = <32>;
+	mediatek,etdm2-in-force-format = "i2s";
+	mediatek,etdm2-in-force-rate = <48000>;
+	mediatek,etdm2-in-force-channels = <2>;
+	mediatek,etdm2-in-force-bit-width = <32>;
+	mediatek,etdm1-in-force-on;
+	mediatek,etdm1-in-force-mclk-freq = <12288000>;
+	mediatek,etdm1-in-force-format = "dsp_a";
+	mediatek,etdm1-in-force-bck-inverse;
+	mediatek,etdm1-in-force-rate = <48000>;
+	mediatek,etdm1-in-force-channels = <4>;
+	mediatek,etdm1-in-force-bit-width = <32>;
+	mediatek,etdm1-in-force-master-clock = <1>;
+};

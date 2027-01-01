@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] pmdomain: mediatek: add MT8519 power controller
+
+Add the MT8519 SCPSYS domains (AUDIO, AUDSRC, ADSP_TOP, ADSP_INFRA,
+ADSP_AO, IP0, IP1, SSUSBX). ADSP_INFRA keeps its SRAM power-down and ack
+bits in a separate register (0xEA4) rather than in its control register
+(0xE2C), so add an optional sram_ctl_offs that defaults to ctl_offs.
+
+Needs drivers/pmdomain/mediatek/mt8519-pm-domains.h (drop-in file next to
+this patch), include/dt-bindings/power/mt8519-power.h, and
+0002-soc-mediatek-infracfg-add-mt8519-bus-prot.patch.
+
+From echo64 (b0bs0n), GPL-2.0, Linux 6.12.120 reference port; ported to 6.18.
+
+diff --git a/drivers/pmdomain/mediatek/mtk-pm-domains.c b/drivers/pmdomain/mediatek/mtk-pm-domains.c
+index 5b3752043..68f9ca342 100644
+--- a/drivers/pmdomain/mediatek/mtk-pm-domains.c
++++ b/drivers/pmdomain/mediatek/mtk-pm-domains.c
+@@ -27,6 +27,7 @@
+ #include "mt8192-pm-domains.h"
+ #include "mt8195-pm-domains.h"
+ #include "mt8365-pm-domains.h"
++#include "mt8519-pm-domains.h"
+ 
+ #define MTK_POLL_DELAY_US		10
+ #define MTK_POLL_TIMEOUT		USEC_PER_SEC
+@@ -83,32 +84,39 @@ static bool scpsys_domain_is_on(struct scpsys_domain *pd)
+ 	return status && status2;
+ }
+ 
++/* A few domains keep their SRAM power bits outside the main control register. */
++static int scpsys_sram_ctl_offs(struct scpsys_domain *pd)
++{
++	return pd->data->sram_ctl_offs ?: pd->data->ctl_offs;
++}
++
+ static int scpsys_sram_enable(struct scpsys_domain *pd)
+ {
+ 	u32 expected_ack, pdn_ack = pd->data->sram_pdn_ack_bits;
++	int sram_ctl_offs = scpsys_sram_ctl_offs(pd);
+ 	struct scpsys *scpsys = pd->scpsys;
+ 	unsigned int tmp;
+ 	int ret;
+ 
+ 	if (MTK_SCPD_CAPS(pd, MTK_SCPD_SRAM_PDN_INVERTED)) {
+-		regmap_set_bits(scpsys->base, pd->data->ctl_offs, pd->data->sram_pdn_bits);
++		regmap_set_bits(scpsys->base, sram_ctl_offs, pd->data->sram_pdn_bits);
+ 		expected_ack = pdn_ack;
+ 	} else {
+-		regmap_clear_bits(scpsys->base, pd->data->ctl_offs, pd->data->sram_pdn_bits);
++		regmap_clear_bits(scpsys->base, sram_ctl_offs, pd->data->sram_pdn_bits);
+ 		expected_ack = 0;
+ 	}
+ 
+ 	/* Either wait until SRAM_PDN_ACK all 1 or 0 */
+-	ret = regmap_read_poll_timeout(scpsys->base, pd->data->ctl_offs, tmp,
++	ret = regmap_read_poll_timeout(scpsys->base, sram_ctl_offs, tmp,
+ 				       (tmp & pdn_ack) == expected_ack,
+ 				       MTK_POLL_DELAY_US, MTK_POLL_TIMEOUT);
+ 	if (ret < 0)
+ 		return ret;
+ 
+ 	if (MTK_SCPD_CAPS(pd, MTK_SCPD_SRAM_ISO)) {
+-		regmap_set_bits(scpsys->base, pd->data->ctl_offs, PWR_SRAM_ISOINT_B_BIT);
++		regmap_set_bits(scpsys->base, sram_ctl_offs, PWR_SRAM_ISOINT_B_BIT);
+ 		udelay(1);
+-		regmap_clear_bits(scpsys->base, pd->data->ctl_offs, PWR_SRAM_CLKISO_BIT);
++		regmap_clear_bits(scpsys->base, sram_ctl_offs, PWR_SRAM_CLKISO_BIT);
+ 	}
+ 
+ 	return 0;
+@@ -117,25 +125,26 @@ static int scpsys_sram_enable(struct scpsys_domain *pd)
+ static int scpsys_sram_disable(struct scpsys_domain *pd)
+ {
+ 	u32 expected_ack, pdn_ack = pd->data->sram_pdn_ack_bits;
++	int sram_ctl_offs = scpsys_sram_ctl_offs(pd);
+ 	struct scpsys *scpsys = pd->scpsys;
+ 	unsigned int tmp;
+ 
+ 	if (MTK_SCPD_CAPS(pd, MTK_SCPD_SRAM_ISO)) {
+-		regmap_set_bits(scpsys->base, pd->data->ctl_offs, PWR_SRAM_CLKISO_BIT);
++		regmap_set_bits(scpsys->base, sram_ctl_offs, PWR_SRAM_CLKISO_BIT);
+ 		udelay(1);
+-		regmap_clear_bits(scpsys->base, pd->data->ctl_offs, PWR_SRAM_ISOINT_B_BIT);
++		regmap_clear_bits(scpsys->base, sram_ctl_offs, PWR_SRAM_ISOINT_B_BIT);
+ 	}
+ 
+ 	if (MTK_SCPD_CAPS(pd, MTK_SCPD_SRAM_PDN_INVERTED)) {
+-		regmap_clear_bits(scpsys->base, pd->data->ctl_offs, pd->data->sram_pdn_bits);
++		regmap_clear_bits(scpsys->base, sram_ctl_offs, pd->data->sram_pdn_bits);
+ 		expected_ack = 0;
+ 	} else {
+-		regmap_set_bits(scpsys->base, pd->data->ctl_offs, pd->data->sram_pdn_bits);
++		regmap_set_bits(scpsys->base, sram_ctl_offs, pd->data->sram_pdn_bits);
+ 		expected_ack = pdn_ack;
+ 	}
+ 
+ 	/* Either wait until SRAM_PDN_ACK all 1 or 0 */
+-	return regmap_read_poll_timeout(scpsys->base, pd->data->ctl_offs, tmp,
++	return regmap_read_poll_timeout(scpsys->base, sram_ctl_offs, tmp,
+ 					(tmp & pdn_ack) == expected_ack,
+ 					MTK_POLL_DELAY_US, MTK_POLL_TIMEOUT);
+ }
+@@ -930,6 +939,10 @@ static const struct of_device_id scpsys_of_match[] = {
+ 		.compatible = "mediatek,mt8365-power-controller",
+ 		.data = &mt8365_scpsys_data,
+ 	},
++	{
++		.compatible = "mediatek,mt8519-power-controller",
++		.data = &mt8519_scpsys_data,
++	},
+ 	{ }
+ };
+ 
+diff --git a/drivers/pmdomain/mediatek/mtk-pm-domains.h b/drivers/pmdomain/mediatek/mtk-pm-domains.h
+index b2e3dee03..acbad06e5 100644
+--- a/drivers/pmdomain/mediatek/mtk-pm-domains.h
++++ b/drivers/pmdomain/mediatek/mtk-pm-domains.h
+@@ -129,6 +129,8 @@ enum scpsys_rtff_type {
+  * @name: The name of the power domain.
+  * @sta_mask: The mask for power on/off status bit.
+  * @ctl_offs: The offset for main power control register.
++ * @sram_ctl_offs: The offset for the sram power control register, when it is
++ *                 not @ctl_offs. Zero means @ctl_offs.
+  * @sram_pdn_bits: The mask for sram power control bits.
+  * @sram_pdn_ack_bits: The mask for sram power control acked bits.
+  * @ext_buck_iso_offs: The offset for external buck isolation
+@@ -141,6 +143,7 @@ struct scpsys_domain_data {
+ 	const char *name;
+ 	u32 sta_mask;
+ 	int ctl_offs;
++	int sram_ctl_offs;
+ 	u32 sram_pdn_bits;
+ 	u32 sram_pdn_ack_bits;
+ 	int ext_buck_iso_offs;

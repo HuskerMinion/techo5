@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR MIT)
+/* Amazon Echo Dot 4th Gen with clock (ganache), the RAM-only trial tree (one CPU, ubi0 writable). See mt8512-amazon-brownie-ram-rw.dts. */
+/include/ "mt8512-amazon-brownie-ram-rw.dts"
+/include/ "mt8512-amazon-ganache.dtsi"

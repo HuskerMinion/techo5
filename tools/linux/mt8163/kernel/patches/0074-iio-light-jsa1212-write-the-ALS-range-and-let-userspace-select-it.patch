@@ -1,0 +1,132 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:00:00 +0000
+Subject: [PATCH 74/74] iio: light: jsa1212: write the ALS range and let userspace select it
+
+chip_init set als_rng_idx to the 0-2048 range but never wrote the range
+register (0x0B), so in_illuminance_scale described a range the chip was not
+necessarily in: the register keeps whatever an earlier kernel left there
+across a warm reboot (Amazon's 4.9 cronos driver leaves 4, 0-128, on a black
+unit and 3, 0-256, on a white one). Write it.
+
+Make in_illuminance_scale writable, with in_illuminance_scale_available
+listing the five ranges (0.5, 0.25, 0.125, 0.0625, 0.03125), so userspace can
+pick the range Amazon's factory calibration was taken on. On the widest range
+one count is 16 of Amazon's on a black unit, too coarse to dim a screen in a
+dark room (about 6 lux per step against 0.4 on 4.9).
+
+Origin: TECHO5 cronos 6.18 light sensor check (2026-12-12); Amazon Echo Show 5 2nd gen 4.9 drivers/misc/mediatek/alsps/jsa1214/jsa1214.c
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/iio/light/jsa1212.c
++++ b/drivers/iio/light/jsa1212.c
+@@ -141,6 +141,15 @@
+ static const int jsa1212_als_range_val[] = {2048, 1024, 512, 256, 128,
+ 						128, 128, 128};
+ 
++/* Selectable ALS scales (range / 4096) as integer + micro pairs, range 0..4 */
++static const int jsa1212_als_scale_avail[] = {
++	0, 500000,
++	0, 250000,
++	0, 125000,
++	0, 62500,
++	0, 31250,
++};
++
+ /* Enables or disables ALS function based on status */
+ static int jsa1212_als_enable(struct jsa1212_data *data, u8 status)
+ {
+@@ -265,11 +274,62 @@
+ 	return -EINVAL;
+ }
+ 
++static int jsa1212_read_avail(struct iio_dev *indio_dev,
++			      struct iio_chan_spec const *chan,
++			      const int **vals, int *type, int *length,
++			      long mask)
++{
++	if (mask != IIO_CHAN_INFO_SCALE || chan->type != IIO_LIGHT)
++		return -EINVAL;
++
++	*vals = jsa1212_als_scale_avail;
++	*type = IIO_VAL_INT_PLUS_MICRO;
++	*length = ARRAY_SIZE(jsa1212_als_scale_avail);
++	return IIO_AVAIL_LIST;
++}
++
++static int jsa1212_write_raw_get_fmt(struct iio_dev *indio_dev,
++				     struct iio_chan_spec const *chan,
++				     long mask)
++{
++	return IIO_VAL_INT_PLUS_MICRO;
++}
++
++/* Select the ALS range whose scale is written to in_illuminance_scale */
++static int jsa1212_write_raw(struct iio_dev *indio_dev,
++			     struct iio_chan_spec const *chan,
++			     int val, int val2, long mask)
++{
++	struct jsa1212_data *data = iio_priv(indio_dev);
++	unsigned int i;
++	int ret;
++
++	if (mask != IIO_CHAN_INFO_SCALE || chan->type != IIO_LIGHT)
++		return -EINVAL;
++
++	for (i = 0; i < ARRAY_SIZE(jsa1212_als_scale_avail) / 2; i++) {
++		if (val != jsa1212_als_scale_avail[2 * i] ||
++		    val2 != jsa1212_als_scale_avail[2 * i + 1])
++			continue;
++
++		mutex_lock(&data->lock);
++		ret = regmap_update_bits(data->regmap, JSA1212_ALS_RNG_REG,
++					 JSA1212_ALS_RNG_MASK, i);
++		if (!ret)
++			data->als_rng_idx = i;
++		mutex_unlock(&data->lock);
++		return ret;
++	}
++
++	return -EINVAL;
++}
++
+ static const struct iio_chan_spec jsa1212_channels[] = {
+ 	{
+ 		.type = IIO_LIGHT,
+ 		.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) |
+ 			BIT(IIO_CHAN_INFO_SCALE),
++		.info_mask_separate_available = BIT(IIO_CHAN_INFO_SCALE),
+ 	},
+ 	{
+ 		.type = IIO_PROXIMITY,
+@@ -282,11 +342,15 @@
+ 		.type = IIO_LIGHT,
+ 		.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) |
+ 			BIT(IIO_CHAN_INFO_SCALE),
++		.info_mask_separate_available = BIT(IIO_CHAN_INFO_SCALE),
+ 	}
+ };
+ 
+ static const struct iio_info jsa1212_info = {
+ 	.read_raw		= &jsa1212_read_raw,
++	.read_avail		= &jsa1212_read_avail,
++	.write_raw		= &jsa1212_write_raw,
++	.write_raw_get_fmt	= &jsa1212_write_raw_get_fmt,
+ };
+ 
+ static const struct jsa1212_chip_info jsa1212_chip_info_tbl[] = {
+@@ -319,6 +383,15 @@
+ 	if (ret < 0)
+ 		return ret;
+ 
++	/*
++	 * Write the range the reported scale assumes: the register keeps
++	 * whatever an earlier kernel left there across a warm reboot.
++	 */
++	ret = regmap_update_bits(data->regmap, JSA1212_ALS_RNG_REG,
++				 JSA1212_ALS_RNG_MASK, JSA1212_ALS_RNG_0_2048);
++	if (ret < 0)
++		return ret;
++
+ 	data->als_rng_idx = JSA1212_ALS_RNG_0_2048;
+ 
+ 	return 0;

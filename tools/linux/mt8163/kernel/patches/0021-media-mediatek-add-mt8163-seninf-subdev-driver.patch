@@ -1,0 +1,1227 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:30:00 +0000
+Subject: [PATCH 21/22] media: mediatek: add mt8163 seninf subdev driver
+
+Add the V4L2 subdev and Common Clock Framework CMMCLK provider driver
+(drivers/media/platform/mediatek/isp/mt8163_seninf.c) for the MediaTek
+MT8163 SENINF v1 camera sensor interface:
+- Maps SENINF (0x15008000) and MIPI_RX_ANA (0x10217000) MMIO blocks.
+- Implements a #clock-cells = <0> clock provider dividing CAMTG (48 MHz)
+  to supply clean 24 MHz CMMCLK to external sensors via clk_prepare_enable.
+- Exposes sink pad 0 (1-to-4-lane CSI0 MIPI CSI-2 D-PHY with HSRX
+  calibration for RAW10 sensors), sink pad 1 (8/10-bit parallel DVP on
+  SENINF4 -> SENINF1_MUX with shared CSI analog GPI pad ungate for rook
+  GC0312), and source pad 2 feeding the MT8163 Pass-1 ISP TG1 block.
+- Hardened with zero debugfs/procfs/module_param attack surface.
+
+Origin: TECHO5 MT8163 stage A5 (from MediaTek MT8163 GPL register layout)
+Credit: MediaTek Inc. (SENINF v1 register layout)
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/Documentation/devicetree/bindings/media/mediatek,mt8163-seninf.yaml b/Documentation/devicetree/bindings/media/mediatek,mt8163-seninf.yaml
+--- a/Documentation/devicetree/bindings/media/mediatek,mt8163-seninf.yaml
++++ b/Documentation/devicetree/bindings/media/mediatek,mt8163-seninf.yaml
+@@ -21,7 +21,14 @@
+     const: mediatek,mt8163-seninf
+ 
+   reg:
+-    maxItems: 1
++    items:
++      - description: SENINF v1 digital receiver and mux register block
++      - description: MIPI_RX_ANA CSI0/1/2 D-PHY and GPI pad input block
++
++  reg-names:
++    items:
++      - const: seninf
++      - const: mipi_rx
+ 
+   interrupts:
+     maxItems: 1
+@@ -45,17 +52,13 @@
+   power-domains:
+     maxItems: 1
+ 
+-  mediatek,mipi-rx-ana:
+-    $ref: /schemas/types.yaml#/definitions/phandle
+-    description: Phandle to the MT8163 MIPI_RX_ANA analog/GPI pad syscon.
+-
+   ports:
+     $ref: /schemas/graph.yaml#/properties/ports
+ 
+     properties:
+       port@0:
+         $ref: /schemas/graph.yaml#/$defs/port-base
+-        description: Input port from external parallel DVP or MIPI CSI-2 sensor.
++        description: Input port 0 from external MIPI CSI-2 D-PHY sensor (CSI0).
+ 
+         properties:
+           endpoint:
+@@ -65,22 +68,34 @@
+         additionalProperties: false
+ 
+       port@1:
++        $ref: /schemas/graph.yaml#/$defs/port-base
++        description: Input port 1 from external parallel DVP sensor (SENINF4).
++
++        properties:
++          endpoint:
++            $ref: /schemas/media/video-interfaces.yaml#
++            unevaluatedProperties: false
++
++        additionalProperties: false
++
++      port@2:
+         $ref: /schemas/graph.yaml#/properties/port
+-        description: Output port to the MT8163 ISP Pass-1 TG1 block.
++        description: Output port 2 to the MT8163 ISP Pass-1 TG1 block.
+ 
+     required:
+       - port@0
+       - port@1
++      - port@2
+ 
+ required:
+   - compatible
+   - reg
++  - reg-names
+   - interrupts
+   - clocks
+   - clock-names
+   - "#clock-cells"
+   - power-domains
+-  - mediatek,mipi-rx-ana
+   - ports
+ 
+ additionalProperties: false
+@@ -94,7 +109,8 @@
+ 
+     seninf: seninf@15008000 {
+         compatible = "mediatek,mt8163-seninf";
+-        reg = <0x15008000 0x1000>;
++        reg = <0x15008000 0x4000>, <0x10217000 0x3000>;
++        reg-names = "seninf", "mipi_rx";
+         interrupts = <GIC_SPI 218 IRQ_TYPE_LEVEL_LOW>;
+         clocks = <&imgsys CLK_IMG_SEN_TG>,
+                  <&imgsys CLK_IMG_SEN_CAM>,
+@@ -104,7 +120,6 @@
+         assigned-clock-parents = <&topckgen CLK_TOP_UNIV_48M>;
+         #clock-cells = <0>;
+         power-domains = <&spm MT8163_POWER_DOMAIN_ISP>;
+-        mediatek,mipi-rx-ana = <&mipi_rx_ana>;
+ 
+         ports {
+             #address-cells = <1>;
+@@ -116,6 +131,10 @@
+ 
+             port@1 {
+                 reg = <1>;
++            };
++
++            port@2 {
++                reg = <2>;
+ 
+                 seninf_out: endpoint {
+                     remote-endpoint = <&cam_in>;
+diff --git a/drivers/media/platform/mediatek/Kconfig b/drivers/media/platform/mediatek/Kconfig
+--- a/drivers/media/platform/mediatek/Kconfig
++++ b/drivers/media/platform/mediatek/Kconfig
+@@ -2,6 +2,7 @@
+ 
+ comment "Mediatek media platform drivers"
+ 
++source "drivers/media/platform/mediatek/isp/Kconfig"
+ source "drivers/media/platform/mediatek/jpeg/Kconfig"
+ source "drivers/media/platform/mediatek/mdp/Kconfig"
+ source "drivers/media/platform/mediatek/vcodec/Kconfig"
+diff --git a/drivers/media/platform/mediatek/Makefile b/drivers/media/platform/mediatek/Makefile
+--- a/drivers/media/platform/mediatek/Makefile
++++ b/drivers/media/platform/mediatek/Makefile
+@@ -1,4 +1,5 @@
+ # SPDX-License-Identifier: GPL-2.0-only
++obj-y += isp/
+ obj-y += jpeg/
+ obj-y += mdp/
+ obj-y += vcodec/
+diff --git a/drivers/media/platform/mediatek/isp/Kconfig b/drivers/media/platform/mediatek/isp/Kconfig
+new file mode 100644
+--- /dev/null
++++ b/drivers/media/platform/mediatek/isp/Kconfig
+@@ -0,0 +1,15 @@
++# SPDX-License-Identifier: GPL-2.0-only
++config VIDEO_MEDIATEK_MT8163_ISP
++	tristate "MediaTek MT8163 SENINF and ISP Pass-1 Raw Capture driver"
++	depends on V4L_PLATFORM_DRIVERS
++	depends on VIDEO_DEV && OF && COMMON_CLK
++	depends on ARCH_MEDIATEK || COMPILE_TEST
++	select MEDIA_CONTROLLER
++	select VIDEO_V4L2_SUBDEV_API
++	select V4L2_FWNODE
++	select VIDEOBUF2_DMA_CONTIG
++	help
++	  Support for the MediaTek MT8163 camera sensor interface (SENINF v1,
++	  supporting parallel DVP and MIPI CSI-2 D-PHY inputs and CMMCLK output)
++	  and ISP 3.0 Pass-1 (TG1 -> PAK -> IMGO) raw Bayer capture pipeline
++	  isolated behind the MT8163 M4U IOMMU.
+diff --git a/drivers/media/platform/mediatek/isp/Makefile b/drivers/media/platform/mediatek/isp/Makefile
+new file mode 100644
+--- /dev/null
++++ b/drivers/media/platform/mediatek/isp/Makefile
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_VIDEO_MEDIATEK_MT8163_ISP) += mt8163_seninf.o
+diff --git a/drivers/media/platform/mediatek/isp/mt8163_seninf.c b/drivers/media/platform/mediatek/isp/mt8163_seninf.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/media/platform/mediatek/isp/mt8163_seninf.c
+@@ -0,0 +1,1050 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * MediaTek MT8163 Camera Sensor Interface (SENINF v1) V4L2 subdev and MCLK driver.
++ *
++ * Bridges either a MIPI CSI-2 D-PHY sensor on CSI0 (SENINF1 / NCSI2, pad 0) or
++ * a parallel DVP sensor on CMDAT[9:2] (SENINF4, pad 1) through SENINF1_MUX to
++ * the MT8163 ISP 3.0 Pass-1 timing generator (TG1, pad 2), gates the shared
++ * MIPI_RX_ANA pad input buffers, and provides the divided sensor master clock
++ * (CMMCLK) via the Common Clock Framework (#clock-cells = <0>).
++ *
++ * Register offsets and sequences derived from MediaTek MT8163 GPL kernel
++ * sources (camera_isp.c) and hardware-verified MT8163 bring-up sequences.
++ */
++
++#include <linux/bitops.h>
++#include <linux/clk.h>
++#include <linux/clk-provider.h>
++#include <linux/delay.h>
++#include <linux/device.h>
++#include <linux/err.h>
++#include <linux/io.h>
++#include <linux/math64.h>
++#include <linux/minmax.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/pm_runtime.h>
++#include <linux/property.h>
++#include <linux/spinlock.h>
++
++#include <media/media-entity.h>
++#include <media/v4l2-async.h>
++#include <media/v4l2-fwnode.h>
++#include <media/v4l2-mc.h>
++#include <media/v4l2-subdev.h>
++
++/* SENINF register offsets (base 0x15008000) */
++#define SENINF_TOP_CTRL			0x0000
++#define SENINF_TOP_PCLK_MASK		0x0f00U
++#define SENINF_TOP_MCLK_PCLK_VAL	0x0300U
++#define SENINF_TOP_SENINF1_PCLK_EN	BIT(10)
++
++#define SENINF_TOP_MUX_CTRL		0x0008
++#define SENINF_TOP_MUX1_MASK		GENMASK(3, 0)
++#define SENINF_TOP_MUX1_SENINF1		0x0U
++#define SENINF_TOP_MUX1_SENINF4		0x3U
++
++#define SENINF1_CTRL			0x0100
++#define SENINF_CTRL_EN			BIT(0)
++#define SENINF_CTRL_SRC_MASK		GENMASK(15, 12)
++#define SENINF_CTRL_SRC_PARALLEL	(3U << 12)
++#define SENINF_CTRL_SRC_CSI2		(8U << 12)
++#define SENINF_CTRL_PAD_SEL_MASK	GENMASK(30, 28)
++#define SENINF_CTRL_PAD_SEL_SHIFT	28
++#define SENINF_CTRL_EXT_RST		BIT(31)
++
++#define SENINF1_MUX_CTRL		0x0120
++#define SENINF_MUX_RST_MASK		GENMASK(1, 0)
++#define SENINF_MUX_HSYNC_MASK_EN	BIT(7)
++#define SENINF_MUX_PIX_SEL_2PIX		BIT(8)
++#define SENINF_MUX_VSYNC_POL_INV	BIT(9)
++#define SENINF_MUX_HSYNC_POL_INV	BIT(10)
++#define SENINF_MUX_SRC_MASK		GENMASK(15, 12)
++#define SENINF_MUX_SRC_PARALLEL		(3U << 12)
++#define SENINF_MUX_SRC_CSI2		(8U << 12)
++#define SENINF_MUX_FIFO_PUSH_MASK	GENMASK(21, 16)
++#define SENINF_MUX_FIFO_PUSH_PAR	(0x1fU << 16)
++#define SENINF_MUX_FIFO_PUSH_CSI2	(0x3fU << 16)
++#define SENINF_MUX_FIFO_FLUSH_MASK	GENMASK(27, 22)
++#define SENINF_MUX_FIFO_FLUSH_PAR	(0x1bU << 22)
++#define SENINF_MUX_FIFO_FLUSH_CSI2	(0x3bU << 22)
++#define SENINF_MUX_FIFO_FULL_MASK	GENMASK(29, 28)
++#define SENINF_MUX_FIFO_FULL_WR_EN	BIT(28)
++#define SENINF_MUX_EN			BIT(31)
++
++#define SENINF_TG1_PH_CNT		0x0200
++#define SENINF_TG1_TGCLK_SEL_MASK	GENMASK(1, 0)
++#define SENINF_TG1_TGCLK_SEL_CAMTG	0x1U
++#define SENINF_TG1_CLKFL_POL		BIT(2)
++#define SENINF_TG1_PAD_PCLK_INV		BIT(6)
++#define SENINF_TG1_CLK_POL		BIT(28)
++#define SENINF_TG1_ADCLK_EN		BIT(29)
++#define SENINF_TG1_PCEN			BIT(31)
++
++#define SENINF_TG1_SEN_CK		0x0204
++#define SENINF_TG1_CLKFL_MASK		GENMASK(5, 0)
++#define SENINF_TG1_CLKRS_MASK		GENMASK(13, 8)
++#define SENINF_TG1_CLKCNT_MASK		GENMASK(21, 16)
++#define SENINF_TG1_CLKCNT_SHIFT		16
++#define SENINF_TG1_MAX_DIV		64U
++
++#define SENINF_MIPI_RX_CON38		0x0338
++#define SENINF_MIPI_RX_CON3C		0x033c
++#define SENINF_MIPI_RX_CON44		0x0344
++#define SENINF_MIPI_RX_CON48		0x0348
++#define SENINF_CSI2_CTRL		0x0360
++#define SENINF_NCSI2_CTL		0x03a0
++#define SENINF_NCSI2_LANE_MASK		GENMASK(3, 0)
++#define SENINF_NCSI2_CLOCK_LANE_EN	BIT(4)
++#define SENINF_NCSI2_HSRX_DET_EN	BIT(7)
++#define SENINF_NCSI2_ED_SEL		BIT(16)
++#define SENINF_NCSI2_CLOCK_HS_OPT	BIT(26)
++#define SENINF_NCSI2_LNRD_TIMING	0x03a8
++#define SENINF_NCSI2_DPCM		0x03ac
++#define SENINF_NCSI2_INT_EN		0x03b0
++#define SENINF_NCSI2_HSRX_DBG		0x03d8
++
++#define SENINF4_CTRL			0x0d00
++#define SENINF4_MUX_CTRL		0x0d20
++
++/* MIPI_RX_ANA register offsets (base 0x10217000: CSI0 +0x0, CSI1 +0x1000, CSI2 +0x2000) */
++#define MIPI_RX_ANA_CSI_STRIDE		0x1000U
++#define MIPI_RX_ANA_CSI_BANKS		3U
++#define MIPI_RX_ANA_CSI0_BG_LPF		0x0020
++#define MIPI_RX_ANA_CSI0_BG_CORE	0x0024
++#define MIPI_RX_ANA_PWR_ON_4C		0x004c
++#define MIPI_RX_ANA_PWR_ON_50		0x0050
++#define MIPI_RX_ANA_PAD_INPUTS		0x01041041U
++#define MIPI_RX_ANA_CSI2_MASK		(~0xfefbefbeU)
++
++#define MT8163_SENINF_MIN_WIDTH		64U
++#define MT8163_SENINF_MAX_WIDTH		4096U
++#define MT8163_SENINF_MIN_HEIGHT	64U
++#define MT8163_SENINF_MAX_HEIGHT	4096U
++#define MT8163_SENINF_DEF_WIDTH		640U
++#define MT8163_SENINF_DEF_HEIGHT	480U
++
++enum mt8163_seninf_pad {
++	MT8163_SENINF_PAD_CSI0 = 0,
++	MT8163_SENINF_PAD_PARALLEL = 1,
++	MT8163_SENINF_PAD_SOURCE = 2,
++	MT8163_SENINF_PAD_NUM = 3,
++};
++
++struct mt8163_seninf_input {
++	bool present;
++	enum v4l2_mbus_type bus_type;
++	unsigned int num_data_lanes;
++	unsigned int bus_width;
++	unsigned int data_shift;
++	unsigned int flags;
++	struct v4l2_subdev *source_sd;
++	u32 source_pad;
++};
++
++struct mt8163_seninf_async_subdev {
++	struct v4l2_async_connection asc;
++	u32 pad;
++};
++
++struct mt8163_seninf {
++	struct device *dev;
++	void __iomem *base;
++	void __iomem *mipi_rx;
++
++	struct clk *clk_camtg;
++	struct clk *clk_sencam;
++	struct clk *clk_camtg_sel;
++
++	struct clk_hw mclk_hw;
++	spinlock_t reg_lock; /* Serializes MCLK and stream TOP/MUX register updates */
++	u32 mclk_clkcnt;
++	bool mclk_enabled;
++	bool streaming;
++
++	struct v4l2_subdev sd;
++	struct media_pad pads[MT8163_SENINF_PAD_NUM];
++	struct v4l2_async_notifier notifier;
++
++	struct mt8163_seninf_input inputs[2];
++	u32 active_sink_pad;
++	bool has_active_sink;
++};
++
++static const u32 mt8163_seninf_mbus_codes[] = {
++	MEDIA_BUS_FMT_SRGGB8_1X8,
++	MEDIA_BUS_FMT_SGRBG8_1X8,
++	MEDIA_BUS_FMT_SGBRG8_1X8,
++	MEDIA_BUS_FMT_SBGGR8_1X8,
++	MEDIA_BUS_FMT_SRGGB10_1X10,
++	MEDIA_BUS_FMT_SGRBG10_1X10,
++	MEDIA_BUS_FMT_SGBRG10_1X10,
++	MEDIA_BUS_FMT_SBGGR10_1X10,
++};
++
++static inline struct mt8163_seninf *sd_to_mt8163_seninf(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct mt8163_seninf, sd);
++}
++
++static inline struct mt8163_seninf *clk_hw_to_mt8163_seninf(struct clk_hw *hw)
++{
++	return container_of(hw, struct mt8163_seninf, mclk_hw);
++}
++
++static void seninf_mask(void __iomem *base, u32 offset, u32 clear, u32 set)
++{
++	u32 val = readl(base + offset);
++
++	writel((val & ~clear) | set, base + offset);
++}
++
++/* -----------------------------------------------------------------------------
++ * Common Clock Framework Provider (#clock-cells = <0>, CMMCLK)
++ */
++
++static void mt8163_seninf_mclk_program_locked(struct mt8163_seninf *seninf)
++{
++	u32 clkcnt = min_t(u32, seninf->mclk_clkcnt, SENINF_TG1_MAX_DIV - 1);
++	u32 clkfl_pol = (clkcnt & 1U) ? 0U : SENINF_TG1_CLKFL_POL;
++	u32 clkfl_edge = (clkcnt > 1U) ? ((clkcnt + 1U) >> 1) : 1U;
++
++	seninf_mask(seninf->base, SENINF_TG1_PH_CNT, 0, SENINF_TG1_PCEN);
++
++	if (!seninf->streaming) {
++		seninf_mask(seninf->base, SENINF_TOP_CTRL,
++			    0x0c00U, SENINF_TOP_MCLK_PCLK_VAL);
++		seninf_mask(seninf->base, SENINF1_MUX_CTRL, 0, SENINF_MUX_EN);
++		seninf_mask(seninf->base, SENINF1_CTRL,
++			    SENINF_CTRL_EXT_RST, SENINF_CTRL_EN);
++	}
++
++	seninf_mask(seninf->base, SENINF_TG1_SEN_CK,
++		    SENINF_TG1_CLKFL_MASK | SENINF_TG1_CLKRS_MASK |
++		    SENINF_TG1_CLKCNT_MASK,
++		    clkfl_edge | (clkcnt << SENINF_TG1_CLKCNT_SHIFT));
++
++	seninf_mask(seninf->base, SENINF_TG1_PH_CNT,
++		    SENINF_TG1_TGCLK_SEL_MASK | SENINF_TG1_CLKFL_POL |
++		    SENINF_TG1_PAD_PCLK_INV | SENINF_TG1_CLK_POL,
++		    SENINF_TG1_TGCLK_SEL_CAMTG | clkfl_pol |
++		    SENINF_TG1_CLK_POL);
++
++	seninf_mask(seninf->base, SENINF_TG1_PH_CNT, 0, SENINF_TG1_ADCLK_EN);
++}
++
++static int mt8163_seninf_mclk_prepare(struct clk_hw *hw)
++{
++	struct mt8163_seninf *seninf = clk_hw_to_mt8163_seninf(hw);
++
++	return pm_runtime_resume_and_get(seninf->dev);
++}
++
++static void mt8163_seninf_mclk_unprepare(struct clk_hw *hw)
++{
++	struct mt8163_seninf *seninf = clk_hw_to_mt8163_seninf(hw);
++
++	pm_runtime_put_sync(seninf->dev);
++}
++
++static int mt8163_seninf_mclk_enable(struct clk_hw *hw)
++{
++	struct mt8163_seninf *seninf = clk_hw_to_mt8163_seninf(hw);
++	unsigned long flags;
++
++	spin_lock_irqsave(&seninf->reg_lock, flags);
++	mt8163_seninf_mclk_program_locked(seninf);
++	seninf->mclk_enabled = true;
++	spin_unlock_irqrestore(&seninf->reg_lock, flags);
++	return 0;
++}
++
++static void mt8163_seninf_mclk_disable(struct clk_hw *hw)
++{
++	struct mt8163_seninf *seninf = clk_hw_to_mt8163_seninf(hw);
++	unsigned long flags;
++
++	spin_lock_irqsave(&seninf->reg_lock, flags);
++	seninf_mask(seninf->base, SENINF_TG1_PH_CNT,
++		    SENINF_TG1_ADCLK_EN | SENINF_TG1_PCEN, 0);
++	seninf->mclk_enabled = false;
++	spin_unlock_irqrestore(&seninf->reg_lock, flags);
++}
++
++static int mt8163_seninf_mclk_is_enabled(struct clk_hw *hw)
++{
++	struct mt8163_seninf *seninf = clk_hw_to_mt8163_seninf(hw);
++
++	return seninf->mclk_enabled;
++}
++
++static unsigned long mt8163_seninf_mclk_recalc_rate(struct clk_hw *hw,
++						    unsigned long parent_rate)
++{
++	struct mt8163_seninf *seninf = clk_hw_to_mt8163_seninf(hw);
++	u32 div = seninf->mclk_clkcnt + 1U;
++
++	if (!parent_rate)
++		return 0;
++
++	return parent_rate / div;
++}
++
++static int mt8163_seninf_mclk_determine_rate(struct clk_hw *hw,
++					     struct clk_rate_request *req)
++{
++	unsigned long parent_rate = req->best_parent_rate;
++	unsigned long div;
++
++	if (!parent_rate || !req->rate) {
++		req->rate = 0;
++		return 0;
++	}
++
++	div = DIV_ROUND_CLOSEST_ULL(parent_rate, req->rate);
++	div = clamp_val(div, 1UL, (unsigned long)SENINF_TG1_MAX_DIV);
++	req->rate = parent_rate / div;
++	return 0;
++}
++
++static int mt8163_seninf_mclk_set_rate(struct clk_hw *hw, unsigned long rate,
++				       unsigned long parent_rate)
++{
++	struct mt8163_seninf *seninf = clk_hw_to_mt8163_seninf(hw);
++	unsigned long div, flags;
++
++	if (!parent_rate || !rate)
++		return -EINVAL;
++
++	div = DIV_ROUND_CLOSEST_ULL(parent_rate, rate);
++	div = clamp_val(div, 1UL, (unsigned long)SENINF_TG1_MAX_DIV);
++
++	spin_lock_irqsave(&seninf->reg_lock, flags);
++	seninf->mclk_clkcnt = (u32)(div - 1UL);
++	if (seninf->mclk_enabled)
++		mt8163_seninf_mclk_program_locked(seninf);
++	spin_unlock_irqrestore(&seninf->reg_lock, flags);
++	return 0;
++}
++
++static const struct clk_ops mt8163_seninf_mclk_ops = {
++	.prepare = mt8163_seninf_mclk_prepare,
++	.unprepare = mt8163_seninf_mclk_unprepare,
++	.enable = mt8163_seninf_mclk_enable,
++	.disable = mt8163_seninf_mclk_disable,
++	.is_enabled = mt8163_seninf_mclk_is_enabled,
++	.recalc_rate = mt8163_seninf_mclk_recalc_rate,
++	.determine_rate = mt8163_seninf_mclk_determine_rate,
++	.set_rate = mt8163_seninf_mclk_set_rate,
++};
++
++static int mt8163_seninf_register_mclk(struct mt8163_seninf *seninf)
++{
++	static const struct clk_parent_data mclk_parent = {
++		.fw_name = "camtg",
++	};
++	struct clk_init_data init = {
++		.name = "seninf_mclk",
++		.ops = &mt8163_seninf_mclk_ops,
++		.parent_data = &mclk_parent,
++		.num_parents = 1,
++	};
++	int ret;
++
++	/* Default 48 MHz / (1 + 1) = 24 MHz CMMCLK */
++	seninf->mclk_clkcnt = 1;
++	seninf->mclk_hw.init = &init;
++
++	ret = devm_clk_hw_register(seninf->dev, &seninf->mclk_hw);
++	if (ret)
++		return dev_err_probe(seninf->dev, ret,
++				     "failed to register seninf mclk\n");
++
++	return devm_of_clk_add_hw_provider(seninf->dev, of_clk_hw_simple_get,
++					   &seninf->mclk_hw);
++}
++
++/* -----------------------------------------------------------------------------
++ * Hardware Receive Paths: Pad 0 (CSI0 MIPI D-PHY) & Pad 1 (Parallel DVP)
++ */
++
++static void mt8163_seninf_setup_parallel(struct mt8163_seninf *seninf,
++					 const struct mt8163_seninf_input *in)
++{
++	unsigned long flags;
++	u32 pad_sel = 4U; /* 8-bit parallel on CMDAT[9:2] (data-shift = 2) */
++	u32 mux, m4, bank;
++
++	if (in->bus_width == 8 && in->data_shift == 0)
++		pad_sel = 0U;
++	else if (in->bus_width == 10)
++		pad_sel = 1U;
++
++	/* Ungate GPI pad input buffers across all three shared CSI analog banks */
++	for (bank = 0; bank < MIPI_RX_ANA_CSI_BANKS; bank++) {
++		u32 base_off = bank * MIPI_RX_ANA_CSI_STRIDE;
++
++		seninf_mask(seninf->mipi_rx, base_off + MIPI_RX_ANA_PWR_ON_4C,
++			    0, MIPI_RX_ANA_PAD_INPUTS);
++		seninf_mask(seninf->mipi_rx, base_off + MIPI_RX_ANA_PWR_ON_50,
++			    0, MIPI_RX_ANA_PAD_INPUTS);
++	}
++
++	spin_lock_irqsave(&seninf->reg_lock, flags);
++	seninf->streaming = true;
++
++	/* Configure SENINF4 parallel receiver and pulse its FIFO reset */
++	seninf_mask(seninf->base, SENINF4_CTRL,
++		    SENINF_CTRL_PAD_SEL_MASK | SENINF_CTRL_SRC_MASK,
++		    SENINF_CTRL_EN | SENINF_CTRL_SRC_PARALLEL |
++		    (pad_sel << SENINF_CTRL_PAD_SEL_SHIFT));
++	m4 = readl(seninf->base + SENINF4_MUX_CTRL);
++	writel(m4 | SENINF_MUX_RST_MASK, seninf->base + SENINF4_MUX_CTRL);
++	writel(m4 & ~SENINF_MUX_RST_MASK, seninf->base + SENINF4_MUX_CTRL);
++
++	/*
++	 * Route parallel stream through SENINF1_MUX:
++	 * Note MediaTek SENINF polarity bits 10:9 are 0 for active-high sync
++	 * and 1 for inverted (active-low) sync.
++	 */
++	mux = readl(seninf->base + SENINF1_MUX_CTRL);
++	mux &= ~(SENINF_MUX_SRC_MASK | SENINF_MUX_PIX_SEL_2PIX |
++		 SENINF_MUX_FIFO_FULL_MASK | SENINF_MUX_FIFO_FLUSH_MASK |
++		 SENINF_MUX_FIFO_PUSH_MASK | SENINF_MUX_HSYNC_POL_INV |
++		 SENINF_MUX_VSYNC_POL_INV | SENINF_MUX_HSYNC_MASK_EN);
++	mux |= SENINF_MUX_EN | SENINF_MUX_SRC_PARALLEL |
++	       SENINF_MUX_FIFO_FULL_WR_EN | SENINF_MUX_FIFO_FLUSH_PAR |
++	       SENINF_MUX_FIFO_PUSH_PAR;
++	if (in->flags & V4L2_MBUS_HSYNC_ACTIVE_LOW)
++		mux |= SENINF_MUX_HSYNC_POL_INV;
++	if (in->flags & V4L2_MBUS_VSYNC_ACTIVE_LOW)
++		mux |= SENINF_MUX_VSYNC_POL_INV;
++
++	writel(mux, seninf->base + SENINF1_MUX_CTRL);
++	writel(mux | SENINF_MUX_RST_MASK, seninf->base + SENINF1_MUX_CTRL);
++	writel(mux & ~SENINF_MUX_RST_MASK, seninf->base + SENINF1_MUX_CTRL);
++
++	/* Top mux: SENINF1_MUX <- SENINF4; enable SENINF1_PCLK_EN only */
++	seninf_mask(seninf->base, SENINF_TOP_MUX_CTRL,
++		    SENINF_TOP_MUX1_MASK, SENINF_TOP_MUX1_SENINF4);
++	seninf_mask(seninf->base, SENINF_TOP_CTRL,
++		    SENINF_TOP_PCLK_MASK, SENINF_TOP_SENINF1_PCLK_EN);
++
++	spin_unlock_irqrestore(&seninf->reg_lock, flags);
++}
++
++static void mt8163_seninf_teardown_parallel(struct mt8163_seninf *seninf)
++{
++	unsigned long flags;
++	u32 bank;
++
++	spin_lock_irqsave(&seninf->reg_lock, flags);
++	seninf->streaming = false;
++	seninf_mask(seninf->base, SENINF4_CTRL, SENINF_CTRL_EN, 0);
++	seninf_mask(seninf->base, SENINF_TOP_CTRL, SENINF_TOP_PCLK_MASK,
++		    seninf->mclk_enabled ? SENINF_TOP_MCLK_PCLK_VAL : 0);
++	spin_unlock_irqrestore(&seninf->reg_lock, flags);
++
++	for (bank = 0; bank < MIPI_RX_ANA_CSI_BANKS; bank++) {
++		u32 base_off = bank * MIPI_RX_ANA_CSI_STRIDE;
++
++		seninf_mask(seninf->mipi_rx, base_off + MIPI_RX_ANA_PWR_ON_4C,
++			    MIPI_RX_ANA_PAD_INPUTS, 0);
++		seninf_mask(seninf->mipi_rx, base_off + MIPI_RX_ANA_PWR_ON_50,
++			    MIPI_RX_ANA_PAD_INPUTS, 0);
++	}
++}
++
++static void mt8163_seninf_setup_csi2(struct mt8163_seninf *seninf,
++				     const struct mt8163_seninf_input *in)
++{
++	static const u32 lane_offs[] = { 0x00, 0x04, 0x08, 0x0c, 0x10 };
++	u32 lane_mask = GENMASK(clamp_val(in->num_data_lanes, 1U, 4U) - 1U, 0);
++	u32 settle = (85U * 364U / 1000U) & 0xffU;
++	u32 mux, c44, c48;
++	unsigned long flags;
++	unsigned int i;
++
++	/* Switch CSI0 pads from GPI mode to MIPI D-PHY analog receiver mode */
++	seninf_mask(seninf->mipi_rx, MIPI_RX_ANA_PWR_ON_4C,
++		    MIPI_RX_ANA_CSI2_MASK, 0);
++	seninf_mask(seninf->mipi_rx, MIPI_RX_ANA_PWR_ON_50,
++		    MIPI_RX_ANA_CSI2_MASK, 0);
++	for (i = 0; i < ARRAY_SIZE(lane_offs); i++)
++		seninf_mask(seninf->mipi_rx, lane_offs[i], 0, BIT(3));
++
++	seninf_mask(seninf->mipi_rx, MIPI_RX_ANA_CSI0_BG_CORE, 0, BIT(0));
++	fsleep(30);
++	seninf_mask(seninf->mipi_rx, MIPI_RX_ANA_CSI0_BG_LPF, 0, 0x3U);
++	udelay(2);
++	for (i = 0; i < ARRAY_SIZE(lane_offs); i++)
++		seninf_mask(seninf->mipi_rx, lane_offs[i], 0, BIT(0));
++
++	/* Run CSI0 HSRX impedance calibration */
++	writel(0x1fU, seninf->base + SENINF_NCSI2_HSRX_DBG);
++	seninf_mask(seninf->base, SENINF_MIPI_RX_CON38, 0, BIT(0));
++	writel(0x1541U, seninf->base + SENINF_MIPI_RX_CON3C);
++	seninf_mask(seninf->base, SENINF_MIPI_RX_CON38, 0, BIT(2));
++	fsleep(500);
++	c44 = readl(seninf->base + SENINF_MIPI_RX_CON44);
++	c48 = readl(seninf->base + SENINF_MIPI_RX_CON48);
++	if (!(c44 & 0x10001U) || !(c48 & 0x101U))
++		dev_dbg_ratelimited(seninf->dev,
++				    "CSI0 HSRX calibration status: con44=%#x con48=%#x\n",
++				    c44, c48);
++	seninf_mask(seninf->base, SENINF_MIPI_RX_CON38, BIT(0), 0);
++	writel(0, seninf->base + SENINF_NCSI2_HSRX_DBG);
++
++	spin_lock_irqsave(&seninf->reg_lock, flags);
++	seninf->streaming = true;
++
++	seninf_mask(seninf->base, SENINF_TOP_CTRL,
++		    0x0c00U, SENINF_TOP_MCLK_PCLK_VAL);
++
++	mux = readl(seninf->base + SENINF1_MUX_CTRL);
++	mux &= ~(SENINF_MUX_SRC_MASK | SENINF_MUX_PIX_SEL_2PIX |
++		 SENINF_MUX_FIFO_FULL_MASK | SENINF_MUX_FIFO_FLUSH_MASK |
++		 SENINF_MUX_FIFO_PUSH_MASK | SENINF_MUX_HSYNC_POL_INV |
++		 SENINF_MUX_VSYNC_POL_INV | SENINF_MUX_HSYNC_MASK_EN);
++	mux |= SENINF_MUX_EN | SENINF_MUX_SRC_CSI2 |
++	       SENINF_MUX_FIFO_FULL_WR_EN | SENINF_MUX_FIFO_FLUSH_CSI2 |
++	       SENINF_MUX_FIFO_PUSH_CSI2;
++	writel(mux, seninf->base + SENINF1_MUX_CTRL);
++
++	seninf_mask(seninf->base, SENINF1_CTRL,
++		    SENINF_CTRL_PAD_SEL_MASK | SENINF_CTRL_SRC_MASK,
++		    SENINF_CTRL_EN | SENINF_CTRL_SRC_CSI2);
++	writel(0, seninf->base + SENINF_NCSI2_DPCM);
++	writel((readl(seninf->base + SENINF1_CTRL) & 0xffff0fffU) |
++	       SENINF_CTRL_SRC_CSI2, seninf->base + SENINF1_CTRL);
++
++	seninf_mask(seninf->base, SENINF_NCSI2_CTL, 0,
++		    SENINF_NCSI2_HSRX_DET_EN);
++	writel(settle << 8, seninf->base + SENINF_NCSI2_LNRD_TIMING);
++	seninf_mask(seninf->base, SENINF_NCSI2_CTL,
++		    SENINF_NCSI2_LANE_MASK | SENINF_NCSI2_CLOCK_LANE_EN,
++		    SENINF_NCSI2_CLOCK_HS_OPT | SENINF_NCSI2_ED_SEL |
++		    SENINF_NCSI2_CLOCK_LANE_EN | lane_mask);
++	writel(0, seninf->base + SENINF_NCSI2_INT_EN);
++
++	seninf_mask(seninf->base, SENINF1_MUX_CTRL, 0, SENINF_MUX_RST_MASK);
++	seninf_mask(seninf->base, SENINF1_MUX_CTRL, SENINF_MUX_RST_MASK, 0);
++	seninf_mask(seninf->base, SENINF_TOP_MUX_CTRL,
++		    SENINF_TOP_MUX1_MASK, SENINF_TOP_MUX1_SENINF1);
++
++	spin_unlock_irqrestore(&seninf->reg_lock, flags);
++}
++
++static void mt8163_seninf_teardown_csi2(struct mt8163_seninf *seninf)
++{
++	static const u32 lane_offs[] = { 0x00, 0x04, 0x08, 0x0c, 0x10 };
++	unsigned long flags;
++	unsigned int i;
++
++	spin_lock_irqsave(&seninf->reg_lock, flags);
++	seninf->streaming = false;
++	seninf_mask(seninf->base, SENINF_NCSI2_CTL, 0x1fU, 0);
++	seninf_mask(seninf->base, SENINF_CSI2_CTRL, 0x1fU, 0);
++	spin_unlock_irqrestore(&seninf->reg_lock, flags);
++
++	seninf_mask(seninf->mipi_rx, MIPI_RX_ANA_CSI0_BG_CORE, BIT(0), 0);
++	seninf_mask(seninf->mipi_rx, MIPI_RX_ANA_CSI0_BG_LPF, BIT(0), 0);
++	for (i = 0; i < ARRAY_SIZE(lane_offs); i++)
++		seninf_mask(seninf->mipi_rx, lane_offs[i], BIT(0), 0);
++
++	seninf_mask(seninf->mipi_rx, MIPI_RX_ANA_PWR_ON_4C,
++		    0, MIPI_RX_ANA_PAD_INPUTS);
++	seninf_mask(seninf->mipi_rx, MIPI_RX_ANA_PWR_ON_50,
++		    0, MIPI_RX_ANA_PAD_INPUTS);
++	for (i = 0; i < ARRAY_SIZE(lane_offs); i++)
++		seninf_mask(seninf->mipi_rx, lane_offs[i], BIT(3), 0);
++}
++
++/* -----------------------------------------------------------------------------
++ * V4L2 Subdev Operations
++ */
++
++static bool mt8163_seninf_valid_code(u32 code)
++{
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(mt8163_seninf_mbus_codes); i++) {
++		if (mt8163_seninf_mbus_codes[i] == code)
++			return true;
++	}
++	return false;
++}
++
++static void mt8163_seninf_init_mbus_fmt(struct v4l2_mbus_framefmt *fmt)
++{
++	memset(fmt, 0, sizeof(*fmt));
++	fmt->width = MT8163_SENINF_DEF_WIDTH;
++	fmt->height = MT8163_SENINF_DEF_HEIGHT;
++	fmt->code = MEDIA_BUS_FMT_SRGGB8_1X8;
++	fmt->field = V4L2_FIELD_NONE;
++	fmt->colorspace = V4L2_COLORSPACE_RAW;
++	fmt->ycbcr_enc = V4L2_YCBCR_ENC_DEFAULT;
++	fmt->quantization = V4L2_QUANTIZATION_FULL_RANGE;
++	fmt->xfer_func = V4L2_XFER_FUNC_NONE;
++}
++
++static int mt8163_seninf_init_state(struct v4l2_subdev *sd,
++				    struct v4l2_subdev_state *state)
++{
++	unsigned int pad;
++
++	for (pad = 0; pad < MT8163_SENINF_PAD_NUM; pad++)
++		mt8163_seninf_init_mbus_fmt(v4l2_subdev_state_get_format(state, pad));
++
++	return 0;
++}
++
++static int mt8163_seninf_enum_mbus_code(struct v4l2_subdev *sd,
++					struct v4l2_subdev_state *state,
++					struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index >= ARRAY_SIZE(mt8163_seninf_mbus_codes))
++		return -EINVAL;
++
++	code->code = mt8163_seninf_mbus_codes[code->index];
++	return 0;
++}
++
++static int mt8163_seninf_set_fmt(struct v4l2_subdev *sd,
++				 struct v4l2_subdev_state *state,
++				 struct v4l2_subdev_format *fmt)
++{
++	struct mt8163_seninf *seninf = sd_to_mt8163_seninf(sd);
++	struct v4l2_mbus_framefmt *pad_fmt, *src_fmt;
++
++	if (!mt8163_seninf_valid_code(fmt->format.code))
++		fmt->format.code = MEDIA_BUS_FMT_SRGGB8_1X8;
++
++	fmt->format.width = ALIGN(clamp_val(fmt->format.width,
++					    MT8163_SENINF_MIN_WIDTH,
++					    MT8163_SENINF_MAX_WIDTH), 2);
++	fmt->format.height = ALIGN(clamp_val(fmt->format.height,
++					     MT8163_SENINF_MIN_HEIGHT,
++					     MT8163_SENINF_MAX_HEIGHT), 2);
++	fmt->format.field = V4L2_FIELD_NONE;
++	fmt->format.colorspace = V4L2_COLORSPACE_RAW;
++	fmt->format.ycbcr_enc = V4L2_YCBCR_ENC_DEFAULT;
++	fmt->format.quantization = V4L2_QUANTIZATION_FULL_RANGE;
++	fmt->format.xfer_func = V4L2_XFER_FUNC_NONE;
++
++	pad_fmt = v4l2_subdev_state_get_format(state, fmt->pad);
++	if (!pad_fmt)
++		return -EINVAL;
++
++	*pad_fmt = fmt->format;
++
++	/*
++	 * Propagate sink format to the output source pad (pad 2). When only
++	 * one sink pad is wired in DT (e.g. pad 1 parallel DVP on rook),
++	 * also mirror format calls made on pad 0 so userspace pipelines that
++	 * address sink pad 0 uniformly across CSI0 and DVP boards succeed.
++	 */
++	if (fmt->pad != MT8163_SENINF_PAD_SOURCE) {
++		if (seninf->has_active_sink &&
++		    fmt->pad != seninf->active_sink_pad &&
++		    !seninf->inputs[fmt->pad].present) {
++			struct v4l2_mbus_framefmt *act_fmt;
++
++			act_fmt = v4l2_subdev_state_get_format(state,
++							       seninf->active_sink_pad);
++			if (act_fmt)
++				*act_fmt = fmt->format;
++		}
++
++		src_fmt = v4l2_subdev_state_get_format(state,
++						       MT8163_SENINF_PAD_SOURCE);
++		if (src_fmt)
++			*src_fmt = fmt->format;
++	}
++
++	return 0;
++}
++
++static int mt8163_seninf_enable_streams(struct v4l2_subdev *sd,
++					struct v4l2_subdev_state *state,
++					u32 pad, u64 streams_mask)
++{
++	struct mt8163_seninf *seninf = sd_to_mt8163_seninf(sd);
++	struct mt8163_seninf_input *in;
++	int ret;
++
++	if (pad != MT8163_SENINF_PAD_SOURCE || streams_mask != BIT_ULL(0))
++		return -EINVAL;
++
++	if (!seninf->has_active_sink)
++		return -ENODEV;
++
++	in = &seninf->inputs[seninf->active_sink_pad];
++	if (!in->source_sd)
++		return -ENODEV;
++
++	ret = pm_runtime_resume_and_get(seninf->dev);
++	if (ret)
++		return ret;
++
++	if (seninf->active_sink_pad == MT8163_SENINF_PAD_CSI0)
++		mt8163_seninf_setup_csi2(seninf, in);
++	else
++		mt8163_seninf_setup_parallel(seninf, in);
++
++	ret = v4l2_subdev_enable_streams(in->source_sd, in->source_pad,
++					 BIT_ULL(0));
++	if (ret) {
++		if (seninf->active_sink_pad == MT8163_SENINF_PAD_CSI0)
++			mt8163_seninf_teardown_csi2(seninf);
++		else
++			mt8163_seninf_teardown_parallel(seninf);
++		pm_runtime_put_sync(seninf->dev);
++		return ret;
++	}
++
++	return 0;
++}
++
++static int mt8163_seninf_disable_streams(struct v4l2_subdev *sd,
++					 struct v4l2_subdev_state *state,
++					 u32 pad, u64 streams_mask)
++{
++	struct mt8163_seninf *seninf = sd_to_mt8163_seninf(sd);
++	struct mt8163_seninf_input *in;
++	int ret;
++
++	if (pad != MT8163_SENINF_PAD_SOURCE || streams_mask != BIT_ULL(0))
++		return -EINVAL;
++
++	if (!seninf->has_active_sink)
++		return -ENODEV;
++
++	in = &seninf->inputs[seninf->active_sink_pad];
++	if (!in->source_sd)
++		return -ENODEV;
++
++	ret = v4l2_subdev_disable_streams(in->source_sd, in->source_pad,
++					  BIT_ULL(0));
++
++	if (seninf->active_sink_pad == MT8163_SENINF_PAD_CSI0)
++		mt8163_seninf_teardown_csi2(seninf);
++	else
++		mt8163_seninf_teardown_parallel(seninf);
++
++	pm_runtime_put_sync(seninf->dev);
++	return ret;
++}
++
++static const struct v4l2_subdev_video_ops mt8163_seninf_video_ops = {
++	.s_stream = v4l2_subdev_s_stream_helper,
++};
++
++static const struct v4l2_subdev_pad_ops mt8163_seninf_pad_ops = {
++	.enum_mbus_code = mt8163_seninf_enum_mbus_code,
++	.get_fmt = v4l2_subdev_get_fmt,
++	.set_fmt = mt8163_seninf_set_fmt,
++	.link_validate = v4l2_subdev_link_validate_default,
++	.enable_streams = mt8163_seninf_enable_streams,
++	.disable_streams = mt8163_seninf_disable_streams,
++};
++
++static const struct v4l2_subdev_ops mt8163_seninf_subdev_ops = {
++	.video = &mt8163_seninf_video_ops,
++	.pad = &mt8163_seninf_pad_ops,
++};
++
++static const struct v4l2_subdev_internal_ops mt8163_seninf_internal_ops = {
++	.init_state = mt8163_seninf_init_state,
++};
++
++static const struct media_entity_operations mt8163_seninf_entity_ops = {
++	.link_validate = v4l2_subdev_link_validate,
++	.get_fwnode_pad = v4l2_subdev_get_fwnode_pad_1_to_1,
++};
++
++/* -----------------------------------------------------------------------------
++ * V4L2 Async Sensor Sub-Notifier & DT Endpoint Parsing
++ */
++
++static int mt8163_seninf_notifier_bound(struct v4l2_async_notifier *notifier,
++					struct v4l2_subdev *subdev,
++					struct v4l2_async_connection *asc)
++{
++	struct mt8163_seninf *seninf = sd_to_mt8163_seninf(notifier->sd);
++	struct mt8163_seninf_async_subdev *s_asc =
++		container_of(asc, struct mt8163_seninf_async_subdev, asc);
++	struct mt8163_seninf_input *in;
++	unsigned int i;
++	int src_pad = -1;
++
++	if (s_asc->pad >= ARRAY_SIZE(seninf->inputs))
++		return -EINVAL;
++
++	for (i = 0; i < subdev->entity.num_pads; i++) {
++		if (subdev->entity.pads[i].flags & MEDIA_PAD_FL_SOURCE) {
++			src_pad = (int)i;
++			break;
++		}
++	}
++	if (src_pad < 0)
++		return -EINVAL;
++
++	in = &seninf->inputs[s_asc->pad];
++	in->source_sd = subdev;
++	in->source_pad = (u32)src_pad;
++
++	return media_create_pad_link(&subdev->entity, (u16)src_pad,
++				     &seninf->sd.entity, (u16)s_asc->pad,
++				     MEDIA_LNK_FL_IMMUTABLE |
++				     MEDIA_LNK_FL_ENABLED);
++}
++
++static const struct v4l2_async_notifier_operations mt8163_seninf_async_ops = {
++	.bound = mt8163_seninf_notifier_bound,
++};
++
++static int mt8163_seninf_parse_sink_port(struct mt8163_seninf *seninf, u32 pad)
++{
++	struct v4l2_fwnode_endpoint vep = {
++		.bus_type = (pad == MT8163_SENINF_PAD_CSI0) ?
++			    V4L2_MBUS_CSI2_DPHY : V4L2_MBUS_PARALLEL,
++	};
++	struct mt8163_seninf_async_subdev *s_asc;
++	struct fwnode_handle *ep, *remote_dev;
++	struct mt8163_seninf_input *in = &seninf->inputs[pad];
++	int ret;
++
++	ep = fwnode_graph_get_endpoint_by_id(dev_fwnode(seninf->dev),
++					     pad, 0, 0);
++	if (!ep)
++		return 0;
++
++	remote_dev = fwnode_graph_get_remote_port_parent(ep);
++	if (!remote_dev || !fwnode_device_is_available(remote_dev)) {
++		fwnode_handle_put(remote_dev);
++		fwnode_handle_put(ep);
++		return 0;
++	}
++	fwnode_handle_put(remote_dev);
++
++	if (seninf->has_active_sink) {
++		fwnode_handle_put(ep);
++		return dev_err_probe(seninf->dev, -EINVAL,
++				     "only one SENINF sensor input port may be active\n");
++	}
++
++	ret = v4l2_fwnode_endpoint_parse(ep, &vep);
++	if (ret) {
++		fwnode_handle_put(ep);
++		return dev_err_probe(seninf->dev, ret,
++				     "failed to parse endpoint on port %u\n",
++				     pad);
++	}
++
++	if (pad == MT8163_SENINF_PAD_CSI0) {
++		unsigned int lanes = vep.bus.mipi_csi2.num_data_lanes;
++
++		if (lanes < 1 || lanes > 4) {
++			fwnode_handle_put(ep);
++			return dev_err_probe(seninf->dev, -EINVAL,
++					     "invalid CSI-2 lane count %u\n",
++					     lanes);
++		}
++		in->bus_type = V4L2_MBUS_CSI2_DPHY;
++		in->num_data_lanes = lanes;
++	} else {
++		unsigned int width = vep.bus.parallel.bus_width;
++		unsigned int shift = vep.bus.parallel.data_shift;
++
++		if ((width != 8 && width != 10) ||
++		    (shift != 0 && shift != 2)) {
++			fwnode_handle_put(ep);
++			return dev_err_probe(seninf->dev, -EINVAL,
++					     "unsupported parallel bus-width=%u data-shift=%u\n",
++					     width, shift);
++		}
++		in->bus_type = V4L2_MBUS_PARALLEL;
++		in->bus_width = width;
++		in->data_shift = shift;
++		in->flags = vep.bus.parallel.flags;
++	}
++
++	s_asc = v4l2_async_nf_add_fwnode_remote(&seninf->notifier, ep,
++						struct mt8163_seninf_async_subdev);
++	fwnode_handle_put(ep);
++	if (IS_ERR(s_asc))
++		return PTR_ERR(s_asc);
++
++	s_asc->pad = pad;
++	in->present = true;
++	seninf->active_sink_pad = pad;
++	seninf->has_active_sink = true;
++	return 0;
++}
++
++/* -----------------------------------------------------------------------------
++ * Runtime PM & Platform Driver Probe
++ */
++
++static int mt8163_seninf_runtime_resume(struct device *dev)
++{
++	struct mt8163_seninf *seninf = dev_get_drvdata(dev);
++	int ret;
++
++	ret = clk_prepare_enable(seninf->clk_sencam);
++	if (ret)
++		return ret;
++
++	ret = clk_prepare_enable(seninf->clk_camtg);
++	if (ret) {
++		clk_disable_unprepare(seninf->clk_sencam);
++		return ret;
++	}
++
++	return 0;
++}
++
++static int mt8163_seninf_runtime_suspend(struct device *dev)
++{
++	struct mt8163_seninf *seninf = dev_get_drvdata(dev);
++
++	clk_disable_unprepare(seninf->clk_camtg);
++	clk_disable_unprepare(seninf->clk_sencam);
++	return 0;
++}
++
++static DEFINE_RUNTIME_DEV_PM_OPS(mt8163_seninf_pm_ops,
++				 mt8163_seninf_runtime_suspend,
++				 mt8163_seninf_runtime_resume, NULL);
++
++static int mt8163_seninf_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct mt8163_seninf *seninf;
++	int ret;
++
++	seninf = devm_kzalloc(dev, sizeof(*seninf), GFP_KERNEL);
++	if (!seninf)
++		return -ENOMEM;
++
++	seninf->dev = dev;
++	spin_lock_init(&seninf->reg_lock);
++	platform_set_drvdata(pdev, seninf);
++
++	seninf->base = devm_platform_ioremap_resource_byname(pdev, "seninf");
++	if (IS_ERR(seninf->base))
++		return dev_err_probe(dev, PTR_ERR(seninf->base),
++				     "failed to map seninf registers\n");
++
++	seninf->mipi_rx = devm_platform_ioremap_resource_byname(pdev, "mipi_rx");
++	if (IS_ERR(seninf->mipi_rx))
++		return dev_err_probe(dev, PTR_ERR(seninf->mipi_rx),
++				     "failed to map mipi_rx registers\n");
++
++	seninf->clk_camtg = devm_clk_get(dev, "camtg");
++	if (IS_ERR(seninf->clk_camtg))
++		return dev_err_probe(dev, PTR_ERR(seninf->clk_camtg),
++				     "failed to get camtg clock\n");
++
++	seninf->clk_sencam = devm_clk_get(dev, "sencam");
++	if (IS_ERR(seninf->clk_sencam))
++		return dev_err_probe(dev, PTR_ERR(seninf->clk_sencam),
++				     "failed to get sencam clock\n");
++
++	seninf->clk_camtg_sel = devm_clk_get_optional(dev, "camtg_sel");
++	if (IS_ERR(seninf->clk_camtg_sel))
++		return dev_err_probe(dev, PTR_ERR(seninf->clk_camtg_sel),
++				     "failed to get camtg_sel clock\n");
++
++	devm_pm_runtime_enable(dev);
++
++	ret = mt8163_seninf_register_mclk(seninf);
++	if (ret)
++		return ret;
++
++	v4l2_subdev_init(&seninf->sd, &mt8163_seninf_subdev_ops);
++	seninf->sd.internal_ops = &mt8163_seninf_internal_ops;
++	seninf->sd.entity.function = MEDIA_ENT_F_VID_IF_BRIDGE;
++	seninf->sd.entity.ops = &mt8163_seninf_entity_ops;
++	seninf->sd.flags = V4L2_SUBDEV_FL_HAS_DEVNODE;
++	seninf->sd.dev = dev;
++	strscpy(seninf->sd.name, dev_name(dev), sizeof(seninf->sd.name));
++	v4l2_set_subdevdata(&seninf->sd, seninf);
++
++	seninf->pads[MT8163_SENINF_PAD_CSI0].flags = MEDIA_PAD_FL_SINK;
++	seninf->pads[MT8163_SENINF_PAD_PARALLEL].flags = MEDIA_PAD_FL_SINK;
++	seninf->pads[MT8163_SENINF_PAD_SOURCE].flags = MEDIA_PAD_FL_SOURCE;
++
++	ret = media_entity_pads_init(&seninf->sd.entity,
++				     MT8163_SENINF_PAD_NUM, seninf->pads);
++	if (ret)
++		return ret;
++
++	ret = v4l2_subdev_init_finalize(&seninf->sd);
++	if (ret)
++		goto err_clean_entity;
++
++	v4l2_async_subdev_nf_init(&seninf->notifier, &seninf->sd);
++	seninf->notifier.ops = &mt8163_seninf_async_ops;
++
++	ret = mt8163_seninf_parse_sink_port(seninf, MT8163_SENINF_PAD_CSI0);
++	if (ret)
++		goto err_clean_nf;
++
++	ret = mt8163_seninf_parse_sink_port(seninf, MT8163_SENINF_PAD_PARALLEL);
++	if (ret)
++		goto err_clean_nf;
++
++	ret = v4l2_async_nf_register(&seninf->notifier);
++	if (ret)
++		goto err_clean_nf;
++
++	ret = v4l2_async_register_subdev(&seninf->sd);
++	if (ret)
++		goto err_unreg_nf;
++
++	return 0;
++
++err_unreg_nf:
++	v4l2_async_nf_unregister(&seninf->notifier);
++err_clean_nf:
++	v4l2_async_nf_cleanup(&seninf->notifier);
++	v4l2_subdev_cleanup(&seninf->sd);
++err_clean_entity:
++	media_entity_cleanup(&seninf->sd.entity);
++	return ret;
++}
++
++static void mt8163_seninf_remove(struct platform_device *pdev)
++{
++	struct mt8163_seninf *seninf = platform_get_drvdata(pdev);
++
++	v4l2_async_unregister_subdev(&seninf->sd);
++	v4l2_async_nf_unregister(&seninf->notifier);
++	v4l2_async_nf_cleanup(&seninf->notifier);
++	v4l2_subdev_cleanup(&seninf->sd);
++	media_entity_cleanup(&seninf->sd.entity);
++}
++
++static const struct of_device_id mt8163_seninf_of_match[] = {
++	{ .compatible = "mediatek,mt8163-seninf" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, mt8163_seninf_of_match);
++
++static struct platform_driver mt8163_seninf_driver = {
++	.probe = mt8163_seninf_probe,
++	.remove = mt8163_seninf_remove,
++	.driver = {
++		.name = "mt8163-seninf",
++		.of_match_table = mt8163_seninf_of_match,
++		.pm = pm_ptr(&mt8163_seninf_pm_ops),
++	},
++};
++module_platform_driver(mt8163_seninf_driver);
++
++MODULE_DESCRIPTION("MediaTek MT8163 SENINF v1 V4L2 subdev and MCLK driver");
++MODULE_LICENSE("GPL");

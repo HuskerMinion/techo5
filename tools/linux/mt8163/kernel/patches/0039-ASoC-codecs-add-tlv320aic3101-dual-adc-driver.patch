@@ -1,0 +1,1560 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Subject: [PATCH] ASoC: codecs: add TLV320AIC3101 dual-ADC TDM driver
+
+Port the Texas Instruments TLV320AIC3101 / TLV320ADC3101 dual-ADC driver
+to Linux 6.18 for MT8163 Echo microphone arrays:
+
+- Share reset-gpios cleanly across the primary (0x18) and secondary (0x1a)
+  I2C clients using GPIOD_FLAGS_BIT_NONEXCLUSIVE without -EBUSY.
+- Expose per-ADC MICPGA (0..119 = 0..59.5 dB), differential input routing,
+  mute, digital volume, and fine volume controls alongside unified "ADC
+  Fine Volume" and "ADC Volume" gang controls.
+- Support direct 24.576 MHz MCLK -> 6.144 MHz BCLK master/slave TDM
+  aggregation for 16 kHz / 48 kHz 24-bit capture with per-instance state.
+
+Origin: TI / Amazon Echo GPL kernel, LibreEcho 6.1, TECHO5 6.18 port
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+diff --git a/sound/soc/codecs/Kconfig b/sound/soc/codecs/Kconfig
+--- a/sound/soc/codecs/Kconfig
++++ b/sound/soc/codecs/Kconfig
+@@ -2191,6 +2191,15 @@
+ 	tristate
+ 	depends on SPI
+ 
++config SND_SOC_TLV320AIC3101
++	tristate "Texas Instruments TLV320AIC3101 / TLV320ADC3101 Dual-ADC"
++	depends on I2C
++	help
++	  Enable support for dual/quad Texas Instruments TLV320AIC3101 and
++	  TLV320ADC3101 stereo microphone ADCs aggregated onto a shared TDM
++	  capture bus with shared hardware reset and gang gain controls.
++	  Select Y on boards with dual TLV320AIC3101 microphone arrays.
++
+ config SND_SOC_TLV320AIC31XX
+ 	tristate "Texas Instruments TLV320AIC31xx CODECs"
+ 	depends on I2C
+diff --git a/sound/soc/codecs/Makefile b/sound/soc/codecs/Makefile
+--- a/sound/soc/codecs/Makefile
++++ b/sound/soc/codecs/Makefile
+@@ -328,6 +328,7 @@
+ snd-soc-tlv320aic23-i2c-y := tlv320aic23-i2c.o
+ snd-soc-tlv320aic23-spi-y := tlv320aic23-spi.o
+ snd-soc-tlv320aic26-y := tlv320aic26.o
++snd-soc-tlv320aic3101-y := tlv320aic3101.o
+ snd-soc-tlv320aic31xx-y := tlv320aic31xx.o
+ snd-soc-tlv320aic32x4-y := tlv320aic32x4.o tlv320aic32x4-clk.o
+ snd-soc-tlv320aic32x4-i2c-y := tlv320aic32x4-i2c.o
+@@ -761,6 +762,7 @@
+ obj-$(CONFIG_SND_SOC_TLV320AIC23_I2C)	+= snd-soc-tlv320aic23-i2c.o
+ obj-$(CONFIG_SND_SOC_TLV320AIC23_SPI)	+= snd-soc-tlv320aic23-spi.o
+ obj-$(CONFIG_SND_SOC_TLV320AIC26)	+= snd-soc-tlv320aic26.o
++obj-$(CONFIG_SND_SOC_TLV320AIC3101)	+= snd-soc-tlv320aic3101.o
+ obj-$(CONFIG_SND_SOC_TLV320AIC31XX)     += snd-soc-tlv320aic31xx.o
+ obj-$(CONFIG_SND_SOC_TLV320AIC32X4)     += snd-soc-tlv320aic32x4.o
+ obj-$(CONFIG_SND_SOC_TLV320AIC32X4_I2C)	+= snd-soc-tlv320aic32x4-i2c.o
+diff --git a/sound/soc/codecs/tlv320aic3101.c b/sound/soc/codecs/tlv320aic3101.c
+--- /dev/null
++++ b/sound/soc/codecs/tlv320aic3101.c
+@@ -0,0 +1,1341 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Texas Instruments TLV320AIC3101 / TLV320ADC3101 Dual-ADC ASoC codec driver
++ *
++ * Copyright (C) 2011 Texas Instruments, Inc.
++ * Copyright (C) 2015-2019 Amazon, Inc.
++ */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/pm.h>
++#include <linux/slab.h>
++#include <sound/core.h>
++#include <sound/initval.h>
++#include <sound/pcm.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++#include <sound/soc-dapm.h>
++#include <sound/tlv.h>
++
++#include "tlv320aic3101.h"
++
++#define MIC_PGA_GAIN_DEFAULT	40	/* 20.0 dB in 0.5 dB steps */
++#define MIC_PGA_GAIN_IDC	40
++#define DIFF_MIC_INPUT_0DB	0x3f
++#define DEFAULT_PGA_INPUT_SEL	0x3f
++#define RESET_LINE_DELAY_MS	10
++
++struct aic31xx_priv {
++	u32 clkid;
++	u32 clksrc;
++	u32 sysclk;
++	struct clk *mclk;
++	u8 adc_page_no[NUM_ADC3101];
++	struct i2c_client *adc_control_data[NUM_ADC3101];
++	struct mutex codec_mutex;
++	struct gpio_desc *reset_gpiod;
++	u32 freq_in;
++	u32 freq_out;
++	u8 dsp_a_val;
++	unsigned int tdm_rx_mask;
++	int tdm_slot_width;
++	bool idc_enabled;
++	u8 pga1_input_sel_l[NUM_ADC3101];
++	u8 pga1_input_sel_r[NUM_ADC3101];
++	u8 pga2_input_sel_l[NUM_ADC3101];
++	u8 pga2_input_sel_r[NUM_ADC3101];
++	u8 mic_pga_l[NUM_ADC3101];
++	u8 mic_pga_r[NUM_ADC3101];
++	u8 fga[NUM_ADC3101];
++	u8 reg_cache[AIC31XX_CACHEREGNUM];
++};
++
++static DEFINE_MUTEX(aic3101_probe_lock);
++static struct aic31xx_priv *aic3101_group_priv;
++static unsigned int aic3101_probed_count;
++
++static const DECLARE_TLV_DB_SCALE(adc_3101_vol_tlv, -1200, 50, 0);
++static const DECLARE_TLV_DB_SCALE(micpga_gain_tlv, 0, 50, 0);
++
++static int aic3101_idc_info(struct snd_kcontrol *kcontrol,
++			    struct snd_ctl_elem_info *uinfo)
++{
++	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
++	uinfo->count = 1;
++	uinfo->value.integer.min = 0;
++	uinfo->value.integer.max = 1;
++	return 0;
++}
++
++static int aic3101_idc_get(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++
++	ucontrol->value.integer.value[0] = aic31xx->idc_enabled ? 1 : 0;
++	return 0;
++}
++
++static int aic3101_idc_put(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	long val = ucontrol->value.integer.value[0];
++	bool enable;
++
++	if (val < 0 || val > 1)
++		return -EINVAL;
++
++	enable = (val != 0);
++	if (aic31xx->idc_enabled == enable)
++		return 0;
++
++	aic31xx->idc_enabled = enable;
++	return 1;
++}
++
++/*
++ * Gang controls ("ADC Fine Volume" 0..4 and "ADC Volume" 0..119) apply
++ * uniformly across both stereo ADCs while per-ADC controls ("ADC_A ...",
++ * "ADC_B ...") remain available for per-channel calibration.
++ */
++static int aic3101_fine_vol_info(struct snd_kcontrol *kcontrol,
++				 struct snd_ctl_elem_info *uinfo)
++{
++	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
++	uinfo->count = 1;
++	uinfo->value.integer.min = 0;
++	uinfo->value.integer.max = 4;
++	return 0;
++}
++
++static int aic3101_fine_vol_get(struct snd_kcontrol *kcontrol,
++				struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	unsigned int fga = snd_soc_component_read(component, ADC_ADC_FGA(0));
++	unsigned int raw = (fga >> 4) & 0x7;
++
++	ucontrol->value.integer.value[0] = (raw <= 4) ? (4 - raw) : 0;
++	return 0;
++}
++
++static int aic3101_fine_vol_put(struct snd_kcontrol *kcontrol,
++				struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	long val = ucontrol->value.integer.value[0];
++	u8 raw, mask, bits;
++	bool changed = false;
++	int i, ret;
++
++	if (val < 0 || val > 4)
++		return -EINVAL;
++
++	raw = (u8)(4 - val);
++	mask = 0x77;
++	bits = (raw << 4) | raw;
++
++	for (i = 0; i < NUM_ADC3101; i++) {
++		ret = snd_soc_component_update_bits(component, ADC_ADC_FGA(i),
++						    mask, bits);
++		if (ret < 0)
++			return ret;
++		if (ret > 0)
++			changed = true;
++		aic31xx->fga[i] = snd_soc_component_read(component,
++							 ADC_ADC_FGA(i));
++	}
++
++	return changed ? 1 : 0;
++}
++
++static int aic3101_adc_vol_info(struct snd_kcontrol *kcontrol,
++				struct snd_ctl_elem_info *uinfo)
++{
++	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
++	uinfo->count = 1;
++	uinfo->value.integer.min = 0;
++	uinfo->value.integer.max = ADC_MICPGA_MAX;
++	return 0;
++}
++
++static int aic3101_adc_vol_get(struct snd_kcontrol *kcontrol,
++			       struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	unsigned int val = snd_soc_component_read(component,
++						  ADC_LEFT_APGA_CTRL(0));
++
++	ucontrol->value.integer.value[0] = val & 0x7f;
++	return 0;
++}
++
++static int aic3101_adc_vol_put(struct snd_kcontrol *kcontrol,
++			       struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	long val = ucontrol->value.integer.value[0];
++	bool changed = false;
++	int i, ret;
++
++	if (val < 0 || val > ADC_MICPGA_MAX)
++		return -EINVAL;
++
++	for (i = 0; i < NUM_ADC3101; i++) {
++		ret = snd_soc_component_update_bits(component,
++						    ADC_LEFT_APGA_CTRL(i),
++						    0x7f, (u8)val);
++		if (ret < 0)
++			return ret;
++		if (ret > 0)
++			changed = true;
++
++		ret = snd_soc_component_update_bits(component,
++						    ADC_RIGHT_APGA_CTRL(i),
++						    0x7f, (u8)val);
++		if (ret < 0)
++			return ret;
++		if (ret > 0)
++			changed = true;
++
++		aic31xx->mic_pga_l[i] = snd_soc_component_read(component,
++						ADC_LEFT_APGA_CTRL(i));
++		aic31xx->mic_pga_r[i] = snd_soc_component_read(component,
++						ADC_RIGHT_APGA_CTRL(i));
++	}
++
++	return changed ? 1 : 0;
++}
++
++static const struct snd_kcontrol_new aic31xx_snd_controls[] = {
++	SOC_DOUBLE_R_SX_TLV("ADC_A Digital Volume Control",
++			    ADC_LADC_VOL(0), ADC_RADC_VOL(0), 0, 0x28,
++			    0x68, adc_3101_vol_tlv),
++	SOC_SINGLE("ADC_A Left Fine Volume", ADC_ADC_FGA(0), 4, 4, 1),
++	SOC_SINGLE("ADC_A Right Fine Volume", ADC_ADC_FGA(0), 0, 4, 1),
++	SOC_DOUBLE_R_TLV("ADC_A MICPGA Volume Ctrl",
++			 ADC_LEFT_APGA_CTRL(0), ADC_RIGHT_APGA_CTRL(0), 0,
++			 ADC_MICPGA_MAX, 0, micpga_gain_tlv),
++	SOC_SINGLE("ADC_A IN1_L Input Gain", ADC_LEFT_PGA_SEL_1(0), 0, 1, 0),
++	SOC_SINGLE("ADC_A IN2_L Input Gain", ADC_LEFT_PGA_SEL_1(0), 2, 1, 0),
++	SOC_SINGLE("ADC_A IN3_L Input Gain", ADC_LEFT_PGA_SEL_1(0), 4, 1, 0),
++	SOC_SINGLE("ADC_A DIF1_L Input Gain", ADC_LEFT_PGA_SEL_1(0), 6, 1, 0),
++	SOC_SINGLE("ADC_A DIF2_L Input Gain", ADC_LEFT_PGA_SEL_2(0), 4, 1, 0),
++	SOC_SINGLE("ADC_A DIF3_L Input Gain", ADC_LEFT_PGA_SEL_2(0), 2, 1, 0),
++	SOC_SINGLE("ADC_A IN1_R Input Gain", ADC_RIGHT_PGA_SEL_1(0), 0, 1, 0),
++	SOC_SINGLE("ADC_A IN2_R Input Gain", ADC_RIGHT_PGA_SEL_1(0), 2, 1, 0),
++	SOC_SINGLE("ADC_A IN3_R Input Gain", ADC_RIGHT_PGA_SEL_1(0), 4, 1, 0),
++	SOC_SINGLE("ADC_A DIF1_R Input Gain", ADC_RIGHT_PGA_SEL_1(0), 6, 1, 0),
++	SOC_SINGLE("ADC_A DIF2_R Input Gain", ADC_RIGHT_PGA_SEL_2(0), 4, 1, 0),
++	SOC_SINGLE("ADC_A DIF3_R Input Gain", ADC_RIGHT_PGA_SEL_2(0), 2, 1, 0),
++	SOC_SINGLE("ADC_A Left Mute", ADC_ADC_FGA(0), 7, 1, 0),
++	SOC_SINGLE("ADC_A Right Mute", ADC_ADC_FGA(0), 3, 1, 0),
++
++	SOC_DOUBLE_R_SX_TLV("ADC_B Digital Volume Control",
++			    ADC_LADC_VOL(1), ADC_RADC_VOL(1), 0, 0x28,
++			    0x68, adc_3101_vol_tlv),
++	SOC_SINGLE("ADC_B Left Fine Volume", ADC_ADC_FGA(1), 4, 4, 1),
++	SOC_SINGLE("ADC_B Right Fine Volume", ADC_ADC_FGA(1), 0, 4, 1),
++	SOC_DOUBLE_R_TLV("ADC_B MICPGA Volume Ctrl",
++			 ADC_LEFT_APGA_CTRL(1), ADC_RIGHT_APGA_CTRL(1), 0,
++			 ADC_MICPGA_MAX, 0, micpga_gain_tlv),
++	SOC_SINGLE("ADC_B IN1_L Input Gain", ADC_LEFT_PGA_SEL_1(1), 0, 1, 0),
++	SOC_SINGLE("ADC_B IN2_L Input Gain", ADC_LEFT_PGA_SEL_1(1), 2, 1, 0),
++	SOC_SINGLE("ADC_B IN3_L Input Gain", ADC_LEFT_PGA_SEL_1(1), 4, 1, 0),
++	SOC_SINGLE("ADC_B DIF1_L Input Gain", ADC_LEFT_PGA_SEL_1(1), 6, 1, 0),
++	SOC_SINGLE("ADC_B DIF2_L Input Gain", ADC_LEFT_PGA_SEL_2(1), 4, 1, 0),
++	SOC_SINGLE("ADC_B DIF3_L Input Gain", ADC_LEFT_PGA_SEL_2(1), 2, 1, 0),
++	SOC_SINGLE("ADC_B IN1_R Input Gain", ADC_RIGHT_PGA_SEL_1(1), 0, 1, 0),
++	SOC_SINGLE("ADC_B IN2_R Input Gain", ADC_RIGHT_PGA_SEL_1(1), 2, 1, 0),
++	SOC_SINGLE("ADC_B IN3_R Input Gain", ADC_RIGHT_PGA_SEL_1(1), 4, 1, 0),
++	SOC_SINGLE("ADC_B DIF1_R Input Gain", ADC_RIGHT_PGA_SEL_1(1), 6, 1, 0),
++	SOC_SINGLE("ADC_B DIF2_R Input Gain", ADC_RIGHT_PGA_SEL_2(1), 4, 1, 0),
++	SOC_SINGLE("ADC_B DIF3_R Input Gain", ADC_RIGHT_PGA_SEL_2(1), 2, 1, 0),
++	SOC_SINGLE("ADC_B Left Mute", ADC_ADC_FGA(1), 7, 1, 0),
++	SOC_SINGLE("ADC_B Right Mute", ADC_ADC_FGA(1), 3, 1, 0),
++
++	{
++		.iface	= SNDRV_CTL_ELEM_IFACE_MIXER,
++		.name	= "ADC Fine Volume",
++		.info	= aic3101_fine_vol_info,
++		.get	= aic3101_fine_vol_get,
++		.put	= aic3101_fine_vol_put,
++		.access	= SNDRV_CTL_ELEM_ACCESS_READWRITE,
++	},
++	{
++		.iface	= SNDRV_CTL_ELEM_IFACE_MIXER,
++		.name	= "ADC Volume",
++		.info	= aic3101_adc_vol_info,
++		.get	= aic3101_adc_vol_get,
++		.put	= aic3101_adc_vol_put,
++		.access	= SNDRV_CTL_ELEM_ACCESS_READWRITE,
++	},
++	{
++		.iface	= SNDRV_CTL_ELEM_IFACE_MIXER,
++		.name	= "IDC Enable",
++		.info	= aic3101_idc_info,
++		.get	= aic3101_idc_get,
++		.put	= aic3101_idc_put,
++		.access	= SNDRV_CTL_ELEM_ACCESS_READWRITE,
++	},
++};
++
++static const struct snd_kcontrol_new adc_a_left_input_mixer_controls[] = {
++	SOC_DAPM_SINGLE("ADC_A IN1_L switch", ADC_LEFT_PGA_SEL_1(0), 1, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_A IN2_L switch", ADC_LEFT_PGA_SEL_1(0), 3, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_A IN3_L switch", ADC_LEFT_PGA_SEL_1(0), 5, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_A DIF1_L switch", ADC_LEFT_PGA_SEL_1(0), 7, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_A DIF2_L switch", ADC_LEFT_PGA_SEL_2(0), 5, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_A DIF3_L switch", ADC_LEFT_PGA_SEL_2(0), 3, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_A IN1_R switch", ADC_LEFT_PGA_SEL_2(0), 1, 0x1, 1),
++};
++
++static const struct snd_kcontrol_new adc_a_right_input_mixer_controls[] = {
++	SOC_DAPM_SINGLE("ADC_A IN1_R switch", ADC_RIGHT_PGA_SEL_1(0), 1, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_A IN2_R switch", ADC_RIGHT_PGA_SEL_1(0), 3, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_A IN3_R switch", ADC_RIGHT_PGA_SEL_1(0), 5, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_A DIF1_R switch", ADC_RIGHT_PGA_SEL_1(0), 7, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_A DIF2_R switch", ADC_RIGHT_PGA_SEL_2(0), 5, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_A DIF3_R switch", ADC_RIGHT_PGA_SEL_2(0), 3, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_A IN1_L switch", ADC_RIGHT_PGA_SEL_2(0), 1, 0x1, 1),
++};
++
++static const struct snd_kcontrol_new adc_a_left_input_dmic_controls[] = {
++	SOC_DAPM_SINGLE("ADC_A Left ADC switch", ADC_ADC_DIGITAL(0), 3, 0x1, 0),
++};
++
++static const struct snd_kcontrol_new adc_a_right_input_dmic_controls[] = {
++	SOC_DAPM_SINGLE("ADC_A Right ADC switch", ADC_ADC_DIGITAL(0), 2, 0x1, 0),
++};
++
++static const struct snd_kcontrol_new adc_b_left_input_mixer_controls[] = {
++	SOC_DAPM_SINGLE("ADC_B IN1_L switch", ADC_LEFT_PGA_SEL_1(1), 1, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_B IN2_L switch", ADC_LEFT_PGA_SEL_1(1), 3, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_B IN3_L switch", ADC_LEFT_PGA_SEL_1(1), 5, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_B DIF1_L switch", ADC_LEFT_PGA_SEL_1(1), 7, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_B DIF2_L switch", ADC_LEFT_PGA_SEL_2(1), 5, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_B DIF3_L switch", ADC_LEFT_PGA_SEL_2(1), 3, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_B IN1_R switch", ADC_LEFT_PGA_SEL_2(1), 1, 0x1, 1),
++};
++
++static const struct snd_kcontrol_new adc_b_right_input_mixer_controls[] = {
++	SOC_DAPM_SINGLE("ADC_B IN1_R switch", ADC_RIGHT_PGA_SEL_1(1), 1, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_B IN2_R switch", ADC_RIGHT_PGA_SEL_1(1), 3, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_B IN3_R switch", ADC_RIGHT_PGA_SEL_1(1), 5, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_B DIF1_R switch", ADC_RIGHT_PGA_SEL_1(1), 7, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_B DIF2_R switch", ADC_RIGHT_PGA_SEL_2(1), 5, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_B DIF3_R switch", ADC_RIGHT_PGA_SEL_2(1), 3, 0x1, 1),
++	SOC_DAPM_SINGLE("ADC_B IN1_L switch", ADC_RIGHT_PGA_SEL_2(1), 1, 0x1, 1),
++};
++
++static const struct snd_kcontrol_new adc_b_left_input_dmic_controls[] = {
++	SOC_DAPM_SINGLE("ADC_B Left ADC switch", ADC_ADC_DIGITAL(1), 3, 0x1, 0),
++};
++
++static const struct snd_kcontrol_new adc_b_right_input_dmic_controls[] = {
++	SOC_DAPM_SINGLE("ADC_B Right ADC switch", ADC_ADC_DIGITAL(1), 2, 0x1, 0),
++};
++
++static const struct adc31xx_rate_divs aic31xx_divs_pll[] = {
++	/* mclk, rate, pll_p, pll_r, pll_j, pll_d, nadc, madc, aosr, bdiv_n */
++	{ 19200000,  8000, 5, 1, 24,    0, 15, 6, 128, 3 },
++	{ 19200000, 16000, 1, 1,  5, 1200,  8, 6, 128, 3 },
++	{ 19200000, 44100, 1, 1,  4, 7040,  4, 4, 128, 2 },
++	{ 19200000, 48000, 1, 1,  5, 1200,  8, 2, 128, 1 },
++	{  9600000, 16000, 5, 1, 48,    0, 15, 3, 128, 1 },
++	{ 24576000, 16000, 1, 1,  1,    0,  2, 6, 128, 2 },
++	{ 24576000, 48000, 1, 1,  1,    0,  2, 2, 128, 1 },
++	{  4800000, 48000, 1, 1, 20, 4800,  4, 4, 128, 4 },
++};
++
++static const struct adc31xx_rate_divs aic31xx_divs_bclk[] = {
++	/* bclk, rate, pll_p, pll_r, pll_j, pll_d, nadc, madc, aosr, bdiv_n */
++	{  4800000, 48000, 1, 1, 41,    0, 1, 1, 100, 4 },
++	{  3072000, 16000, 1, 1, 10, 2400, 1, 3,  64, 1 },
++	{  6144000, 16000, 5, 1, 48,    0, 1, 3, 128, 1 },
++	{ 12288000, 48000, 1, 1,  1,    0, 1, 2, 128, 1 },
++};
++
++static const u8 aic31xx_default_page0_1[ADC3101_CACHEREGNUM] = {
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x04, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x01, 0x01, 0x80, 0x80, 0x04, 0x00,
++	0x00, 0x00, 0x01, 0x00, 0x00, 0x02, 0x01, 0x00,
++	0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x12, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x44, 0x00, 0x01, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x7f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	/* Page 1 */
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x3f, 0xff,
++	0x00, 0x3f, 0x00, 0x80, 0x80, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++};
++
++/* 20 Hz Bessel capture HPF (Page 4, regs 14..23 Left, 78..87 Right) */
++static const struct aic31xx_configs biquad_settings[] = {
++	{ 0x200e, 0x7f }, { 0x200f, 0x22 }, { 0x2010, 0x80 }, { 0x2011, 0xde },
++	{ 0x2012, 0x7f }, { 0x2013, 0x22 }, { 0x2014, 0x7f }, { 0x2015, 0x21 },
++	{ 0x2016, 0x81 }, { 0x2017, 0xba },
++	{ 0x204e, 0x7f }, { 0x204f, 0x22 }, { 0x2050, 0x80 }, { 0x2051, 0xde },
++	{ 0x204e + 4, 0x7f }, { 0x204e + 5, 0x22 }, { 0x204e + 6, 0x7f },
++	{ 0x204e + 7, 0x21 }, { 0x204e + 8, 0x81 }, { 0x204e + 9, 0xba },
++	{ 0x210e, 0x7f }, { 0x210f, 0x22 }, { 0x2110, 0x80 }, { 0x2111, 0xde },
++	{ 0x2112, 0x7f }, { 0x2113, 0x22 }, { 0x2114, 0x7f }, { 0x2115, 0x21 },
++	{ 0x2116, 0x81 }, { 0x2117, 0xba },
++	{ 0x214e, 0x7f }, { 0x214f, 0x22 }, { 0x2150, 0x80 }, { 0x2151, 0xde },
++	{ 0x2152, 0x7f }, { 0x2153, 0x22 }, { 0x2154, 0x7f }, { 0x2155, 0x21 },
++	{ 0x2156, 0x81 }, { 0x2157, 0xba },
++};
++
++static const struct snd_soc_dapm_widget adc31xx_dapm_widgets_a[] = {
++	SND_SOC_DAPM_MIXER("ADC_A Left Ip Select", SND_SOC_NOPM, 0, 0,
++			   adc_a_left_input_mixer_controls,
++			   ARRAY_SIZE(adc_a_left_input_mixer_controls)),
++	SND_SOC_DAPM_MIXER("ADC_A Right Ip Select", SND_SOC_NOPM, 0, 0,
++			   adc_a_right_input_mixer_controls,
++			   ARRAY_SIZE(adc_a_right_input_mixer_controls)),
++	SND_SOC_DAPM_PGA("ADC_A Left PGA", ADC_LEFT_APGA_CTRL(0), 7, 1, NULL, 0),
++	SND_SOC_DAPM_PGA("ADC_A Right PGA", ADC_RIGHT_APGA_CTRL(0), 7, 1, NULL, 0),
++	SND_SOC_DAPM_MIXER("ADC_A Left DMic Ip", SND_SOC_NOPM, 0, 0,
++			   adc_a_left_input_dmic_controls,
++			   ARRAY_SIZE(adc_a_left_input_dmic_controls)),
++	SND_SOC_DAPM_MIXER("ADC_A Right DMic Ip", SND_SOC_NOPM, 0, 0,
++			   adc_a_right_input_dmic_controls,
++			   ARRAY_SIZE(adc_a_right_input_dmic_controls)),
++	SND_SOC_DAPM_ADC("ADC_A Left ADC", "Capture", ADC_ADC_DIGITAL(0), 7, 0),
++	SND_SOC_DAPM_ADC("ADC_A Right ADC", "Capture", ADC_ADC_DIGITAL(0), 6, 0),
++	SND_SOC_DAPM_INPUT("ADC_A_IN1_L"),
++	SND_SOC_DAPM_INPUT("ADC_A_IN1_R"),
++	SND_SOC_DAPM_INPUT("ADC_A_IN2_L"),
++	SND_SOC_DAPM_INPUT("ADC_A_IN2_R"),
++	SND_SOC_DAPM_INPUT("ADC_A_IN3_L"),
++	SND_SOC_DAPM_INPUT("ADC_A_IN3_R"),
++	SND_SOC_DAPM_INPUT("ADC_A_DIF1_L"),
++	SND_SOC_DAPM_INPUT("ADC_A_DIF2_L"),
++	SND_SOC_DAPM_INPUT("ADC_A_DIF3_L"),
++	SND_SOC_DAPM_INPUT("ADC_A_DIF1_R"),
++	SND_SOC_DAPM_INPUT("ADC_A_DIF2_R"),
++	SND_SOC_DAPM_INPUT("ADC_A_DIF3_R"),
++	SND_SOC_DAPM_INPUT("ADC_A_DMic_L"),
++	SND_SOC_DAPM_INPUT("ADC_A_DMic_R"),
++};
++
++static const struct snd_soc_dapm_widget adc31xx_dapm_widgets_b[] = {
++	SND_SOC_DAPM_MIXER("ADC_B Left Ip Select", SND_SOC_NOPM, 0, 0,
++			   adc_b_left_input_mixer_controls,
++			   ARRAY_SIZE(adc_b_left_input_mixer_controls)),
++	SND_SOC_DAPM_MIXER("ADC_B Right Ip Select", SND_SOC_NOPM, 0, 0,
++			   adc_b_right_input_mixer_controls,
++			   ARRAY_SIZE(adc_b_right_input_mixer_controls)),
++	SND_SOC_DAPM_PGA("ADC_B Left PGA", ADC_LEFT_APGA_CTRL(1), 7, 1, NULL, 0),
++	SND_SOC_DAPM_PGA("ADC_B Right PGA", ADC_RIGHT_APGA_CTRL(1), 7, 1, NULL, 0),
++	SND_SOC_DAPM_MIXER("ADC_B Left DMic Ip", SND_SOC_NOPM, 0, 0,
++			   adc_b_left_input_dmic_controls,
++			   ARRAY_SIZE(adc_b_left_input_dmic_controls)),
++	SND_SOC_DAPM_MIXER("ADC_B Right DMic Ip", SND_SOC_NOPM, 0, 0,
++			   adc_b_right_input_dmic_controls,
++			   ARRAY_SIZE(adc_b_right_input_dmic_controls)),
++	SND_SOC_DAPM_ADC("ADC_B Left ADC", "Capture", ADC_ADC_DIGITAL(1), 7, 0),
++	SND_SOC_DAPM_ADC("ADC_B Right ADC", "Capture", ADC_ADC_DIGITAL(1), 6, 0),
++	SND_SOC_DAPM_INPUT("ADC_B_IN1_L"),
++	SND_SOC_DAPM_INPUT("ADC_B_IN1_R"),
++	SND_SOC_DAPM_INPUT("ADC_B_IN2_L"),
++	SND_SOC_DAPM_INPUT("ADC_B_IN2_R"),
++	SND_SOC_DAPM_INPUT("ADC_B_IN3_L"),
++	SND_SOC_DAPM_INPUT("ADC_B_IN3_R"),
++	SND_SOC_DAPM_INPUT("ADC_B_DIF1_L"),
++	SND_SOC_DAPM_INPUT("ADC_B_DIF2_L"),
++	SND_SOC_DAPM_INPUT("ADC_B_DIF3_L"),
++	SND_SOC_DAPM_INPUT("ADC_B_DIF1_R"),
++	SND_SOC_DAPM_INPUT("ADC_B_DIF2_R"),
++	SND_SOC_DAPM_INPUT("ADC_B_DIF3_R"),
++	SND_SOC_DAPM_INPUT("ADC_B_DMic_L"),
++	SND_SOC_DAPM_INPUT("ADC_B_DMic_R"),
++};
++
++static const struct snd_soc_dapm_route intercon_a[] = {
++	{"ADC_A Left Ip Select", "ADC_A IN1_L switch", "ADC_A_IN1_L"},
++	{"ADC_A Left Ip Select", "ADC_A IN2_L switch", "ADC_A_IN2_L"},
++	{"ADC_A Left Ip Select", "ADC_A IN3_L switch", "ADC_A_IN3_L"},
++	{"ADC_A Left Ip Select", "ADC_A DIF1_L switch", "ADC_A_DIF1_L"},
++	{"ADC_A Left Ip Select", "ADC_A DIF2_L switch", "ADC_A_DIF2_L"},
++	{"ADC_A Left Ip Select", "ADC_A DIF3_L switch", "ADC_A_DIF3_L"},
++	{"ADC_A Left Ip Select", "ADC_A IN1_R switch", "ADC_A_IN1_R"},
++	{"ADC_A Left PGA", NULL, "ADC_A Left Ip Select"},
++	{"ADC_A Left ADC", NULL, "ADC_A Left PGA"},
++
++	{"ADC_A Right Ip Select", "ADC_A IN1_R switch", "ADC_A_IN1_R"},
++	{"ADC_A Right Ip Select", "ADC_A IN2_R switch", "ADC_A_IN2_R"},
++	{"ADC_A Right Ip Select", "ADC_A IN3_R switch", "ADC_A_IN3_R"},
++	{"ADC_A Right Ip Select", "ADC_A DIF1_R switch", "ADC_A_DIF1_R"},
++	{"ADC_A Right Ip Select", "ADC_A DIF2_R switch", "ADC_A_DIF2_R"},
++	{"ADC_A Right Ip Select", "ADC_A DIF3_R switch", "ADC_A_DIF3_R"},
++	{"ADC_A Right Ip Select", "ADC_A IN1_L switch", "ADC_A_IN1_L"},
++	{"ADC_A Right PGA", NULL, "ADC_A Right Ip Select"},
++	{"ADC_A Right ADC", NULL, "ADC_A Right PGA"},
++
++	{"ADC_A Left DMic Ip", "ADC_A Left ADC switch", "ADC_A_DMic_L"},
++	{"ADC_A Left ADC", NULL, "ADC_A Left DMic Ip"},
++	{"ADC_A Right DMic Ip", "ADC_A Right ADC switch", "ADC_A_DMic_R"},
++	{"ADC_A Right ADC", NULL, "ADC_A Right DMic Ip"},
++};
++
++static const struct snd_soc_dapm_route intercon_b[] = {
++	{"ADC_B Left Ip Select", "ADC_B IN1_L switch", "ADC_B_IN1_L"},
++	{"ADC_B Left Ip Select", "ADC_B IN2_L switch", "ADC_B_IN2_L"},
++	{"ADC_B Left Ip Select", "ADC_B IN3_L switch", "ADC_B_IN3_L"},
++	{"ADC_B Left Ip Select", "ADC_B DIF1_L switch", "ADC_B_DIF1_L"},
++	{"ADC_B Left Ip Select", "ADC_B DIF2_L switch", "ADC_B_DIF2_L"},
++	{"ADC_B Left Ip Select", "ADC_B DIF3_L switch", "ADC_B_DIF3_L"},
++	{"ADC_B Left Ip Select", "ADC_B IN1_R switch", "ADC_B_IN1_R"},
++	{"ADC_B Left PGA", NULL, "ADC_B Left Ip Select"},
++	{"ADC_B Left ADC", NULL, "ADC_B Left PGA"},
++
++	{"ADC_B Right Ip Select", "ADC_B IN1_R switch", "ADC_B_IN1_R"},
++	{"ADC_B Right Ip Select", "ADC_B IN2_R switch", "ADC_B_IN2_R"},
++	{"ADC_B Right Ip Select", "ADC_B IN3_R switch", "ADC_B_IN3_R"},
++	{"ADC_B Right Ip Select", "ADC_B DIF1_R switch", "ADC_B_DIF1_R"},
++	{"ADC_B Right Ip Select", "ADC_B DIF2_R switch", "ADC_B_DIF2_R"},
++	{"ADC_B Right Ip Select", "ADC_B DIF3_R switch", "ADC_B_DIF3_R"},
++	{"ADC_B Right Ip Select", "ADC_B IN1_L switch", "ADC_B_IN1_L"},
++	{"ADC_B Right PGA", NULL, "ADC_B Right Ip Select"},
++	{"ADC_B Right ADC", NULL, "ADC_B Right PGA"},
++
++	{"ADC_B Left DMic Ip", "ADC_B Left ADC switch", "ADC_B_DMic_L"},
++	{"ADC_B Left ADC", NULL, "ADC_B Left DMic Ip"},
++	{"ADC_B Right DMic Ip", "ADC_B Right ADC switch", "ADC_B_DMic_R"},
++	{"ADC_B Right ADC", NULL, "ADC_B Right DMic Ip"},
++};
++
++static int adc31xx_change_page(unsigned int device,
++			       struct snd_soc_component *component, u8 new_page)
++{
++	struct aic31xx_priv *adc31xx = snd_soc_component_get_drvdata(component);
++	u8 data[2] = { 0x00, new_page };
++
++	if (i2c_master_send(adc31xx->adc_control_data[device], data, 2) != 2) {
++		dev_err(component->dev, "I2C page select error on ADC %u\n",
++			device);
++		return -EIO;
++	}
++	adc31xx->adc_page_no[device] = new_page;
++	return 0;
++}
++
++static void aic31xx_write_reg_cache(struct snd_soc_component *component,
++				    u8 device, u8 page, u16 reg, u8 value)
++{
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	unsigned int offset = (unsigned int)device * ADC3101_CACHEREGNUM;
++
++	if (page == 1)
++		offset += 128;
++	if (offset + reg >= AIC31XX_CACHEREGNUM)
++		return;
++
++	aic31xx->reg_cache[offset + reg] = value;
++}
++
++static unsigned int aic31xx_read_reg_cache(struct snd_soc_component *component,
++					   unsigned int reg)
++{
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	u16 page = (reg & 0x3f800) >> 11;
++	u16 device = (reg & 0x700) >> 8;
++	u16 reg_no = reg & 0x7f;
++	unsigned int offset;
++
++	if (page > 1 || device >= NUM_ADC3101)
++		return 0;
++
++	offset = (unsigned int)device * ADC3101_CACHEREGNUM +
++		 (page == 1 ? 128 : 0);
++	if (offset + reg_no >= AIC31XX_CACHEREGNUM)
++		return 0;
++
++	return aic31xx->reg_cache[offset + reg_no];
++}
++
++static int aic31xx_write(struct snd_soc_component *component,
++			 unsigned int reg, unsigned int value)
++{
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	struct i2c_client *i2cdev;
++	u16 page, device;
++	unsigned int reg_no;
++	u8 data[2];
++	int ret = 0;
++
++	if (!aic31xx)
++		return -ENODEV;
++
++	page = (reg & 0x3f800) >> 11;
++	if (reg & 0x80)
++		page = 1;
++	device = (reg & 0x700) >> 8;
++	reg_no = reg & 0x7f;
++
++	if (device >= NUM_ADC3101)
++		return -EINVAL;
++
++	i2cdev = aic31xx->adc_control_data[device];
++	if (!i2cdev)
++		return -ENODEV;
++
++	mutex_lock(&aic31xx->codec_mutex);
++
++	if (aic31xx->adc_page_no[device] != page) {
++		ret = adc31xx_change_page(device, component, (u8)page);
++		if (ret) {
++			mutex_unlock(&aic31xx->codec_mutex);
++			return ret;
++		}
++	}
++
++	data[0] = (u8)reg_no;
++	data[1] = (u8)value;
++
++	if (i2c_master_send(i2cdev, data, 2) != 2) {
++		dev_err(component->dev, "I2C write error on ADC %u reg 0x%02x\n",
++			device, reg_no);
++		ret = -EIO;
++	} else if (page < 2 && !(page == 0 && reg_no == 1)) {
++		aic31xx_write_reg_cache(component, (u8)device, (u8)page,
++					(u16)reg_no, (u8)value);
++	}
++
++	mutex_unlock(&aic31xx->codec_mutex);
++	return ret;
++}
++
++static void tlv320aic3101_sw_reset(struct snd_soc_component *component)
++{
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	int i;
++
++	for (i = 0; i < NUM_ADC3101; i++) {
++		aic31xx->adc_page_no[i] = 0;
++		snd_soc_component_write(component, ADC_PAGE_SELECT(i), 0x0);
++		snd_soc_component_write(component, ADC_RESET(i), 0x1);
++		memcpy(&aic31xx->reg_cache[i * ADC3101_CACHEREGNUM],
++		       aic31xx_default_page0_1, ADC3101_CACHEREGNUM);
++	}
++	msleep(20);
++}
++
++static void aic31xx_apply_tuning(struct snd_soc_component *component)
++{
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	size_t i;
++	int dev_idx;
++
++	for (i = 0; i < ARRAY_SIZE(biquad_settings); i++)
++		snd_soc_component_write(component,
++					biquad_settings[i].reg_offset,
++					biquad_settings[i].reg_val);
++
++	if (aic31xx->idc_enabled) {
++		for (dev_idx = 0; dev_idx < NUM_ADC3101; dev_idx++) {
++			snd_soc_component_write(component,
++						ADC_LEFT_APGA_CTRL(dev_idx),
++						MIC_PGA_GAIN_IDC);
++			snd_soc_component_write(component,
++						ADC_RIGHT_APGA_CTRL(dev_idx),
++						MIC_PGA_GAIN_IDC);
++		}
++	}
++
++	for (dev_idx = 0; dev_idx < NUM_ADC3101; dev_idx++)
++		snd_soc_component_write(component, ADC_PRB_SELECT(dev_idx), 0x2);
++}
++
++static void tlv320aic3101_save_settings(struct snd_soc_component *component)
++{
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	int i;
++
++	for (i = 0; i < NUM_ADC3101; i++) {
++		aic31xx->pga1_input_sel_l[i] =
++			snd_soc_component_read(component, ADC_LEFT_PGA_SEL_1(i));
++		aic31xx->pga1_input_sel_r[i] =
++			snd_soc_component_read(component, ADC_RIGHT_PGA_SEL_1(i));
++		aic31xx->pga2_input_sel_l[i] =
++			snd_soc_component_read(component, ADC_LEFT_PGA_SEL_2(i));
++		aic31xx->pga2_input_sel_r[i] =
++			snd_soc_component_read(component, ADC_RIGHT_PGA_SEL_2(i));
++		aic31xx->mic_pga_l[i] =
++			snd_soc_component_read(component, ADC_LEFT_APGA_CTRL(i));
++		aic31xx->mic_pga_r[i] =
++			snd_soc_component_read(component, ADC_RIGHT_APGA_CTRL(i));
++		aic31xx->fga[i] =
++			snd_soc_component_read(component, ADC_ADC_FGA(i));
++	}
++}
++
++static void tlv320aic3101_adc_cfg(struct snd_soc_component *component)
++{
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	int i;
++
++	for (i = 0; i < NUM_ADC3101; i++) {
++		snd_soc_component_write(component, ADC_LEFT_PGA_SEL_1(i),
++					aic31xx->pga1_input_sel_l[i]);
++		snd_soc_component_write(component, ADC_RIGHT_PGA_SEL_1(i),
++					aic31xx->pga1_input_sel_r[i]);
++		snd_soc_component_write(component, ADC_LEFT_PGA_SEL_2(i),
++					aic31xx->pga2_input_sel_l[i]);
++		snd_soc_component_write(component, ADC_RIGHT_PGA_SEL_2(i),
++					aic31xx->pga2_input_sel_r[i]);
++		snd_soc_component_write(component, ADC_LEFT_APGA_CTRL(i),
++					aic31xx->mic_pga_l[i]);
++		snd_soc_component_write(component, ADC_RIGHT_APGA_CTRL(i),
++					aic31xx->mic_pga_r[i]);
++		snd_soc_component_write(component, ADC_ADC_FGA(i),
++					aic31xx->fga[i]);
++	}
++}
++
++static int aic31xx_dai_set_tdm_slot(struct snd_soc_dai *dai,
++				    unsigned int tx_mask, unsigned int rx_mask,
++				    int slots, int slot_width)
++{
++	struct aic31xx_priv *aic31xx =
++		snd_soc_component_get_drvdata(dai->component);
++
++	aic31xx->tdm_rx_mask = rx_mask;
++	aic31xx->tdm_slot_width = slot_width;
++	return 0;
++}
++
++static void aic31xx_dai_apply_tdm_slot(struct snd_soc_component *component)
++{
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	unsigned int rx_mask = aic31xx->tdm_rx_mask ? aic31xx->tdm_rx_mask : 0x0f;
++	int slot_width = aic31xx->tdm_slot_width ? aic31xx->tdm_slot_width : 24;
++	u8 swap_channels = 0;
++	int i;
++
++	if (rx_mask == 0x40)
++		swap_channels = 0x1 << ADC_TDM_CHANNEL_SWAP_SHIFT;
++
++	for (i = 0; i < NUM_ADC3101; i++) {
++		u8 enable_channels = ~(rx_mask >> (i * 2)) & ADC_TDM_MASK;
++
++		snd_soc_component_write(component, ADC_I2S_TDM_CTRL(i),
++			(enable_channels << ADC_TDM_CHANNEL_EN_SHIFT) |
++			EARLY_3STATE_ENABLED | swap_channels);
++		snd_soc_component_write(component, ADC_CH_OFFSET_1(i),
++			(u8)((2 * i * slot_width) | aic31xx->dsp_a_val));
++	}
++}
++
++static int aic31xx_hw_params(struct snd_pcm_substream *substream,
++			     struct snd_pcm_hw_params *params,
++			     struct snd_soc_dai *dai)
++{
++	struct snd_soc_component *component = dai->component;
++	u8 data = 0;
++	int i;
++
++	for (i = 0; i < NUM_ADC3101; i++)
++		snd_soc_component_write(component, ADC_DOUT_CTRL(i), 0x10);
++
++	switch (params_format(params)) {
++	case SNDRV_PCM_FORMAT_S16_LE:
++		break;
++	case SNDRV_PCM_FORMAT_S20_3LE:
++		data |= AIC31XX_WORD_LEN_20BITS << AIC31XX_IFACE1_DATALEN_SHIFT;
++		break;
++	case SNDRV_PCM_FORMAT_S24_LE:
++	case SNDRV_PCM_FORMAT_S24_3LE:
++		data |= AIC31XX_WORD_LEN_24BITS << AIC31XX_IFACE1_DATALEN_SHIFT;
++		break;
++	case SNDRV_PCM_FORMAT_S32_LE:
++		data |= AIC31XX_WORD_LEN_32BITS << AIC31XX_IFACE1_DATALEN_SHIFT;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	for (i = 0; i < NUM_ADC3101; i++)
++		snd_soc_component_update_bits(component, ADC_INTERFACE_CTRL_1(i),
++					      AIC31XX_IFACE1_DATALEN_MASK, data);
++
++	tlv320aic3101_adc_cfg(component);
++
++	snd_soc_component_update_bits(component, ADC_ADC_NADC(0),
++				      ADC_ENABLE_NADC, ADC_ENABLE_NADC);
++	msleep(100);
++
++	aic31xx_dai_apply_tdm_slot(component);
++
++	for (i = 0; i < NUM_ADC3101; i++)
++		snd_soc_component_write(component, ADC_DOUT_CTRL(i), 0x12);
++
++	return 0;
++}
++
++static int aic31xx_dai_set_fmt(struct snd_soc_dai *codec_dai, unsigned int fmt)
++{
++	struct snd_soc_component *component = codec_dai->component;
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	const struct adc31xx_rate_divs *divs = NULL;
++	u8 iface_reg1 = 0;
++	u8 iface_reg3 = AIC31XX_ADC2BCLK;
++	u8 dsp_a_val = 0;
++	size_t idx;
++	int i;
++
++	switch (fmt & SND_SOC_DAIFMT_CLOCK_PROVIDER_MASK) {
++	case SND_SOC_DAIFMT_CBP_CFP:
++		iface_reg1 = AIC31XX_BCLK_MASTER | AIC31XX_WCLK_MASTER;
++		break;
++	case SND_SOC_DAIFMT_CBC_CFC:
++		break;
++	case SND_SOC_DAIFMT_CBC_CFP:
++		iface_reg1 = AIC31XX_BCLK_MASTER;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	switch (fmt & SND_SOC_DAIFMT_FORMAT_MASK) {
++	case SND_SOC_DAIFMT_I2S:
++		break;
++	case SND_SOC_DAIFMT_DSP_A:
++		dsp_a_val = 0x1;
++		fallthrough;
++	case SND_SOC_DAIFMT_DSP_B:
++		switch (fmt & SND_SOC_DAIFMT_INV_MASK) {
++		case SND_SOC_DAIFMT_NB_NF:
++			break;
++		case SND_SOC_DAIFMT_IB_NF:
++			iface_reg3 |= AIC31XX_BCLKINV_MASK;
++			break;
++		default:
++			return -EINVAL;
++		}
++		iface_reg1 |= (AIC31XX_DSP_MODE << AIC31XX_IFACE1_DATATYPE_SHIFT) |
++			      (AIC31XX_3STATES << AIC31XX_IFACE1_3STATES_SHIFT);
++		break;
++	case SND_SOC_DAIFMT_RIGHT_J:
++		iface_reg1 |= AIC31XX_RIGHT_JUSTIFIED_MODE <<
++			      AIC31XX_IFACE1_DATATYPE_SHIFT;
++		break;
++	case SND_SOC_DAIFMT_LEFT_J:
++		iface_reg1 |= AIC31XX_LEFT_JUSTIFIED_MODE <<
++			      AIC31XX_IFACE1_DATATYPE_SHIFT;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	aic31xx->dsp_a_val = dsp_a_val;
++
++	if (iface_reg1 & AIC31XX_BCLK_MASTER) {
++		u32 bclk_out = 0;
++
++		for (idx = 0; idx < ARRAY_SIZE(aic31xx_divs_pll); idx++) {
++			const struct adc31xx_rate_divs *d =
++				&aic31xx_divs_pll[idx];
++
++			if (d->rate == aic31xx->freq_out &&
++			    d->mclk == aic31xx->freq_in) {
++				u64 num = (u64)aic31xx->freq_in * d->pll_r *
++					  ((u64)d->pll_j * 10000 + d->pll_d);
++				u64 den = (u64)d->pll_p * d->nadc *
++					  d->bdiv_n * 10000;
++
++				bclk_out = (u32)div64_u64(num, den);
++				break;
++			}
++		}
++
++		for (idx = 0; idx < ARRAY_SIZE(aic31xx_divs_bclk); idx++) {
++			if (aic31xx_divs_bclk[idx].rate == aic31xx->freq_out &&
++			    aic31xx_divs_bclk[idx].mclk == bclk_out) {
++				divs = &aic31xx_divs_bclk[idx];
++				break;
++			}
++		}
++
++		if (!divs) {
++			dev_err(component->dev,
++				"No slave ADC BCLK divider for %u Hz\n",
++				bclk_out);
++			return -EINVAL;
++		}
++	}
++
++	for (i = 0; i < NUM_ADC3101; i++) {
++		snd_soc_component_write(component, ADC_INTERFACE_CTRL_2(i),
++					iface_reg3);
++		if (i == 0) {
++			snd_soc_component_write(component,
++						ADC_INTERFACE_CTRL_1(0),
++						iface_reg1);
++			if (iface_reg1 & AIC31XX_BCLK_MASTER) {
++				snd_soc_component_write(component,
++					ADC_INTERFACE_CTRL_2(0),
++					iface_reg3 | AIC31XX_BCLK_WCLK_ACTIVE);
++				snd_soc_component_update_bits(component,
++					ADC_BCLK_N_DIV(0),
++					AIC31XX_BCLK_N_POWER_MASK,
++					AIC31XX_BCLK_N_POWER_MASK);
++			}
++		} else {
++			snd_soc_component_write(component,
++				ADC_INTERFACE_CTRL_1(i),
++				iface_reg1 & ~(AIC31XX_BCLK_MASTER |
++					       AIC31XX_WCLK_MASTER));
++			if (divs) {
++				snd_soc_component_write(component,
++					ADC_CLKGEN_MUX(i),
++					AIC31XX_CODEC_CLKIN_BCLK);
++				snd_soc_component_write(component,
++					ADC_BCLK_N_DIV(i), divs->bdiv_n);
++				snd_soc_component_write(component,
++					ADC_PLL_PROG_PR(i),
++					((divs->pll_p & 0x7) << 4) | divs->pll_r);
++				snd_soc_component_write(component,
++					ADC_ADC_AOSR(i), divs->aosr);
++				snd_soc_component_write(component,
++					ADC_ADC_NADC(i),
++					0x80 | (divs->nadc & 0x7f));
++				snd_soc_component_write(component,
++					ADC_ADC_MADC(i),
++					0x80 | (divs->madc & 0x7f));
++			}
++		}
++		snd_soc_component_write(component, ADC_ADC_DIGITAL(i), 0xc2);
++	}
++
++	return 0;
++}
++
++static int aic31xx_dai_set_pll(struct snd_soc_dai *dai,
++			       int pll_id, int source,
++			       unsigned int freq_in, unsigned int freq_out)
++{
++	struct snd_soc_component *component = dai->component;
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	const struct adc31xx_rate_divs *divs;
++	size_t divs_len, idx;
++	u8 clk_mux, pll_enab = 0;
++	int i;
++
++	switch (source) {
++	case AIC3101_PLL_ADC_FS_CLKIN_PLL_MCLK:
++		clk_mux = (AIC31XX_PLL_CLKIN_MCLK << AIC31XX_PLL_CLKIN_SHIFT) |
++			  (AIC31XX_CODEC_CLKIN_PLL << AIC31XX_CODEC_CLKIN_SHIFT);
++		divs = aic31xx_divs_pll;
++		divs_len = ARRAY_SIZE(aic31xx_divs_pll);
++		pll_enab = ADC_PLL_POWER_UP;
++		break;
++	case AIC3101_PLL_ADC_FS_CLKIN_PLL_BCLK:
++		clk_mux = (AIC31XX_PLL_CLKIN_BCLK << AIC31XX_PLL_CLKIN_SHIFT) |
++			  (AIC31XX_CODEC_CLKIN_PLL << AIC31XX_CODEC_CLKIN_SHIFT);
++		divs = aic31xx_divs_pll;
++		divs_len = ARRAY_SIZE(aic31xx_divs_pll);
++		pll_enab = ADC_PLL_POWER_UP;
++		break;
++	case AIC3101_PLL_ADC_FS_CLKIN_MCLK:
++		clk_mux = (AIC31XX_PLL_CLKIN_MCLK << AIC31XX_PLL_CLKIN_SHIFT) |
++			  (AIC31XX_CODEC_CLKIN_MCLK << AIC31XX_CODEC_CLKIN_SHIFT);
++		divs = aic31xx_divs_pll;
++		divs_len = ARRAY_SIZE(aic31xx_divs_pll);
++		break;
++	case AIC3101_PLL_ADC_FS_CLKIN_BCLK:
++		clk_mux = (AIC31XX_PLL_CLKIN_BCLK << AIC31XX_PLL_CLKIN_SHIFT) |
++			  (AIC31XX_CODEC_CLKIN_BCLK << AIC31XX_CODEC_CLKIN_SHIFT);
++		divs = aic31xx_divs_bclk;
++		divs_len = ARRAY_SIZE(aic31xx_divs_bclk);
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	for (idx = 0; idx < divs_len; idx++) {
++		if (divs[idx].rate == freq_out && divs[idx].mclk == freq_in)
++			break;
++	}
++	if (idx == divs_len) {
++		dev_err(component->dev,
++			"Unsupported ADC clock %u Hz -> %u Hz\n",
++			freq_in, freq_out);
++		return -EINVAL;
++	}
++
++	aic31xx->freq_in = freq_in;
++	aic31xx->freq_out = freq_out;
++	divs = &divs[idx];
++
++	tlv320aic3101_save_settings(component);
++	tlv320aic3101_sw_reset(component);
++
++	for (i = 0; i < NUM_ADC3101; i++) {
++		snd_soc_component_write(component, ADC_PLL_PROG_PR(i), 0x00);
++		snd_soc_component_write(component, ADC_ADC_NADC(i), 0x00);
++		snd_soc_component_write(component, ADC_ADC_MADC(i), 0x00);
++		snd_soc_component_write(component, ADC_BCLK_N_DIV(i), 0x00);
++	}
++
++	snd_soc_component_write(component, ADC_CLKGEN_MUX(0), clk_mux);
++	snd_soc_component_write(component, ADC_ADC_AOSR(0), divs->aosr);
++	snd_soc_component_write(component, ADC_PLL_PROG_PR(0),
++		pll_enab | ((divs->pll_p & 0x7) << ADC_PLLP_SHIFT) | divs->pll_r);
++	snd_soc_component_write(component, ADC_PLL_PROG_J(0),
++				divs->pll_j & ADC_PLLJ_MASK);
++	snd_soc_component_write(component, ADC_PLL_PROG_D_MSB(0),
++				(divs->pll_d >> 8) & ADC_PLLD_MSB_MASK);
++	snd_soc_component_write(component, ADC_PLL_PROG_D_LSB(0),
++				divs->pll_d & ADC_PLLD_LSB_MASK);
++	snd_soc_component_write(component, ADC_ADC_NADC(0),
++				divs->nadc & ADC_NADC_MASK);
++	snd_soc_component_write(component, ADC_ADC_MADC(0),
++				0x80 | (divs->madc & ADC_NADC_MASK));
++
++	msleep(20);
++
++	if (pll_id == AIC3101_PLL_BCLK)
++		snd_soc_component_write(component, ADC_BCLK_N_DIV(0),
++					divs->bdiv_n);
++
++	aic31xx_apply_tuning(component);
++	tlv320aic3101_adc_cfg(component);
++	return 0;
++}
++
++static int aic31xx_set_sysclk(struct snd_soc_component *component,
++			      int clk_id, int source, unsigned int freq,
++			      int dir)
++{
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++
++	switch (freq) {
++	case AIC31XX_FREQ_4800000:
++	case AIC31XX_FREQ_9600000:
++	case AIC31XX_FREQ_12000000:
++	case AIC31XX_FREQ_19200000:
++	case AIC31XX_FREQ_24000000:
++	case AIC31XX_FREQ_24576000:
++	case AIC31XX_FREQ_26000000:
++	case AIC31XX_FREQ_38400000:
++		aic31xx->clkid = clk_id;
++		aic31xx->clksrc = source;
++		aic31xx->sysclk = freq;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int aic31xx_set_bias_level(struct snd_soc_component *component,
++				  enum snd_soc_bias_level level)
++{
++	int i;
++
++	switch (level) {
++	case SND_SOC_BIAS_ON:
++		for (i = 0; i < NUM_ADC3101; i++)
++			snd_soc_component_write(component, ADC_MICBIAS_CTRL(i),
++				(AIC3X_MICBIAS_2_5V << 5) |
++				(AIC3X_MICBIAS_2_5V << 3));
++		break;
++	case SND_SOC_BIAS_OFF:
++		for (i = 0; i < NUM_ADC3101; i++)
++			snd_soc_component_write(component, ADC_MICBIAS_CTRL(i),
++						0);
++		break;
++	case SND_SOC_BIAS_PREPARE:
++	case SND_SOC_BIAS_STANDBY:
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static int aic31xx_add_widgets(struct snd_soc_component *component)
++{
++	struct snd_soc_dapm_context *dapm =
++		snd_soc_component_get_dapm(component);
++
++	snd_soc_dapm_new_controls(dapm, adc31xx_dapm_widgets_a,
++				  ARRAY_SIZE(adc31xx_dapm_widgets_a));
++	snd_soc_dapm_new_controls(dapm, adc31xx_dapm_widgets_b,
++				  ARRAY_SIZE(adc31xx_dapm_widgets_b));
++	snd_soc_dapm_add_routes(dapm, intercon_a, ARRAY_SIZE(intercon_a));
++	snd_soc_dapm_add_routes(dapm, intercon_b, ARRAY_SIZE(intercon_b));
++	return 0;
++}
++
++static int aic31xx_component_probe(struct snd_soc_component *component)
++{
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++	int i, ret;
++
++	tlv320aic3101_sw_reset(component);
++
++	for (i = 0; i < NUM_ADC3101; i++) {
++		aic31xx->pga1_input_sel_l[i] = DIFF_MIC_INPUT_0DB;
++		aic31xx->pga1_input_sel_r[i] = DIFF_MIC_INPUT_0DB;
++		aic31xx->pga2_input_sel_l[i] = DEFAULT_PGA_INPUT_SEL;
++		aic31xx->pga2_input_sel_r[i] = DEFAULT_PGA_INPUT_SEL;
++		aic31xx->mic_pga_l[i] = MIC_PGA_GAIN_DEFAULT;
++		aic31xx->mic_pga_r[i] = MIC_PGA_GAIN_DEFAULT;
++		aic31xx->fga[i] = 0x00;
++	}
++	tlv320aic3101_adc_cfg(component);
++	aic31xx_add_widgets(component);
++
++	ret = clk_prepare_enable(aic31xx->mclk);
++	if (ret)
++		return ret;
++
++	aic31xx_set_bias_level(component, SND_SOC_BIAS_OFF);
++	return 0;
++}
++
++static void aic31xx_component_remove(struct snd_soc_component *component)
++{
++	struct aic31xx_priv *aic31xx = snd_soc_component_get_drvdata(component);
++
++	clk_disable_unprepare(aic31xx->mclk);
++}
++
++static int aic31xx_suspend(struct snd_soc_component *component)
++{
++	return aic31xx_set_bias_level(component, SND_SOC_BIAS_OFF);
++}
++
++static int aic31xx_resume(struct snd_soc_component *component)
++{
++	return 0;
++}
++
++static const struct snd_soc_component_driver soc_component_driver_aic31xx = {
++	.probe			= aic31xx_component_probe,
++	.remove			= aic31xx_component_remove,
++	.suspend		= aic31xx_suspend,
++	.resume			= aic31xx_resume,
++	.set_bias_level		= aic31xx_set_bias_level,
++	.controls		= aic31xx_snd_controls,
++	.num_controls		= ARRAY_SIZE(aic31xx_snd_controls),
++	.read			= aic31xx_read_reg_cache,
++	.write			= aic31xx_write,
++	.set_sysclk		= aic31xx_set_sysclk,
++	.suspend_bias_off	= 1,
++	.endianness		= 1,
++};
++
++static const struct snd_soc_dai_ops aic31xx_dai_ops = {
++	.hw_params	= aic31xx_hw_params,
++	.set_pll	= aic31xx_dai_set_pll,
++	.set_fmt	= aic31xx_dai_set_fmt,
++	.set_tdm_slot	= aic31xx_dai_set_tdm_slot,
++};
++
++static struct snd_soc_dai_driver tlv320aic3101_dai_driver[] = {
++	{
++		.name = "tlv320aic3101-codec",
++		.capture = {
++			.stream_name	= "Capture",
++			.channels_min	= 1,
++			.channels_max	= 9,
++			.rates		= AIC31XX_RATES,
++			.formats	= AIC31XX_FORMATS,
++		},
++		.ops = &aic31xx_dai_ops,
++	},
++};
++
++static int aic3101_i2c_probe(struct i2c_client *client)
++{
++	struct aic31xx_priv *aic31xx;
++	struct gpio_desc *gpiod;
++	unsigned int idx;
++	int ret = 0;
++
++	mutex_lock(&aic3101_probe_lock);
++
++	if (aic3101_probed_count >= NUM_ADC3101) {
++		mutex_unlock(&aic3101_probe_lock);
++		return dev_err_probe(&client->dev, -EINVAL,
++				     "too many TLV320AIC3101 devices\n");
++	}
++
++	idx = aic3101_probed_count;
++	if (idx == 0) {
++		int j;
++
++		aic31xx = kzalloc(sizeof(*aic31xx), GFP_KERNEL);
++		if (!aic31xx) {
++			mutex_unlock(&aic3101_probe_lock);
++			return -ENOMEM;
++		}
++		for (j = 0; j < NUM_ADC3101; j++)
++			memcpy(&aic31xx->reg_cache[j * ADC3101_CACHEREGNUM],
++			       aic31xx_default_page0_1, ADC3101_CACHEREGNUM);
++
++		mutex_init(&aic31xx->codec_mutex);
++		aic31xx->clkid = AIC3101_PLL_ADC_FS;
++		aic31xx->clksrc = AIC3101_PLL_ADC_FS_CLKIN_MCLK;
++		aic31xx->sysclk = AIC31XX_FREQ_24576000;
++
++		aic31xx->mclk = devm_clk_get_optional(&client->dev, "mclk");
++		if (IS_ERR(aic31xx->mclk)) {
++			ret = PTR_ERR(aic31xx->mclk);
++			kfree(aic31xx);
++			mutex_unlock(&aic3101_probe_lock);
++			return dev_err_probe(&client->dev, ret,
++					     "failed to get mclk\n");
++		}
++
++		/*
++		 * Both ADCs on Echo Spot (0x18 and 0x1a) share GPIO 35 on
++		 * RESETz (0 = held in reset, 1 = out of reset). Request with
++		 * GPIOD_FLAGS_BIT_NONEXCLUSIVE so both DT nodes may reference
++		 * reset-gpios without -EBUSY, and pulse reset once on ADC 0.
++		 */
++		gpiod = devm_gpiod_get_optional(&client->dev, "reset",
++				GPIOD_OUT_LOW | GPIOD_FLAGS_BIT_NONEXCLUSIVE);
++		if (!gpiod)
++			gpiod = devm_gpiod_get_optional(&client->dev, "enable",
++				GPIOD_OUT_LOW | GPIOD_FLAGS_BIT_NONEXCLUSIVE);
++		if (IS_ERR(gpiod)) {
++			ret = PTR_ERR(gpiod);
++			kfree(aic31xx);
++			mutex_unlock(&aic3101_probe_lock);
++			return dev_err_probe(&client->dev, ret,
++					     "failed to get reset gpio\n");
++		}
++
++		aic31xx->reset_gpiod = gpiod;
++		if (aic31xx->reset_gpiod) {
++			gpiod_set_value_cansleep(aic31xx->reset_gpiod, 0);
++			msleep(RESET_LINE_DELAY_MS);
++			gpiod_set_value_cansleep(aic31xx->reset_gpiod, 1);
++			msleep(RESET_LINE_DELAY_MS);
++		}
++
++		aic3101_group_priv = aic31xx;
++	} else {
++		gpiod = devm_gpiod_get_optional(&client->dev, "reset",
++				GPIOD_ASIS | GPIOD_FLAGS_BIT_NONEXCLUSIVE);
++		if (IS_ERR(gpiod)) {
++			ret = PTR_ERR(gpiod);
++			mutex_unlock(&aic3101_probe_lock);
++			return dev_err_probe(&client->dev, ret,
++					     "failed to share reset gpio\n");
++		}
++		aic31xx = aic3101_group_priv;
++	}
++
++	aic31xx->adc_control_data[idx] = client;
++	i2c_set_clientdata(client, aic31xx);
++	aic3101_probed_count++;
++
++	if (aic3101_probed_count == NUM_ADC3101) {
++		struct i2c_client *primary = aic31xx->adc_control_data[0];
++
++		ret = snd_soc_register_component(&primary->dev,
++					&soc_component_driver_aic31xx,
++					tlv320aic3101_dai_driver,
++					ARRAY_SIZE(tlv320aic3101_dai_driver));
++		if (ret) {
++			aic31xx->adc_control_data[idx] = NULL;
++			aic3101_probed_count--;
++			mutex_unlock(&aic3101_probe_lock);
++			return dev_err_probe(&primary->dev, ret,
++					     "component registration failed\n");
++		}
++	}
++
++	mutex_unlock(&aic3101_probe_lock);
++	return 0;
++}
++
++static void aic3101_i2c_remove(struct i2c_client *client)
++{
++	struct aic31xx_priv *aic31xx = i2c_get_clientdata(client);
++
++	mutex_lock(&aic3101_probe_lock);
++	if (aic31xx) {
++		if (aic31xx->adc_control_data[0] == client &&
++		    aic3101_probed_count == NUM_ADC3101)
++			snd_soc_unregister_component(&client->dev);
++
++		if (aic3101_probed_count > 0)
++			aic3101_probed_count--;
++
++		if (aic3101_probed_count == 0) {
++			aic3101_group_priv = NULL;
++			kfree(aic31xx);
++		}
++	}
++	mutex_unlock(&aic3101_probe_lock);
++}
++
++static const struct i2c_device_id aic3101_i2c_id[] = {
++	{ "tlv320aic3101", 0 },
++	{ "tlv320adc3101", 0 },
++	{ }
++};
++MODULE_DEVICE_TABLE(i2c, aic3101_i2c_id);
++
++static const struct of_device_id aic3101_of_id[] = {
++	{ .compatible = "ti,tlv320aic3101" },
++	{ .compatible = "ti,tlv320adc3101" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, aic3101_of_id);
++
++static struct i2c_driver aic3101_i2c_driver = {
++	.driver = {
++		.name		= "tlv320aic3101",
++		.of_match_table	= aic3101_of_id,
++	},
++	.probe		= aic3101_i2c_probe,
++	.remove		= aic3101_i2c_remove,
++	.id_table	= aic3101_i2c_id,
++};
++module_i2c_driver(aic3101_i2c_driver);
++
++MODULE_DESCRIPTION("ASoC Texas Instruments TLV320AIC3101 Dual-ADC driver");
++MODULE_LICENSE("GPL");
+diff --git a/sound/soc/codecs/tlv320aic3101.h b/sound/soc/codecs/tlv320aic3101.h
+--- /dev/null
++++ b/sound/soc/codecs/tlv320aic3101.h
+@@ -0,0 +1,156 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Texas Instruments TLV320AIC3101 / TLV320ADC3101 Dual-ADC definitions
++ *
++ * Copyright (C) 2011 Texas Instruments, Inc.
++ * Copyright (C) 2015 Amazon, Inc.
++ */
++
++#ifndef _TLV320AIC3101_H
++#define _TLV320AIC3101_H
++
++#define AIC31XX_VERSION "1.3"
++
++enum {
++	AIC3101_PLL_ADC_FS = 0,
++	AIC3101_PLL_BCLK,
++	AIC3101_PLL_CLKOUT,
++};
++
++enum {
++	AIC3101_PLL_ADC_FS_CLKIN_MCLK = 0,
++	AIC3101_PLL_ADC_FS_CLKIN_BCLK,
++	AIC3101_PLL_ADC_FS_CLKIN_PLL_MCLK,
++	AIC3101_PLL_ADC_FS_CLKIN_PLL_BCLK,
++};
++
++enum aic3x_micbias_voltage {
++	AIC3X_MICBIAS_OFF = 0,
++	AIC3X_MICBIAS_2_0V = 1,
++	AIC3X_MICBIAS_2_5V = 2,
++	AIC3X_MICBIAS_AVDDV = 3,
++};
++
++#define AIC31XX_RATES		SNDRV_PCM_RATE_8000_192000
++#define AIC31XX_FORMATS		(SNDRV_PCM_FMTBIT_S16_LE | \
++				 SNDRV_PCM_FMTBIT_S20_3LE | \
++				 SNDRV_PCM_FMTBIT_S24_LE | \
++				 SNDRV_PCM_FMTBIT_S24_3LE | \
++				 SNDRV_PCM_FMTBIT_S32_LE)
++
++#define AIC31XX_FREQ_4800000	4800000
++#define AIC31XX_FREQ_9600000	9600000
++#define AIC31XX_FREQ_12000000	12000000
++#define AIC31XX_FREQ_19200000	19200000
++#define AIC31XX_FREQ_24000000	24000000
++#define AIC31XX_FREQ_24576000	24576000
++#define AIC31XX_FREQ_26000000	26000000
++#define AIC31XX_FREQ_38400000	38400000
++
++#define AIC31XX_WORD_LEN_16BITS		0x00
++#define AIC31XX_WORD_LEN_20BITS		0x01
++#define AIC31XX_WORD_LEN_24BITS		0x02
++#define AIC31XX_WORD_LEN_32BITS		0x03
++
++#define AIC31XX_IFACE1_DATALEN_MASK	0x30
++#define AIC31XX_IFACE1_DATALEN_SHIFT	4
++#define AIC31XX_IFACE1_DATATYPE_MASK	0xc0
++#define AIC31XX_IFACE1_DATATYPE_SHIFT	6
++#define AIC31XX_I2S_MODE		0x00
++#define AIC31XX_DSP_MODE		0x01
++#define AIC31XX_RIGHT_JUSTIFIED_MODE	0x02
++#define AIC31XX_LEFT_JUSTIFIED_MODE	0x03
++
++#define AIC31XX_BCLK_MASTER		0x08
++#define AIC31XX_WCLK_MASTER		0x04
++#define AIC31XX_IFACE1_3STATES_SHIFT	0
++#define AIC31XX_3STATES			0x01
++
++#define AIC31XX_BCLKINV_MASK		0x08
++#define AIC31XX_BCLK_WCLK_ACTIVE	0x04
++#define AIC31XX_ADC2BCLK		0x02
++#define AIC31XX_BCLK_N_POWER_MASK	0x80
++
++#define NUM_ADC3101			2
++#define ADC3101_CACHEREGNUM		256
++#define AIC31XX_CACHEREGNUM		(ADC3101_CACHEREGNUM * NUM_ADC3101)
++
++#define MAKE_REG(device, page, reg) \
++	((u32)((((page) & 0x7f) << 11) | (((device) & 0x7) << 8) | ((reg) & 0x7f)))
++
++/* Page 0 registers */
++#define ADC_PAGE_SELECT(cnum)		MAKE_REG((cnum), 0, 0)
++#define ADC_RESET(cnum)			MAKE_REG((cnum), 0, 1)
++#define ADC_CLKGEN_MUX(cnum)		MAKE_REG((cnum), 0, 4)
++
++#define AIC31XX_PLL_CLKIN_SHIFT		2
++#define AIC31XX_PLL_CLKIN_MCLK		0x0
++#define AIC31XX_PLL_CLKIN_BCLK		0x1
++#define AIC31XX_CODEC_CLKIN_SHIFT	0
++#define AIC31XX_CODEC_CLKIN_MCLK	0x0
++#define AIC31XX_CODEC_CLKIN_BCLK	0x1
++#define AIC31XX_CODEC_CLKIN_PLL		0x3
++
++#define ADC_PLL_PROG_PR(cnum)		MAKE_REG((cnum), 0, 5)
++#define ADC_PLL_PROG_J(cnum)		MAKE_REG((cnum), 0, 6)
++#define ADC_PLL_PROG_D_MSB(cnum)	MAKE_REG((cnum), 0, 7)
++#define ADC_PLL_PROG_D_LSB(cnum)	MAKE_REG((cnum), 0, 8)
++#define ADC_ADC_NADC(cnum)		MAKE_REG((cnum), 0, 18)
++#define ADC_ADC_MADC(cnum)		MAKE_REG((cnum), 0, 19)
++#define ADC_ADC_AOSR(cnum)		MAKE_REG((cnum), 0, 20)
++#define ADC_INTERFACE_CTRL_1(cnum)	MAKE_REG((cnum), 0, 27)
++#define ADC_CH_OFFSET_1(cnum)		MAKE_REG((cnum), 0, 28)
++#define ADC_INTERFACE_CTRL_2(cnum)	MAKE_REG((cnum), 0, 29)
++#define ADC_BCLK_N_DIV(cnum)		MAKE_REG((cnum), 0, 30)
++#define ADC_CH_OFFSET_2(cnum)		MAKE_REG((cnum), 0, 37)
++#define ADC_I2S_TDM_CTRL(cnum)		MAKE_REG((cnum), 0, 38)
++#define ADC_DOUT_CTRL(cnum)		MAKE_REG((cnum), 0, 53)
++#define ADC_PRB_SELECT(cnum)		MAKE_REG((cnum), 0, 61)
++#define ADC_ADC_DIGITAL(cnum)		MAKE_REG((cnum), 0, 81)
++#define ADC_ADC_FGA(cnum)		MAKE_REG((cnum), 0, 82)
++#define ADC_LADC_VOL(cnum)		MAKE_REG((cnum), 0, 83)
++#define ADC_RADC_VOL(cnum)		MAKE_REG((cnum), 0, 84)
++
++/* Page 1 registers */
++#define ADC_MICBIAS_CTRL(cnum)		MAKE_REG((cnum), 1, 51)
++#define ADC_LEFT_PGA_SEL_1(cnum)	MAKE_REG((cnum), 1, 52)
++#define ADC_LEFT_PGA_SEL_2(cnum)	MAKE_REG((cnum), 1, 54)
++#define ADC_RIGHT_PGA_SEL_1(cnum)	MAKE_REG((cnum), 1, 55)
++#define ADC_RIGHT_PGA_SEL_2(cnum)	MAKE_REG((cnum), 1, 57)
++#define ADC_LEFT_APGA_CTRL(cnum)	MAKE_REG((cnum), 1, 59)
++#define ADC_RIGHT_APGA_CTRL(cnum)	MAKE_REG((cnum), 1, 60)
++
++/* Bit fields */
++#define ADC_ENABLE_NADC			BIT(7)
++#define ADC_PLL_POWER_UP		0x80
++#define ADC_PLLP_SHIFT			4
++#define ADC_PLLJ_MASK			0x3f
++#define ADC_PLLD_MSB_MASK		0x3f
++#define ADC_PLLD_LSB_MASK		0xff
++#define ADC_NADC_MASK			0x7f
++#define ADC_MICPGA_MAX			0x77
++
++#define ADC_TDM_CHANNEL_EN_SHIFT	2
++#define ADC_TDM_CHANNEL_SWAP_SHIFT	4
++#define ADC_TDM_MASK			0x3
++#define EARLY_3STATE_ENABLED		0x02
++
++struct aic31xx_configs {
++	u32 reg_offset;
++	u8 reg_val;
++};
++
++struct adc31xx_rate_divs {
++	u32 mclk;
++	u32 rate;
++	u8 pll_p;
++	u8 pll_r;
++	u8 pll_j;
++	u16 pll_d;
++	u8 nadc;
++	u8 madc;
++	u8 aosr;
++	u8 bdiv_n;
++};
++
++#endif /* _TLV320AIC3101_H */

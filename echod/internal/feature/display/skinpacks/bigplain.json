@@ -1,0 +1,13 @@
+{
+  "skin": 1,
+  "id": "bigplain",
+  "name": "Big and plain",
+  "colors": {
+    "ground": "#000000",
+    "accent": "#ffd60a",
+    "text": "#ffffff",
+    "dim": "#e6e6e6",
+    "rules": "#5a5a5a"
+  },
+  "font": "inter"
+}

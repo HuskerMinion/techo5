@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mt8512: wire MT8512 clk, pinctrl, and MT6395 regulator into Kconfig/Makefile
+
+Add Kconfig and Makefile entries for COMMON_CLK_MT8512, PINCTRL_MT8512
+(selecting PINCTRL_MTK), and REGULATOR_MT6395.
+
+---
+diff --git a/drivers/clk/mediatek/Kconfig b/drivers/clk/mediatek/Kconfig
+--- a/drivers/clk/mediatek/Kconfig
++++ b/drivers/clk/mediatek/Kconfig
+@@ -1138,4 +1138,14 @@
+ 	help
+ 	  This driver supports MediaTek MT8516 audsys clocks.
+ 
++config COMMON_CLK_MT8512
++	tristate "Clock driver for MediaTek MT8512"
++	depends on ARCH_MEDIATEK || COMPILE_TEST
++	select COMMON_CLK_MEDIATEK
++	select RESET_CONTROLLER
++	default ARCH_MEDIATEK
++	help
++	  This driver supports MediaTek MT8512 basic clocks and reset
++	  controller across apmixedsys, topckgen, infrasys, and mcucfg.
++
+ endmenu
+diff --git a/drivers/clk/mediatek/Makefile b/drivers/clk/mediatek/Makefile
+--- a/drivers/clk/mediatek/Makefile
++++ b/drivers/clk/mediatek/Makefile
+@@ -172,3 +172,4 @@
+ obj-$(CONFIG_COMMON_CLK_MT8365_VENC) += clk-mt8365-venc.o
+ obj-$(CONFIG_COMMON_CLK_MT8516) += clk-mt8516-apmixedsys.o clk-mt8516.o
+ obj-$(CONFIG_COMMON_CLK_MT8516_AUDSYS) += clk-mt8516-aud.o
++obj-$(CONFIG_COMMON_CLK_MT8512) += clk-mt8512.o
+diff --git a/drivers/pinctrl/mediatek/Kconfig b/drivers/pinctrl/mediatek/Kconfig
+--- a/drivers/pinctrl/mediatek/Kconfig
++++ b/drivers/pinctrl/mediatek/Kconfig
+@@ -311,6 +311,16 @@
+ 	default ARM64 && ARCH_MEDIATEK
+ 	select PINCTRL_MTK
+ 
++config PINCTRL_MT8512
++	bool "MediaTek MT8512 pin control"
++	depends on OF
++	depends on ARM64 || COMPILE_TEST
++	default ARM64 && ARCH_MEDIATEK
++	select PINCTRL_MTK
++	help
++	  Say yes here to support the pin controller, GPIO controller, and
++	  external interrupt (EINT) controller on the MediaTek MT8512 SoC.
++
+ # For PMIC
+ config PINCTRL_MT6397
+ 	bool "MediaTek MT6397 pin control"
+diff --git a/drivers/pinctrl/mediatek/Makefile b/drivers/pinctrl/mediatek/Makefile
+--- a/drivers/pinctrl/mediatek/Makefile
++++ b/drivers/pinctrl/mediatek/Makefile
+@@ -40,5 +40,6 @@
+ obj-$(CONFIG_PINCTRL_MT8195)		+= pinctrl-mt8195.o
+ obj-$(CONFIG_PINCTRL_MT8196)		+= pinctrl-mt8196.o
+ obj-$(CONFIG_PINCTRL_MT8365)		+= pinctrl-mt8365.o
++obj-$(CONFIG_PINCTRL_MT8512)		+= pinctrl-mt8512.o
+ obj-$(CONFIG_PINCTRL_MT8516)		+= pinctrl-mt8516.o
+ obj-$(CONFIG_PINCTRL_MT6397)		+= pinctrl-mt6397.o
+diff --git a/drivers/regulator/Kconfig b/drivers/regulator/Kconfig
+--- a/drivers/regulator/Kconfig
++++ b/drivers/regulator/Kconfig
+@@ -1818,4 +1818,12 @@
+ 	  boost regulator and IBB can be used as a negative boost regulator
+ 	  for LCD display panel.
+ 
++config REGULATOR_MT6395
++	tristate "MediaTek MT6395 PMIC regulator"
++	depends on I2C
++	select REGMAP_I2C
++	help
++	  This driver supports the voltage regulators on the MediaTek
++	  MT6395 I2C PMIC (4 buck converters and 3 LDOs).
++
+ endif
+diff --git a/drivers/regulator/Makefile b/drivers/regulator/Makefile
+--- a/drivers/regulator/Makefile
++++ b/drivers/regulator/Makefile
+@@ -212,3 +212,5 @@
+ obj-$(CONFIG_REGULATOR_WM8994) += wm8994-regulator.o
+ 
+ ccflags-$(CONFIG_REGULATOR_DEBUG) += -DDEBUG
++
++obj-$(CONFIG_REGULATOR_MT6395) += mt6395-regulator.o

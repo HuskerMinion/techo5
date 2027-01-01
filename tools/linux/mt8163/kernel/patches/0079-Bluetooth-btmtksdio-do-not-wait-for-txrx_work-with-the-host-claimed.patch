@@ -1,0 +1,88 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:00:00 +0000
+Subject: [PATCH] Bluetooth: btmtksdio: do not wait for txrx_work with the SDIO host claimed
+
+btmtksdio_close() holds sdio_claim_host() across cancel_work_sync() of
+txrx_work, and txrx_work claims the host (directly, and in runtime
+resume). If the work is running, each waits for the other. On a removed
+MT7668 card the window is wide: every read fails and returns all ones, so
+the work spins for its whole 5 s with the host claimed. close() then runs
+from the MMC detect work, which never finishes.
+
+Release the host around the cancel. Clear FUNC_ENABLED first and have the
+work return if it is clear, so a late run does not touch a disabled
+function. Leave the loop when the status read fails. Cancel the work once
+more in remove() before hci_free_dev(): close() runs there while the HCI
+device is still up, so a send can queue the work again.
+
+btmtksdio_reset() has the same pattern. It only runs on the MT7921 with a
+reset GPIO, which no MT8163 board has, and is left alone.
+
+Origin: TECHO5, code reading after a Wi-Fi fault on 6.18 (2026-12-26); not yet run on a device
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+--- a/drivers/bluetooth/btmtksdio.c
++++ b/drivers/bluetooth/btmtksdio.c
+@@ -680,13 +680,22 @@
+ 
+ 	sdio_claim_host(bdev->func);
+ 
++	/* Queued again around a close: the function is already off */
++	if (!test_bit(BTMTKSDIO_FUNC_ENABLED, &bdev->tx_state))
++		goto out_release;
++
+ 	/* Disable interrupt */
+ 	sdio_writel(bdev->func, C_INT_EN_CLR, MTK_REG_CHLPCR, NULL);
+ 
+ 	txrx_timeout = jiffies + 5 * HZ;
+ 
+ 	do {
+-		int_status = sdio_readl(bdev->func, MTK_REG_CHISR, NULL);
++		int_status = sdio_readl(bdev->func, MTK_REG_CHISR, &err);
++		/* A failed read gives all ones, every status bit: on a
++		 * removed card that spins here until the timeout.
++		 */
++		if (err < 0)
++			break;
+ 
+ 		/* Ack an interrupt as soon as possible before any operation on
+ 		 * hardware.
+@@ -738,6 +747,7 @@
+ 	if (bdev->func->irq_handler)
+ 		sdio_writel(bdev->func, C_INT_EN_SET, MTK_REG_CHLPCR, NULL);
+ 
++out_release:
+ 	sdio_release_host(bdev->func);
+ 
+ 	pm_runtime_mark_last_busy(bdev->dev);
+@@ -859,11 +869,17 @@
+ 
+ 	sdio_release_irq(bdev->func);
+ 
++	clear_bit(BTMTKSDIO_FUNC_ENABLED, &bdev->tx_state);
++
++	/* txrx_work claims the host, itself and through runtime resume:
++	 * waiting for it with the host claimed deadlocks.
++	 */
++	sdio_release_host(bdev->func);
+ 	cancel_work_sync(&bdev->txrx_work);
++	sdio_claim_host(bdev->func);
+ 
+ 	btmtksdio_fw_pmctrl(bdev);
+ 
+-	clear_bit(BTMTKSDIO_FUNC_ENABLED, &bdev->tx_state);
+ 	sdio_disable_func(bdev->func);
+ 
+ 	sdio_release_host(bdev->func);
+@@ -1805,6 +1821,10 @@
+ 	sdio_set_drvdata(func, NULL);
+ 	if (bdev->hci_registered)
+ 		hci_unregister_dev(hdev);
++	/* remove() closes while hci is still up: a later send may have queued
++	 * the work again, and it must not outlive hdev.
++	 */
++	cancel_work_sync(&bdev->txrx_work);
+ 	hci_free_dev(hdev);
+ }
+ 

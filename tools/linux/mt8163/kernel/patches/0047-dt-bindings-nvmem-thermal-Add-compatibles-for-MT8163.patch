@@ -1,0 +1,39 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sat, 13 Dec 2025 02:38:25 +0000
+Subject: [PATCH 47/49] dt-bindings: nvmem, thermal: Add compatibles for MT8163
+
+Document the mediatek,mt8163-efuse NVMEM compatible string and the
+mediatek,mt8163-thermal AUXADC thermal controller compatible string for
+the MediaTek MT8163 SoC.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (9bd85df068bd, 44c4fb317893)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A2)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+---
+ Documentation/devicetree/bindings/nvmem/mediatek,efuse.yaml     | 1 +
+ Documentation/devicetree/bindings/thermal/mediatek,thermal.yaml | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/nvmem/mediatek,efuse.yaml b/Documentation/devicetree/bindings/nvmem/mediatek,efuse.yaml
+--- a/Documentation/devicetree/bindings/nvmem/mediatek,efuse.yaml
++++ b/Documentation/devicetree/bindings/nvmem/mediatek,efuse.yaml
+@@ -46,6 +46,7 @@ properties:
+               - mediatek,mt7981-efuse
+               - mediatek,mt7986-efuse
+               - mediatek,mt7988-efuse
++              - mediatek,mt8163-efuse
+               - mediatek,mt8173-efuse
+               - mediatek,mt8183-efuse
+               - mediatek,mt8192-efuse
+diff --git a/Documentation/devicetree/bindings/thermal/mediatek,thermal.yaml b/Documentation/devicetree/bindings/thermal/mediatek,thermal.yaml
+--- a/Documentation/devicetree/bindings/thermal/mediatek,thermal.yaml
++++ b/Documentation/devicetree/bindings/thermal/mediatek,thermal.yaml
+@@ -26,6 +26,7 @@ properties:
+           - mediatek,mt2712-thermal
+           - mediatek,mt7622-thermal
+           - mediatek,mt7986-thermal
++          - mediatek,mt8163-thermal
+           - mediatek,mt8173-thermal
+           - mediatek,mt8183-thermal
+           - mediatek,mt8365-thermal

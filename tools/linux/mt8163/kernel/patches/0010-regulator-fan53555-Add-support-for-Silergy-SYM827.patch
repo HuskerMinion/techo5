@@ -1,0 +1,70 @@
+From: Ben Grisdale <bengris32@protonmail.ch>
+Date: Sun, 31 Aug 2025 11:51:05 +0100
+Subject: [PATCH 10/15] regulator: fan53555: Add support for Silergy SYM827
+
+Add support for the Silergy SYM827 buck regulator (used for Vproc on
+Amazon MT8163 boards including rook) in the fan53555 driver.
+
+Origin: bengris32/linux-mtk branch mt8163/7.0 (d87d8bbffac1)
+Credit: Ben Grisdale <bengris32@protonmail.ch>
+Rebased-for: linux-6.18.56 (TECHO5 MT8163 stage A1)
+Signed-off-by: Ben Grisdale <bengris32@protonmail.ch>
+---
+
+diff --git a/drivers/regulator/fan53555.c b/drivers/regulator/fan53555.c
+--- a/drivers/regulator/fan53555.c
++++ b/drivers/regulator/fan53555.c
+@@ -116,8 +116,13 @@
+ };
+ 
+ enum {
++	SILERGY_SYM82X = 1,
+ 	SILERGY_SYR82X = 8,
+ 	SILERGY_SYR83X = 9,
++};
++
++enum {
++	SILERGY_SYM827_CHIP_REV_12 = 12,
+ };
+ 
+ struct fan53555_device_info {
+@@ -393,6 +398,19 @@
+ {
+ 	/* Init voltage range and step */
+ 	switch (di->chip_id) {
++	case SILERGY_SYM82X:
++		switch (di->chip_rev) {
++		case SILERGY_SYM827_CHIP_REV_12:
++			di->vsel_min = 600000;
++			di->vsel_step = 12500;
++			break;
++		default:
++			dev_err(di->dev,
++				"Chip ID %d with rev %d not supported!\n",
++				di->chip_id, di->chip_rev);
++			return -EINVAL;
++		}
++		break;
+ 	case SILERGY_SYR82X:
+ 	case SILERGY_SYR83X:
+ 		di->vsel_min = 712500;
+@@ -655,6 +673,9 @@
+ 		.compatible = "rockchip,rk8602",
+ 		.data = (void *)RK8602_VENDOR_ROCKCHIP
+ 	}, {
++		.compatible = "silergy,sym827",
++		.data = (void *)FAN53555_VENDOR_SILERGY,
++	}, {
+ 		.compatible = "silergy,syr827",
+ 		.data = (void *)FAN53555_VENDOR_SILERGY,
+ 	}, {
+@@ -762,6 +783,9 @@
+ 		.name = "rk8602",
+ 		.driver_data = RK8602_VENDOR_ROCKCHIP
+ 	}, {
++		.name = "sym827",
++		.driver_data = FAN53555_VENDOR_SILERGY
++	}, {
+ 		.name = "syr827",
+ 		.driver_data = FAN53555_VENDOR_SILERGY
+ 	}, {

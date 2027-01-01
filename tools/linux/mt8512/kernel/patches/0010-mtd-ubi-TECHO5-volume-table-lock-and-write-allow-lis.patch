@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TECHO5 <28571744+HuskerMinion@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] mtd: ubi: TECHO5 volume table lock and write allow-list
+
+The Echo Pop's boot loaders and TEE live in UBI volumes next to the ones
+TECHO5 writes. Add two build options, both off by default:
+
+- MTD_UBI_TECHO5_LOCK_VTBL: the MKVOL, RMVOL, RSVOL, RNVOL and VOLUP
+  ioctls fail with -EROFS before they touch anything (a refused shrink or
+  update must not unmap data first), ubi_change_vtbl_record() and
+  ubi_vtbl_rename_volumes() refuse as a backstop, and /dev/mtdN cannot be
+  opened for writing (raw writes would bypass both guards).
+- MTD_UBI_TECHO5_WRITABLE: a comma-separated list of volume names; opening
+  any other volume for writing fails with -EROFS. Reads, wear-leveling and
+  scrubbing are unchanged.
+
+---
+diff --git a/drivers/mtd/ubi/Kconfig b/drivers/mtd/ubi/Kconfig
+--- a/drivers/mtd/ubi/Kconfig
++++ b/drivers/mtd/ubi/Kconfig
+@@ -28,6 +28,28 @@
+ 	  life-cycle less than 10000, the threshold should be lessened (e.g.,
+ 	  to 128 or 256, although it does not have to be power of 2).
+ 
++config MTD_UBI_TECHO5_LOCK_VTBL
++	bool "Refuse every volume table change and raw MTD write (TECHO5)"
++	default n
++	help
++	  For boards whose boot loaders depend on a UBI volume table and MTD
++	  layout that Linux must not change. The UBI_IOCMKVOL, UBI_IOCRMVOL,
++	  UBI_IOCRSVOL, UBI_IOCRNVOL and UBI_IOCVOLUP ioctls fail with -EROFS
++	  before they touch anything, ubi_change_vtbl_record() and
++	  ubi_vtbl_rename_volumes() refuse as a backstop, and /dev/mtdN cannot
++	  be opened for writing. UBI's own repair of a damaged table copy at
++	  attach time, wear-leveling and scrubbing are not affected.
++
++config MTD_UBI_TECHO5_WRITABLE
++	string "Volumes that may be opened for writing (TECHO5)"
++	default ""
++	help
++	  Comma-separated list of volume names, no spaces. When not empty,
++	  opening any other volume in a writing mode (read-write, exclusive or
++	  meta-only) fails with -EROFS. Reading is not affected, and neither
++	  is UBI's own wear-leveling or scrubbing. Empty (the default) leaves
++	  UBI unchanged.
++
+ config MTD_UBI_BEB_LIMIT
+ 	int "Maximum expected bad eraseblock count per 1024 eraseblocks"
+ 	default 20
+diff --git a/drivers/mtd/ubi/vtbl.c b/drivers/mtd/ubi/vtbl.c
+--- a/drivers/mtd/ubi/vtbl.c
++++ b/drivers/mtd/ubi/vtbl.c
+@@ -95,6 +95,11 @@
+ 
+ 	ubi_assert(idx >= 0 && idx < ubi->vtbl_slots);
+ 
++	if (IS_ENABLED(CONFIG_MTD_UBI_TECHO5_LOCK_VTBL)) {
++		ubi_err(ubi, "volume table is locked (TECHO5), refusing change of record %d", idx);
++		return -EROFS;
++	}
++
+ 	if (!vtbl_rec)
+ 		vtbl_rec = &empty_vtbl_record;
+ 	else {
+@@ -123,6 +128,11 @@
+ {
+ 	struct ubi_rename_entry *re;
+ 
++	if (IS_ENABLED(CONFIG_MTD_UBI_TECHO5_LOCK_VTBL)) {
++		ubi_err(ubi, "volume table is locked (TECHO5), refusing rename");
++		return -EROFS;
++	}
++
+ 	list_for_each_entry(re, rename_list, list) {
+ 		uint32_t crc;
+ 		struct ubi_volume *vol = re->desc->vol;
+diff --git a/drivers/mtd/ubi/kapi.c b/drivers/mtd/ubi/kapi.c
+--- a/drivers/mtd/ubi/kapi.c
++++ b/drivers/mtd/ubi/kapi.c
+@@ -94,6 +94,28 @@
+ }
+ EXPORT_SYMBOL_GPL(ubi_get_volume_info);
+ 
++/*
++ * TECHO5: true if CONFIG_MTD_UBI_TECHO5_WRITABLE is empty or names this volume
++ * exactly (comma-separated list, no spaces).
++ */
++static bool techo5_vol_writable(const struct ubi_volume *vol)
++{
++	const char *list = CONFIG_MTD_UBI_TECHO5_WRITABLE;
++	size_t len;
++
++	if (!list[0])
++		return true;
++	while (*list) {
++		len = strcspn(list, ",");
++		if (len && len == vol->name_len && !memcmp(list, vol->name, len))
++			return true;
++		list += len;
++		if (*list == ',')
++			list++;
++	}
++	return false;
++}
++
+ /**
+  * ubi_open_volume - open UBI volume.
+  * @ubi_num: UBI device number
+@@ -155,6 +177,10 @@
+ 	if (!vol || vol->is_dead)
+ 		goto out_unlock;
+ 
++	err = -EROFS;
++	if (mode != UBI_READONLY && !techo5_vol_writable(vol))
++		goto out_unlock;
++
+ 	err = -EBUSY;
+ 	switch (mode) {
+ 	case UBI_READONLY:
+diff --git a/drivers/mtd/ubi/cdev.c b/drivers/mtd/ubi/cdev.c
+--- a/drivers/mtd/ubi/cdev.c
++++ b/drivers/mtd/ubi/cdev.c
+@@ -390,6 +390,12 @@
+ 	{
+ 		int64_t bytes, rsvd_bytes;
+ 
++		/* TECHO5: a volume update rewrites the table; refuse before anything */
++		if (IS_ENABLED(CONFIG_MTD_UBI_TECHO5_LOCK_VTBL)) {
++			err = -EROFS;
++			break;
++		}
++
+ 		if (!capable(CAP_SYS_RESOURCE)) {
+ 			err = -EPERM;
+ 			break;
+@@ -903,6 +909,12 @@
+ 	if (!capable(CAP_SYS_RESOURCE))
+ 		return -EPERM;
+ 
++	/* TECHO5: refuse every volume table change before it touches anything */
++	if (IS_ENABLED(CONFIG_MTD_UBI_TECHO5_LOCK_VTBL) &&
++	    (cmd == UBI_IOCMKVOL || cmd == UBI_IOCRMVOL ||
++	     cmd == UBI_IOCRSVOL || cmd == UBI_IOCRNVOL))
++		return -EROFS;
++
+ 	ubi = ubi_get_by_major(imajor(file->f_mapping->host));
+ 	if (!ubi)
+ 		return -ENODEV;
+diff --git a/drivers/mtd/mtdchar.c b/drivers/mtd/mtdchar.c
+--- a/drivers/mtd/mtdchar.c
++++ b/drivers/mtd/mtdchar.c
+@@ -56,6 +56,10 @@
+ 	if ((file->f_mode & FMODE_WRITE) && (minor & 1))
+ 		return -EACCES;
+ 
++	/* TECHO5: raw MTD writes would bypass UBI's table lock and allow-list */
++	if (IS_ENABLED(CONFIG_MTD_UBI_TECHO5_LOCK_VTBL) && (file->f_mode & FMODE_WRITE))
++		return -EACCES;
++
+ 	mtd = get_mtd_device(NULL, devnum);
+ 
+ 	if (IS_ERR(mtd))
+-- 
+2.47.0

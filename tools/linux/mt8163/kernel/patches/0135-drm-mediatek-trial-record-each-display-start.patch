@@ -1,0 +1,365 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] drm/mediatek: trial kernels record each display start
+
+Only with CONFIG_TECHO5_PIN_REPORT, which only trial kernels have.
+trial_record has the registers and times of the last start, of the stop
+before it and of the first start after boot. trial_reset resets the path
+before a start, trial_noreset leaves out the full DSI reset, trial_vact is
+VACT_NL before and after it. A release kernel has none of it.
+
+Origin: TECHO5 checkers 6.18 screen trials 1 to 5 (2026-12-22)
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.c
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
+@@ -6,6 +6,7 @@
+ #include <linux/clk.h>
+ #include <linux/delay.h>
+ #include <linux/dma-mapping.h>
++#include <linux/iopoll.h>
+ #include <linux/mailbox_controller.h>
+ #include <linux/of.h>
+ #include <linux/pm_runtime.h>
+@@ -337,6 +338,230 @@
+ }
+ #endif
+ 
++#ifdef CONFIG_TECHO5_PIN_REPORT
++/*
++ * Trial kernels only. trial_record: read = the record of this start and of the
++ * stop before it; write = take a live set.
++ */
++#define TRIAL_REGS	15
++struct mtk_trial_set {
++	u64 t;
++	u32 v[TRIAL_REGS];
++};
++
++static void mtk_trial_work(struct work_struct *work);
++static DECLARE_DELAYED_WORK(mtk_trial_dwork, mtk_trial_work);
++static DEFINE_MUTEX(mtk_trial_lock);
++static unsigned int mtk_trial_reset;
++module_param_named(trial_reset, mtk_trial_reset, uint, 0600);
++static struct mtk_trial_set mtk_trial_boot;	/* the first start after boot */
++static struct mtk_crtc *mtk_trial_crtc;
++static void __iomem *mtk_trial_ovl, *mtk_trial_rdma, *mtk_trial_mtx;
++static void __iomem *mtk_trial_dsi;	/* set while the video runs */
++static struct {
++	unsigned int seq, reset, reset_err;
++	u64 start, first_irq, last_irq, moved;
++	struct mtk_trial_set before, after, live[2];
++} mtk_trial;
++
++/* The stop before this start: its age after the last frame, and what it cut into */
++static struct {
++	u64 age;
++	u32 ovl, rdma;
++} mtk_trial_stop;
++
++static void mtk_trial_read(void __iomem *dsi, struct mtk_trial_set *s)
++{
++	u32 *v = s->v;
++
++	s->t = ktime_get_ns();
++	*v++ = readl(mtk_trial_ovl + 0x00);	/* STA */
++	*v++ = readl(mtk_trial_ovl + 0x08);	/* INTSTA */
++	*v++ = readl(mtk_trial_ovl + 0x240);	/* FLOW_CTRL_DBG */
++	*v++ = readl(mtk_trial_rdma + 0x04);	/* INT_STATUS */
++	*v++ = readl(mtk_trial_rdma + 0x10);	/* GLOBAL_CON */
++	*v++ = readl(mtk_trial_rdma + 0xf0);	/* IN_P_CNT */
++	*v++ = readl(mtk_trial_rdma + 0xf4);	/* IN_LINE_CNT */
++	*v++ = readl(mtk_trial_rdma + 0xf8);	/* OUT_P_CNT */
++	*v++ = readl(mtk_trial_rdma + 0xfc);	/* OUT_LINE_CNT */
++	*v++ = readl(mtk_trial_mtx + 0x20);	/* MUTEX0_EN */
++	*v++ = readl(dsi + 0x0c);		/* INTSTA */
++	*v++ = readl(dsi + 0x14c);		/* STATE_DBG1 */
++	*v++ = readl(dsi + 0x160);		/* STATE_DBG6 */
++	*v++ = readl(dsi + 0x164);		/* STATE_DBG7 */
++	*v++ = readl(dsi + 0x16c);		/* STATE_DBG9, line counter */
++}
++
++static void mtk_trial_reset_path(void)
++{
++	void __iomem *con = mtk_trial_rdma + 0x10;
++	u32 val;
++
++	writel(1, mtk_trial_mtx + 0x28);
++	writel(0, mtk_trial_mtx + 0x28);
++	writel(1, mtk_trial_ovl + 0x14);
++	writel(0, mtk_trial_ovl + 0x14);
++	if (readl_poll_timeout(mtk_trial_ovl + 0x240, val, val & 0x3, 10, 20000))
++		mtk_trial.reset_err |= 1;
++	writel(readl(con) | BIT(4), con);
++	if (readl_poll_timeout(con, val, (val & 0x700) != 0x100, 10, 20000))
++		mtk_trial.reset_err |= 2;
++	writel(readl(con) & ~BIT(4), con);
++	if (readl_poll_timeout(con, val, (val & 0x700) == 0x100, 10, 20000))
++		mtk_trial.reset_err |= 4;
++}
++
++/* The CRTC's clocks are on: its enable comes before the DSI's. */
++void mtk_trial_before_start(void __iomem *dsi)
++{
++	if (!mtk_trial_crtc || !mtk_trial_crtc->enabled)
++		return;
++	if (mtk_trial_ovl && mtk_trial_rdma && mtk_trial_mtx) {
++		mutex_lock(&mtk_trial_lock);
++		mtk_trial_read(dsi, &mtk_trial.before);
++		mtk_trial.reset = READ_ONCE(mtk_trial_reset);
++		if (mtk_trial.reset)
++			mtk_trial_reset_path();
++		mtk_trial_dsi = dsi;
++		mutex_unlock(&mtk_trial_lock);
++	}
++}
++
++void mtk_trial_started(void)
++{
++	WRITE_ONCE(mtk_trial.start, ktime_get_ns());
++	schedule_delayed_work(&mtk_trial_dwork, msecs_to_jiffies(1));
++}
++
++/* Before the clocks stop: no read is running after this, and none starts. */
++void mtk_trial_stopping(void)
++{
++	cancel_delayed_work_sync(&mtk_trial_dwork);
++	mutex_lock(&mtk_trial_lock);
++	mtk_trial_dsi = NULL;
++	mutex_unlock(&mtk_trial_lock);
++}
++
++/* One set after the start, then every 5 ms: when does the DSI leave its first state? */
++static void mtk_trial_work(struct work_struct *work)
++{
++	int i;
++
++	mutex_lock(&mtk_trial_lock);
++	if (mtk_trial_dsi) {
++		mtk_trial_read(mtk_trial_dsi, &mtk_trial.after);
++		if (mtk_trial.seq == 1) {
++			mtk_trial_boot = mtk_trial.after;
++			mtk_trial_boot.t -= mtk_trial.start;
++		}
++		for (i = 0; i < 60 && !READ_ONCE(mtk_trial.first_irq); i++) {
++			if (readl(mtk_trial_dsi + 0x164) != mtk_trial.after.v[13]) {
++				mtk_trial.moved = ktime_get_ns();
++				break;
++			}
++			usleep_range(5000, 5200);
++		}
++	}
++	mutex_unlock(&mtk_trial_lock);
++}
++
++static void mtk_trial_irq(void)
++{
++	u64 now = ktime_get_ns();
++
++	if (READ_ONCE(mtk_trial.start) && !mtk_trial.first_irq)
++		WRITE_ONCE(mtk_trial.first_irq, now);
++	WRITE_ONCE(mtk_trial.last_irq, now);
++}
++
++static void mtk_trial_new(struct mtk_crtc *mtk_crtc)
++{
++	unsigned int seq = mtk_trial.seq + 1;
++
++	if (!mtk_trial_ovl)
++		mtk_trial_ovl = ioremap(0x14007000, 0x1000);
++	if (!mtk_trial_rdma)
++		mtk_trial_rdma = ioremap(0x14009000, 0x1000);
++	if (!mtk_trial_mtx)
++		mtk_trial_mtx = ioremap(0x14015000, 0x1000);
++	mtk_trial_crtc = mtk_crtc;
++	mutex_lock(&mtk_trial_lock);
++	memset(&mtk_trial, 0, sizeof(mtk_trial));
++	mtk_trial.seq = seq;
++	mutex_unlock(&mtk_trial_lock);
++}
++
++/* After the last frame, before the stop; the clocks are still on. */
++static void mtk_trial_down(void)
++{
++	u64 last = READ_ONCE(mtk_trial.last_irq);
++
++	if (!mtk_trial_ovl || !mtk_trial_rdma)
++		return;
++	mutex_lock(&mtk_trial_lock);
++	mtk_trial_stop.ovl = readl(mtk_trial_ovl + 0x240);
++	mtk_trial_stop.rdma = readl(mtk_trial_rdma + 0xf4);
++	/* 0: no frame came since the start */
++	mtk_trial_stop.age = last ? ktime_get_ns() - last : 0;
++	mutex_unlock(&mtk_trial_lock);
++}
++
++static u64 mtk_trial_us(u64 t)
++{
++	return t && t > mtk_trial.start ? div_u64(t - mtk_trial.start, 1000) : 0;
++}
++
++static int mtk_trial_get(char *buf, const struct kernel_param *kp)
++{
++	const struct mtk_trial_set *set[] = { &mtk_trial.before, &mtk_trial.after,
++					      &mtk_trial.live[0], &mtk_trial.live[1] };
++	int i, j, n;
++
++	mutex_lock(&mtk_trial_lock);
++	n = scnprintf(buf, PAGE_SIZE,
++		      "seq=%u reset=%u reset_err=%u first_us=%llu moved_us=%llu down_us=%llu down=%08x/%08x",
++		      mtk_trial.seq, mtk_trial.reset, mtk_trial.reset_err,
++		      mtk_trial_us(READ_ONCE(mtk_trial.first_irq)),
++		      mtk_trial_us(mtk_trial.moved),
++		      div_u64(mtk_trial_stop.age, 1000), mtk_trial_stop.ovl,
++		      mtk_trial_stop.rdma);
++	for (i = 0; i < ARRAY_SIZE(set); i++) {
++		if (!set[i]->t)
++			continue;
++		n += scnprintf(buf + n, PAGE_SIZE - n, " s%d=%llu", i, mtk_trial_us(set[i]->t));
++		for (j = 0; j < TRIAL_REGS; j++)
++			n += scnprintf(buf + n, PAGE_SIZE - n, ":%x", set[i]->v[j]);
++	}
++	n += scnprintf(buf + n, PAGE_SIZE - n, " boot=%llu", div_u64(mtk_trial_boot.t, 1000));
++	for (j = 0; j < TRIAL_REGS; j++)
++		n += scnprintf(buf + n, PAGE_SIZE - n, ":%x", mtk_trial_boot.v[j]);
++	n += scnprintf(buf + n, PAGE_SIZE - n, "\n");
++	mutex_unlock(&mtk_trial_lock);
++	return n;
++}
++
++static int mtk_trial_live(const char *val, const struct kernel_param *kp)
++{
++	int ret = -ENODEV;
++
++	mutex_lock(&mtk_trial_lock);
++	if (mtk_trial_dsi) {
++		mtk_trial_read(mtk_trial_dsi, &mtk_trial.live[0]);
++		usleep_range(5000, 5200);
++		mtk_trial_read(mtk_trial_dsi, &mtk_trial.live[1]);
++		ret = 0;
++	}
++	mutex_unlock(&mtk_trial_lock);
++	return ret;
++}
++
++static const struct kernel_param_ops mtk_trial_ops = {
++	.set = mtk_trial_live,
++	.get = mtk_trial_get,
++};
++module_param_cb(trial_record, &mtk_trial_ops, NULL, 0600);
++#endif
++
+ static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
+ {
+ 	struct drm_crtc *crtc = &mtk_crtc->base;
+@@ -400,6 +625,9 @@
+ 	}
+ 	if (!mtk_ddp_comp_add(mtk_crtc->ddp_comp[i], mtk_crtc->mutex))
+ 		mtk_mutex_add_comp(mtk_crtc->mutex, mtk_crtc->ddp_comp[i]->id);
++#ifdef CONFIG_TECHO5_PIN_REPORT
++	mtk_trial_new(mtk_crtc);
++#endif
+ 	if (!priv->data->late_mutex)
+ 		mtk_mutex_enable(mtk_crtc->mutex);
+ 
+@@ -666,6 +894,9 @@
+ 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
+ 	struct mtk_drm_private *priv = crtc->dev->dev_private;
+ 
++#ifdef CONFIG_TECHO5_PIN_REPORT
++	mtk_trial_irq();
++#endif
+ #if IS_REACHABLE(CONFIG_MTK_CMDQ)
+ 	if (!priv->data->shadow_register && !mtk_crtc->cmdq_client.chan)
+ 		mtk_crtc_ddp_config(crtc, NULL);
+@@ -851,6 +1082,9 @@
+ 	drm_crtc_wait_one_vblank(crtc);
+ 
+ 	drm_crtc_vblank_off(crtc);
++#ifdef CONFIG_TECHO5_PIN_REPORT
++	mtk_trial_down();
++#endif
+ 	mtk_crtc_ddp_hw_fini(mtk_crtc);
+ 	mtk_ddp_comp_power_off(comp);
+ 
+--- a/drivers/gpu/drm/mediatek/mtk_crtc.h
++++ b/drivers/gpu/drm/mediatek/mtk_crtc.h
+@@ -27,4 +27,11 @@
+ struct device *mtk_crtc_dma_dev_get(struct drm_crtc *crtc);
+ void mtk_crtc_output_ready(struct drm_crtc *crtc);
+ 
++#ifdef CONFIG_TECHO5_PIN_REPORT
++/* Trial kernels only, see mtk_crtc.c */
++void mtk_trial_before_start(void __iomem *dsi);
++void mtk_trial_started(void);
++void mtk_trial_stopping(void);
++#endif
++
+ #endif /* MTK_CRTC_H */
+--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+@@ -689,6 +689,13 @@
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_TECHO5_PIN_REPORT
++static unsigned int mtk_trial_noreset;	/* 1: no full reset, as before */
++module_param_named(trial_noreset, mtk_trial_noreset, uint, 0600);
++static unsigned int mtk_trial_vact[2];	/* VACT_NL before and after the reset */
++module_param_array_named(trial_vact, mtk_trial_vact, uint, NULL, 0400);
++#endif
++
+ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
+ {
+ 	struct device *dev = dsi->host.dev;
+@@ -733,11 +740,20 @@
+ 	 * counter then runs past the end of the vertical sync and the picture
+ 	 * comes 255 ms late, or not at all. Reset the whole DSI.
+ 	 */
++#ifdef CONFIG_TECHO5_PIN_REPORT
++	mtk_trial_vact[0] = readl(dsi->regs + DSI_VACT_NL);
++	if (READ_ONCE(mtk_trial_noreset))
++		goto trial_noreset;
++#endif
+ 	if (dsi->driver_data->reset_at_power_on) {
+ 		ret = device_reset_optional(dev);
+ 		if (ret)
+ 			dev_warn(dev, "DSI reset failed: %d\n", ret);
+ 	}
++#ifdef CONFIG_TECHO5_PIN_REPORT
++trial_noreset:
++	mtk_trial_vact[1] = readl(dsi->regs + DSI_VACT_NL);
++#endif
+ 
+ 	/*
+ 	 * Ensure the controller starts in command mode during pre_enable so
+@@ -822,6 +838,9 @@
+ 	if (dsi->enabled)
+ 		return;
+ 
++#ifdef CONFIG_TECHO5_PIN_REPORT
++	mtk_trial_before_start(dsi->regs);
++#endif
+ 	mtk_dsi_lane_ready(dsi);
+ 	mtk_dsi_set_mode(dsi);
+ 	mtk_dsi_clk_hs_mode(dsi, 1);
+@@ -829,6 +848,9 @@
+ 	mtk_dsi_start(dsi);
+ 	if (dsi->encoder.crtc)
+ 		mtk_crtc_output_ready(dsi->encoder.crtc);
++#ifdef CONFIG_TECHO5_PIN_REPORT
++	mtk_trial_started();
++#endif
+ 
+ 	dsi->enabled = true;
+ }
+@@ -838,6 +860,9 @@
+ 	if (!dsi->enabled)
+ 		return;
+ 
++#ifdef CONFIG_TECHO5_PIN_REPORT
++	mtk_trial_stopping();
++#endif
+ 	dsi->enabled = false;
+ }
+ 

@@ -1,0 +1,603 @@
+From: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 09:30:00 -0700
+Subject: [PATCH 18/22] dt-bindings: media: Add GC0312, OV02B10, OV9734 and MT8163 camera bindings
+
+Document devicetree bindings for:
+- GalaxyCore GC0312 VGA Raw Bayer parallel DVP camera sensor
+  (Documentation/devicetree/bindings/media/i2c/galaxycore,gc0312.yaml)
+- OmniVision OV02B10 2MP UXGA 1-lane MIPI CSI-2 Raw Bayer camera sensor
+  (Documentation/devicetree/bindings/media/i2c/omnivision,ov02b10.yaml)
+- OmniVision OV9734 1MP 720p 1-lane MIPI CSI-2 Raw Bayer camera sensor
+  (Documentation/devicetree/bindings/media/i2c/omnivision,ov9734.yaml)
+- MediaTek MT8163 SENINF v1 parallel DVP / MIPI CSI-2 sensor interface
+  bridge and MCLK clock provider
+  (Documentation/devicetree/bindings/media/mediatek,mt8163-seninf.yaml)
+- MediaTek MT8163 ISP 3.0 Pass-1 IMGO raw Bayer capture DMA controller
+  (Documentation/devicetree/bindings/media/mediatek,mt8163-cam.yaml)
+
+Origin: TECHO5 MT8163 stage A5 (Amazon rook 3.18 / show5g2 & show8 4.9 GPL)
+Credit: MediaTek Inc., OmniVision Technologies, Intel Corp., Amazon GPL
+Signed-off-by: TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
+---
+
+diff --git a/Documentation/devicetree/bindings/media/i2c/galaxycore,gc0312.yaml b/Documentation/devicetree/bindings/media/i2c/galaxycore,gc0312.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/media/i2c/galaxycore,gc0312.yaml
+@@ -0,0 +1,114 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/media/i2c/galaxycore,gc0312.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: GalaxyCore GC0312 VGA CMOS Image Sensor
++
++maintainers:
++  - HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
++
++description: |
++  The GalaxyCore GC0312 is a 1/10-inch 640x480 VGA CMOS image sensor
++  programmable over I2C (7-bit address 0x21) and capable of 8-bit Raw
++  Bayer output over a parallel DVP video interface from a 24 MHz external
++  master clock.
++
++allOf:
++  - $ref: /schemas/media/video-interface-devices.yaml#
++
++properties:
++  compatible:
++    const: galaxycore,gc0312
++
++  reg:
++    const: 0x21
++
++  clocks:
++    description: External 24 MHz sensor master clock (MCLK).
++    maxItems: 1
++
++  vcamio-supply:
++    description: Digital I/O voltage supply (1.8 V DOVDD).
++
++  vcama-supply:
++    description: Analog voltage supply (2.8 V AVDD).
++
++  powerdown-gpios:
++    description: Sensor powerdown / standby GPIO descriptor.
++    maxItems: 1
++
++  reset-gpios:
++    description: Optional sensor hardware reset GPIO descriptor.
++    maxItems: 1
++
++  port:
++    $ref: /schemas/graph.yaml#/$defs/port-base
++    description: Parallel DVP video output port.
++
++    properties:
++      endpoint:
++        $ref: /schemas/media/video-interfaces.yaml#
++        unevaluatedProperties: false
++
++        properties:
++          bus-width:
++            const: 8
++          data-shift:
++            enum: [0, 2, 4]
++          hsync-active:
++            enum: [0, 1]
++          vsync-active:
++            enum: [0, 1]
++          data-active:
++            enum: [0, 1]
++          pclk-sample:
++            enum: [0, 1]
++
++        required:
++          - bus-width
++
++    additionalProperties: false
++
++required:
++  - compatible
++  - reg
++  - clocks
++  - vcamio-supply
++  - vcama-supply
++  - powerdown-gpios
++  - port
++
++unevaluatedProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/gpio/gpio.h>
++
++    i2c {
++        #address-cells = <1>;
++        #size-cells = <0>;
++
++        camera@21 {
++            compatible = "galaxycore,gc0312";
++            reg = <0x21>;
++            clocks = <&seninf>;
++            vcamio-supply = <&mt6323_vcamio_reg>;
++            vcama-supply = <&mt6323_vcama_reg>;
++            powerdown-gpios = <&pio 90 GPIO_ACTIVE_LOW>;
++            reset-gpios = <&pio 55 GPIO_ACTIVE_LOW>;
++
++            port {
++                gc0312_ep: endpoint {
++                    remote-endpoint = <&seninf_csi0_in>;
++                    bus-width = <8>;
++                    data-shift = <2>;
++                    hsync-active = <1>;
++                    vsync-active = <1>;
++                    pclk-sample = <1>;
++                };
++            };
++        };
++    };
++...
+diff --git a/Documentation/devicetree/bindings/media/mediatek,mt8163-seninf.yaml b/Documentation/devicetree/bindings/media/mediatek,mt8163-seninf.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/media/mediatek,mt8163-seninf.yaml
+@@ -0,0 +1,126 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/media/mediatek,mt8163-seninf.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: MediaTek MT8163 Camera Sensor Interface (SENINF v1)
++
++maintainers:
++  - HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
++
++description: |
++  MediaTek MT8163 SENINF v1 receives raw Bayer frames from either an
++  8-bit/10-bit parallel DVP sensor (SENINF4) or a 1-to-4-lane MIPI CSI-2
++  D-PHY sensor (NCSI2 / SENINF1..2), gates the shared MIPI_RX_ANA pad
++  block, routes the pixel stream to ISP Pass-1 TG1, and divides CAMTG_SEL
++  to generate the external sensor master clock (CMMCLK).
++
++properties:
++  compatible:
++    const: mediatek,mt8163-seninf
++
++  reg:
++    maxItems: 1
++
++  interrupts:
++    maxItems: 1
++
++  clocks:
++    items:
++      - description: imgsys SEN_TG timing generator clock gate
++      - description: imgsys SEN_CAM interface bus clock gate
++      - description: topckgen CAMTG_SEL sensor master clock mux
++
++  clock-names:
++    items:
++      - const: camtg
++      - const: sencam
++      - const: camtg_sel
++
++  "#clock-cells":
++    const: 0
++    description: Provides the divided CMMCLK output to camera sensors.
++
++  power-domains:
++    maxItems: 1
++
++  mediatek,mipi-rx-ana:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description: Phandle to the MT8163 MIPI_RX_ANA analog/GPI pad syscon.
++
++  ports:
++    $ref: /schemas/graph.yaml#/properties/ports
++
++    properties:
++      port@0:
++        $ref: /schemas/graph.yaml#/$defs/port-base
++        description: Input port from external parallel DVP or MIPI CSI-2 sensor.
++
++        properties:
++          endpoint:
++            $ref: /schemas/media/video-interfaces.yaml#
++            unevaluatedProperties: false
++
++        additionalProperties: false
++
++      port@1:
++        $ref: /schemas/graph.yaml#/properties/port
++        description: Output port to the MT8163 ISP Pass-1 TG1 block.
++
++    required:
++      - port@0
++      - port@1
++
++required:
++  - compatible
++  - reg
++  - interrupts
++  - clocks
++  - clock-names
++  - "#clock-cells"
++  - power-domains
++  - mediatek,mipi-rx-ana
++  - ports
++
++additionalProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/clock/mediatek,mt8163-imgsys.h>
++    #include <dt-bindings/clock/mediatek,mt8163-topckgen.h>
++    #include <dt-bindings/interrupt-controller/arm-gic.h>
++    #include <dt-bindings/power/mediatek,mt8163-power-controller.h>
++
++    seninf: seninf@15008000 {
++        compatible = "mediatek,mt8163-seninf";
++        reg = <0x15008000 0x1000>;
++        interrupts = <GIC_SPI 218 IRQ_TYPE_LEVEL_LOW>;
++        clocks = <&imgsys CLK_IMG_SEN_TG>,
++                 <&imgsys CLK_IMG_SEN_CAM>,
++                 <&topckgen CLK_TOP_CAMTG_SEL>;
++        clock-names = "camtg", "sencam", "camtg_sel";
++        assigned-clocks = <&topckgen CLK_TOP_CAMTG_SEL>;
++        assigned-clock-parents = <&topckgen CLK_TOP_UNIV_48M>;
++        #clock-cells = <0>;
++        power-domains = <&spm MT8163_POWER_DOMAIN_ISP>;
++        mediatek,mipi-rx-ana = <&mipi_rx_ana>;
++
++        ports {
++            #address-cells = <1>;
++            #size-cells = <0>;
++
++            port@0 {
++                reg = <0>;
++            };
++
++            port@1 {
++                reg = <1>;
++
++                seninf_out: endpoint {
++                    remote-endpoint = <&cam_in>;
++                };
++            };
++        };
++    };
++...
+diff --git a/Documentation/devicetree/bindings/media/mediatek,mt8163-cam.yaml b/Documentation/devicetree/bindings/media/mediatek,mt8163-cam.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/media/mediatek,mt8163-cam.yaml
+@@ -0,0 +1,83 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/media/mediatek,mt8163-cam.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: MediaTek MT8163 ISP 3.0 Pass-1 Raw Capture Controller (IMGO)
++
++maintainers:
++  - HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
++
++description: |
++  MediaTek MT8163 ISP 3.0 Pass-1 timing generator (TG1), bit packer (PAK),
++  and IMGO DMA engine capture raw 8-bit and packed 10-bit Bayer frames
++  from SENINF into M4U IOMMU-mapped system memory via SMI LARB2.
++
++properties:
++  compatible:
++    const: mediatek,mt8163-cam
++
++  reg:
++    maxItems: 1
++
++  interrupts:
++    maxItems: 1
++
++  clocks:
++    items:
++      - description: imgsys CAM_SMI bus clock gate
++      - description: imgsys CAM_CAM Pass-1 core clock gate
++
++  clock-names:
++    items:
++      - const: camsmi
++      - const: camcam
++
++  iommus:
++    maxItems: 1
++    description: M4U IOMMU port for CAM_IMGO on SMI LARB2.
++
++  power-domains:
++    maxItems: 1
++
++  port:
++    $ref: /schemas/graph.yaml#/properties/port
++    description: Input port connected to the MT8163 SENINF output endpoint.
++
++required:
++  - compatible
++  - reg
++  - interrupts
++  - clocks
++  - clock-names
++  - iommus
++  - power-domains
++  - port
++
++additionalProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/clock/mediatek,mt8163-imgsys.h>
++    #include <dt-bindings/interrupt-controller/arm-gic.h>
++    #include <dt-bindings/memory/mt8163-larb-port.h>
++    #include <dt-bindings/power/mediatek,mt8163-power-controller.h>
++
++    cam: isp@15004000 {
++        compatible = "mediatek,mt8163-cam";
++        reg = <0x15004000 0x4000>;
++        interrupts = <GIC_SPI 219 IRQ_TYPE_LEVEL_LOW>;
++        clocks = <&imgsys CLK_IMG_CAM_SMI>,
++                 <&imgsys CLK_IMG_CAM_CAM>;
++        clock-names = "camsmi", "camcam";
++        iommus = <&iommu M4U_PORT_CAM_IMGO>;
++        power-domains = <&spm MT8163_POWER_DOMAIN_ISP>;
++
++        port {
++            cam_in: endpoint {
++                remote-endpoint = <&seninf_out>;
++            };
++        };
++    };
++...
+diff --git a/Documentation/devicetree/bindings/iommu/mediatek,iommu.yaml b/Documentation/devicetree/bindings/iommu/mediatek,iommu.yaml
+--- a/Documentation/devicetree/bindings/iommu/mediatek,iommu.yaml
++++ b/Documentation/devicetree/bindings/iommu/mediatek,iommu.yaml
+@@ -75,6 +75,7 @@
+           - mediatek,mt6779-m4u  # generation two
+           - mediatek,mt6795-m4u  # generation two
+           - mediatek,mt6893-iommu-mm         # generation two
++          - mediatek,mt8163-m4u  # generation two
+           - mediatek,mt8167-m4u  # generation two
+           - mediatek,mt8173-m4u  # generation two
+           - mediatek,mt8183-m4u  # generation two
+diff --git a/Documentation/devicetree/bindings/media/i2c/omnivision,ov02b10.yaml b/Documentation/devicetree/bindings/media/i2c/omnivision,ov02b10.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/media/i2c/omnivision,ov02b10.yaml
+@@ -0,0 +1,106 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/media/i2c/omnivision,ov02b10.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: OmniVision OV02B10 2MP CMOS Image Sensor
++
++maintainers:
++  - TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
++
++description: |
++  The OmniVision OV02B10 is a 1/5-inch 1600x1200 (2 megapixel) UXGA CMOS
++  image sensor programmable over I2C (7-bit address 0x3c) with 10-bit Raw
++  Bayer output over a 1-lane MIPI CSI-2 D-PHY interface from a 24 MHz
++  external master clock.
++
++allOf:
++  - $ref: /schemas/media/video-interface-devices.yaml#
++
++properties:
++  compatible:
++    const: omnivision,ov02b10
++
++  reg:
++    const: 0x3c
++
++  clocks:
++    description: External 24 MHz sensor master clock (XVCLK).
++    maxItems: 1
++
++  clock-names:
++    const: xvclk
++
++  avdd-supply:
++    description: Analog circuit voltage supply (2.8 V).
++
++  dovdd-supply:
++    description: Digital I/O voltage supply (1.8 V).
++
++  dvdd-supply:
++    description: Digital core voltage supply (1.2 V, optional when internal).
++
++  reset-gpios:
++    description: Active-low hardware reset GPIO descriptor.
++    maxItems: 1
++
++  powerdown-gpios:
++    description: Active-low powerdown / standby GPIO descriptor.
++    maxItems: 1
++
++  port:
++    $ref: /schemas/graph.yaml#/$defs/port-base
++    additionalProperties: false
++
++    properties:
++      endpoint:
++        $ref: /schemas/media/video-interfaces.yaml#
++        unevaluatedProperties: false
++
++        properties:
++          data-lanes:
++            items:
++              - const: 1
++          link-frequencies: true
++
++        required:
++          - data-lanes
++          - link-frequencies
++
++required:
++  - compatible
++  - reg
++  - clocks
++  - port
++
++unevaluatedProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/gpio/gpio.h>
++
++    i2c {
++        #address-cells = <1>;
++        #size-cells = <0>;
++
++        camera@3c {
++            compatible = "omnivision,ov02b10";
++            reg = <0x3c>;
++            clocks = <&seninf>;
++            clock-names = "xvclk";
++            avdd-supply = <&mt6323_vcama_reg>;
++            dovdd-supply = <&mt6323_vcamio_reg>;
++            reset-gpios = <&pio 22 GPIO_ACTIVE_LOW>;
++            powerdown-gpios = <&pio 23 GPIO_ACTIVE_LOW>;
++
++            port {
++                ov02b10_ep: endpoint {
++                    remote-endpoint = <&seninf_csi0_in>;
++                    data-lanes = <1>;
++                    link-frequencies = /bits/ 64 <330000000>;
++                };
++            };
++        };
++    };
++...
+diff --git a/Documentation/devicetree/bindings/media/i2c/omnivision,ov9734.yaml b/Documentation/devicetree/bindings/media/i2c/omnivision,ov9734.yaml
+new file mode 100644
+--- /dev/null
++++ b/Documentation/devicetree/bindings/media/i2c/omnivision,ov9734.yaml
+@@ -0,0 +1,116 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/media/i2c/omnivision,ov9734.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: OmniVision OV9734 1MP HD CMOS Image Sensor
++
++maintainers:
++  - TECHO5 Mainline <28571744+HuskerMinion@users.noreply.github.com>
++
++description: |
++  The OmniVision OV9734 is a 1/9-inch 720p HD CMOS image sensor programmable
++  over I2C (7-bit address 0x36) with 10-bit Raw Bayer output over a 1-lane
++  MIPI CSI-2 D-PHY interface at 360 Mbps/lane (180 MHz link frequency) from
++  either a 19.2 MHz or 24 MHz external master clock.
++
++allOf:
++  - $ref: /schemas/media/video-interface-devices.yaml#
++
++properties:
++  compatible:
++    const: omnivision,ov9734
++
++  reg:
++    const: 0x36
++
++  clocks:
++    description: External sensor master clock (XVCLK, 19.2 MHz or 24 MHz).
++    maxItems: 1
++
++  clock-names:
++    const: xvclk
++
++  clock-frequency:
++    description: External master clock frequency in Hz when fixed.
++    enum: [19200000, 24000000]
++
++  avdd-supply:
++    description: Analog circuit voltage supply (2.8 V).
++
++  dovdd-supply:
++    description: Digital I/O voltage supply (1.8 V).
++
++  dvdd-supply:
++    description: Digital core voltage supply (1.2 V).
++
++  reset-gpios:
++    description: Active-low hardware reset GPIO descriptor.
++    maxItems: 1
++
++  powerdown-gpios:
++    description: Active-low powerdown / XSHUTDOWN GPIO descriptor.
++    maxItems: 1
++
++  port:
++    $ref: /schemas/graph.yaml#/$defs/port-base
++    additionalProperties: false
++
++    properties:
++      endpoint:
++        $ref: /schemas/media/video-interfaces.yaml#
++        unevaluatedProperties: false
++
++        properties:
++          data-lanes:
++            items:
++              - const: 1
++          link-frequencies: true
++
++        required:
++          - data-lanes
++          - link-frequencies
++
++required:
++  - compatible
++  - reg
++  - port
++
++anyOf:
++  - required:
++      - clocks
++  - required:
++      - clock-frequency
++
++unevaluatedProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/gpio/gpio.h>
++
++    i2c {
++        #address-cells = <1>;
++        #size-cells = <0>;
++
++        camera@36 {
++            compatible = "omnivision,ov9734";
++            reg = <0x36>;
++            clocks = <&seninf>;
++            clock-names = "xvclk";
++            avdd-supply = <&mt6323_vcama_reg>;
++            dovdd-supply = <&mt6323_vcamio_reg>;
++            dvdd-supply = <&mt6323_vgp2_reg>;
++            reset-gpios = <&pio 22 GPIO_ACTIVE_LOW>;
++            powerdown-gpios = <&pio 23 GPIO_ACTIVE_LOW>;
++
++            port {
++                ov9734_ep: endpoint {
++                    remote-endpoint = <&seninf_csi0_in>;
++                    data-lanes = <1>;
++                    link-frequencies = /bits/ 64 <180000000>;
++                };
++            };
++        };
++    };
++...
