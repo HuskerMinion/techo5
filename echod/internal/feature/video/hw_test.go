@@ -370,6 +370,36 @@ func TestParamNALs(t *testing.T) {
 	}
 }
 
+// The picture's queue holds ten seconds, by the frame rate, and no more than its share of memory; one that
+// does not say its rates is given what a 1080p film may need. A video with no sound has nothing to wait for.
+func TestThePicturesQueue(t *testing.T) {
+	for _, tc := range []struct {
+		fps  float64
+		rate int
+		want int
+	}{
+		{24, 5_000_000, 240},
+		{59.94, 5_000_000, 600},
+		{24, 80_000_000, 61},
+		{24, 0, 240},
+		{30, 0, 300},
+		{0, 0, 600},
+		{1, 900_000_000, 8},
+	} {
+		if got := pictureQueue(Info{FPS: tc.fps, BitRate: tc.rate}); got != tc.want {
+			t.Errorf("at %v frames and %d bits a second: %d pictures, want %d", tc.fps, tc.rate, got, tc.want)
+		}
+	}
+	d := Decoding{URL: "http://198.51.100.20/a.ts", Info: Info{VideoCodec: "h264", FPS: 24, BitRate: 5_000_000}}
+	if a := strings.Join(DemuxArgs(d), " "); !strings.Contains(a, "-dn -thread_queue_size 240 -c:v copy") {
+		t.Errorf("no queue for the picture in %s", a)
+	}
+	d.Info.AudioIndex = -1
+	if a := strings.Join(DemuxArgs(d), " "); strings.Contains(a, "-thread_queue_size") {
+		t.Errorf("a queue with no sound to wait for in %s", a)
+	}
+}
+
 func TestDemuxArgs(t *testing.T) {
 	d := Decoding{URL: "http://198.51.100.20/a.mp4", Info: Info{VideoCodec: "hevc", VideoIndex: 0, AudioIndex: 0}, Start: 90 * time.Second}
 	a := strings.Join(DemuxArgs(d), " ")
