@@ -15,6 +15,17 @@ import (
 // quiet captures have ch7/ch8 bit-exact zero, while a tone on the speaker appears coherently on
 // ch7/ch8 and acoustically on the microphones. The array accepts 7 microphones averaged for wake /
 // AEC, with the same layout as the Dot 2's seven-mic ring.
+//
+// The loopback is not the speaker, though: it is the card's first slot alone, which is the tweeter.
+// Measured on the unit (2027-01-01) with a tone on each of the six playback channels in turn, only
+// channel 1 reached ch7/ch8, bit exact: ch7 is every third 48 kHz sample of it (no filter before the
+// FPGA takes it to 16 kHz), ch8 the sample after, and the low byte is the top byte of channel 0. The
+// mids and the woofer, where the wake word and most of the echo are, are not in it, and what the
+// tweeter is sent above 8 kHz folds back under it. With known driver feeds played on the unit, the
+// best any 2048-tap filter did from that loopback was 0.4 dB on music-like noise, where the sum of the
+// driver slots (speaker.downmixRef) gave 17 to 18 dB. So octave takes the software reference
+// (lib/echoref) in ch7/ch8, as the Show 5 and radar do for their own reasons (softref_cronos.go), and
+// the loopback goes unused.
 const (
 	Channels      = 9
 	CaptureDevice = 1
@@ -36,8 +47,10 @@ const (
 	CancelOnMix = true
 )
 
-// boardReferenceFollows reports whether a silent reference means a silent speaker. On octave the
-// loopback is the card's own digital copy in the same capture frame, so it does.
+// boardReferenceFollows reports whether a silent reference means a silent speaker: only where the
+// reference is the card's own loopback, which octave keeps just for a capture that cannot be placed in
+// time (openDevice). The software reference it otherwise runs on is what the daemon sent, not what the
+// card played.
 func boardReferenceFollows() bool { return !echoref.InUse() }
 
 // adcs is unused on octave (routeInputsOctave writes the ADC5140 controls directly), but gain.go
@@ -56,13 +69,21 @@ const vendorBeamformerSkipped = false
 // resetsOnMute is false: the mute latch leaves the ADC5140 path alone.
 func resetsOnMute() bool { return false }
 
-// openDevice opens the FPGA capture, which already carries the microphones and loopback together.
+// openDevice opens the FPGA capture with the software reference written over its loopback channels
+// (see the top of this file for why). withSoftRef is not used: in dot builds it engages on radar only,
+// and left octave on the tweeter-only loopback.
 func openDevice() (capture, error) {
 	c, err := openPlain()
 	if err != nil {
 		return nil, err
 	}
-	return withSoftRef(c), nil
+	d, ok := c.(delayedCapture)
+	if !ok || Refs != 2 {
+		return c, nil
+	}
+	echoref.Use(true)
+	echoref.Rejoin()
+	return &softRefCapture{delayedCapture: d, clock: echoref.NewClock(Rate)}, nil
 }
 
 func init() { routeInputsHook = routeInputsOctave }

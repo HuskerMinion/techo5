@@ -109,9 +109,6 @@ func Cupcake() bool { return Board == boardCupcake }
 
 // Crumpet is whether this is the Echo Dot 3rd gen's 2019 refresh: the Dot 3's hardware on NAND.
 func Crumpet() bool { return Board == boardCrumpet }
-// Octave is whether this is the Echo Studio (1st gen): MT8516 with Amazon's 4.4 kernel, a
-// seven-microphone FPGA capture path and an LP5036 ring.
-func Octave() bool { return Board == boardOctave }
 
 func boardInfo(board string) (string, string, string) {
 	switch board {
