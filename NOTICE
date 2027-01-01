@@ -149,10 +149,15 @@ echod (dependency, vendored in part)
   Unpacks Fire OS update files. Only the decoder of v1.3.0 is kept, in echod/third_party/brotlidec, its
   code unchanged and its license in that directory's LICENSE.
 
-echod (dependency)
+echod (dependency, vendored and changed)
   github.com/emiago/diago — Mozilla Public License 2.0
-  SIP calls and their media (feature/phone). Used unmodified; its source is at
-  https://github.com/emiago/diago, as the license requires for the binaries that include it.
+  SIP calls and their media (feature/phone). Kept in echod/third_party/diago: the upstream module at
+  v0.32.0 without its examples, test data and tests, its license in that directory's LICENSE.txt. One
+  change, marked "techo5:" in media/media_session.go: MediaSession.Fork keeps the SDES-SRTP state, as
+  upstream does from v0.42.0, so an SRTP call that gets early media is not dropped when it is
+  answered; media/fork_srtp_test.go tests it. Upstream's source is at https://github.com/emiago/diago,
+  and the changed files are in this repository, as the license requires for the binaries that
+  include it.
 
 echod (dependency)
   github.com/emiago/sipgo — BSD 2-Clause License
