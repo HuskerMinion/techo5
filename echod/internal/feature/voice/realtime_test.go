@@ -633,14 +633,14 @@ func TestAStartForAStoppedTurnOpensNothing(t *testing.T) {
 	g := newRTRig(t)
 	gen := g.r.generation()
 	_ = g.r.Stop() // the turn ended, its start still queued
-	_ = g.r.startFrom(gen)
+	_ = g.r.startFrom(gen, "")
 	select {
 	case <-g.dialed:
 		t.Fatal("a session was opened for a turn already over")
 	case <-time.After(100 * time.Millisecond):
 	}
 	// The next turn's start opens one.
-	_ = g.r.startFrom(g.r.generation())
+	_ = g.r.startFrom(g.r.generation(), "")
 	g.waitDial(t)
 }
 

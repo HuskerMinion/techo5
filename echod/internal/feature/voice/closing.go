@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // closings are what somebody says to end a conversation (#510). Said as the whole of a turn, the reply
@@ -58,6 +59,51 @@ func closingPhrase(text string) bool {
 		}
 	}
 	return false
+}
+
+// stopAlone is whether text is only somebody saying stop, in any of the languages a ring is stopped in
+// (stopVocabs): "stop", "Stopp", "aus", "basta", to the wake word's name (phrase) or not. Whatever there was to
+// stop, there is nothing to listen on for after it.
+//
+// Nothing may be with it: "Licht aus", "turn it off" and "stop the music" are requests, with more to come perhaps,
+// and some of the words mean something else in a sentence ("para mañana"). Let go are a first word that is the end
+// of the wake word (wakeEnd), which is how one cut short is written down ("ne? Stopp"), and a single letter at the
+// end, a noise written down ("aus M."). Any other short word is what the stop is for: "TV off", "PC ausschalten".
+// Where the wake word is said again, what counts is what follows it: "It has started. Hey Jarvis, stop". A wake
+// word of a single word is not looked for there, since it may be a word of the request ("den Computer aus").
+//
+// It is no closingExact: a question asked back to a stop ("Which timer?") is still listened for.
+func stopAlone(text, phrase string) bool {
+	name, words := stopSplit(phrase), stopSplit(text)
+	for i := len(words) - len(name) - 1; i >= 0 && len(name) > 1; i-- {
+		if slices.Equal(words[i:i+len(name)], name) {
+			words = words[i+len(name):]
+			break
+		}
+	}
+	words = slices.DeleteFunc(words, func(w string) bool { return slices.Contains(name, w) })
+	if n := len(words); n > 1 && utf8.RuneCountInString(words[n-1]) == 1 {
+		words = words[:n-1]
+	}
+	if len(words) > 1 && wakeEnd(words[0], name) {
+		words = words[1:]
+	}
+	if len(words) == 0 {
+		return false
+	}
+	return slices.ContainsFunc(stopVocabs, func(v stopVocab) bool {
+		return !slices.ContainsFunc(words, func(w string) bool { return !v.asks[w] })
+	})
+}
+
+// wakeEnd is whether w is the last one or two letters of the wake word, whose words name is. An "a" and an "e" are
+// the same there, where neither is stressed: the end of "Hey Luna" was written down as "ne".
+func wakeEnd(w string, name []string) bool {
+	if len(name) == 0 || utf8.RuneCountInString(w) > 2 {
+		return false
+	}
+	same := strings.NewReplacer("e", "a")
+	return strings.HasSuffix(same.Replace(name[len(name)-1]), same.Replace(w))
 }
 
 // closingExact is whether text is one of the closing phrases and nothing else: no filler, no name.

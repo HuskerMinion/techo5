@@ -1993,7 +1993,9 @@ word, the setup page has the same under **Voice**, **Listening after an answer**
 To end the conversation sooner, say only "thank you", "that's all", "never mind" or "goodbye" (or the
 same in the screen's other languages). The answer to it is the last thing said, and the device stops
 listening, even after a question. Said with more, like "thanks, and what time is it?", it's an
-ordinary turn.
+ordinary turn. Only "stop" or "off" ends it too, in any language a ringing alarm is stopped in, unless the
+answer is a question ("Which timer?"). Realtime voice says nothing to it: the conversation is over at once.
+"Stop the music" and "turn it off" are ordinary turns.
 
 **The stop word.** Say "stop", with no wake word, while the device is making a sound: it stops a
 ringing alarm or timer, an answer, an announcement or the music, and it ends a video playing on the

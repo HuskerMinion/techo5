@@ -407,7 +407,7 @@ func TestOpenAINothingHeard(t *testing.T) {
 }
 
 // Gemini's words come a few letters at a time, some after the answer has begun: they are said as one
-// Heard at the end of the turn.
+// Heard at the end of the turn. The answer's audio brings what there is of them until then.
 func TestGeminiHeardInPieces(t *testing.T) {
 	cd, _ := codecFor(Gemini)
 	var evs []Event
@@ -421,7 +421,7 @@ func TestGeminiHeardInPieces(t *testing.T) {
 	cd.read([]byte(`{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AAAAAA=="}}]}}}`), emit)
 	cd.read([]byte(`{"serverContent":{"inputTranscription":{"text":" Today"}}}`), emit)
 	cd.read([]byte(`{"serverContent":{"turnComplete":true}}`), emit)
-	if kinds(evs) != "audio,heard,done" || evs[1].Text != "How are you? Today" {
+	if kinds(evs) != "audio,heard,done" || evs[0].Text != "How are you?" || evs[1].Text != "How are you? Today" {
 		t.Fatalf("%s %+v", kinds(evs), evs)
 	}
 	// Words heard and no answer: said at the end of the turn.

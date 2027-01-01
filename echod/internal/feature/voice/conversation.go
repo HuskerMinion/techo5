@@ -122,6 +122,7 @@ const (
 	evChimeFallback                   // held wake sound waited long enough for Voice Support; play it now (#954)
 	evLonger                          // an add-on's answer asks for longer listening (longer.go)
 	evLongerHeard                     // somebody has begun to speak in it
+	evStopped                         // only a stop was said to realtime voice, which has nothing to answer
 	evLive                            // something changed in an add-on's live turn (live.go)
 )
 
@@ -974,7 +975,9 @@ func (c *conversation) turnEvent(e event) {
 		// "thanks... and turn on the lights" is not a goodbye.
 		if e.text != "" {
 			c.saidAt = c.now()
-			c.closing, c.closingExact = closingPhrase(e.text), closingExact(e.text)
+			phrase, _ := c.phraseFor(c.slot)
+			c.closing = closingPhrase(e.text) || stopAlone(e.text, phrase)
+			c.closingExact = closingExact(e.text)
 		}
 		if e.text != "" {
 			slog.Info("heard", "slot", c.slot+1, "text", activity.Said(e.text))
@@ -1233,6 +1236,19 @@ func (c *conversation) turnEvent(e event) {
 			}
 			c.idle("ended", activity.Answered)
 		}
+
+	case evStopped:
+		// "Stop", "aus": over, with nothing said and no listening after it. Whatever else a stop is for (a
+		// ring, a video) has been seen to as it was heard.
+		if c.phase == phaseIdle {
+			return
+		}
+		slog.Info("heard only a stop; the conversation is over", "slot", c.slot+1)
+		c.clearPending()
+		if c.phase == phaseReplying {
+			c.sound.Silence() // what was said before the words came: nothing else gives the speaker back
+		}
+		c.idle("stopped", activity.Answered)
 
 	case evPending:
 		c.startPending()
@@ -1732,7 +1748,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			} else {
 				// Stopped at once, not through the queue: a start still queued when the turn ends is refused.
 				gen := rt.generation()
-				c.send("start", func() error { return rt.startFrom(gen) })
+				c.send("start", func() error { return rt.startFrom(gen, phrase) })
 			}
 		} else if h, ok := be.(ha); ok && wantWake {
 			conn, want := c.wakeAudioSub()

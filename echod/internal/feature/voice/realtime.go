@@ -110,6 +110,10 @@ const (
 	maxToolSchema      = 4 << 10
 	maxToolResult      = 32 << 10
 
+	// heldSeconds is how much of an answer to what may be only a stop is held back for more words to come
+	// (rtTurn.held).
+	heldSeconds = 1
+
 	// addonLate is how long an add-on's command is waited for in the background, once haToolWait has passed.
 	addonLate = 60 * time.Second
 
@@ -197,7 +201,8 @@ type rtBackend struct {
 	turn    *rtTurn // the open turn, or none
 	gen     int     // which turn's events are wanted
 	preroll []int16
-	ended   bool // the speaker finished before the session was open
+	ended   bool   // the speaker finished before the session was open
+	phrase  string // the wake word the turn was opened with, which a stop may be said to (stopAlone)
 
 	// mem is the last exchanges, oldest first, for the next wake word's session (realtime_memory.go):
 	// the last ended at memAt, under the settings memFor. memDrop lets them go when their time is up, if
@@ -258,6 +263,15 @@ type rtTurn struct {
 	// heard is whether what was said has been posted, and again whether the refused session had posted it, so
 	// this one's first is the same said twice. Only the pump touches them.
 	heard, again bool
+	// words is what was heard, and whole whether that is all of it: Gemini writes it down as it goes, and is
+	// still at it when its answer begins. phrase is the wake word's. Only the pump touches them, as held.
+	words, phrase string
+	whole         bool
+	// answered is whether an answer has ended in this session, so that what is heard may be late (overdue).
+	answered bool
+	// held is the answer to what is only a stop so far ("stop", "aus"), kept from being spoken: said to one,
+	// "What should I turn off?" is the opposite of what was asked for. More words let it go.
+	held []int16
 	// under is realtime voice's settings as the turn was opened (settingsOf): what it remembers is kept
 	// under them. Not cfg, which has no model in a session that stands in for a refused one.
 	under memSettings
@@ -271,6 +285,9 @@ type rtTurn struct {
 	// from then on is the next exchange's.
 	asked bool
 }
+
+// stopped is whether what was heard is only a stop, as far as it is known.
+func (t *rtTurn) stopped() bool { return stopAlone(t.words, t.phrase) }
 
 type rtSession interface {
 	StartOfSpeech() error
@@ -314,7 +331,7 @@ func (r *rtBackend) Ready() bool {
 
 // Start opens a turn: a session of its own, opened meanwhile, with what is said until it is open kept to
 // send then.
-func (r *rtBackend) Start(string) error { return r.startFrom(-1) }
+func (r *rtBackend) Start(phrase string) error { return r.startFrom(-1, phrase) }
 
 // generation is the turn now, for startFrom.
 func (r *rtBackend) generation() int {
@@ -326,7 +343,7 @@ func (r *rtBackend) generation() int {
 // startFrom is Start for a turn opened at generation gen (any, for less than none): the conversation
 // queues the start while it stops a turn at once (Stop), and a turn stopped before its start ran opens
 // nothing, where it would hold a session open, its minutes counted, until the turn's time ran out.
-func (r *rtBackend) startFrom(gen int) error {
+func (r *rtBackend) startFrom(gen int, phrase string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if gen >= 0 && gen != r.gen {
@@ -335,9 +352,9 @@ func (r *rtBackend) startFrom(gen int) error {
 	}
 	r.closeLocked()
 	r.gen++
-	r.preroll, r.ended = nil, false
+	r.preroll, r.ended, r.phrase = nil, false, phrase
 	opening := r.gen
-	safe.Go("realtime open", func() { r.open(opening) })
+	safe.Go("realtime open", func() { r.open(opening, phrase) })
 	return nil
 }
 
@@ -363,8 +380,9 @@ func (r *rtBackend) resume(gen int) error {
 		t.send.Unlock()
 		return err
 	}
+	phrase := r.phrase
 	r.mu.Unlock()
-	return r.startFrom(gen)
+	return r.startFrom(gen, phrase)
 }
 
 // remaining is how long the open session may still run, zero with none.
@@ -378,13 +396,14 @@ func (r *rtBackend) remaining() time.Duration {
 }
 
 // open gathers turn gen's tools and opens its session.
-func (r *rtBackend) open(gen int) {
+func (r *rtBackend) open(gen int, phrase string) {
 	rc := config.Get().Realtime
 	var gate ToolGate
 	if newGate != nil {
 		gate = newGate()
 	}
-	t := &rtTurn{gen: gen, gate: gate, tools: map[string]mcp.Tool{}, token: rc.MCPToken, under: settingsOf(rc)}
+	t := &rtTurn{gen: gen, gate: gate, tools: map[string]mcp.Tool{}, token: rc.MCPToken, under: settingsOf(rc),
+		phrase: phrase}
 	if len(rc.HouseTools) > 0 {
 		t.house = make(map[string]bool, len(rc.HouseTools))
 		for _, name := range rc.HouseTools {
@@ -521,7 +540,8 @@ func (r *rtBackend) instead(t *rtTurn, err error) bool {
 	r.mu.Unlock()
 
 	own := &rtTurn{gen: t.gen, gate: t.gate, tools: t.tools, token: t.token, house: t.house, cfg: t.cfg,
-		told: t.told, refused: t.cfg.Model, again: t.heard, under: t.under, readBefore: t.readBefore}
+		told: t.told, refused: t.cfg.Model, again: t.heard, under: t.under, readBefore: t.readBefore,
+		phrase: t.phrase}
 	own.cfg.Model = ""
 	own.ex.heard = t.ex.heard // its own first transcript is the same said twice, and may not come
 	slog.Warn("realtime: the provider refused the chosen model, trying its own",
@@ -716,6 +736,9 @@ func (r *rtBackend) pump(t *rtTurn) {
 		switch e.Kind {
 		case realtime.Heard:
 			slog.Info("realtime: heard", "text", activity.Said(e.Text))
+			if !r.overdue(t) {
+				t.words, t.whole = e.Text, true
+			}
 			r.hears(t, e.Text)
 			if t.again {
 				t.again = false
@@ -739,6 +762,19 @@ func (r *rtBackend) pump(t *rtTurn) {
 			t.saying.WriteString(e.Text)
 			r.mu.Unlock()
 		case realtime.Audio:
+			if e.Text != "" {
+				t.words = e.Text
+			}
+			// A stop comes before a repeat: its answer is not spoken, said again or not.
+			if t.stopped() {
+				t.held = append(t.held, t.voice(e.PCM, e.Rate)...)
+				if t.whole || len(t.held) >= heldSeconds*t.to {
+					r.over(t)
+					return
+				}
+				continue
+			}
+			r.letGo(t)
 			if r.holdAudio(t, e.PCM, e.Rate) {
 				continue
 			}
@@ -765,6 +801,10 @@ func (r *rtBackend) pump(t *rtTurn) {
 			if e.Kind == realtime.Interrupt {
 				t.repeat = nil // the answer held was taken back
 			}
+			if len(t.held) > 0 && t.stopped() {
+				r.over(t)
+				return
+			}
 			r.finish(t)
 		case realtime.Failed:
 			if r.instead(t, e.Err) {
@@ -781,12 +821,45 @@ func (r *rtBackend) pump(t *rtTurn) {
 	}
 }
 
+// overdue is whether a transcript that comes now is of the exchange that has just been answered: OpenAI's can come
+// after its answer. Until speech ends again it is not the next one's, as in hears: a "stop" among them says nothing
+// of the follow-up.
+func (r *rtBackend) overdue(t *rtTurn) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return t.answered && !t.asked
+}
+
+// letGo has what was held of the answer spoken.
+func (r *rtBackend) letGo(t *rtTurn) {
+	if len(t.held) == 0 {
+		return
+	}
+	if t.repeat != nil {
+		r.letOut(t) // held before it
+	}
+	r.speak(t, t.held)
+	t.held = nil
+}
+
+// over ends a turn, and the conversation with it, that was only a stop: the answer is not spoken. What the
+// model did about it before it spoke (stopped the music, a timer) is done. The conversation closes the session.
+func (r *rtBackend) over(t *rtTurn) {
+	if !t.whole && !t.again {
+		slog.Info("realtime: heard", "text", activity.Said(t.words))
+		r.postFor(t, event{kind: evHeard, text: t.words})
+	}
+	r.postFor(t, event{kind: evStopped})
+}
+
 // finish is an answer done: its words, and its end. The conversation ends the turn, and the session with
 // it.
 func (r *rtBackend) finish(t *rtTurn) {
 	t.again = false // what is heard from here on is a follow-up
 	r.settle(t)
 	t.looked = false
+	t.words, t.whole, t.answered = "", false, true
+	r.letGo(t)
 	r.speak(t, t.voiceEnd())
 	r.mu.Lock()
 	said := strings.TrimSpace(t.saying.String())
