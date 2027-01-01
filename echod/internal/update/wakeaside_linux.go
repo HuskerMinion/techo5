@@ -23,7 +23,7 @@ type WakeFiles struct {
 	SetAside func(ctx context.Context) (putBack func() error, err error)
 	// Away is whether the files are in memory, or not yet back in their place.
 	Away func() bool
-	// Recover puts back what is Away, where it can.
+	// Recover puts back what is Away, where it can, and removes what an unfinished try left.
 	Recover func()
 }
 
@@ -35,6 +35,8 @@ var errWakeAside = errors.New("update: Amazon's wake files are not back on the s
 var (
 	asideMu  sync.Mutex
 	asideNow *asideRun
+	// asideShut is set once a restart has begun: nothing is set aside any more.
+	asideShut bool
 )
 
 type asideRun struct {
@@ -43,14 +45,18 @@ type asideRun struct {
 	done    chan struct{}
 }
 
-// beginAside is the context an install builds under while the wake files are in memory.
-func beginAside(ctx context.Context) (context.Context, *asideRun) {
+// beginAside is the context an install sets the wake files aside and builds under, begun before the first of
+// them moves. It is refused once a restart has begun.
+func beginAside(ctx context.Context) (context.Context, *asideRun, error) {
+	asideMu.Lock()
+	defer asideMu.Unlock()
+	if asideShut {
+		return ctx, nil, fmt.Errorf("%w: the device is restarting", errWakeAside)
+	}
 	ctx, stop := context.WithCancel(ctx)
 	r := &asideRun{stop: stop, done: make(chan struct{})}
-	asideMu.Lock()
 	asideNow = r
-	asideMu.Unlock()
-	return ctx, r
+	return ctx, r, nil
 }
 
 // end says the files are back, or as far back as the install could bring them, and whether a restart had
@@ -67,13 +73,14 @@ func (r *asideRun) end() (stopped bool) {
 
 // FinishWakeAside is called before the device restarts or the daemon ends: an install that has the wake
 // files in memory is ended, and waited for until they are back on the store, at most wakeFinishWait.
-// Nothing is done, or waited for, at any other time.
+// Nothing is waited for at any other time. No install sets them aside after it.
 func FinishWakeAside() {
 	w := TheWakeFiles
 	if !wakeAsideBoard || w == nil {
 		return
 	}
 	asideMu.Lock()
+	asideShut = true
 	r := asideNow
 	if r != nil {
 		r.stopped = true
@@ -96,13 +103,12 @@ func FinishWakeAside() {
 // so a daemon that ends never leaves one half done.
 var homeMu sync.Mutex
 
-// home brings the files back where they are away and no install has them, and reports whether they are back.
+// home brings the files back where they are away and no install has them, clears what a try that was cut off
+// left, and reports whether they are back.
 func (w *WakeFiles) home() bool {
 	homeMu.Lock()
 	defer homeMu.Unlock()
-	if w.Away() {
-		w.Recover()
-	}
+	w.Recover()
 	return !w.Away()
 }
 

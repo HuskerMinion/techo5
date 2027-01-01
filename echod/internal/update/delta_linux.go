@@ -216,18 +216,25 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 				blobs = max(blobs, s.Length)
 			}
 		}
-		back, takes, aerr := setWakeAside(ctx, free, deltaNeed(slotsDir, plan, spool), sp, blobs)
-		if errors.Is(aerr, errWakeAside) {
-			recoverLater()
+		runCtx, run, aerr := beginAside(ctx)
+		if aerr != nil {
 			return aerr
 		}
+		back, takes, aerr := setWakeAside(runCtx, free, deltaNeed(slotsDir, plan, spool), sp, blobs)
 		if aerr != nil {
+			stopped := run.end()
+			run.stop()
+			if errors.Is(aerr, errWakeAside) {
+				recoverLater()
+				return aerr
+			}
+			if stopped {
+				return fmt.Errorf("%w: the device is restarting", errWakeAside)
+			}
 			slog.Info("update: no room made by setting Amazon's wake files aside", "why", aerr)
 			return roomHint(err)
 		}
-		putBack, wake = back, takes
-		var run *asideRun
-		ctx, run = beginAside(ctx)
+		ctx, putBack, wake = runCtx, back, takes
 		// However this ends, the files go back to the flash. Registered before the build's own clean-up, so
 		// on a failure what was built is gone by then, and its room given back (syncAll).
 		defer func() {

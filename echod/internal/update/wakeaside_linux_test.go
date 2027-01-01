@@ -39,6 +39,7 @@ type wakeRig struct {
 	backs   int
 	backErr error
 	atBack  func()
+	atAside func()
 
 	recovers  int
 	recoverOK bool
@@ -50,6 +51,7 @@ func newWakeRig(t *testing.T, aside int64) *wakeRig {
 	w := &wakeRig{deltaRig: newDeltaRig(t, "v1.0.41")}
 	dir := filepath.Join(w.root, "vendor-wake")
 	set(t, &wakeAsideBoard, true)
+	set(t, &asideShut, false)
 	set(t, &flashEstimate, func(string) int64 { return 1 << 30 })
 	set(t, &memAvailable, func() int64 { return 1 << 30 })
 	set(t, &freeAt, func(string) int64 {
@@ -71,7 +73,13 @@ func newWakeRig(t *testing.T, aside int64) *wakeRig {
 				w.away = false
 			}
 		},
-		SetAside: func(context.Context) (func() error, error) {
+		SetAside: func(ctx context.Context) (func() error, error) {
+			if w.atAside != nil {
+				w.atAside()
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			w.asides++
 			w.away = true
 			return func() error {
@@ -204,7 +212,6 @@ func TestNothingRebootsWhileTheWakeFilesAreInMemory(t *testing.T) {
 
 func TestARestartWaitsForTheWakeFiles(t *testing.T) {
 	w := newWakeRig(t, 1<<32)
-	FinishWakeAside() // nothing under way: nothing waited for
 	restarted := make(chan bool)
 	w.atBack = func() {
 		w.atBack = nil
@@ -232,5 +239,51 @@ func TestARestartWaitsForTheWakeFiles(t *testing.T) {
 	}
 	if got := w.calls(); got != "" {
 		t.Errorf("slotctl was asked %q", got)
+	}
+}
+
+func TestARestartWhileTheWakeFilesAreBeingSetAside(t *testing.T) {
+	w := newWakeRig(t, 1<<32)
+	restarted := make(chan bool, 1)
+	w.atAside = func() {
+		go func() {
+			FinishWakeAside()
+			restarted <- w.away
+		}()
+		for stopped := false; !stopped; time.Sleep(time.Millisecond) {
+			asideMu.Lock()
+			stopped = asideNow != nil && asideNow.stopped
+			asideMu.Unlock()
+		}
+		select {
+		case <-restarted:
+			t.Error("restarted while the files were moving")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	if err := installRootfs(context.Background(), w.m, nil, nil); !errors.Is(err, errWakeAside) {
+		t.Errorf("the update went on: %v", err)
+	}
+	if <-restarted || w.asides != 0 || w.calls() != "" {
+		t.Errorf("set aside %d times, slotctl %q", w.asides, w.calls())
+	}
+}
+
+func TestNothingIsSetAsideOnceARestartHasBegun(t *testing.T) {
+	w := newWakeRig(t, 1<<32)
+	FinishWakeAside()
+	if err := installRootfs(context.Background(), w.m, nil, nil); !errors.Is(err, errWakeAside) {
+		t.Errorf("the update went on: %v", err)
+	}
+	if w.asides != 0 {
+		t.Error("set aside")
+	}
+}
+
+// What a try that was cut off left is cleared at the start, also where the files themselves are in place.
+func TestTheStartAsksForACleanUpEvenWithTheFilesInPlace(t *testing.T) {
+	w := newWakeRig(t, 1<<32)
+	if recoverWakeAside(); w.recovers != 1 {
+		t.Errorf("asked %d times, want once", w.recovers)
 	}
 }

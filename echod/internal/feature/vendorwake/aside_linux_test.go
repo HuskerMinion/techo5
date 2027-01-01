@@ -176,6 +176,20 @@ func TestWakeFilesAreNotSetAsideWhereTheyCannotBe(t *testing.T) {
 			t.Error("the files changed")
 		}
 	})
+	t.Run("a restart comes as it is done", func(t *testing.T) {
+		store := asideStore(t)
+		before := tree(t, StoreFilesDir(store))
+		ctx, cancel := context.WithCancel(context.Background())
+		over := mountOver
+		defer func() { mountOver = over }()
+		mountOver = func(src, dst string) error { cancel(); return over(src, dst) }
+		if _, err := SetAside(ctx, store); !errors.Is(err, context.Canceled) {
+			t.Errorf("went on: %v", err)
+		}
+		if got := tree(t, StoreFilesDir(store)); got != before || IsAside(store) || mounted(asideDir) {
+			t.Error("the files are not as they were")
+		}
+	})
 	t.Run("the engine does not stop", func(t *testing.T) {
 		store := asideStore(t)
 		before := tree(t, StoreFilesDir(store))

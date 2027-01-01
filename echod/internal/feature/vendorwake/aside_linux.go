@@ -132,12 +132,19 @@ func SetAside(ctx context.Context, store string) (*Aside, error) {
 	if err := copyTree(ctx, dir, asideDir); err != nil {
 		return nil, fmt.Errorf("copying to memory: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := mountOver(asideDir, dir); err != nil {
 		return nil, fmt.Errorf("mounting the copy in memory: %w", err)
 	}
 	// The flash gives a file's room back only once nothing has it open: the engine goes first, and comes
 	// up again from the copy.
-	if err := restartEngines(engineStopWait); err != nil {
+	err = restartEngines(engineStopWait)
+	if err == nil {
+		err = ctx.Err() // the last moment nothing has gone from the flash yet
+	}
+	if err != nil {
 		unmount(dir)
 		restartEngines(engineStopWait)
 		return nil, err
