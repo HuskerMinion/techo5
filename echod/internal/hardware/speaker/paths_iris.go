@@ -61,7 +61,9 @@ const (
 const DRAMHold = ""
 const startFull = false
 
-var softRef = false
+// softRef: the microphones' echo reference is made from what the speaker sent (mic/device_iris.go).
+const softRef = true
+
 var openSequence []kctl
 
 const MediaService = "media"
