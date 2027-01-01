@@ -851,6 +851,8 @@ tmpfs /var/tmp tmpfs rw,relatime,size=16384k 0 0
 		detail             string
 	}{
 		"as on the unit":      {"crumpet", "ubi1:system_b", "ubi1:system_b", Pass, "a slot on ubifs"},
+		"with a clock":        {"doebrite", "ubi1:system_b", "ubi1:system_b", Pass, "a slot on ubifs"},
+		"clock, wrong slot":   {"doebrite", "ubi1:system_a", "ubi1:system_b", Fail, "/ source is ubi1:system_a"},
 		"another ubi device":  {"crumpet", "ubi0:system_b", "ubi0:system_b", Pass, "a slot on ubifs"},
 		"Fire OS's own slot":  {"crumpet", "ubi1:system_a", "ubi1:system_b", Fail, "/ source is ubi1:system_a"},
 		"store elsewhere":     {"crumpet", "ubi1:system_b", "ubi1:userdata", Fail, "/store source is ubi1:userdata"},

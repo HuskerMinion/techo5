@@ -142,6 +142,15 @@ var (
 			"(docs/install-crumpet.md). It installs the Dot afresh, so its settings and Wi-Fi are erased",
 		oneCopy: true,
 	}
+	// doebriteGuide: the Echo Dot 3rd gen with clock is laid out as the 2019 refresh without one is.
+	doebriteGuide = boardGuide{
+		doc:        "docs/install-doebrite.md",
+		inPlace:    "Updates",
+		techo5Only: "Room for updates",
+		newBootB: "run tools/install-doebrite.py in techo5-dot again, with the USB wires connected " +
+			"(docs/install-doebrite.md). It installs the Dot afresh, so its settings and Wi-Fi are erased",
+		oneCopy: true,
+	}
 	// churroGuide: the Echo Pop installs with its slots on volumes of their own (userdata and system_b),
 	// so its updates go to the other slot. No ramdisk of its own finishes an in-place install yet
 	// (slotctl inplace-apply on boot_b, /run/techo5/inplace), so one stops at the check for it, and there
@@ -165,6 +174,8 @@ func inPlaceGuide() boardGuide {
 		return churroGuide
 	case "-crumpet":
 		return crumpetGuide
+	case "-doebrite":
+		return doebriteGuide
 	case "-laser":
 		return laserGuide
 	}

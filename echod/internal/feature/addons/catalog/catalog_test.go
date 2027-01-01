@@ -356,6 +356,52 @@ func TestTheEchoPlus2RequiresBoards5(t *testing.T) {
 	}
 }
 
+// A version naming the Echo Dot 3rd gen with clock (doebrite) requires boards6, and a build that knows boards5 but not
+// boards6 or doebrite, as every release before it, skips that version rather than refusing the catalog.
+func TestTheDot3WithClockRequiresBoards6(t *testing.T) {
+	c := valid()
+	m := *c.Addons[0].Versions[0].Manifest
+	c.Addons[0].Versions[0].Manifest = &m
+	old := plexVersion("0.0.9")
+	old.MinTECHO5 = map[string]string{"dot": "v1.0.0"}
+	v := &c.Addons[0].Versions[0]
+	v.MinTECHO5 = map[string]string{"dot": "v1.0.0"}
+	v.Boards = []string{"lidar", "doebrite"}
+	v.Requires = v.uses()
+	if !slices.Contains(v.Requires, featureBoards6) || !slices.Contains(v.Requires, featureBoards5) {
+		t.Fatalf("uses() = %v, want boards5 and boards6 in it", v.Requires)
+	}
+	c.Addons[0].Versions = append(c.Addons[0].Versions, old)
+	b, _ := json.Marshal(c)
+	got, err := Parse(b)
+	if err != nil {
+		t.Fatalf("this build: %v", err)
+	}
+	if vs := got.Addons[0].Versions; len(vs) != 2 || vs[0].Version != v.Version {
+		t.Fatalf("this build read %+v, want %s and 0.0.9", vs, v.Version)
+	}
+	if ok, why := got.Addons[0].Versions[0].RunsOn(Device{Family: "dot", Board: "doebrite", Running: "v1.0.200", Arch: "arm64"}); !ok {
+		t.Errorf("on a doebrite: %s", why)
+	}
+
+	// A build from before: boards5 and its boards, not boards6 or doebrite.
+	saved, savedBoards := Features, Boards
+	defer func() { Features, Boards = saved, savedBoards }()
+	Features = slices.DeleteFunc(slices.Clone(saved), func(f string) bool { return f == featureBoards6 })
+	Boards = map[string][]string{
+		"show": savedBoards["show"],
+		"spot": savedBoards["spot"],
+		"dot":  slices.DeleteFunc(slices.Clone(savedBoards["dot"]), func(b string) bool { return b == "doebrite" }),
+	}
+	got, err = Parse(b)
+	if err != nil {
+		t.Fatalf("a build before boards6 refused the catalog: %v", err)
+	}
+	if len(got.Addons[0].Versions) != 1 || got.Addons[0].Versions[0].Version != "0.0.9" {
+		t.Errorf("a build before boards6 read %+v, want only 0.0.9", got.Addons[0].Versions)
+	}
+}
+
 // A port below 1024 is fine for an add-on that runs as root.
 func TestRootMayAskForALowPort(t *testing.T) {
 	if err := ValidPorts([]Port{{Proto: "udp", Port: 51, Why: "x"}}, true); err != nil {

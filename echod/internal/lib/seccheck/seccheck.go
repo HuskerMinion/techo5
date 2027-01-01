@@ -837,15 +837,15 @@ func slotctlRunning(env Env) bool {
 
 // isRawNANDUBIBoard reports whether board stores its slots and userdata on UBIFS over raw NAND
 // rather than ext4 on eMMC: the Echo Dot 4th gen (brownie), Echo Pop 1st gen (churro) and the Echo Dot
-// 3rd gen's 2019 refresh (crumpet).
+// 3rd gen's 2019 refresh (crumpet, or doebrite with a clock).
 func isRawNANDUBIBoard(board string) bool {
-	return board == "brownie" || board == "churro" || board == "crumpet"
+	return board == "brownie" || board == "churro" || board == "crumpet" || board == "doebrite"
 }
 
 // ubiRootSource is whether dev is a volume a raw-NAND UBI board's slots are mounted from, with the
 // ones it may be for a failure's text.
 func ubiRootSource(board, dev string) (want string, ok bool) {
-	if board == "crumpet" {
+	if board == "crumpet" || board == "doebrite" {
 		return crumpetSource(dev)
 	}
 	return "ubi0:userdata or ubi0:system_b", dev == "ubi0:userdata" || dev == "ubi0:system_b"
@@ -853,7 +853,7 @@ func ubiRootSource(board, dev string) (want string, ok bool) {
 
 // ubiStoreSource is ubiRootSource for the store.
 func ubiStoreSource(board, dev string) (want string, ok bool) {
-	if board == "crumpet" {
+	if board == "crumpet" || board == "doebrite" {
 		return crumpetSource(dev)
 	}
 	return "ubi0:userdata", dev == "ubi0:userdata"

@@ -21,7 +21,18 @@ const (
 	crumpetCredit = 85
 )
 
-func init() { inPlaceForCrumpet(layout.Crumpet()) }
+func init() {
+	inPlaceForCrumpet(layout.Crumpet())
+	inPlaceForDoebrite(layout.Doebrite())
+}
+
+// inPlaceForDoebrite is what differs on the one with a clock (doebrite), after inPlaceForCrumpet: it takes only a
+// release made for it, and has a guide and an installer of its own.
+func inPlaceForDoebrite(doebrite bool) {
+	if doebrite {
+		inPlaceSuffix, markedBoard = "-doebrite", "doebrite"
+	}
+}
 
 func inPlaceForCrumpet(crumpet bool) {
 	if crumpet {

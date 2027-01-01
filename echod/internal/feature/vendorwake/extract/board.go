@@ -19,7 +19,7 @@ var ErrWrongBoard = fmt.Errorf("%w: wrong board", ErrUnsupported)
 // backup). On 2026-12-16 against Amazon's full update files (pre-device and build.prop alike):
 // cronos (Show 5 2nd gen), cannoli (Dot 5) and brownie (Dot 4, whose ro.product.name is
 // brownie_mt8512_nand). On 2026-12-22: crumpet (Dot 3, 2019, the unit's own system image; no update
-// file). Not yet checked against a real file: checkers, crown. Suffixes such as
+// file). On 2026-12-31: doebrite (Dot 3 with clock, update file 8149). Not yet checked against a real file: checkers, crown. Suffixes such as
 // _puffin are accepted only where listed here and are never stripped generically.
 var boardDeviceNames = map[string][]string{
 	// Echo Shows and Echo Spot.
@@ -37,6 +37,7 @@ var boardDeviceNames = map[string][]string{
 	"radar":          {"radar", "radar_puffin"},
 	"cupcake":        {"cupcake"},
 	"crumpet":        {"crumpet"},
+	"doebrite":       {"doebrite"},
 	"cannoli":        {"cannoli"},
 	"brownie":        {"brownie", "ganache"}, // ganache: the Echo Dot 4th gen with clock, unchecked
 	"laser":          {"laser"},              // unchecked: the Echo 4th gen, against no real file yet

@@ -69,7 +69,7 @@ const (
 // device would refuse the whole catalog for, "boards3", likewise for the boards added after those
 // (newerBoards3: the Echo 4th gen), which a device that knows boards2 would still refuse, "boards4", likewise
 // again (newerBoards4: the 2019 Echo Dot 3rd gen), "boards5", likewise again (newerBoards5: the Echo Plus
-// 2nd gen), and "audio1", an add-on's own audio (audio.play), on
+// 2nd gen), "boards6", likewise again (newerBoards6: the Echo Dot 3rd gen with clock), and "audio1", an add-on's own audio (audio.play), on
 // every device, and "category1", an entity's category (Entity.Category), which an older device would
 // refuse the manifest for, "text1", a text entity, a domain an older device does not know, and
 // "place1", the page of the device the entities are on (Version.Place), "upload1", sounds the owner
@@ -84,7 +84,7 @@ const (
 // (ble.connect), on every device with Bluetooth. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelFace2, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, featureBoards5, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1, addonapi.LevelListen1, addonapi.LevelTalk1, addonapi.LevelBLE1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelFace2, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, featureBoards5, featureBoards6, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1, addonapi.LevelListen1, addonapi.LevelTalk1, addonapi.LevelBLE1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -382,7 +382,7 @@ var Families = []string{"show", "spot", "dot"}
 var Boards = map[string][]string{
 	"show": {"cronos", "checkers", "crown", "athena", "skylight", "thinksmart"},
 	"spot": {"rook"},
-	"dot":  {"biscuit", "radar", "donut", "cupcake", "brownie", "cannoli", "churro", "laser", "crumpet", "lidar"},
+	"dot":  {"biscuit", "radar", "donut", "cupcake", "brownie", "cannoli", "churro", "laser", "crumpet", "lidar", "doebrite"},
 }
 
 // newerBoards joined Boards after devices shipped with the first list. A device from before them
@@ -414,6 +414,13 @@ var newerBoards5 = []string{"lidar"}
 
 // featureBoards5 is the feature a version requires when it names one of newerBoards5.
 const featureBoards5 = "boards5"
+
+// newerBoards6 joined Boards after devices shipped knowing boards5 and newerBoards5, so a version naming
+// one requires featureBoards6, for the same reason.
+var newerBoards6 = []string{"doebrite"}
+
+// featureBoards6 is the feature a version requires when it names one of newerBoards6.
+const featureBoards6 = "boards6"
 
 // Arches are the architectures a binary can be for.
 var Arches = []string{"arm", "arm64"}
@@ -897,6 +904,12 @@ func (v Version) uses() []string {
 	for _, b := range v.Boards {
 		if slices.Contains(newerBoards5, b) {
 			f = append(f, featureBoards5)
+			break
+		}
+	}
+	for _, b := range v.Boards {
+		if slices.Contains(newerBoards6, b) {
+			f = append(f, featureBoards6)
 			break
 		}
 	}
