@@ -112,7 +112,7 @@ Assistant. [Setting it up](docs/setup.md) covers all of it.
 | <img src="docs/images/badges/donut.png" alt="" width="36" align="absmiddle"> **Echo Dot, 3rd gen** (2018, `donut`) | D9N29T | [install-donut.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-donut.md) | Working on several units |
 | <img src="docs/images/badges/crumpet.png" alt="" width="36" align="absmiddle"> **Echo Dot, 3rd gen, 2019 model** (`crumpet`) | C78MP8 | [install-crumpet.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-crumpet.md) | Working on ten units (ported by [@Jer0](https://github.com/Jer0)) |
 | <img src="docs/images/badges/cupcake.png" alt="" width="36" align="absmiddle"> **Echo Input** (2018, `cupcake`) | C1125P | [install-cupcake.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cupcake.md) | Working on several units |
-| <img src="docs/images/badges/lidar.png" alt="" width="36" align="absmiddle"> **Echo Plus, 2nd gen** (2018, `lidar`) | L9D29R | [install-lidar.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-lidar.md) | New, run on one unit; has a [Zigbee and Thread radio](docs/echo-plus-2-radio.md) for Home Assistant |
+| <img src="docs/images/badges/lidar.png" alt="" width="36" align="absmiddle"> **Echo Plus, 2nd gen** (2018, `lidar`) | L9D29R | [install-lidar.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-lidar.md) | New, run on two units; has a [Zigbee and Thread radio](docs/echo-plus-2-radio.md) for Home Assistant |
 | <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen** (2020, `brownie`) | B7W64E | [install-brownie.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-brownie.md) | Working on several units; optional Linux 6.18 ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-brownie.md#dot-4-on-linux-618)) |
 | <img src="docs/images/badges/ganache.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen with clock** (2020, `ganache`) | B7W644 | [install-ganache.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md) | Working on several units; optional Linux 6.18 ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md#linux-618)) |
 | <img src="docs/images/badges/laser.png" alt="" width="36" align="absmiddle"> **Echo, 4th gen** (2020, `laser`) | L4S3RE | [install-laser.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-laser.md) | Working on three units; new [Zigbee and Thread radio](docs/zigbee-thread.md) for Home Assistant |
@@ -211,7 +211,7 @@ settings and the Echo Spot.
 | Echo Show 5, 1st and 2nd gen | 2 |
 | Echo Show 8, 1st and 2nd gen | 4 |
 | Echo Spot | 4 |
-| Echo Dot 2nd gen, Echo 2nd gen | 7 |
+| Echo Dot 2nd gen, Echo 2nd gen, Echo Plus 2nd gen | 7 |
 | Echo Dot 3rd and 4th gen, Echo Input | 4 |
 | Echo 4th gen | 6 |
 | Echo Dot 5th gen, Echo Pop | 3 |
@@ -261,7 +261,7 @@ is still in it, including the wake word engine, the audio client and the service
 ## Sister projects
 
 - **[TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot)**: the Echo Dots, the Echo 2nd and 4th gen,
-  the Echo Input and the Echo Pop.
+  the Echo Plus 2nd gen, the Echo Input and the Echo Pop.
 - **[TECHO5 Spot](https://github.com/HuskerMinion/techo5-spot)**: the Echo Spot, on its round screen.
 - **[TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel)**: the Android app for the Meta Portal
   and tablets.
