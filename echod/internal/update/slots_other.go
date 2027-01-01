@@ -26,3 +26,6 @@ func RollBack(func()) error {
 func sweepHalfBuilt() {}
 
 func recoverWakeAside() {}
+
+// FinishWakeAside has nothing to finish: no update here sets Amazon's wake files aside.
+func FinishWakeAside() {}

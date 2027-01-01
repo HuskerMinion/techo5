@@ -30,6 +30,7 @@ func init() {
 			}
 			return a.PutBack, nil
 		},
+		Away:    func() bool { return vendorwake.IsAside(store) },
 		Recover: func() { vendorwake.RecoverAside(store) },
 	}
 }

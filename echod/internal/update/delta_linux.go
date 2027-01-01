@@ -217,17 +217,32 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 			}
 		}
 		back, takes, aerr := setWakeAside(ctx, free, deltaNeed(slotsDir, plan, spool), sp, blobs)
+		if errors.Is(aerr, errWakeAside) {
+			recoverLater()
+			return aerr
+		}
 		if aerr != nil {
 			slog.Info("update: no room made by setting Amazon's wake files aside", "why", aerr)
 			return roomHint(err)
 		}
 		putBack, wake = back, takes
+		var run *asideRun
+		ctx, run = beginAside(ctx)
 		// However this ends, the files go back to the flash. Registered before the build's own clean-up, so
-		// on a failure what was built is gone by then.
+		// on a failure what was built is gone by then, and its room given back (syncAll).
 		defer func() {
-			if perr := putBack(); perr != nil {
-				slog.Error("update: Amazon's wake files are still only in memory; a restart loses imported words", "err", perr)
+			if err != nil {
+				syncAll()
 			}
+			perr := putBack()
+			if stopped := run.end(); perr != nil {
+				slog.Error("update: Amazon's wake files are still only in memory; they are tried again", "err", perr)
+				err = fmt.Errorf("%w (%w)", errWakeAside, errors.Join(perr, err))
+				recoverLater()
+			} else if stopped && err != nil {
+				err = fmt.Errorf("%w: the device is restarting", errWakeAside)
+			}
+			run.stop()
 		}()
 		free = freeAt(slotsDir)
 		if emptyFirst, err = deltaWhere(free, slotsDir, plan, spool, sp); err != nil {
@@ -883,13 +898,23 @@ func otherSlotIntact(name string) error {
 }
 
 // recoverWakeAside puts back wake files a daemon that was cut off left in memory (wakeaside_linux.go), once
-// the sweep has removed what that update had built, and never while an install runs.
+// the sweep has removed what that update had built, and never while an install runs. It tries until they are
+// back.
 func recoverWakeAside() {
-	if !wakeAsideBoard || TheWakeFiles == nil || !installing.TryLock() {
+	w := TheWakeFiles
+	if !wakeAsideBoard || w == nil {
 		return
 	}
-	defer installing.Unlock()
-	TheWakeFiles.Recover()
+	for {
+		if installing.TryLock() {
+			back := w.home()
+			installing.Unlock()
+			if back {
+				return
+			}
+		}
+		time.Sleep(wakeAgain)
+	}
 }
 
 // sweepLockWait bounds how long the start-up sweep waits for the store lock.

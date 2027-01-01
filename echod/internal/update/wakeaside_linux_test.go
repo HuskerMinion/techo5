@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The two 2019 Dot 3s of techo5-dot#189, by the numbers they gave: about 24 MB of flash in the wake files.
@@ -38,6 +39,11 @@ type wakeRig struct {
 	backs   int
 	backErr error
 	atBack  func()
+
+	recovers  int
+	recoverOK bool
+	backNever bool
+	onRecover func()
 }
 
 func newWakeRig(t *testing.T, aside int64) *wakeRig {
@@ -55,6 +61,16 @@ func newWakeRig(t *testing.T, aside int64) *wakeRig {
 	set(t, &TheWakeFiles, &WakeFiles{
 		Dir:  func() string { return dir },
 		Size: func() (int64, error) { return 37 << 20, nil },
+		Away: func() bool { return w.away },
+		Recover: func() {
+			w.recovers++
+			if w.onRecover != nil {
+				w.onRecover()
+			}
+			if w.recoverOK {
+				w.away = false
+			}
+		},
 		SetAside: func(context.Context) (func() error, error) {
 			w.asides++
 			w.away = true
@@ -67,7 +83,9 @@ func newWakeRig(t *testing.T, aside int64) *wakeRig {
 				}
 				w.backs++
 				if err := w.backErr; err != nil {
-					w.backErr = nil // it fits once the build is gone
+					if !w.backNever {
+						w.backErr = nil // it fits once the build is gone
+					}
 					return err
 				}
 				w.away = false
@@ -152,5 +170,67 @@ func TestWakeFilesStayWhereTheyAre(t *testing.T) {
 				t.Error("set aside")
 			}
 		})
+	}
+}
+
+// Files that cannot be put back end the update there: no other kind of install, which would reboot, and none
+// later either until they are back.
+func TestNothingRebootsWhileTheWakeFilesAreInMemory(t *testing.T) {
+	w := newWakeRig(t, 1<<32)
+	later := 0
+	set(t, &recoverLater, func() { later++ })
+	w.backErr, w.backNever = errors.New("full"), true
+	if err := installRootfs(context.Background(), w.m, nil, nil); !errors.Is(err, errWakeAside) {
+		t.Fatalf("installed, or refused for something else: %v", err)
+	}
+	if got := w.calls(); got != "" {
+		t.Errorf("slotctl was asked %q", got)
+	}
+	if err := installRootfs(context.Background(), w.m, nil, nil); !errors.Is(err, errWakeAside) {
+		t.Errorf("the next try: %v", err)
+	}
+	if later != 1 {
+		t.Errorf("%d goes at it in the background, want 1", later)
+	}
+	set(t, &wakeAgain, time.Millisecond)
+	w.onRecover = func() { w.recoverOK = w.recovers >= 4 }
+	if recoverWakeAside(); w.away {
+		t.Error("given up")
+	}
+	if w.backErr = nil; installRootfs(context.Background(), w.m, nil, nil) != nil || w.away {
+		t.Errorf("once they are back: away %v", w.away)
+	}
+}
+
+func TestARestartWaitsForTheWakeFiles(t *testing.T) {
+	w := newWakeRig(t, 1<<32)
+	FinishWakeAside() // nothing under way: nothing waited for
+	restarted := make(chan bool)
+	w.atBack = func() {
+		w.atBack = nil
+		go func() {
+			FinishWakeAside()
+			restarted <- w.away
+		}()
+		for stopped := false; !stopped; time.Sleep(time.Millisecond) {
+			asideMu.Lock()
+			stopped = asideNow != nil && asideNow.stopped
+			asideMu.Unlock()
+		}
+		select {
+		case <-restarted:
+			t.Error("restarted with the files in memory")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	err := installRootfs(context.Background(), w.m, nil, nil)
+	if !errors.Is(err, errWakeAside) {
+		t.Errorf("the update went on: %v", err)
+	}
+	if <-restarted {
+		t.Error("restarted with the files in memory")
+	}
+	if got := w.calls(); got != "" {
+		t.Errorf("slotctl was asked %q", got)
 	}
 }

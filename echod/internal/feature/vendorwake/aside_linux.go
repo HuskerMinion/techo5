@@ -68,14 +68,22 @@ type Aside struct {
 	store string
 	mu    sync.Mutex
 	done  bool
-	lock  func()
+	lock  func() // lets go of the adopt lock; nil while it is not held
 }
 
 // StoreFilesDir is the folder in store that SetAside sets aside.
 func StoreFilesDir(store string) string { return filepath.Join(filepath.Clean(store), DirName) }
 
+// IsAside is whether the store's copy is in memory, or not yet back in its place on the flash.
+func IsAside(store string) bool {
+	store = filepath.Clean(store)
+	_, err := os.Lstat(filepath.Join(store, backName))
+	return err == nil || mounted(StoreFilesDir(store))
+}
+
 // SetAside moves the store's copy of Amazon's engine into memory and frees its room on the flash. On an
-// error the files are on the flash as they were. The caller must call PutBack.
+// error the files are on the flash as they were, or IsAside says that they are not. The caller must call
+// PutBack.
 func SetAside(ctx context.Context, store string) (*Aside, error) {
 	store = filepath.Clean(store)
 	dir := StoreFilesDir(store)
@@ -147,24 +155,37 @@ func SetAside(ctx context.Context, store string) (*Aside, error) {
 }
 
 // PutBack writes the files to the flash again and ends the copy in memory. Where it fails (no room) the copy
-// stays in use and PutBack can be called again; once it has succeeded, it does nothing more.
+// stays in use, the adopt lock is let go, and PutBack can be called again, as RecoverAside can; once the files
+// are back it does nothing more.
 func (a *Aside) PutBack() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.done {
 		return nil
 	}
-	if err := putBack(a.store); err != nil {
-		return err
+	if a.lock == nil {
+		lock, err := tryAdoptLock(a.store)
+		if err != nil {
+			return err
+		}
+		a.lock = lock
+	}
+	defer func() {
+		a.lock()
+		a.lock = nil
+	}()
+	if IsAside(a.store) { // not put back by RecoverAside meanwhile
+		if err := putBack(a.store); err != nil {
+			return err
+		}
 	}
 	a.done = true
-	a.lock()
 	return nil
 }
 
 // RecoverAside finishes what a daemon that ended between SetAside and PutBack left: it puts the files back
-// from the copy in memory, or from one already whole on the flash. Called once at the start, when nothing
-// else of an update is in the store any more.
+// from the copy in memory, or from one already whole on the flash. Called at the start, when nothing else of an
+// update is in the store any more, and again while IsAside.
 func RecoverAside(store string) {
 	store = filepath.Clean(store)
 	dir := StoreFilesDir(store)

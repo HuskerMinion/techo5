@@ -212,6 +212,14 @@ func TestWakeFilesThatDoNotFitStayInUseAndGoBackLater(t *testing.T) {
 	if got := tree(t, dir); got != before {
 		t.Error("the copy in memory is not in use any more")
 	}
+	if !IsAside(store) {
+		t.Error("not said to be aside")
+	}
+	if unlock, err := tryAdoptLock(store); err != nil {
+		t.Errorf("the lock is still held: %v", err)
+	} else {
+		unlock()
+	}
 	roomAgain()
 	if err := a.PutBack(); err != nil {
 		t.Fatal(err)
@@ -244,6 +252,9 @@ func TestTheStartPutsBackWhatACutOffUpdateLeft(t *testing.T) {
 			t.Fatal(err)
 		}
 		a.lock() // the daemon that held it is gone
+		if !IsAside(store) {
+			t.Error("not said to be aside")
+		}
 		return store, before
 	}
 	t.Run("the daemon ended", func(t *testing.T) {

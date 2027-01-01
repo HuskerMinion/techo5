@@ -1,6 +1,7 @@
 package echod
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -18,6 +19,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/panelctl"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/profile"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
 
 func newRunCmd() *cobra.Command {
@@ -75,7 +77,11 @@ func newRunCmd() *cobra.Command {
 			safe.Go("profile", func() { profile.Watch(ctx) })
 			// This process holds the mute; the CLI's tools that open the capture do not.
 			privacy.HoldTheMute()
+			// Amazon's wake files an update has in memory go back to the store before the daemon ends: begun as
+			// it is told to, and waited for below.
+			context.AfterFunc(ctx, update.FinishWakeAside)
 			err := boot.Run(ctx)
+			update.FinishWakeAside()
 			// A stepper held on the screen as the daemon stops keeps its steps (config.HoldWrites).
 			config.Flush()
 			return err
