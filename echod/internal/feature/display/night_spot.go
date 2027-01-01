@@ -153,7 +153,7 @@ func (d *Display) night(now time.Time, on bool, view voice.State) bool {
 			d.mu.Lock()
 			d.nightDark, d.nightGlow = true, false
 			d.mu.Unlock()
-			d.apply(false, d.ceilingOrDefault(), false)
+			d.goDark()
 			return true
 		}
 		if !lift && active {

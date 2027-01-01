@@ -2765,7 +2765,7 @@ func (d *Display) night(now time.Time, on bool, view voice.State) bool {
 		// would have the next tap light it at that level, with only a long press doing anything.
 		d.nightDark, d.nightGlow = true, false
 		d.mu.Unlock()
-		d.apply(false, d.ceilingOrDefault(), false)
+		d.goDark()
 		return true
 	case !in && dark && !on:
 		slog.Info("screen: night over, back on")
