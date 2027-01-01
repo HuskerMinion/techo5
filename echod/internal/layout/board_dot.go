@@ -1,9 +1,10 @@
-//go:build dot && !cannoli && !lidar && !iris
+//go:build dot && !cannoli && !lidar && !iris && !octave
 
 package layout
 
 // buildBoard is the board this unit is, read off it (detectBoard): the Dot's build serves the Echo Dot
-// 2nd gen, the Echo 2nd gen, the Echo Dot 3rd gen and the Echo Input.
+// 2nd gen, the Echo 2nd gen, the Echo Dot 3rd gen and the Echo Input. The Echo Studio has a build of
+// its own (board_octave.go), so it is not served here.
 func buildBoard() (board, model, name string) { return boardInfo(detectBoard()) }
 
 // Cannoli is whether this is the Echo Dot 5th gen, which has a build of its own (board_cannoli.go):

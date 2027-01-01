@@ -36,6 +36,10 @@ func inputControls(adc string) map[string]uint32 {
 	}
 }
 
+// routeInputsHook lets a board whose converter controls are not the Dot 2's ADC_A..D shape do its
+// own routing when the capture opens.
+var routeInputsHook func()
+
 // Rewire gives the capture device back, which the supervised service reopens a moment later: open()
 // prepares the stream again and applies the routing and the gain to a converter that is listening.
 //
@@ -65,6 +69,10 @@ func Rewire() {
 // driver already believes in would leave the hardware where the reset put it, muted (a unit stayed
 // deaf after the button released the latch until this was written the long way, 2026-09-20).
 func routeInputs() {
+	if routeInputsHook != nil {
+		routeInputsHook()
+		return
+	}
 	card, _, _, err := captureDevice()
 	if err != nil {
 		slog.Error("selecting microphone mixer failed", "err", err)

@@ -82,6 +82,7 @@ const (
 	boardDonut   = "donut"
 	boardCupcake = "cupcake"
 	boardCrumpet = "crumpet"
+	boardOctave  = "octave"
 
 	// deviceTypePath is the factory's product id, which Amazon's kernel serves from idme on Fire OS and
 	// on the Linux image alike. It can end in a NUL.
@@ -108,6 +109,9 @@ func Cupcake() bool { return Board == boardCupcake }
 
 // Crumpet is whether this is the Echo Dot 3rd gen's 2019 refresh: the Dot 3's hardware on NAND.
 func Crumpet() bool { return Board == boardCrumpet }
+// Octave is whether this is the Echo Studio (1st gen): MT8516 with Amazon's 4.4 kernel, a
+// seven-microphone FPGA capture path and an LP5036 ring.
+func Octave() bool { return Board == boardOctave }
 
 func boardInfo(board string) (string, string, string) {
 	switch board {
@@ -119,6 +123,8 @@ func boardInfo(board string) (string, string, string) {
 		return boardCupcake, "Echo Input (cupcake)", "Echo Input"
 	case boardCrumpet:
 		return boardCrumpet, "Echo Dot 3 2019 (crumpet)", "Echo Dot"
+	case boardOctave:
+		return boardOctave, "Echo Studio (octave)", "Echo Studio"
 	}
 	return boardBiscuit, "Echo Dot 2 (biscuit)", "Echo Dot"
 }
@@ -127,6 +133,11 @@ func boardInfo(board string) (string, string, string) {
 // says nothing we know. A board neither names is run as a Dot, which is what this build was before it
 // knew another, and BoardDoubt says so for boot.Run to log.
 func detectBoard() string {
+	// The stock device tree's compatible list names octave (amzn,octave-*), so no
+	// Amazon-assigned device type id is needed to recognise the board.
+	if b, err := os.ReadFile("/proc/device-tree/compatible"); err == nil && strings.Contains(string(b), "amzn,octave") {
+		return boardOctave
+	}
 	// Amazon's kernels have /proc/idme; Linux 6.1 (the Echo 2nd gen's, from LibreEcho) has the same fields
 	// only in the device tree the bootloader hands it, which readIDME reads too.
 	typeID, err := readIDME("device_type_id", os.ReadFile)
@@ -184,6 +195,8 @@ func dotBoard(typeID, product string) (board string, ok bool) {
 		return boardCupcake, true
 	case boardCrumpet:
 		return boardCrumpet, true
+	case boardOctave:
+		return boardOctave, true
 	}
 	return boardBiscuit, false
 }
