@@ -460,13 +460,17 @@ func TestOnlyATecho5SpeakerIsSentTheReplysOwnAddress(t *testing.T) {
 		t.Error("taken as a TECHO5 speaker with no answer")
 	}
 	answer, fails = "no", nil
-	if isTecho5(player) || isTecho5(player) {
-		t.Error("taken as a TECHO5 speaker against the answer")
+	for range 2 {
+		if isTecho5(player) {
+			t.Error("taken as a TECHO5 speaker against the answer")
+		}
 	}
 	knownTecho5.Clear()
 	answer = "yes"
-	if !isTecho5(player) || !isTecho5(player) {
-		t.Error("not taken as a TECHO5 speaker")
+	for range 2 {
+		if !isTecho5(player) {
+			t.Error("not taken as a TECHO5 speaker")
+		}
 	}
 	if asked != 3 {
 		t.Errorf("asked %d times, want 3", asked)

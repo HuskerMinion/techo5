@@ -426,6 +426,7 @@ func TestMusicIsDownFromTheWordOn(t *testing.T) {
 	if r.phase != phaseListening || !r.holding {
 		t.Errorf("phase %s, held %v", r.phase, r.holding)
 	}
+	r.drain()
 
 	for name, e := range map[string]event{"a cancel": {kind: evCancel}, "the run ended": {kind: evRunEnd}, "an error": {kind: evError, code: errNoText}} {
 		r := streamedWake(t, talking, config.ToneNone)
@@ -433,5 +434,6 @@ func TestMusicIsDownFromTheWordOn(t *testing.T) {
 		if r.holding {
 			t.Errorf("%s left the music down", name)
 		}
+		r.drain()
 	}
 }
