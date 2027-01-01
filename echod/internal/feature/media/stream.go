@@ -96,6 +96,10 @@ type Stream struct {
 	pauses   uint64
 	bySender bool
 
+	// untaken is the listener's pause in effect being one the sender could not be asked for, of a track
+	// that waits for the listener all the same (WaitUntaken): the sender plays on, unheard here.
+	untaken bool
+
 	// senderPlays is told a received track's sender that paused on its own is heard playing again
 	// (playingAgain); nil leaves it paused. Set once, before anything plays.
 	senderPlays func(name string)
@@ -488,7 +492,7 @@ func (m *Stream) start(t *track) (*track, context.Context) {
 	m.asks++
 	t.ask = m.asks
 	previous := m.track
-	m.track, m.paused, m.bySender, m.rewind = t, false, false, nil
+	m.track, m.paused, m.bySender, m.untaken, m.rewind = t, false, false, false, nil
 	if m.holds == 0 {
 		m.unblock()
 	} else {
@@ -559,7 +563,7 @@ func (m *Stream) pause(bySender bool) {
 		m.mu.Unlock()
 		return
 	}
-	m.paused, m.bySender = true, bySender
+	m.paused, m.bySender, m.untaken = true, bySender, false
 	m.pauses++
 	m.pauseTaken = time.Time{}
 	live := pausedAtSender(m.track, bySender)
@@ -597,7 +601,7 @@ func (m *Stream) unpauseIf(ok func(t *track, bySender bool) bool) bool {
 		m.mu.Unlock()
 		return false
 	}
-	m.paused, m.bySender = false, false
+	m.paused, m.bySender, m.untaken = false, false, false
 	if m.holds == 0 {
 		m.unblock()
 	}
@@ -641,7 +645,7 @@ func (m *Stream) stopIf(ok func(t *track, paused bool) bool, how End) bool {
 		return false
 	}
 	m.asks++
-	m.track, m.paused, m.bySender, m.rewind = nil, false, false, nil
+	m.track, m.paused, m.bySender, m.untaken, m.rewind = nil, false, false, false, nil
 	m.forget()
 	m.unblock()
 	m.mu.Unlock()
@@ -787,7 +791,7 @@ func (m *Stream) finished(t *track, itself bool) {
 		m.mu.Unlock()
 		return
 	}
-	m.track, m.paused, m.bySender, m.rewind = nil, false, false, nil
+	m.track, m.paused, m.bySender, m.untaken, m.rewind = nil, false, false, false, nil
 	m.forget()
 	m.unblock()
 	m.mu.Unlock()

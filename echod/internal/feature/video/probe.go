@@ -48,6 +48,9 @@ type Info struct {
 
 	// Duration is how long it runs, 0 for a live stream or one that does not say.
 	Duration time.Duration
+
+	// BitRate is the whole stream's, picture and sound, in bits a second; 0 when it says none.
+	BitRate int
 }
 
 // Usable codecs: what the image's ffmpeg decodes (tools/linux/build-ffmpeg.sh). H.265, VP8 and VP9 only
@@ -136,6 +139,7 @@ var (
 	reFPS        = regexp.MustCompile(`, ([0-9.]+) fps\b`)
 	reTBR        = regexp.MustCompile(`, ([0-9.]+)(k?) tbr\b`)
 	reRotation   = regexp.MustCompile(`rotation of (-?[0-9.]+) degrees`)
+	reBitRate    = regexp.MustCompile(`^\s*Duration: .*, bitrate: (\d+) kb/s`)
 	reDuration   = regexp.MustCompile(`Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)`)
 	reProgram    = regexp.MustCompile(`^\s*Program (\d+)`)
 )
@@ -177,6 +181,10 @@ func ParseProbe(out string) (Info, error) {
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
 		line := sc.Text()
+		if m := reBitRate.FindStringSubmatch(line); m != nil && info.BitRate == 0 {
+			kb, _ := strconv.Atoi(m[1])
+			info.BitRate = kb * 1000
+		}
 		if m := reDuration.FindStringSubmatch(line); m != nil && info.Duration == 0 {
 			h, _ := strconv.Atoi(m[1])
 			mi, _ := strconv.Atoi(m[2])

@@ -193,6 +193,12 @@ func TestAddonAudioState(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(t, states, m, addonapi.MediaBuffering, "")
+	fp.mu.Lock()
+	title := fp.audio
+	fp.mu.Unlock()
+	if title == nil || !title.Addon {
+		t.Errorf("the title is not marked as an add-on's: %+v", title) // Now Playing would give it a star
+	}
 	fp.setAudio(false, true, 5*time.Second)
 	if st := want(t, states, m, addonapi.MediaPlaying, ""); st.PositionMs == nil || *st.PositionMs != 5000 || st.DurationMs != nil {
 		t.Errorf("playing %+v", st)

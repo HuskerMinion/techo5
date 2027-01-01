@@ -51,8 +51,9 @@ type Manifest struct {
 	// capability, and its catalog entry says the same (Version.Drawer).
 	Drawer *bool `json:"drawer,omitempty"`
 
-	// Face ("face1") sets options for an add-on's page when chosen as the home screen: currently only
-	// whether the device draws a small time over the face. Only with the screen.face capability.
+	// Face ("face1") sets options for an add-on's page when chosen as the home screen: whether the
+	// device draws a small time over the face, and whether the face draws the running timers itself
+	// ("face2", with alarms.read). Only with the screen.face capability.
 	Face *addonapi.FaceOptions `json:"face,omitempty"`
 
 	// StandsIn ("standin1") names the device's pages the add-on's page can stand in for, when the
@@ -87,6 +88,10 @@ type Manifest struct {
 	HARead []string `json:"ha_read,omitempty"`
 	HACall []string `json:"ha_call,omitempty"`
 
+	// BLE is the advertised names of the Bluetooth LE devices it may hear of and connect to with
+	// ble.connect (ble1); listed in its catalog entry too, and named on the consent screen.
+	BLE []string `json:"ble,omitempty"`
+
 	// Libraries are the folders it asks for with library.read (library1), each a use the owner gives a
 	// folder of a network library for; listed in its catalog entry too, and named on the consent
 	// screen.
@@ -96,6 +101,10 @@ type Manifest struct {
 	// does for the model, and what they send out of the house; the same in its catalog entry, and on the
 	// consent screen.
 	Assistant *addonapi.Assistant `json:"assistant,omitempty"`
+
+	// Talk is where the sound of a live voice turn goes (talk1); the same in its catalog entry, and on the
+	// consent screen.
+	Talk *addonapi.TalkTerms `json:"talk,omitempty"`
 }
 
 // maxManifest is a sanity bound on addon.json: a few hundred bytes for most, a few kilobytes for one
@@ -158,6 +167,8 @@ func (m Manifest) Valid() error {
 		return errors.New(`addon.json: "drawer": false is for an add-on with a page (the screen capability)`)
 	case m.Face != nil && !slices.Contains(m.Capabilities, addonapi.CapScreenFace):
 		return errors.New(`addon.json: "face" is for an add-on with the screen.face capability`)
+	case m.Face != nil && m.Face.Timers && !slices.Contains(m.Capabilities, addonapi.CapAlarmsRead):
+		return errors.New(`addon.json: "timers" in "face" is for an add-on with the alarms.read capability`)
 	case m.Looks && !slices.Contains(m.Capabilities, addonapi.CapScreenFace) && !slices.Contains(m.Capabilities, addonapi.CapScreenFull):
 		return fmt.Errorf(`addon.json: "looks" is for an add-on with %s or %s`, addonapi.CapScreenFace, addonapi.CapScreenFull)
 	case m.Place != "" && !slices.Contains(addonapi.Pages, m.Place):
@@ -257,10 +268,15 @@ func (m Manifest) Matches(id string, v Version, arch string) error {
 	case !sameSet(m.HACall, v.HACall):
 		return fmt.Errorf("addon.json calls other Home Assistant actions (%s) than the catalog lists (%s)",
 			listOrNone(m.HACall), listOrNone(v.HACall))
+	case !sameSet(m.BLE, v.BLE):
+		return fmt.Errorf("addon.json names other Bluetooth devices (%s) than the catalog lists (%s)",
+			listOrNone(m.BLE), listOrNone(v.BLE))
 	case !slices.Equal(m.Libraries, v.Libraries):
 		return errors.New("addon.json asks for other library folders than the catalog lists")
 	case !reflect.DeepEqual(m.Assistant, v.Assistant):
 		return errors.New("addon.json and the catalog differ on what it gives the assistant")
+	case !reflect.DeepEqual(m.Talk, v.Talk):
+		return errors.New("addon.json and the catalog differ on where the sound of a conversation goes (talk)")
 	}
 	names := slices.Sorted(slices.Values(m.Files))
 	if pinned := FileNames(v.FilesFor(arch)); !slices.Equal(names, pinned) {
@@ -301,7 +317,7 @@ func (m Manifest) PageFor(host string) string {
 // it is refused; a capability without its declaration would be a consent line for nothing.
 func (m Manifest) validAPI() error {
 	declares := len(m.Capabilities) > 0 || len(m.Commands) > 0 || m.Settings != nil || len(m.Entities) > 0 ||
-		len(m.HARead) > 0 || len(m.HACall) > 0 || len(m.Libraries) > 0 || m.Assistant != nil
+		len(m.HARead) > 0 || len(m.HACall) > 0 || len(m.BLE) > 0 || len(m.Libraries) > 0 || m.Assistant != nil || m.Talk != nil
 	switch {
 	case m.API == 0 && declares:
 		return errors.New("addon.json: it declares capabilities, commands, settings or entities without \"api\"")
@@ -328,10 +344,17 @@ func (m Manifest) validAPI() error {
 		return errors.New("addon.json: ha_read is listed with the ha.read capability, and only with it")
 	case has(addonapi.CapHACall) != (len(m.HACall) > 0):
 		return errors.New("addon.json: ha_call is listed with the ha.call capability, and only with it")
+	case has(addonapi.CapBLEConnect) != (len(m.BLE) > 0):
+		return errors.New("addon.json: ble is listed with the ble.connect capability, and only with it")
 	case has(addonapi.CapLibraryRead) != (len(m.Libraries) > 0):
 		return errors.New("addon.json: libraries are listed with the library.read capability, and only with it")
 	case has(addonapi.CapAssistant) != (m.Assistant != nil):
 		return errors.New("addon.json: assistant is declared with the assistant capability, and only with it")
+	case has(addonapi.CapTalk) != (m.Talk != nil):
+		return errors.New("addon.json: talk is declared with the talk capability, and only with it")
+	}
+	if err := m.Talk.Valid(); err != nil {
+		return fmt.Errorf("addon.json: %w", err)
 	}
 	if err := m.Assistant.Valid(addonapi.CommandNames(m.Commands)); err != nil {
 		return fmt.Errorf("addon.json: %w", err)
@@ -346,6 +369,9 @@ func (m Manifest) validAPI() error {
 		return fmt.Errorf("addon.json: %w", err)
 	}
 	if err := addonapi.ValidHACall(m.HACall); err != nil {
+		return fmt.Errorf("addon.json: %w", err)
+	}
+	if err := addonapi.ValidBLENames(m.BLE); err != nil {
 		return fmt.Errorf("addon.json: %w", err)
 	}
 	if err := addonapi.ValidCommands(m.Commands); err != nil {

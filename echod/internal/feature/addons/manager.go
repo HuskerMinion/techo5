@@ -235,6 +235,10 @@ func (g APIGrant) Capabilities() []string {
 		if c == addonapi.CapScreenHold && noVolumeKeys() {
 			continue
 		}
+		// Hearing the room was agreed to with where the sound goes.
+		if c == addonapi.CapTalk && (g.Man.Talk == nil || g.Man.Talk.Sends != g.Agreed.TalkSends) {
+			continue
+		}
 		if slices.Contains(g.Agreed.Capabilities, c) {
 			out = append(out, c)
 		}
@@ -1274,8 +1278,12 @@ func (m *Manager) room(id string, v catalog.Version, arch string) error {
 	}
 	need += storageReserveMB
 	if free < need {
-		return fmt.Errorf("addons: it needs about %d MB of room on the device's storage (%d MB of which TECHO5 keeps free for updates), and %d MB is free",
+		err := fmt.Errorf("addons: it needs about %d MB of room on the device's storage (%d MB of which TECHO5 keeps free for updates), and %d MB is free",
 			need, storageReserveMB, free)
+		if keepsFireOS() {
+			err = fmt.Errorf("%w. This Echo also keeps Fire OS, which leaves little room for add-ons", err)
+		}
+		return err
 	}
 	return nil
 }
@@ -1896,8 +1904,8 @@ func merged(a, b catalog.Asks) catalog.Asks {
 	}
 	out := catalog.Asks{Ports: slices.Clone(a.Ports), Root: a.Root || b.Root, Files: slices.Clone(b.Files),
 		Capabilities: union(a.Capabilities, b.Capabilities), Commands: union(a.Commands, b.Commands),
-		Entities: union(a.Entities, b.Entities), HARead: union(a.HARead, b.HARead), HACall: union(a.HACall, b.HACall),
-		Libraries: union(a.Libraries, b.Libraries), Assistant: slices.Clone(b.Assistant), Sends: b.Sends}
+		Entities: union(a.Entities, b.Entities), HARead: union(a.HARead, b.HARead), HACall: union(a.HACall, b.HACall), BLE: union(a.BLE, b.BLE),
+		Libraries: union(a.Libraries, b.Libraries), Assistant: slices.Clone(b.Assistant), Sends: b.Sends, TalkSends: b.TalkSends}
 	// The assistant's commands were agreed to with what they send out: under other words for that, only
 	// the ones just agreed to count, and one that comes back asks again.
 	if a.Sends == b.Sends {

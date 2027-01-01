@@ -340,6 +340,9 @@ func TestAFLACWithASeekTableIsMovedThrough(t *testing.T) {
 	if n, want := frameOf(t, pcm), 4250*speaker.Rate/1000; n != want {
 		t.Errorf("sample %d after the seek, want %d", n, want)
 	}
+	if _, err := io.Copy(io.Discard, pcm); err != nil {
+		t.Fatalf("draining seeked FLAC to EOF: %v", err)
+	}
 }
 
 // mp3Frames is a constant bit rate MP3 of n silent frames (MPEG-1 Layer III, 128 kb/s, 44.1 kHz:

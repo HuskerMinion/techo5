@@ -77,6 +77,8 @@ type Feature struct {
 	// drawnLayout is how a drawn dashboard is laid out: its cards, or a room at a time
 	// (lovelace_rooms.go).
 	drawnLayout *esphome.Select
+	// roomsMenu shows the menu's pill at the foot of the Rooms page (#1286).
+	roomsMenu *esphome.Switch
 
 	mu        sync.Mutex
 	stream    *stream  // while the page is up in streamed mode
@@ -181,6 +183,14 @@ func Get() *Feature {
 				},
 				Options: DrawnLayoutChoices(),
 			},
+			roomsMenu: &esphome.Switch{
+				Base: esphome.Base{
+					ObjectID: "screen_dashboard_rooms_menu",
+					Name:     "Show menu button on the Rooms page",
+					Icon:     "mdi:chevron-up-circle-outline",
+					Category: esphome.CategoryConfig,
+				},
+			},
 			board: &esphome.Select{
 				Base: esphome.Base{
 					ObjectID: "screen_dashboard_view",
@@ -212,6 +222,7 @@ func Get() *Feature {
 		}
 		f.handle.OnCommand = func(on bool) { _ = f.ChooseHandle(on) }
 		f.drawnLayout.OnCommand = func(v string) { _ = f.ChooseDrawnLayout(v) }
+		f.roomsMenu.OnCommand = func(on bool) { _ = f.ChooseRoomsMenu(on) }
 		shared = f
 	})
 	return shared
@@ -222,7 +233,7 @@ func (f *Feature) Name() string { return "dashboard" }
 func (f *Feature) Entities() []esphome.Entity {
 	es := []esphome.Entity{f.mode, f.idle, f.kiosk, f.board, f.back}
 	if hasRooms {
-		es = append(es, f.drawnLayout)
+		es = append(es, f.drawnLayout, f.roomsMenu)
 	}
 	if hasTiles {
 		es = append(es, f.tiles, f.layout, f.handle)
@@ -237,6 +248,7 @@ func (f *Feature) Restore(c config.Config) {
 	f.kiosk.Set(c.Dashboard.Kiosk)
 	f.handle.Set(!c.Dashboard.HideHandle)
 	f.drawnLayout.Set(drawnLayoutLabel(c.Dashboard.DrawnLayout))
+	f.roomsMenu.Set(!c.Dashboard.HideRoomsMenu)
 	opts, chosen := boardOptions(c.Dashboard)
 	f.boardOpts.Restore(opts)
 	f.board.Set(chosen)

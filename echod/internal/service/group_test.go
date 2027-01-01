@@ -415,3 +415,92 @@ func TestRestartOnRequestIsNotAFailure(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// A service with RetryStart that is not there as the group starts comes up once it is, and is closed
+// with the rest. What comes after it does not wait for it.
+func TestAFirstStartIsTriedAgain(t *testing.T) {
+	var mu sync.Mutex
+	fails := 3
+	late := &fake{name: "late", run: blocks, start: func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		if fails > 0 {
+			fails--
+			return errors.New("busy")
+		}
+		return nil
+	}}
+	next := &fake{name: "next", run: blocks}
+
+	g := New()
+	g.Add(late, Restart(time.Millisecond, 4*time.Millisecond), RetryStart())
+	g.Add(next)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- g.Run(ctx) }()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, lateRuns, _ := late.counts()
+		_, nextRuns, _ := next.counts()
+		if lateRuns == 1 && nextRuns == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("late ran %d times, next %d, want once each", lateRuns, nextRuns)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if s := g.Status()[0]; s.State != StateRunning || s.Restarts != 0 {
+		t.Errorf("late is %+v, want running and never restarted", s)
+	}
+	_, _, before := late.counts()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if starts, _, closes := late.counts(); starts != 4 || closes != before+1 {
+		t.Errorf("late: %d starts and %d closes at the end, want 4 and 1", starts, closes-before)
+	}
+}
+
+// What the device does not have is not asked for again.
+func TestAnAbsentServiceIsNotTriedAgain(t *testing.T) {
+	f := &fake{name: "absent", startErr: fmt.Errorf("thing %w", ErrAbsent)}
+	g := New()
+	g.Add(f, Restart(time.Millisecond, time.Millisecond), RetryStart())
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	if err := g.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if starts, runs, _ := f.counts(); starts != 1 || runs != 0 {
+		t.Errorf("%d starts and %d runs, want 1 and 0", starts, runs)
+	}
+	if s := g.Status()[0]; s.State != StateFailed {
+		t.Errorf("state %q, want failed", s.State)
+	}
+}
+
+// The group can be stopped while a service is still being tried for.
+func TestStoppingWhileAStartIsTriedAgain(t *testing.T) {
+	f := &fake{name: "never", startErr: errors.New("busy")}
+	g := New()
+	g.Add(f, Restart(time.Millisecond, time.Millisecond), RetryStart())
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- g.Run(ctx) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the group did not stop")
+	}
+	if starts, runs, _ := f.counts(); starts < 2 || runs != 0 {
+		t.Errorf("%d starts and %d runs, want several and 0", starts, runs)
+	}
+}

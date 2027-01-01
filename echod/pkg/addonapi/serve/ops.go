@@ -88,10 +88,18 @@ var needs = map[string]string{
 	addonapi.OpCameraOpen:         addonapi.CapCameraView,
 	addonapi.OpCameraStill:        addonapi.CapCameraView,
 	addonapi.OpCameraClose:        addonapi.CapCameraView,
+	addonapi.OpBLEConnect:         addonapi.CapBLEConnect,
+	addonapi.OpBLEDisconnect:      addonapi.CapBLEConnect,
+	addonapi.OpBLEWrite:           addonapi.CapBLEConnect,
+	addonapi.OpBLESubscribe:       addonapi.CapBLEConnect,
 	addonapi.OpUploadsList:        addonapi.CapSoundUpload,
 	addonapi.OpMicStart:           addonapi.CapMicListen,
 	addonapi.OpMicStop:            addonapi.CapMicListen,
 	addonapi.OpMicStatus:          addonapi.CapMicListen,
+	addonapi.OpTalkReady:          addonapi.CapTalk,
+	addonapi.OpTalkState:          addonapi.CapTalk,
+	addonapi.OpTalkFlush:          addonapi.CapTalk,
+	addonapi.OpTalkEnd:            addonapi.CapTalk,
 	addonapi.OpWakeRegister:       addonapi.CapWakeDetect,
 	addonapi.OpWakeUnregister:     addonapi.CapWakeDetect,
 	addonapi.OpWakeStatus:         addonapi.CapWakeDetect,
@@ -441,6 +449,8 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		return s.radioOp(c.a, req)
 	case addonapi.OpCameraList, addonapi.OpCameraOpen, addonapi.OpCameraStill, addonapi.OpCameraClose:
 		return s.cameraOp(c.a, req)
+	case addonapi.OpBLEConnect, addonapi.OpBLEDisconnect, addonapi.OpBLEWrite, addonapi.OpBLESubscribe:
+		return s.bleOp(c.a, req)
 	case addonapi.OpToneSet, addonapi.OpToneClear:
 		return s.toneOp(c, req)
 	case addonapi.OpVolumeSet:
@@ -490,6 +500,9 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 	case addonapi.OpLibraryStatus, addonapi.OpLibraryList, addonapi.OpLibraryStat,
 		addonapi.OpLibraryOpen, addonapi.OpLibraryClose, addonapi.OpLibraryForget:
 		return s.libraryOp(c, req)
+	case addonapi.OpTalkReady, addonapi.OpTalkState, addonapi.OpTalkFlush, addonapi.OpTalkEnd:
+		return s.talkOp(c, req)
+
 	case addonapi.OpMicStart, addonapi.OpMicStop, addonapi.OpMicStatus:
 		return s.micOp(c, req)
 	case addonapi.OpWakeRegister, addonapi.OpWakeUnregister, addonapi.OpWakeStatus, addonapi.OpWakeReport:

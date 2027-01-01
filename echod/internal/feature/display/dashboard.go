@@ -245,6 +245,7 @@ func (d *Display) dashScene(s *scene, sheetOrDrawer bool) {
 		s.dashClimate = d.climateViewNow()
 		s.dashFan = d.fanViewNow()
 		s.dashAlarm = d.alarmViewNow()
+		s.dashVacuum = d.vacuumViewNow()
 		s.dashLibrary = d.libraryViewNow()
 	}
 
@@ -582,6 +583,7 @@ func (r *renderer) drawnDashboard(s scene) {
 	r.climateSheet(s.dashClimate, s.drawn.Theme)
 	r.fanSheet(s.dashFan, s.drawn.Theme)
 	r.alarmSheet(s.dashAlarm, s.drawn.Theme)
+	r.vacuumSheet(s.dashVacuum, s.drawn.Theme)
 	r.librarySheet(s.dashLibrary, s.drawn.Theme)
 }
 

@@ -176,7 +176,7 @@ const pageScript = `(() => {
 
 // openPage is a new tab showing p at w by h, in a browser context of its own: nothing of the
 // dashboards' sign-in or storage is in it, and it is thrown away with the tab.
-func (b *browser) openPage(ctx context.Context, p webPage, w, h int) (context.Context, func(), error) {
+func (b *browser) openPage(ctx context.Context, p webPage, w, h int, zoom string) (context.Context, func(), error) {
 	// The context and its tab made here rather than by chromedp's WithNewBrowserContext: headless
 	// Chrome opens a tab in a new context only as a window of its own ("no browser is open").
 	var bctx cdp.BrowserContextID
@@ -216,6 +216,11 @@ func (b *browser) openPage(ctx context.Context, p webPage, w, h int) (context.Co
 		chromedp.ActionFunc(func(ctx context.Context) error {
 			if _, err := page.AddScriptToEvaluateOnNewDocument(pageScript).Do(ctx); err != nil {
 				return err
+			}
+			if z := zoomScript(zoom); z != "" {
+				if _, err := page.AddScriptToEvaluateOnNewDocument(z).Do(ctx); err != nil {
+					return err
+				}
 			}
 			if err := watchFields(ctx); err != nil { // as a dashboard's: see field.go
 				return err

@@ -26,7 +26,8 @@ type fakeSession struct {
 	results []string
 	notes   []string
 	closed  bool
-	hold    bool // Note sends nothing, as Gemini's does outside an activity
+	hold    bool     // Note sends nothing, as Gemini's does outside an activity
+	sent    []string // note, audio and end, in the order they were sent
 	events  chan realtime.Event
 }
 
@@ -36,10 +37,17 @@ func (s *fakeSession) StartOfSpeech() error { s.mu.Lock(); s.started++; s.mu.Unl
 func (s *fakeSession) Audio(p []int16) error {
 	s.mu.Lock()
 	s.audio += len(p)
+	s.sent = append(s.sent, "audio")
 	s.mu.Unlock()
 	return nil
 }
-func (s *fakeSession) EndOfSpeech() error { s.mu.Lock(); s.ended++; s.mu.Unlock(); return nil }
+func (s *fakeSession) EndOfSpeech() error {
+	s.mu.Lock()
+	s.ended++
+	s.sent = append(s.sent, "end")
+	s.mu.Unlock()
+	return nil
+}
 func (s *fakeSession) ToolResult(id, name, out string) error {
 	s.mu.Lock()
 	s.results = append(s.results, name+"="+out)
@@ -53,6 +61,7 @@ func (s *fakeSession) Note(text string) error {
 		return realtime.ErrNoteHeld
 	}
 	s.notes = append(s.notes, text)
+	s.sent = append(s.sent, "note")
 	s.mu.Unlock()
 	return nil
 }
@@ -101,8 +110,10 @@ func (g *fakeGate) Allow(readOnly bool) (bool, string) {
 	}
 	return true, ""
 }
-func (g *fakeGate) Saw(outside bool) { g.read = g.read || outside }
-func (g *fakeGate) EndRound()        { g.from = g.from || g.read }
+func (g *fakeGate) Saw(outside bool)         { g.read = g.read || outside }
+func (g *fakeGate) LooksUp(name string) bool { return name != "set_timer" }
+func (g *fakeGate) EndRound()                { g.from = g.from || g.read }
+func (g *fakeGate) Read() bool               { return g.read }
 
 type fakeMCP struct {
 	mu    sync.Mutex
@@ -110,8 +121,8 @@ type fakeMCP struct {
 }
 
 func (m *fakeMCP) Start(context.Context) error { return nil }
-func (m *fakeMCP) Tools(context.Context) ([]mcp.Tool, error) {
-	return []mcp.Tool{{Name: "HassTurnOn"}, {Name: "GetLiveContext"}, {Name: "calendar_get_events"}}, nil
+func (m *fakeMCP) Tools(context.Context) ([]mcp.Tool, mcp.Left, error) {
+	return []mcp.Tool{{Name: "HassTurnOn"}, {Name: "GetLiveContext"}, {Name: "calendar_get_events"}}, mcp.Left{}, nil
 }
 func (m *fakeMCP) Call(_ context.Context, name string, _ map[string]any) (string, bool, error) {
 	m.mu.Lock()
@@ -216,7 +227,7 @@ func TestARealtimeTurn(t *testing.T) {
 	for _, e := range evs {
 		kinds = append(kinds, e.kind)
 	}
-	// A question at the end opens no listening: the next turn would not know what it was.
+	// A question at the end opens no listening.
 	want := []eventKind{evHeard, evStreamAudio, evReplyText, evStreamEnd, evRunEnd}
 	if len(kinds) != len(want) {
 		t.Fatalf("posted %v, want %v", kinds, want)
@@ -316,12 +327,54 @@ func TestOutsideWords(t *testing.T) {
 	for name, want := range map[string]bool{
 		"HassTurnOn": false, "HassLightSet": false, "GetLiveContext": false, "GetDateTime": false,
 		"HassGetWeather": true, "get_headlines": true, "read_inbox_summary": true, "calendar_get_events": true,
-		"script_morning": true,
+		"script_morning": true, "HassListAddItem": false, "HassBroadcast": false,
+		// From Home Assistant 2026.12 on, with the integration in front (#1335).
+		"intent__HassTurnOn": false, "light__HassLightSet": false, "homeassistant__GetLiveContext": false,
+		"llm__GetDateTime": false, "climate__HassClimateSetTemperature": false, "todo__HassListAddItem": false,
+		"assist_satellite__broadcast": false, "media_player__HassMediaSearchAndPlay": true,
+		"todo__get_items": true, "calendar__get_events": true, "homeassistant__render_template": true,
+		"intent__schedule_command": true,
+		// Not Home Assistant's own, whatever they are called after the prefix.
+		"script__HassTurnOn": true, "intent_script__HassTurnOn": true, "my-server__HassTurnOn": true,
+		"my-server__GetLiveContext": true, "light__GetLiveContext": true, "my-server__light__HassLightSet": true,
+		"light__other__HassLightSet": true, "__HassTurnOn": true,
 	} {
 		if got := bringsOutsideWords(name); got != want {
 			t.Errorf("%s: %v, want %v", name, got, want)
 		}
 	}
+}
+
+// Home Assistant 2026.12's names (#1335): reading the house's state holds nothing back, a calendar does, and
+// the state is still read after it.
+func TestRealtimeCallsWithTheIntegrationInFront(t *testing.T) {
+	g := newRTRig(t)
+	g.r.mcpFor = func(string) mcpClient { return prefixedMCP{g.mcp} }
+	_ = g.r.Start("")
+	s := g.waitDial(t)
+	names := []string{"homeassistant__GetLiveContext", "light__HassLightSet", "calendar__get_events",
+		"light__HassLightSet", "homeassistant__GetLiveContext"}
+	for _, n := range names {
+		s.events <- realtime.Event{Kind: realtime.Call, CallID: "c", Name: n, Args: `{}`}
+	}
+	waitUntilT(t, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.results) == len(names) })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, n := range names {
+		want := n + "=done " + n
+		if i == 3 {
+			want = n + "=refused"
+		}
+		if s.results[i] != want {
+			t.Fatalf("%v: %d is not %s", s.results, i, want)
+		}
+	}
+}
+
+type prefixedMCP struct{ mcpClient }
+
+func (prefixedMCP) Tools(context.Context) ([]mcp.Tool, mcp.Left, error) {
+	return []mcp.Tool{{Name: "homeassistant__GetLiveContext"}, {Name: "light__HassLightSet"}, {Name: "calendar__get_events"}}, mcp.Left{}, nil
 }
 
 // A Home Assistant tool with the name of one of the device's own is left out, not offered twice.
@@ -348,8 +401,8 @@ func TestAToolsNameIsTakenOnce(t *testing.T) {
 
 type clashMCP struct{ fakeMCP }
 
-func (m *clashMCP) Tools(context.Context) ([]mcp.Tool, error) {
-	return []mcp.Tool{{Name: "set_timer"}, {Name: "HassTurnOn"}}, nil
+func (m *clashMCP) Tools(context.Context) ([]mcp.Tool, mcp.Left, error) {
+	return []mcp.Tool{{Name: "set_timer"}, {Name: "HassTurnOn"}}, mcp.Left{}, nil
 }
 
 // Audio after the reply's stream has ended is dropped, not sent into a closed queue.
@@ -516,14 +569,15 @@ type countingMCP struct {
 	lists int
 	delay time.Duration
 	tools []mcp.Tool
+	left  mcp.Left
 }
 
-func (m *countingMCP) Tools(context.Context) ([]mcp.Tool, error) {
+func (m *countingMCP) Tools(context.Context) ([]mcp.Tool, mcp.Left, error) {
 	time.Sleep(m.delay)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.lists++
-	return append([]mcp.Tool(nil), m.tools...), nil
+	return append([]mcp.Tool(nil), m.tools...), m.left, nil
 }
 
 func (m *countingMCP) count() int { m.mu.Lock(); defer m.mu.Unlock(); return m.lists }

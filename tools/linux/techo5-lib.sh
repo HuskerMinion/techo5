@@ -16,6 +16,14 @@ t5_tmp() {
 	echo "$_t5_r"
 }
 
+# t5_mounted <dir>: whether a filesystem is mounted at dir, by the kernel's own list. busybox's
+# mountpoint compares the directory's device with its parent's, so it says no for a filesystem
+# mounted inside itself: the store at /store under a slot's root, which is a directory of the store
+# bound as / (tools/linux/init, boot_slot). T5_MOUNTS names another list for a test.
+t5_mounted() {
+	awk -v d="$1" '$2 == d { f = 1 } END { exit !f }' "${T5_MOUNTS:-/proc/mounts}" 2>/dev/null
+}
+
 # t5_dhcp_name: the device's configured name as a DNS label for DHCP option 12: the name file's first
 # line in lower case, every run of anything but a-z and 0-9 one "-", cut to 63 characters and only then
 # no "-" at either end. Byte by byte (LC_ALL=C), so a letter outside ASCII is a "-" whatever the locale.
@@ -761,6 +769,14 @@ t5_wifi_reset() {
 	log "wifi: no wlan0; the chip powered off and on (reset $((tries + 1))), its card back after ${n}s"
 }
 
+# t5_wifi_guarded: whether the Wi-Fi guard runs here (boot.sh): the board's Wi-Fi can leave the kernel stuck
+# (the boards t5_wifi_reset runs on), and its kernel is one whose watchdog ends a restart that hangs
+# (WIFI_GUARD, device.conf). Without that, the forced restart could turn an offline unit into a dead one. So the
+# kernel that runs has to be the image's own (etc/techo5/kernel-build, the "#N" of uname -v): after an update an
+# older one runs until the new one is written, and for good where that one was given up.
+t5_own_kernel() { _t5_kb=$(cat "${T5_KERNEL_BUILD:-/etc/techo5/kernel-build}" 2>/dev/null) && [ -n "$_t5_kb" ] && case "$(uname -v)" in "#$_t5_kb "*) ;; *) false;; esac; }
+t5_wifi_guarded() { t5_own_kernel && [ "${WIFI_GUARD:-}" = 1 ] && [ -n "${WIFI_SDIO_HOST:-}" ] && [ -e "$WIFI_SDIO_HOST" ] && [ "${WIFI_MODULE:-}" != builtin ]; }
+
 # t5_ip: the current IPv4 address on wlan0, empty if none.
 t5_ip() { ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1; }
 
@@ -802,8 +818,21 @@ t5_wifi_joined() { wpa_cli -p /run/wpa -i wlan0 status 2>/dev/null | grep -q '^w
 # A built-in cfg80211 asks for regulatory.db once, at boot, while the root is still the ramdisk, which
 # does not have it; the failure is kept, and a country set after it falls back to CRDA, which is not
 # here. reload reads the database again from the real root first.
+#
+# The scan results are read up to T5_COUNTRY_TRIES times [5], a second apart, until the joined network
+# has a country in them: asked once, the moment the supplicant says it has joined, they now and then
+# do not have it yet, and a network that does announce its country was read as announcing none (one
+# of two units joined to the same access point, at the same point of the same boot script). The radio
+# then stayed on the world domain until the next boot. A network that announces none costs the wait,
+# and the time zone is asked as before.
 t5_wifi_country() {
-	cc=$(iw dev wlan0 scan dump 2>/dev/null | awk '/^BSS / { joined = /associated/ } joined && /Country:/ { print $2; exit }')
+	_t5_cn=0
+	while :; do
+		cc=$(iw dev wlan0 scan dump 2>/dev/null | awk '/^BSS / { joined = /associated/ } joined && /Country:/ { print $2; exit }')
+		_t5_cn=$((_t5_cn+1))
+		{ [ -n "$cc" ] && [ "$cc" != XX ]; } || [ $_t5_cn -ge "${T5_COUNTRY_TRIES:-5}" ] && break
+		sleep 1
+	done
 	from="the network"
 	if [ -z "$cc" ] || [ "$cc" = XX ]; then
 		zone=$(cat /data/misc/techo5/timezone 2>/dev/null)
@@ -1234,12 +1263,88 @@ t5_bt_up() {
 		mod=builtin
 	fi
 	# builtin, or a kernel whose own driver already made hci0 (btmtksdio on the cronos mainline build).
-	if [ "$mod" = builtin ] || [ -d /sys/class/bluetooth/hci0 ]; then
+	if [ "$mod" = builtin ] || [ -d "${T5_SYS_BT:-/sys/class/bluetooth}/hci0" ]; then
 		t5_bt_native || return 1
 	else
+		if [ "${BT_STACK:-}" = modules ]; then t5_bt_guard || return 1; fi
 		t5_bt_bridge "$mod" "$logdir" || return 1
 	fi
 	t5_bt_stack "$logdir"
+}
+
+# t5_bt_early: t5_bt_up in the background, so the daemon starts meanwhile (BT_EARLY=1, device.conf: the
+# ThinkSmart View, whose Bluetooth has a UART of its own and holds the boot up about 5 s, #1348). Not for
+# the MediaTek boards, whose Bluetooth shares a chip with Wi-Fi. The marker is t5_bt_again's: until it is
+# gone the daemon keeps off the controller (lib/bluez starting.go), since a scan or a pairing started now
+# would be lost in t5_bt_stack's power off and on. It is there before this returns, so before the daemon.
+t5_bt_early() {
+	echo boot > /run/techo5-bt-again.busy
+	(t5_bt_up "$@"
+	[ "$(cat /run/techo5-bt-again.busy 2>/dev/null)" = boot ] && rm -f /run/techo5-bt-again.busy) &
+	return 0
+}
+
+# A guard for Bluetooth modules built for a stock kernel (BT_STACK=modules): one that takes the kernel down
+# as it loads would do it again at every start, with nobody able to reach the unit for long. So a marker goes
+# on userdata right before the first module (t5_bt_guard_set), and comes off once the daemon has run
+# T5_BT_SETTLE seconds in one go. A start that finds the marker of an earlier one goes without Bluetooth, and
+# takes the marker off the same way: the start after that tries again. So a crash costs one restart, never a
+# loop, and a power cut in those first minutes costs Bluetooth for one start; a restart on purpose takes the
+# marker off itself (shutdown.sh). A marker that cannot be kept (no disk behind it, not writable) means no
+# Bluetooth either. Removing it by hand and restarting tries at once.
+#
+# t5_bt_guard looks for an earlier start's marker, before anything else about Bluetooth.
+t5_bt_guard() {
+	_t5_gm=${T5_BT_GUARD_DIR:-/data/techo5-linux}/bluetooth-loading
+	[ -e "$_t5_gm" ] || [ -L "$_t5_gm" ] || return 0
+	t5_bt_guard_ours && return 0
+	log "bt: the last start did not get past loading Bluetooth ($_t5_gm); this one goes without it"
+	t5_bt_guard_clear "$_t5_gm" &
+	return 1
+}
+
+# t5_bt_guard_ours: the marker is there and this very start's.
+t5_bt_guard_ours() {
+	_t5_gm=${T5_BT_GUARD_DIR:-/data/techo5-linux}/bluetooth-loading
+	_t5_gb=$(cat "${T5_BOOT_ID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null)
+	[ -n "$_t5_gb" ] && [ "$(cat "$_t5_gm" 2>/dev/null)" = "$_t5_gb" ]
+}
+
+# t5_bt_guard_set: writes this start's marker, once. For right before an insmod, so that a unit that never
+# loads a module never gets one.
+t5_bt_guard_set() {
+	_t5_gd=${T5_BT_GUARD_DIR:-/data/techo5-linux}
+	t5_bt_guard_ours && return 0
+	[ -n "$_t5_gb" ] || { log "bt: no boot id for the guard; Bluetooth not loaded"; return 1; }
+	# On a disk: without userdata /data is a tmpfs, which forgets the marker with the crash.
+	case $(df -P "$_t5_gd" 2>/dev/null | awk 'NR == 2 { print $1 }') in
+	/dev/*) ;;
+	*) log "bt: $_t5_gd is not on a disk; Bluetooth not loaded"; return 1 ;;
+	esac
+	if ! echo "$_t5_gb" | dd of="$_t5_gm.new" conv=fsync 2>/dev/null || ! mv "$_t5_gm.new" "$_t5_gm" 2>/dev/null ||
+		! sync || [ "$(cat "$_t5_gm" 2>/dev/null)" != "$_t5_gb" ]; then
+		rm -f "$_t5_gm.new" 2>/dev/null
+		log "bt: the marker could not be written in $_t5_gd; Bluetooth not loaded"
+		return 1
+	fi
+	t5_bt_guard_clear "$_t5_gm" &
+	return 0
+}
+
+# t5_bt_guard_clear <marker>: takes it off once one daemon has run T5_BT_SETTLE seconds without a restart. The
+# start logo's program is the same file, so pidof finds it too: it doesn't count (t5_daemon_pid, boot.sh).
+t5_bt_guard_clear() {
+	_t5_gp=; _t5_gn=0
+	while [ $_t5_gn -lt "${T5_BT_SETTLE:-300}" ]; do
+		sleep 10
+		_t5_gq=
+		for _t5_gc in $(pidof techo5 | tr ' ' '\n' | sort -n); do
+			[ "$(cat "/proc/$_t5_gc/comm" 2>/dev/null)" = boot-mark ] || { _t5_gq=$_t5_gc; break; }
+		done
+		if [ -n "$_t5_gq" ] && [ "$_t5_gq" = "$_t5_gp" ]; then _t5_gn=$((_t5_gn+10)); else _t5_gp=$_t5_gq; _t5_gn=0; fi
+	done
+	if rm -f "$1" 2>/dev/null && sync; then log "bt: start settled; Bluetooth loads at the next one too"
+	else log "bt: the marker $1 could not be removed; the next start goes without Bluetooth"; fi
 }
 
 # The kernel's own Bluetooth stack as modules (BT_STACK=modules, device.conf: sparrow), for a stock kernel
@@ -1258,6 +1363,7 @@ t5_bt_stack_modules() {
 	ip link show wlan0 >/dev/null 2>&1 || { log "bt: no wlan0, so no Wi-Fi firmware running; Bluetooth not loaded"; return 1; }
 	for m in bluetooth hci_vhci rfcomm; do
 		grep -q "^$m " "${T5_PROC_MODULES:-/proc/modules}" && continue
+		t5_bt_guard_set || return 1
 		insmod "$d/$m.ko" 2>$(t5_tmp)/insmod-bt.err || { log "bt: insmod $m.ko failed: $(cat $(t5_tmp)/insmod-bt.err)"; return 1; }
 	done
 	mdev -s
@@ -1287,6 +1393,7 @@ t5_bt_bridge() {
 		[ -e "$BT_UART" ] || { log "bt: no $BT_UART"; return 1; }
 	elif [ ! -e /dev/stpbt ]; then
 		[ -e "$mod" ] || { log "bt: driver not found at $mod"; return 1; }
+		if [ "${BT_STACK:-}" = modules ]; then t5_bt_guard_set || return 1; fi
 		insmod "$mod" 2>$(t5_tmp)/insmod-bt.err || { log "bt: insmod failed: $(cat $(t5_tmp)/insmod-bt.err)"; return 1; }
 		n=0; while [ $n -lt 10 ] && [ ! -e /dev/stpbt ]; do sleep 1; n=$((n+1)); done
 		[ -e /dev/stpbt ] || { log "bt: driver loaded but no /dev/stpbt"; return 1; }
@@ -1345,6 +1452,11 @@ t5_bt_stack() {
 				sleep 1
 			fi
 		fi
+	fi
+	# Beside the daemon (t5_bt_early) the bus can be one it has only just started, and bluetoothd ends at
+	# once without its socket.
+	if [ "${BT_EARLY:-}" = 1 ]; then
+		n=0; while [ $n -lt 5 ] && [ ! -S /run/dbus/system_bus_socket ]; do sleep 1; n=$((n+1)); done
 	fi
 	# On the 4.9 Shows (Echo Show 5, Echo Show 8 1st gen) hid-core keeps a DualShock 4, and
 	# pads that say they are one (an 8BitDo Pro 2 in A mode), for the Sony driver, which first asks the

@@ -17,6 +17,10 @@ import "context"
 // beside the built-in styles (face.go).
 const LevelFace1 = "face1"
 
+// LevelFace2 is a home face that draws the running timers itself (FaceOptions.Timers). A version whose
+// addon.json sets "timers" requires face2 beside face1: firmware from before it refuses the key.
+const LevelFace2 = "face2"
+
 // CapScreenFace ("face1") lets the owner choose the add-on's page as the home screen instead of the
 // clock when nothing else is on the screen. It needs CapScreen, and never goes with CapScreenHold or
 // CapPanel.
@@ -43,6 +47,12 @@ const (
 // time or none.
 type FaceOptions struct {
 	Time bool `json:"time,omitempty"`
+
+	// Timers is true for a face that draws the running timers itself (face2): a Show leaves its own
+	// timer display off that face, in every Timers on the clock style. It needs CapAlarmsRead. A timer
+	// that finishes still rings on the device's own page, and the Classic clock that stands in for an
+	// add-on that is not running still shows the timers.
+	Timers bool `json:"timers,omitempty"`
 }
 
 // FaceStatus answers face.status and is the data of a face.state event: whether the owner has chosen

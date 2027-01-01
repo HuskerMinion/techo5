@@ -43,27 +43,58 @@ func unmark() {
 // the wake word models, the device's own MAC and serial, and what the hardware measured of itself.
 // docs/setup.md lists the same.
 var personal = []string{
-	"psk",                    // the key Home Assistant connects with: none, so a Home Assistant can add it
-	"name",                   // the name: it is named from its MAC again
-	"phone.json",             // the SIP account
-	"phone-contacts.json",    // the phone book
-	"photos",                 // the slideshow's photos
-	"sounds",                 // sounds of its own
-	"fonts",                  // fonts of its own
-	"recordings",             // recordings kept for the wake word
-	"wake-clips",             // wake word clips kept
-	"ssh",                    // SSH keys allowed in
-	"tailscale",              // Tailscale's login
-	"netbird",                // what the built-in NetBird left: its peer, for the add-on's migrate (#580)
-	"tessera-layout.json",    // the Tessera dashboard's layout
-	"ntp-server",             // the home's time server
-	"own-ca",                 // the home's own certificate authority
-	"web-tls",                // the setup page's HTTPS certificate and private key (#976)
-	"timezone",               // the time zone chosen here, which follows Home Assistant again
-	"localtime",              //   and its zone file
-	"timezone-set-here",      //   and that it was chosen here
-	"crash",                  // crash reports, which can hold names and addresses
-	"techo5.log", "boot.log", // logs, the same
+	"psk",                 // the key Home Assistant connects with: none, so a Home Assistant can add it
+	"name",                // the name: it is named from its MAC again
+	"phone.json",          // the SIP account
+	"phone-contacts.json", // the phone book
+	"photos",              // the slideshow's photos
+	"sounds",              // sounds of its own
+	"fonts",               // fonts of its own
+	"recordings",          // recordings kept for the wake word
+	"wake-clips",          // wake word clips kept
+	"ssh",                 // SSH keys allowed in
+	"tailscale",           // Tailscale's login
+	"netbird",             // what the built-in NetBird left: its peer, for the add-on's migrate (#580)
+	"tessera-layout.json", // the Tessera dashboard's layout
+	"ntp-server",          // the home's time server
+	"own-ca",              // the home's own certificate authority
+	"web-tls",             // the setup page's HTTPS certificate and private key (#976)
+	"timezone",            // the time zone chosen here, which follows Home Assistant again
+	"localtime",           //   and its zone file
+	"timezone-set-here",   //   and that it was chosen here
+	"crash",               // crash reports, which can hold names and addresses
+}
+
+// logPath is the daemon's log, and bootLog what the boot script says before the daemon, where that is a file
+// of its own: a shutdown puts it beside the daemon's again (shutdown.sh). Variables for the tests.
+var (
+	logPath = layout.LogPath
+	bootLog = layout.BootLog
+)
+
+// wipeLogs empties the logs beside the daemon's own and deletes their older parts (.log.1): they name the old
+// home's networks, addresses and devices, as crash reports do. Emptied, not deleted: the daemon has its own
+// open, and what it wrote from here on would be lost with a deleted file.
+func wipeLogs() {
+	if logPath == "" {
+		return
+	}
+	dir := filepath.Dir(logPath)
+	logs, _ := filepath.Glob(filepath.Join(dir, "*.log"))
+	if bootLog != "" {
+		logs = append(logs, bootLog)
+	}
+	for _, p := range logs {
+		if err := os.Truncate(p, 0); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("reset: emptying a log failed", "what", filepath.Base(p), "err", err)
+		}
+	}
+	older, _ := filepath.Glob(filepath.Join(dir, "*.log.1"))
+	for _, p := range older {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("reset: removing an older log failed", "what", filepath.Base(p), "err", err)
+		}
+	}
 }
 
 // CanReset is whether this device can be reset for someone else. One with no screen gets its new network
@@ -202,6 +233,7 @@ func wipeFiles() {
 			slog.Warn("reset: removing failed", "what", p, "err", err)
 		}
 	}
+	wipeLogs()
 	if err := os.RemoveAll(filepath.Join(filepath.Dir(stateDir), "techo5-spotify")); err != nil {
 		slog.Warn("reset: removing Spotify's login failed", "err", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/setup"
 )
 
@@ -72,6 +73,31 @@ func swipeClockStyles(installed []clockStyleChoice, order, exclude []string) []c
 		}
 		seen[k] = true
 		if !off[k] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// swipeFacesNow is the faces the swipe and the auto-cycle take now: the owner's list without the
+// music page while nothing plays, waits or rests paused, which then has nothing to say. The face
+// stood on is kept whatever plays, so a step from a music page gone quiet goes to the next face
+// rather than to the first.
+func swipeFacesNow(current string) []clockStyleChoice {
+	sc := config.Get().Screen
+	return swipeFaces(sc.SwipeOrder, sc.SwipeExclude, current, musicFaceWanted(home.Get().Radio()))
+}
+
+// swipeFaces is swipeClockStyles without the music page when it has nothing to say and is not the
+// face stood on.
+func swipeFaces(order, exclude []string, current string, musicWanted bool) []clockStyleChoice {
+	list := swipeClockStyles(clockStyleList(), order, exclude)
+	if musicWanted || current == styleMusic {
+		return list
+	}
+	out := make([]clockStyleChoice, 0, len(list))
+	for _, c := range list {
+		if c.value != styleMusic {
 			out = append(out, c)
 		}
 	}
@@ -246,8 +272,8 @@ func (d *Display) styleCycleStep(now time.Time, eligible bool) bool {
 	if !d.styleCycle.tick(now, eligible, sc.StyleCycleSeconds) {
 		return false
 	}
-	list := swipeClockStyles(clockStyleList(), sc.SwipeOrder, sc.SwipeExclude)
 	cur := clockStyle()
+	list := swipeFacesNow(cur)
 	next, ok := stepSwipeStyle(list, cur, +1)
 	if !ok || next.value == cur {
 		return false

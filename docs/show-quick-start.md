@@ -86,7 +86,7 @@ cameras, music and the rest are in [Setting it up](setup.md).
 
 | What you see | What to do |
 | --- | --- |
-| The installer says "restricted on locked hw" | The bootloader is still locked. On a Show 5 2nd gen it's usually an old amonet: flash v2.0.1 in TWRP and run the installer again. |
+| The installer says "restricted on locked hw" | The bootloader is still locked. On a Show 5 2nd gen it's usually an old amonet: flash v2.0.1 in TWRP and run the installer again. On a Show 5 1st gen, TWRP 3.2.3 can mean an old unlock too: install the latest one from its thread in step 1, then run the installer again. |
 | It stopped partway through | The Show isn't lost. The installer says how far it got, and [If the install stops at the slot store](install.md#if-the-install-stops-at-the-slot-store) gets you the rest of the way. |
 | Home Assistant doesn't find it | Add the ESPHome integration by hand with the Show's IP address and port 6053. |
 | You want LineageOS back | TWRP stays on the Show. Boot into it and flash the LineageOS zip and LineageOS's boot image ([details](install.md#troubleshooting)). |

@@ -86,6 +86,9 @@ type policy struct {
 	// restart means Run returning an error should be followed by starting it again.
 	restart bool
 
+	// retryStart means a first Start that fails is tried again too.
+	retryStart bool
+
 	backoff    time.Duration
 	maxBackoff time.Duration
 
@@ -111,6 +114,12 @@ func Restart(initial, max time.Duration) Option {
 		p.backoff = initial
 		p.maxBackoff = max
 	}
+}
+
+// RetryStart has a service with Restart that could not be acquired as the group started tried again in
+// the background, with the same waits, rather than left out until the next start. ErrAbsent ends it.
+func RetryStart() Option {
+	return func(p *policy) { p.retryStart = true }
 }
 
 // Once marks a service that is expected to finish, such as the boot animation. Returning nil leaves

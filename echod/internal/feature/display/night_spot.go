@@ -3,6 +3,7 @@
 package display
 
 import (
+	"cmp"
 	"log/slog"
 	"time"
 
@@ -28,7 +29,7 @@ import (
 
 // nightHoursSet is the night hours in force: the hours set, or defaultNight on a Spot with none. "off"
 // is no night (nightNever).
-func nightHoursSet() string { return cmpOr(config.Get().Screen.Night, defaultNight) }
+func nightHoursSet() string { return cmp.Or(config.Get().Screen.Night, defaultNight) }
 
 // nightNever is the night hours that are no night: empty is the default hours here.
 const nightNever = "off"
@@ -37,11 +38,13 @@ const nightNever = "off"
 // under backlightMin, where the panel is too dim to read in a lit room: in a dark one that is a red
 // clock across the room without a light on the ceiling. Step 1 is backlight 3, not the panel's lowest
 // light, 1: at 1 the panel may go dark altogether, and 3 looks the same. The steps widen from there,
-// where one step at the bottom is the difference between a glow and a light in a dark room. An owner
+// where one step at the bottom is the difference between a glow and a light in a dark room. The top three
+// are for a room with a little light in it, such as early morning: at 50, the top until then, the digits
+// were barely seen (techo5#840). An owner
 // found the old bottom, 6, still too bright for a bedroom (techo5-spot#7). A level saved on the old
 // scale is moved to the nearest step of this one once, as the settings load (config's
 // rescaleNightLight).
-var glowSteps = [...]int{3, 4, 6, 8, 12, 16, 22, 30, 40, 50}
+var glowSteps = [...]int{3, 4, 6, 8, 12, 16, 22, 36, 60, 100}
 
 // glowDefault is the night clock's brightness on a Spot with none set: backlight 8.
 const glowDefault = 4
@@ -150,7 +153,7 @@ func (d *Display) night(now time.Time, on bool, view voice.State) bool {
 			d.mu.Lock()
 			d.nightDark, d.nightGlow = true, false
 			d.mu.Unlock()
-			d.apply(false, d.ceilingOrDefault(), false)
+			d.goDark()
 			return true
 		}
 		if !lift && active {

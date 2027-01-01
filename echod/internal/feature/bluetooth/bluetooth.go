@@ -85,6 +85,7 @@ type Proxy struct {
 
 	mu     sync.Mutex
 	active bool
+	on     bool // the proxy was switched on when the radio was last matched to what is wanted
 	// held counts Holds: while any is out the radio is off, scanning and iBeacon both.
 	held int
 	// lent is the held radio out on Offer: tune leaves it alone until it comes back.
@@ -93,6 +94,9 @@ type Proxy struct {
 	// steer is held for the whole of a tune and of lending the radio out or taking it back, so a tune
 	// that began before the radio was lent cannot stop it once it is.
 	steer sync.Mutex
+	// failed is what the radio last failed to start with, empty once it has: a radio that never starts is
+	// tried every radioRetryMax, and says why once. Under steer.
+	failed string
 }
 
 var (
@@ -198,7 +202,8 @@ func build() *Proxy {
 		component.Reconnect.Emit(struct{}{})
 	}
 
-	safe.Go("ble radio", b.settle)
+	board := layout.Board // read here: a test may set another once this has returned
+	safe.Go("ble radio", func() { b.settle(board) })
 	safe.Go("ble reports", b.deliver)
 	if openCentral != nil {
 		safe.Go("ble links", b.links.watch)
@@ -421,9 +426,33 @@ func (b *Proxy) apply() {
 	}
 }
 
+// The Pop and the Echo Plus 2nd gen start echod and techo5-bt concurrently. Starting the raw BLE scan
+// during controller power cycling can leave BlueZ unable to finish setting up
+// incoming connections. Wait only on the proxy worker, before its first tune.
+// Requests coalesce in wanted, so a hold or disable during boot still wins.
+func waitForController(board, marker string) {
+	if board != "churro" && board != "lidar" {
+		return
+	}
+	const limit = 60 * time.Second
+	deadline := time.Now().Add(limit)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			// Older system images may not signal completion.
+			slog.Warn("ble: Bluetooth startup marker missing, proceeding with normal retries")
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
 // settle serializes radio changes on one goroutine. Requests react immediately to proxy state, and
 // the iBeacon payload is fixed from the factory MAC.
-func (b *Proxy) settle() {
+func (b *Proxy) settle(board string) {
+	waitForController(board, "/run/techo5/bt-settled")
 	settleRadio(b.wanted, func() bool { return b.tune(b.beacon) }, time.After)
 }
 
@@ -437,7 +466,9 @@ func (b *Proxy) tune(beacon beaconState) bool {
 	// Home Assistant keeps its requested scan mode while the proxy reconnects. Reporting NONE until
 	// it subscribes makes that requested/current mismatch look like a broken scanner, so subscription
 	// controls delivery below rather than whether the radio scans.
-	scan := enabled
+	// A watcher on the device itself (local.go) keeps the radio scanning with the proxy off; the
+	// proxy's beacon and its reports to Home Assistant still follow the switch.
+	scan := enabled || watched()
 	if !enabled {
 		beacon = beaconState{minor: -1}
 	}
@@ -448,14 +479,16 @@ func (b *Proxy) tune(beacon beaconState) bool {
 		scan, beacon = false, beaconState{minor: -1}
 	}
 	want := scan || len(beacon.advertisement) != 0
-	active := b.proxy.Active()
+	// Something on the device watching (Watch) scans actively too: a device that names itself only in
+	// its scan response is known by name to it, Home Assistant asking for active scans or not.
+	active := b.proxy.Active() || watched()
 
 	lost := b.lost.Swap(false)
 
 	b.mu.Lock()
 	settled := want == b.radio.Running() && scan == b.radio.Scanning() &&
-		(!scan || active == b.active) && !lost
-	b.active = active
+		(!scan || active == b.active) && enabled == b.on && !lost
+	b.active, b.on = active, enabled
 	b.mu.Unlock()
 
 	if settled {
@@ -464,8 +497,11 @@ func (b *Proxy) tune(beacon beaconState) bool {
 	if b.radio.Running() {
 		b.radio.Stop()
 	}
-	if !want {
+	if !enabled || !want {
+		// Said with a watcher's scan going on too: for Home Assistant the scanner stopped with the switch.
 		_ = b.proxy.Report(esphome.ScannerStopped)
+	}
+	if !want {
 		return true
 	}
 
@@ -474,18 +510,26 @@ func (b *Proxy) tune(beacon beaconState) bool {
 			slog.Debug("ble scan waiting for permission or adapter", "err", err)
 			return false
 		}
-		slog.Error("ble radio failed to start", "err", err)
-		if scan {
+		level := slog.LevelError
+		if err.Error() == b.failed {
+			level = slog.LevelDebug
+		}
+		b.failed = err.Error()
+		slog.Log(context.Background(), level, "ble radio failed to start", "err", err)
+		if scan && enabled {
 			_ = b.proxy.Report(esphome.ScannerFailed)
 		}
 		return false
 	}
+	b.failed = ""
 	if len(beacon.advertisement) != 0 {
 		slog.Info("ble iBeacon advertising", "minor", beacon.minor)
 	}
 	if scan {
-		slog.Info("ble scanning", "active", active)
-		_ = b.proxy.Report(esphome.ScannerRunning)
+		slog.Info("ble scanning", "active", active, "proxy", enabled)
+		if enabled {
+			_ = b.proxy.Report(esphome.ScannerRunning)
+		}
 	}
 	return true
 }
@@ -493,9 +537,11 @@ func (b *Proxy) tune(beacon beaconState) bool {
 // found runs on the radio's reader. It must not block: anything slow here stalls the reader, and the
 // controller's queue overflows into the kernel log.
 func (b *Proxy) found(a ble.Advertisement) {
+	tell(a)
 	// The radio stays up to preserve its Home Assistant scan state, but reports have nowhere to go
 	// before a client subscribes and would only fill the queue.
-	if !b.proxy.Subscribed() {
+	// With the proxy off the radio scans only for a watcher, and Home Assistant hears none of it.
+	if !b.proxy.Subscribed() || !b.Enabled() {
 		return
 	}
 	select {

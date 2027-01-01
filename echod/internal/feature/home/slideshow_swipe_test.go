@@ -173,3 +173,82 @@ func TestTheHistoryIsBounded(t *testing.T) {
 		t.Errorf("after a swipe back and a new photo: %d at %d", len(f.slideshow.hist), f.slideshow.pos)
 	}
 }
+
+// A photo swiped to fades in quicker than one the slideshow turns to by itself, whether it was ready or
+// had to be fetched, and the next one by itself takes its usual time again (discussion 1196).
+func TestASwipedPhotoFadesQuicker(t *testing.T) {
+	f := slideshowFeature(t, &moreImmich{}, screensaver, wide1, wide2, wide3)
+	want := func(when string, d time.Duration) {
+		t.Helper()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if got := f.slideshowFadeNow(); got != d {
+			t.Errorf("%s: the fade takes %v, want %v", when, got, d)
+		}
+	}
+	f.advanceSlideshow()
+	due(f)
+	f.advanceSlideshow()
+	want("by itself", slideshowFade)
+	f.step(-1)
+	want("swiped back", slideshowSwipeFade)
+	f.makeReady(+1)
+	f.step(+1)
+	want("swiped to a ready one", slideshowSwipeFade)
+	f.step(+1)
+	want("swiped to a new one", slideshowSwipeFade)
+
+	f.mu.Lock()
+	f.slideshow.at = time.Now().Add(-(slideshowSwipeFade + slideshowFade) / 2)
+	f.mu.Unlock()
+	if f.SlideshowTransitioning() {
+		t.Error("still fading after a swipe's time")
+	}
+
+	f.mu.Lock()
+	f.slideshow.holdUntil = time.Time{}
+	f.mu.Unlock()
+	due(f)
+	f.advanceSlideshow()
+	want("by itself again", slideshowFade)
+}
+
+// Swipes made while a photo is on its way are let go of: they don't pile up and turn more photos once it
+// is there (#1424). The next swipe after it counts again.
+func TestSwipesDoNotPileUp(t *testing.T) {
+	f := slideshowFeature(t, &moreImmich{}, screensaver, wide1, wide2, wide3)
+	f.advanceSlideshow()
+	turned := func(want string) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); f.swiping.Load(); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("the swipe never ended")
+			}
+		}
+		if got := shownNow(f); !slices.Equal(got, []string{want}) {
+			t.Fatalf("shown %v, want %v", got, want)
+		}
+	}
+
+	slideshowStep.Lock() // a photo is being fetched
+	for range 3 {        // four would come round to the same photo again
+		if !f.StepSlideshow(+1) {
+			t.Error("a swipe with a photo up was not taken")
+		}
+	}
+	slideshowStep.Unlock()
+	turned(wide2)
+	time.Sleep(50 * time.Millisecond) // time for a swipe that did pile up
+	turned(wide2)
+
+	f.StepSlideshow(+1)
+	turned(wide3)
+
+	// One with nowhere to go doesn't keep the next from counting.
+	f.mu.Lock()
+	f.slideshow.pos = 0
+	f.mu.Unlock()
+	if f.StepSlideshow(-1) || f.swiping.Load() {
+		t.Error("a swipe back past the first photo was taken")
+	}
+}

@@ -140,6 +140,7 @@ func newHangup(d *Detect) *hangup {
 			return
 		}
 		h.word.Set(v)
+		h.syncThreshold()
 		slog.Info("setting changed", "setting", h.word.ObjectID, "using", v)
 		h.follow(hangupListens(phone.Get().State()))
 	}
@@ -241,6 +242,12 @@ func (h *hangup) phraseFor(id string) string {
 func (h *hangup) refreshOptions() {
 	component.SetOptionsOf(h.word, h.options())
 	h.word.Set(h.phraseFor(config.Get().Wake.Hangup.ID))
+}
+
+// syncThreshold republishes the hang-up word's effective threshold so it follows per-word defaults
+// when unset.
+func (h *hangup) syncThreshold() {
+	h.threshold.Set(float32(config.Get().Wake.Hangup.ThresholdAt()))
 }
 
 func (h *hangup) restore(c config.Hangup) {

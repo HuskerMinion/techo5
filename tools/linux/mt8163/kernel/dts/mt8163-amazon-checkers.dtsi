@@ -288,6 +288,30 @@
 	status = "okay";
 };
 
+/*
+ * The IOMMU waits for every larb in its list, so larb3, the JPEG encoder's, is
+ * in it only here and not on the boards that leave it off.
+ */
+&iommu {
+	mediatek,larbs = <&larb0 &larb1 &larb2 &larb3>;
+};
+
+&vencsys {
+	status = "okay";
+};
+
+&larb3 {
+	status = "okay";
+};
+
+&venc {
+	status = "okay";
+};
+
+&jpgenc {
+	status = "okay";
+};
+
 &disp_pwm0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&disp_pwm0_pins>;

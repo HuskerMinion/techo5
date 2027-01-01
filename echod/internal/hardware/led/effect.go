@@ -3,6 +3,7 @@ package led
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -41,6 +42,9 @@ const (
 	// same moment looks different depending on the room. So reversing one means nothing, and starting
 	// one again does not give back what it showed the first time.
 	KindRoom
+
+	// KindTurn is a part of a voice turn, played by LookFor and never offered.
+	KindTurn
 )
 
 // Has reports whether an effect may be used for a kind.
@@ -113,6 +117,8 @@ const (
 	EffectTwinkle      = "Twinkle"
 	// EffectTalker points at whoever is talking, where the microphones can tell (SetTalker).
 	EffectTalker = "Toward Talker"
+	// EffectReactor plays each phase of a turn its own way, and moves with the words of the reply.
+	EffectReactor = "Reactor"
 
 	// Ambient, in their own.
 	EffectCrimsonHeartbeat = "Crimson Heartbeat"
@@ -188,6 +194,7 @@ var catalogue = []struct {
 	{KindLight, motionEffects},
 	{KindLight, alertEffects},
 	{KindRoom, roomEffects},
+	{KindTurn, reactorPhases},
 }
 
 func init() {
@@ -195,6 +202,9 @@ func init() {
 		for _, e := range list.entries {
 			if e.Kinds == 0 {
 				e.Kinds = list.kinds
+			}
+			if own, ok := barMotions[e.Name]; ok {
+				e.New = own
 			}
 			effects = append(effects, e)
 		}
@@ -244,7 +254,27 @@ func effect(name string, base Color, room Room) (Frame, error) {
 		}
 		return e.Senses(p, room), nil
 	}
+	if len(e.Palette) > 0 && room.Brightness != nil {
+		return dimmed(e.New(p), room.Brightness), nil
+	}
 	return e.New(p), nil
+}
+
+// dimmed is frame turned down to how bright the light was set, for an effect that brings colors of its
+// own: one in the ring's color already has the brightness in its base.
+func dimmed(frame Frame, brightness func() float64) Frame {
+	return func(elapsed time.Duration) []Color {
+		f := math.Max(0, math.Min(1, brightness()))
+		in := frame(elapsed)
+		if f == 1 {
+			return in
+		}
+		out := make([]Color, len(in))
+		for i, c := range in {
+			out[i] = scale(c, f)
+		}
+		return out
+	}
 }
 
 // RunEffect animates until ctx is canceled. under is what to show wherever this draws nothing, or nil
@@ -326,12 +356,29 @@ func runDriverEffect(ctx context.Context, r *Ring, c Content, under Frame, quiet
 func reverse(frame Frame) Frame {
 	return func(elapsed time.Duration) []Color {
 		in := frame(elapsed)
+		if Lights != Segments {
+			return mirrorBar(in)
+		}
 		out := make([]Color, len(in))
 		for i, c := range in {
 			out[(len(in)-i)%len(in)] = c
 		}
 		return out
 	}
+}
+
+// mirrorBar is a frame of a bar seen from the other end: each LED shows what the one as far from the other
+// end showed. LEDs do not all cover as many segments, so it is the LEDs that change places.
+func mirrorBar(in []Color) []Color {
+	leds := make([]Color, Lights)
+	for k := range leds {
+		c := &leds[Lights-1-k]
+		from, to := share(k, Lights)
+		for _, s := range in[from:to] { // as classFrame puts segments on an LED
+			c.R, c.G, c.B = max(c.R, s.R), max(c.G, s.G), max(c.B, s.B)
+		}
+	}
+	return Spread(leds)
 }
 
 // play runs an animation for d, or until ctx is canceled when d is zero.

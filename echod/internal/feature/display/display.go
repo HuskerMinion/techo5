@@ -493,8 +493,25 @@ type Display struct {
 	// picWholeAt is the second the page was last drawn whole in: the weather over a dashboard's picture
 	// moves alone until it is over (picture_weather.go).
 	picWholeAt int64
-	calmNext   time.Duration
-	poked      bool
+	// wordsMay is the last frame having ended with only the words over a photo moving (words_fade.go), drawn
+	// whole in the second wordsWholeAt.
+	wordsMay     bool
+	wordsWholeAt int64
+	// fades and picturesDrawn are the frame loop's own (picture_fade.go): a fade's cost, and whether the
+	// frame being drawn got as far as a page.
+	fades         fadeTally
+	picturesDrawn bool
+	calmNext      time.Duration
+	poked         bool
+	// A page's sliding lines (marquee.go) move alone after a frame drawn whole at marqWhole, which
+	// asked of itself for its next frame in marqWait (before its lines' own pace): marqMay is the last
+	// frame having been that one, or one that moved only the lines after it. marqDrew is the frame under
+	// way having been drawn whole with lines that can so move, for the loop to take its wait. marqCalm is
+	// that frame having been calm but for its lines (calmNext before they shortened its wait): only then
+	// is a clock with the same key the same for as long as it keeps a frame (artStep).
+	marqWhole                   time.Time
+	marqWait                    time.Duration
+	marqMay, marqDrew, marqCalm bool
 	// clockKey is clockFrameKey as worked out at the Unix second clockKeyAt.
 	clockKey   string
 	clockKeyAt int64
@@ -573,6 +590,8 @@ type Display struct {
 	showingQueue bool
 	// showingModes is the Shuffle and Repeat buttons as last drawn.
 	showingModes home.PlayModes
+	// showingNoStar is Now Playing drawn without its star (starless).
+	showingNoStar bool
 	// showingSpoken is an audiobook or a podcast episode on the page or the strip as last drawn, with
 	// back and forward 30 seconds, and showingSpeed the speed button's word.
 	showingSpoken bool
@@ -998,10 +1017,10 @@ func (d *Display) Restore(c config.Config) {
 	d.apply(c.Screen.On, c.Screen.Brightness, false)
 }
 
-// command is Home Assistant changing the light. A bare "on" carries no brightness; the last one stays.
+// command is Home Assistant changing the light. Without a brightness, on or off, the last one stays.
 func (d *Display) command(s esphome.LightState) {
 	pct := int(math.Round(float64(s.Brightness) * 100))
-	if s.On && s.Brightness == 0 {
+	if s.Brightness == 0 {
 		pct = int(math.Round(float64(d.light.Get().Brightness) * 100))
 		if pct == 0 {
 			pct = config.DefaultScreenBrightness
@@ -1012,8 +1031,8 @@ func (d *Display) command(s esphome.LightState) {
 
 // apply sets the light's state: the ceiling, and whether the panel is lit at all.
 func (d *Display) apply(on bool, pct int, save bool) {
-	presence.Hush() // the screen's own light is about to change; the camera is not to take it for somebody
-	pct = min(max(pct, 0), 100)
+	presence.Hush()             // the screen's own light is about to change; the camera is not to take it for somebody
+	pct = min(max(pct, 1), 100) // not 0, which reads as no brightness set (ceilingOrDefault)
 	d.mu.Lock()
 	d.on, d.ceiling = on, pct
 	d.usedAt = time.Now() // turned on or its brightness set: in use, for Dim after idle
@@ -2183,7 +2202,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		d.mu.Lock()
 		showing, away, inStrip, word := d.showingPlaying, d.away, d.showingStrip, d.showingWord
 		modernMusic, libraryWord, queueOn := d.showingModernMusic, d.showingLibraryWord, d.showingQueue
-		modes := d.showingModes
+		modes, noStar := d.showingModes, d.showingNoStar
 		spokenOn, speedShown, seekOn := d.showingSpoken, d.showingSpeed, d.showingSeek
 		d.mu.Unlock()
 		// Only while the word is really drawn, and only when the page is really away: this is the way back
@@ -2192,7 +2211,8 @@ func (d *Display) gesture(g touch.Gesture) {
 		// free, which is where a tap meant for a voice turn lands. Not with the strip up, either: the
 		// word is not drawn then, and its corner is the strip's.
 		if d.r != nil && idle && word && !showing && away && !inStrip &&
-			image.Pt(g.X, g.Y).In(d.r.playingButton()) {
+			(image.Pt(g.X, g.Y).In(d.r.playingButton()) ||
+				clockStyle() == styleMusic && musicTapped(image.Pt(g.X, g.Y))) {
 			d.mu.Lock()
 			d.away, d.awayTrack, d.awayStation, d.awayPlaying = false, "", "", false
 			d.musicQuiet.reopened(time.Now())
@@ -2215,12 +2235,12 @@ func (d *Display) gesture(g touch.Gesture) {
 			// The strip: its buttons do what they say, the X ends the music, and the song brings the
 			// full page back for a while. Anywhere else on the strip is nothing, so a thumb that
 			// misses a button does not start a turn under it.
-			back, play, next, _ := d.r.stripButtons()
+			back, play, next, _ := d.r.stripButtons(libraryWord != "")
 			at := image.Pt(g.X, g.Y)
 			switch {
 			case at.In(d.r.stripCloseHit()):
 				go d.endMusic()
-			case at.In(d.r.stripVolume(libraryWord != "")):
+			case at.In(d.r.stripVolume()):
 				d.openVolumeSlider()
 			case libraryWord != "" && at.In(d.r.stripLibrary()):
 				d.reopenLibrary(false)
@@ -2234,7 +2254,7 @@ func (d *Display) gesture(g touch.Gesture) {
 				d.toggleMusic()
 			case at.In(next):
 				d.skipMusic(+1)
-			case at.In(d.r.stripSong()):
+			case at.In(d.r.stripSong(libraryWord != "")):
 				d.mu.Lock()
 				d.stripFullUntil = time.Now().Add(stripFull)
 				d.away, d.awayTrack, d.awayStation, d.awayPlaying = false, "", "", false
@@ -2258,7 +2278,7 @@ func (d *Display) gesture(g touch.Gesture) {
 					go d.endMusic()
 				case at.In(d.r.buttonReach(vol)):
 					d.openVolumeSlider()
-				case at.In(d.r.buttonReach(fav)):
+				case !noStar && at.In(d.r.buttonReach(fav)):
 					go d.favorite()
 				case libraryWord != "" && at.In(d.r.buttonReach(d.r.libraryButton(libraryWord, modernMusic))):
 					d.reopenLibrary(false)
@@ -2745,7 +2765,7 @@ func (d *Display) night(now time.Time, on bool, view voice.State) bool {
 		// would have the next tap light it at that level, with only a long press doing anything.
 		d.nightDark, d.nightGlow = true, false
 		d.mu.Unlock()
-		d.apply(false, d.ceilingOrDefault(), false)
+		d.goDark()
 		return true
 	case !in && dark && !on:
 		slog.Info("screen: night over, back on")
@@ -3268,7 +3288,18 @@ func (d *Display) Run(ctx context.Context) error {
 	for {
 		d.calmNext = -1
 		n := d.frameStarts.Add(1) // before the frame reads anything (Demo)
+		d.r.marq.next = 0         // a frame that draws nothing leaves no line sliding
+		d.marqDrew = false
 		wait := d.frame()
+		if d.marqDrew {
+			d.marqWait = wait // the page's own, its lines' pace not yet in it
+			d.marqCalm = wait == d.calmNext
+		}
+		if next := d.r.marq.next; next > 0 && next < wait {
+			// A line too long for its room sliding (marquee.go): the page moves, so it is not one kept
+			// as it was (clockCalm).
+			wait, d.calmNext = next, -1
+		}
 		d.frameDone.Store(n)
 		// A frame whose wait something lengthened or shortened on the way out (Rainbow, a cue, an
 		// add-on's pictures) moves more than the clock does.
@@ -3358,13 +3389,74 @@ func (d *Display) clockKept(ckey string, now time.Time, dev wanter) bool {
 	return ckey != "" && ckey == d.clockDrawn && d.clockCalm && now.Sub(d.clockDrawnAt) < artStep && !dev.Wants()
 }
 
+// linesAlone is whether this frame moves only the sliding lines of the page drawn whole last (frame):
+// may is the last frame having been that one or one that did so, ckey the clock's key. kept is the
+// calm clock, the same for as long as it keeps a frame (artStep); any other page, the clock with
+// something else moving on it too (a photo's crossfade, the C64 cursor, an add-on's pictures), is the
+// same only until something wakes the loop, the second turns or its own next frame is due.
+func (d *Display) linesAlone(may bool, ckey string, now time.Time, dev wanter) (ok, kept bool) {
+	if !may || d.r.skyKept || dev.Wants() || ckey != d.clockDrawn {
+		return false, false
+	}
+	if ckey != "" && d.marqCalm {
+		return now.Sub(d.clockDrawnAt) < artStep, true
+	}
+	return !d.poked && now.Unix() == d.marqWhole.Unix() && now.Before(d.marqWhole.Add(d.marqWait)), false
+}
+
+// linesWait is how long after a frame that moved only the sliding lines the next is due: when the
+// first line next moves a pixel (next), but no later than the page's own next frame. For the calm clock
+// (kept) that is the next whole second, when what counts the seconds (a timer's chip) or turns the
+// minute changes its key, and not the end of a line's rest at either end (marqueeRest). For any other
+// page it is the frame the page asked for, drawn whole, which is due at once when moving the lines took
+// it past its time.
+func (d *Display) linesWait(kept bool, next time.Duration) time.Duration {
+	now := time.Now()
+	second := time.Until(now.Truncate(idleFrame).Add(idleFrame))
+	if kept {
+		if next > 0 {
+			return min(next, second)
+		}
+		return second
+	}
+	own := time.Until(d.marqWhole.Add(d.marqWait))
+	if own <= 0 {
+		return 0
+	}
+	if next > 0 {
+		return min(next, own)
+	}
+	return min(own, second)
+}
+
+// turnEq builds the equalizer view for a turn on its own page, or resets an add-on turn look's
+// phase timer once the turn is no longer shown (its own page, a cue, a mid-turn add-on page, or
+// Rainbow's fading light).
+func (d *Display) turnEq(phase, cue string, turnOver bool, now time.Time) *eqView {
+	if equalizerOn() && (phase == "listening" || phase == "thinking" || phase == "replying" || phase == "lingering") {
+		eq := eqFor(phase, nightNow(now), now)
+		eq.wave = waveOn()
+		return eq
+	}
+	if !turnOver && cue == "" && !(d.r != nil && rainbowOn() && !nightNow(now) && d.r.rainbow.Light() >= 0.01) {
+		resetAddonTurnPhase()
+	}
+	return nil
+}
+
 func (d *Display) frame() (next time.Duration) {
 	began := time.Now()
+	marqMay := d.marqMay // the last frame's, for this one's lines to move alone (marquee.go)
+	d.marqMay = false
+	wordsMay := d.wordsMay
+	d.wordsMay = false
 	// PANEL PORTRAIT SEAM: a Panel turned since the last frame is sized again here. Nothing elsewhere.
 	d.portraitBegin()
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
 	d.addonFrameBegin()
 	defer d.addonSettle()
+	d.picturesDrawn = false
+	defer d.picturesDone()
 	d.videoPainting, d.vp.dark, d.vp.keep = false, false, false
 	if d.handBack.Swap(false) {
 		d.vp.drop() // the panel went back to the add-on: what it showed is not the video's any more
@@ -3587,12 +3679,7 @@ func (d *Display) frame() (next time.Duration) {
 	s.cue, s.phase, s.heard, s.reply, s.turnOver = d.turnScene(s.phase, s.heard, s.reply, s.failed)
 	s.longer = longerOf(view, now)
 	s.said = voice.Spoken(s.reply, now)
-	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
-		s.eq = eqFor(s.phase, nightNow(now), now)
-		s.eq.wave = waveOn()
-	} else if !s.turnOver {
-		resetAddonTurnPhase()
-	}
+	s.eq = d.turnEq(s.phase, s.cue, s.turnOver, now)
 	// A stream this player is carrying is the room's when it is what is being heard: the page names it,
 	// and says what it is doing, though the audio never passes through this player's own stream. Both,
 	// not just playing: the page tests paused first, so a station left paused underneath would label
@@ -3712,7 +3799,8 @@ func (d *Display) frame() (next time.Duration) {
 		d.callees = s.callees
 		d.mu.Unlock()
 	}
-	if s.showDrawer && s.drawerTab == drawerTodo {
+	if (s.showDrawer && s.drawerTab == drawerTodo) || clockStyle() == styleShopping {
+		// The drawer's to-do tab, and the shopping page, which is the tab's words as a home face.
 		s.todo = todoSections()
 	}
 	if (s.showDrawer && s.drawerTab == drawerRadio) || wants {
@@ -3737,6 +3825,15 @@ func (d *Display) frame() (next time.Duration) {
 		pos, _ := home.TrackPosition(s.radio)
 		musicRoute = musicSeekRoute(s.radio, s.paused, pos)
 	}
+	if wants && !s.nowPlaying && clockStyle() == styleMusic {
+		// The music page has the song's bar too, and this is the frame it is the face on: the music
+		// is on but Now Playing is put away, so the position is asked here, before d.mu like above.
+		pos, _ := home.TrackPosition(s.radio)
+		s.musicPosition = pos
+		if !s.playing || s.paused {
+			s.musicPosition.Rate = 0
+		}
+	}
 	// What the volume slider sets, read before d.mu as the seek's way is.
 	volTarget := nowPlayingVolume()
 	d.mu.Lock()
@@ -3747,9 +3844,11 @@ func (d *Display) frame() (next time.Duration) {
 	s.faved = d.favedKey != "" && d.favedKey == favKey(s.radio)
 	if s.nowPlaying || s.strip {
 		// Music Assistant's own word on the track, when it has one (star_ma.go).
-		if known, fav := d.maStarNow(s.radio, favKey(s.radio)); known {
+		known, fav := d.maStarNow(s.radio, favKey(s.radio))
+		if known {
 			s.faved = fav
 		}
+		s.noStar = starless(s.radio, known)
 		// The Library button, on the page and in the strip both.
 		s.libraryWord = nowPlayingLibraryWord()
 		s.queue = queueShown(s.libraryWord, s.radio)
@@ -3776,7 +3875,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.showingPaused = s.paused
 	d.showingModernMusic = s.modernMusic
 	d.showingLibraryWord, d.showingQueue = s.libraryWord, s.queue
-	d.showingModes = s.modes()
+	d.showingModes, d.showingNoStar = s.modes(), s.noStar
 	d.showingSpoken, d.showingSpeed, d.showingSeek = s.spoken, speedWord(s.speed), s.seek
 	unfollow := d.volumeSliderSceneLocked(&s, now, volTarget)
 	d.mu.Unlock()
@@ -3879,6 +3978,9 @@ func (d *Display) frame() (next time.Duration) {
 		boring = false
 	}
 
+	// Asked before the photo is: a fade that ends while this frame is drawn still gets the frame after it,
+	// which has the whole photo and its date and place (home.SlideshowCaptions).
+	photoFading := home.Get().SlideshowTransitioning()
 	if boring {
 		s.sunrise, s.sunriseFace = d.wakeLight(now), config.Get().Alarms.SunriseFace
 		// The weather art only where it will be seen: not under the night clock or the light before an
@@ -3946,6 +4048,14 @@ func (d *Display) frame() (next time.Duration) {
 				s.saverStep = countdownStep(whole, d.r.w)
 			}
 		}
+	}
+	// The words over a photo that has just faded in, fading in themselves (words_fade.go).
+	var wordsNext time.Duration
+	if len(s.slideshowCaptions) > 0 || s.slideshowCollageTitle != "" {
+		s.photoWordsShort, wordsNext = home.Get().SlideshowWords()
+	}
+	if s.photoWordsShort > 0 {
+		defer func() { next = min(next, wordsNext) }()
 	}
 	// Only while the screensaver is what shows: under the red night clock or the light before an alarm
 	// the photo is still picked but never drawn, and the countdown would redraw the night for nothing.
@@ -4084,6 +4194,22 @@ func (d *Display) frame() (next time.Duration) {
 	} else {
 		d.clockKeyAt = 0
 	}
+	// The page as the last frame drew it whole, but for its lines too long for their room, sliding: only
+	// the lines move (marquee.go). The clock knows its page is the same by its key, for as long as it
+	// keeps a frame (artStep); any other (Now Playing) by nothing having woken the loop since, within the
+	// second the page was drawn in, and before the page's own next frame.
+	if alone, kept := d.linesAlone(marqMay, ckey, now, d.dev); alone {
+		if ok, moved := d.r.marqueeAgain(now); ok {
+			d.marqMay = true
+			if moved {
+				if err := d.dev.Present(); err != nil {
+					slog.Warn("presenting the frame failed", "err", err)
+				}
+			}
+			d.answerShots()
+			return d.linesWait(kept, d.r.marq.next)
+		}
+	}
 	if d.clockKept(ckey, now, d.dev) {
 		if !d.r.skyKept {
 			d.answerShots()
@@ -4099,37 +4225,53 @@ func (d *Display) frame() (next time.Duration) {
 			return d.calmNext
 		}
 	}
-	// A dashboard's picture with the weather over it, nothing else moving (clockCalm: no cue's light, no
-	// Rainbow, no add-on's pictures) and nothing woke the loop: only that moves, until the second is over
-	// and the page is drawn whole again.
-	if s.showDash && !d.poked && d.clockCalm && now.Unix() == d.picWholeAt && !d.dev.Wants() && d.r.picturesAgain(s.now, func() { d.r.dashHandle(s) }) {
+	// A dashboard's picture with the weather over it, or fading, nothing else moving (clockCalm: no cue's
+	// light, no Rainbow, no add-on's pictures) and nothing woke the loop: only that moves, until the second
+	// is over and the page is drawn whole again.
+	drawing := time.Now()
+	if wordsMay && (len(s.slideshowCaptions) > 0 || s.slideshowCollageTitle != "") && !skyCovered(s) && !d.poked && now.Unix() == d.wordsWholeAt && !d.dev.Wants() && d.r.wordsAgain(s.photoWordsShort, s.slideshowScreensaver, now.Unix()) {
+		d.wordsMay = s.photoWordsShort > 0
 		if err := d.dev.Present(); err != nil {
 			slog.Warn("presenting the frame failed", "err", err)
 		}
 		d.answerShots()
-		d.calmNext = skyPace(artFxFrame, time.Since(began))
-		return d.calmNext
+		return time.Until(now.Truncate(idleFrame).Add(idleFrame))
+	}
+	if s.showDash && !d.poked && d.clockCalm && now.Unix() == d.picWholeAt && !d.dev.Wants() && d.r.picturesAgain(s.now, func() { d.r.dashHandle(s) }) {
+		drawn := time.Since(drawing)
+		if err := d.dev.Present(); err != nil {
+			slog.Warn("presenting the frame failed", "err", err)
+		}
+		d.fadeFrame(true, true, began, drawn)
+		d.answerShots()
+		return d.dashNext(s, now, began, false)
 	}
 	d.picWholeAt = now.Unix()
 	d.clockDrawn, d.clockDrawnAt = ckey, now
 	d.r.draw(s)
+	drawn := time.Since(drawing)
 	if !d.r.plainDrawn {
 		d.clockDrawn = "" // something drew instead of the clock: its frames are not the clock's to keep
 	}
+	d.r.marqueeSettle()
+	if d.r.marq.settled && !d.r.skyKept {
+		// The next frames move only the sliding lines (marqueeAgain), as each pixel comes due. Not under
+		// the sky kept in front of the clock (skyAgain), whose frames would put back the lines' old place.
+		d.r.marq.quick()
+		d.marqMay, d.marqDrew, d.marqWhole = true, true, now
+	}
+	beside := false // something of a turn moves over the page: only whole frames move it
 	if every, ok := d.r.packOverEvery(s); ok {
+		beside = true
 		// An add-on's pictures over the page, as fast as their frames play (render_pack_over.go). Set
 		// first so that it runs last: the cue's or rainbow's faster pace still counts, but never below
 		// the rest a slow frame of the pack has earned.
-		defer func() {
-			next = packPace(next, every, time.Since(began))
-			if s.showDash {
-				d.calmNext = -1 // they move, at whatever pace: no frame moves a picture's weather alone
-			}
-		}()
+		defer func() { next = packPace(next, every, time.Since(began)) }()
 	}
 	if light, _ := cueOver(s); light && cueLit(s.cue) {
 		// The cue's light breathes and runs over whatever page is up; a page that moves faster (a
 		// photo changing, rain falling) keeps its own pace.
+		beside = true
 		defer func() { next = min(next, cueFrame) }()
 	}
 	if rainbowHere(s) && d.r.rainbow.Busy() {
@@ -4137,13 +4279,21 @@ func (d *Display) frame() (next time.Duration) {
 		// pace is from one frame's start to the next's: a frame that took most of it waits only for
 		// the rest, and one that took all of it waits only long enough to let the rest of the device
 		// have the processor for a moment.
+		beside = true
 		defer func() { next = min(next, max(rainbowFrame-time.Since(began), rainbowBreath)) }()
+	}
+	if s.photoWordsShort > 0 && s.slideshowScreensaver != nil && s.phase == "idle" && !beside && !s.saverCountdown && !skyCovered(s) && !d.r.artDrawn {
+		// Nothing but the words over the photo moves until the clock does (words_fade.go). Something over the
+		// page may go by itself within the second, so with it the frames are drawn whole.
+		d.r.wordsSettle()
+		d.wordsMay, d.wordsWholeAt = d.r.wordsFade.alone, now.Unix()
 	}
 	d.shotPlain = s.redClockFace() || d.r.marked
 	unskinned(d.dev, d.shotPlain)
 	if err := d.dev.Present(); err != nil {
 		slog.Warn("presenting the frame failed", "err", err)
 	}
+	d.fadeFrame(s.showDash, false, began, drawn)
 	d.answerShots()
 	if s.updateActive {
 		return 250 * time.Millisecond
@@ -4164,14 +4314,7 @@ func (d *Display) frame() (next time.Duration) {
 		return time.Second // a frame wakes it as it arrives
 	}
 	if s.showDash {
-		if d.r.picSky.moving {
-			d.calmNext = skyPace(artFxFrame, time.Since(began))
-			return d.calmNext
-		}
-		if len(nowPlayingTimers(s)) > 0 {
-			return time.Until(now.Truncate(idleFrame).Add(idleFrame)) // the timers' chip counts, a second at a time
-		}
-		return time.Second // a streamed picture wakes it as it arrives
+		return d.dashNext(s, now, began, beside)
 	}
 	if ring.any() || call.Phase != phone.Idle {
 		return 500 * time.Millisecond
@@ -4197,7 +4340,7 @@ func (d *Display) frame() (next time.Duration) {
 		d.calmNext = skyPace(artFxFrame, time.Since(began)) // rain or snow is falling over the weather art on the screen
 		return d.calmNext
 	}
-	if (s.slideshow != nil || s.slideshowScreensaver != nil) && home.Get().SlideshowTransitioning() {
+	if (s.slideshow != nil || s.slideshowScreensaver != nil) && (photoFading || home.Get().SlideshowTransitioning()) {
 		return home.SlideshowFrame
 	}
 	if turnShown(s) && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq) && turnPackSettled(s.eq, s.failed != "", s.now)) {
@@ -4226,6 +4369,22 @@ func (d *Display) frame() (next time.Duration) {
 		return d.calmNext
 	}
 	return activeFrame
+}
+
+// dashNext is the wait before the dashboard's next frame, after one that began at began. With something
+// beside its pictures moving, the next frame is whole however soon it is (calmNext): one that drew the
+// pictures alone would leave that standing.
+func (d *Display) dashNext(s scene, now, began time.Time, beside bool) time.Duration {
+	if wait, ok := d.r.picSky.next(time.Since(began), beside); ok {
+		if !beside {
+			d.calmNext = wait
+		}
+		return wait
+	}
+	if len(nowPlayingTimers(s)) > 0 {
+		return time.Until(now.Truncate(idleFrame).Add(idleFrame)) // the timers' chip counts, a second at a time
+	}
+	return time.Second // a streamed picture wakes it as it arrives
 }
 
 // reviewAnswerGesture turns the pages of a finished Classic answer with more than one, by what the last

@@ -1,0 +1,11 @@
+{
+  "id": "talk-echo",
+  "version": "0.1.0",
+  "command": ["techo5-addon-echo"],
+  "ports": [],
+  "root": false,
+  "memory_mb": 30,
+  "api": 1,
+  "capabilities": ["talk"],
+  "talk": {"sends": "Nowhere: it says back what it heard, on this device, and keeps none of it"}
+}

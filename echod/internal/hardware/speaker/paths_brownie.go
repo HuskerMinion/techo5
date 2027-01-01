@@ -3,9 +3,6 @@
 package speaker
 
 import (
-	"math"
-	"os"
-	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -14,7 +11,7 @@ import (
 )
 
 // Output is one of the device's audio outputs: the internal speaker, the 3.5 mm line-out / headphone
-// jack, or (on TECHO5's mainline 6.18 arm64 kernel only, HasBoth) both at once.
+// jack, or both at once (HasBoth: dual-PCM DL2 + DL3 on 4.9, GASRC3 on mainline 6.18).
 type Output string
 
 const (
@@ -123,10 +120,6 @@ func speakerGainControls(int) []kctl { return nil }
 // jackPoll is how often the headphone jack switch is sampled.
 const jackPoll = 500 * time.Millisecond
 
-// jackState is the 4.9 kernel's jack switch, 1 while something is plugged in: an attribute of Amazon's
-// accdet driver (accdet_amzn.c), since that kernel has no /sys/class/switch/h2w.
-var jackState = "/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged"
-
 // detectJackSwitch is whether something is in the jack: SW_HEADPHONE_INSERT of mainline's gpio-keys, or
 // jackState on 4.9. Tests replace it.
 var detectJackSwitch = byKernel(jackSwitch618, jackSwitch49)
@@ -138,11 +131,6 @@ func jackSwitch618() (bool, error) {
 	}
 	defer dev.Close()
 	return dev.Switch(swHeadphoneInsert)
-}
-
-func jackSwitch49() (bool, error) {
-	b, err := os.ReadFile(jackState)
-	return err == nil && strings.TrimSpace(string(b)) == "1", err
 }
 
 // DetectOutput picks the output to use. A switch that cannot be read means no jack detection, so assume
@@ -188,23 +176,6 @@ var brownieJackCurve = [VolumeSteps + 1]float64{
 	0,
 }
 
-// mute is the attenuation the curves use for step 0.
-const mute = -90
-
-// gainForStep converts a volume step to a linear gain using the output's curve.
-func gainForStep(out Output, step int) float32 {
-	curve, ok := volumeCurves[out]
-	if !ok {
-		curve = volumeCurves[OutputSpeaker]
-	}
-	step = max(0, min(step, VolumeSteps))
-	db := curve[step]
-	if db <= mute {
-		return 0
-	}
-	return float32(math.Pow(10, db/20))
-}
-
 // The playback ring: six periods of 1024 frames at 96 kHz, 64 ms, inside HardwareTail. The MT8519's
 // DL2 buffer size has not been read; the Dot 3's 48 KB rule (paths_donut.go) does not apply to this
 // AFE, but the same size keeps clear of it anyway.
@@ -216,8 +187,14 @@ const (
 // DRAMHold is unused here.
 const DRAMHold = ""
 
-// startFull is off: no restart storm has been seen on this board.
-const startFull = false
+// startFull is on for Linux 4.9 units with MAX98396: after a mode switch or underrun, waiting for the
+// full ring keeps DL2 from restarting at one period and repeating underruns. Untested on mainline 6.18
+// and TAS5805M, so those keep it off.
+var startFull = brownieStartFull()
+
+func brownieStartFull() bool {
+	return !brownieMainline() && brownieMAX98396()
+}
 
 // softRef is on as a fallback: the capture reads the playback looped back on UL9 (mic/device_cannoli.go)
 // and turns the software reference off (echoref.Use), so this player only feeds it where that loopback's
@@ -302,9 +279,9 @@ var builtinMusicRows = map[string][VolumeSteps + 1]int{
 // HasJack is true: the 3.5 mm output is the SoC codec's line out, on both kernels.
 const HasJack = true
 
-// HasBoth is true on mainline 6.18, where GASRC3 converts for the line out while DL2 feeds the speaker. On
-// 4.9 the speaker's back end runs at 96 kHz alone and the jack's codec takes 48 at most.
-var HasBoth = brownieMainline()
+// HasBoth is true on both kernels: mainline 6.18 routes DL2 through GASRC3 to the line out, and 4.9
+// opens DL3 (pcmC0D2p) at 48 kHz untuned stereo alongside DL2 (pcmC0D1p) at 96 kHz for the speaker.
+const HasBoth = true
 
 // PlaybackDevice is DL2 Playback on mt-snd-card (see initSequence).
 const (

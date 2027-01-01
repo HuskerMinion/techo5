@@ -56,8 +56,9 @@ type micMeta struct {
 // frame is dropped and the add-on sees a gap in MicFrame.Seq.
 type micRing struct {
 	mu      sync.Mutex
-	buf     [addonapi.MicRingFrames][addonapi.MicPacketSize]byte
-	meta    [addonapi.MicRingFrames]micMeta
+	buf     [][addonapi.MicPacketSize]byte
+	meta    []micMeta
+	limit   int // the most frames it holds: all of buf until it has once been read empty, then MicRingFrames
 	head    int
 	count   int
 	gen     uint64
@@ -66,8 +67,11 @@ type micRing struct {
 	ready   chan struct{}
 }
 
-func newMicRing() *micRing {
-	return &micRing{ready: make(chan struct{}, 1)}
+func newMicRing() *micRing { return newMicRingOf(addonapi.MicRingFrames) }
+
+// newMicRingOf is a ring that holds n frames until its reader has caught up once, and MicRingFrames after.
+func newMicRingOf(n int) *micRing {
+	return &micRing{buf: make([][addonapi.MicPacketSize]byte, n), meta: make([]micMeta, n), limit: n, ready: make(chan struct{}, 1)}
 }
 
 // push encodes one 20 ms frame into the ring without blocking. Returns false when the ring is full
@@ -83,12 +87,12 @@ func (r *micRing) pushAt(seq uint64, flags uint16, samples []int16, samplePos ui
 		r.mu.Unlock()
 		return false
 	}
-	if r.count >= addonapi.MicRingFrames {
+	if r.count >= r.limit {
 		r.dropped++
 		r.mu.Unlock()
 		return false
 	}
-	tail := (r.head + r.count) % addonapi.MicRingFrames
+	tail := (r.head + r.count) % len(r.buf)
 	dst := r.buf[tail][:]
 	binary.BigEndian.PutUint64(dst[0:8], seq)
 	binary.BigEndian.PutUint16(dst[8:10], flags)
@@ -125,8 +129,10 @@ func (r *micRing) popMeta(dst *[addonapi.MicPacketSize]byte) (meta micMeta, gen 
 	}
 	*dst = r.buf[r.head]
 	meta = r.meta[r.head]
-	r.head = (r.head + 1) % addonapi.MicRingFrames
-	r.count--
+	r.head = (r.head + 1) % len(r.buf)
+	if r.count--; r.count == 0 {
+		r.limit = min(r.limit, addonapi.MicRingFrames)
+	}
 	return meta, r.gen, true, false
 }
 
@@ -292,6 +298,9 @@ func (s *Server) MicMuted(muted bool) {
 	for _, a := range s.addons {
 		if muted {
 			a.mic.seqRing.clear()
+			if a.talk.turn != nil {
+				a.talk.turn.ring.drain()
+			}
 		}
 		if !a.mic.wanted {
 			continue
@@ -327,6 +336,9 @@ func (s *Server) MicDrain() {
 	for _, a := range s.addons {
 		if a.mic.ring != nil {
 			a.mic.ring.drain()
+		}
+		if a.talk.turn != nil {
+			a.talk.turn.ring.drain()
 		}
 		a.mic.seqRing.clear()
 	}

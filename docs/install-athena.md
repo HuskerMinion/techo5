@@ -27,6 +27,23 @@ The real risks:
 
 ## Step 1: Unlock it
 
+### Before you unlock
+
+**Keep the Show off Wi-Fi.** After a factory reset, stop at the Wi-Fi screen. On a network, Fire OS can
+update itself to a version the unlock doesn't support.
+
+The XDA thread says which versions are supported. To see which one you have:
+
+- **Already set up:** look in Settings → Device Options → About.
+- **Factory reset:** the unlock tool prints it soon after it connects, for example
+  `Fire OS 7.5.6.4 (PS7564/4315)`.
+
+The tool doesn't wait for you after that. In one user's log it started writing about 30 seconds later. If
+your version isn't supported, press Ctrl+C right away. Once you see `Flashing`, don't interrupt it or
+unplug anything.
+
+### The unlock
+
 The unlock isn't my work. It's saiyaku-athena and kaeru, by R0rt1z2 with bengris32 and FieryFlames
 (jackmthws), with thanks to nuno407 for the META mode idea. Follow the XDA thread:
 [[UNLOCK][ROOT][TWRP][UNBRICK] Amazon Echo Show 8 2nd Gen - 2021 (athena)](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-8-2nd-gen-2021-athena.4804958/).
@@ -39,7 +56,7 @@ The unlock can take several tries. That's normal. When it's done, the unit has T
 | 7082 | The unlock works and the installer takes it. No full install reported yet ([#263](https://github.com/HuskerMinion/techo5/issues/263)). |
 | PS7571/5131 | A working install was reported ([techo5-athena#11](https://github.com/HuskerMinion/techo5-athena/issues/11)). |
 | PS75751/7809 | Users report the unlock and a full install ([techo5-athena#6](https://github.com/HuskerMinion/techo5-athena/issues/6)). |
-| 7860 | Users report the unlock working (same issue). |
+| 7860 | One user reports the unlock working, without details. Others haven't got it to work yet (same issue). |
 
 If the installer doesn't know your version, see
 [A Fire OS version the installer doesn't know](#a-fire-os-version-the-installer-doesnt-know).
@@ -136,7 +153,21 @@ rm -rf /store/userdata/ota_package/*
 sync
 ```
 
-Then press Install again. If that folder is empty, open an issue.
+Then press Install again.
+
+If that folder is empty, or you want more room for add-ons, you can also delete Fire OS's app cache, about
+100 MB. TECHO5 doesn't use it, and Android normally builds it again if you go back to Fire OS:
+
+```
+rm -rf /store/userdata/dalvik-cache/*
+sync
+```
+
+Leave the other folders alone. `techo5` is TECHO5's own, with your settings and add-ons, and the rest
+belongs to Fire OS. The installer's backup doesn't include userdata, so it can't bring back anything you
+delete there. Don't do a factory reset either: it erases `techo5` too.
+
+Still not enough room? Remove an add-on you don't use, or open an issue.
 
 ## Which screen
 

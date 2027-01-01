@@ -329,9 +329,8 @@ func TestHWReopenPastTheDecodersSizeGoesToTheCores(t *testing.T) {
 // A decoder that hangs in its close once the video is stopped is aborted by the stuck watch, which is
 // still running through the close, rather than holding the one stream for ever.
 func TestHWCloseThatHangsIsAborted(t *testing.T) {
-	saved := stuckGrace
-	stuckGrace = 50 * time.Millisecond
-	t.Cleanup(func() { stuckGrace = saved })
+	saved := stuckGrace.Swap(int64(50 * time.Millisecond))
+	t.Cleanup(func() { stuckGrace.Store(saved) })
 	h := &fakeHW{hangClose: make(chan struct{})}
 	f := hwFake(t, "400", h, nil)
 	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"}); err != nil {
@@ -368,6 +367,37 @@ func TestParamNALs(t *testing.T) {
 	}
 	if paramNALs(vdec.H264, []byte{1, 2, 3}) != nil {
 		t.Error("parameter sets out of nothing")
+	}
+}
+
+// The picture's queue holds ten seconds, by the frame rate, and no more than its share of memory; one that
+// does not say its rates is given what a 1080p film may need. A video with no sound has nothing to wait for.
+func TestThePicturesQueue(t *testing.T) {
+	for _, tc := range []struct {
+		fps  float64
+		rate int
+		want int
+	}{
+		{24, 5_000_000, 240},
+		{59.94, 5_000_000, 600},
+		{24, 80_000_000, 61},
+		{24, 0, 240},
+		{30, 0, 300},
+		{0, 0, 600},
+		{240, 1000, 600},
+		{1, 900_000_000, 8},
+	} {
+		if got := pictureQueue(Info{FPS: tc.fps, BitRate: tc.rate}); got != tc.want {
+			t.Errorf("at %v frames and %d bits a second: %d pictures, want %d", tc.fps, tc.rate, got, tc.want)
+		}
+	}
+	d := Decoding{URL: "http://198.51.100.20/a.ts", Info: Info{VideoCodec: "h264", FPS: 24, BitRate: 5_000_000}}
+	if a := strings.Join(DemuxArgs(d), " "); !strings.Contains(a, "-dn -thread_queue_size 240 -c:v copy") {
+		t.Errorf("no queue for the picture in %s", a)
+	}
+	d.Info.AudioIndex = -1
+	if a := strings.Join(DemuxArgs(d), " "); strings.Contains(a, "-thread_queue_size") {
+		t.Errorf("a queue with no sound to wait for in %s", a)
 	}
 }
 

@@ -107,8 +107,10 @@ mountpoint -q /dev/shm || mount -t tmpfs -o mode=1777,size=1m tmpfs /dev/shm
 t5_data_fsck "$LOGDIR"
 t5_data_commit
 # A board with no store (STORE_DEV=none: the Surface RT) skips it: mounting a name that is no block
-# device leaves "Can't lookup blockdev" in the kernel log.
-mountpoint -q /store || { [ -b "$STORE_DEV" ] && mount -t ext4 -o ro,noatime $STORE_DEV /store; }
+# device leaves "Can't lookup blockdev" in the kernel log. Under a slot the init has moved the store
+# here already, and mountpoint does not see it (t5_mounted): mounting it again was refused, "mount:
+# mounting /dev/mmcblk0p12 on /store failed: Resource busy" in the kernel log at every slot boot.
+t5_mounted /store || { [ -b "$STORE_DEV" ] && mount -t ext4 -o ro,noatime $STORE_DEV /store; }
 # The root is read-only; what needs writing lives on tmpfs or userdata.
 # 0755, and the logs in it root's alone (techo5-lib.sh, t5_private_logs): a tmpfs without a mode is 1777.
 mount -t tmpfs -o mode=0755 tmpfs /var/log
@@ -121,12 +123,12 @@ mkdir -p /run/lock /run/techo5 $LOGDIR /data/misc/techo5/models
 # (techo5-lib.sh, t5_tmp).
 chmod 700 $LOGDIR /data/misc/techo5 /run/techo5 2>/dev/null
 chmod 600 $LOGDIR/*.log $LOGDIR/*.log.1 $LOGDIR/techo5.log* 2>/dev/null
-# The 1st gen Show 5 on 6.18, for the first start of a system on a unit: while $LOGDIR/hold-until-lifted
+# The 1st gen Show 5 and Show 8 on 6.18, for the first start of a system on a unit: while $LOGDIR/hold-until-lifted
 # exists, every start holds the daemon (techo5-run waits while /run/techo5/hold exists), so the speaker can
 # be checked first. That includes the restarts this script makes itself and a start after a power cut. Only a
 # person lifts it (rm /run/techo5/hold); techo5-run then removes the marker. A kernel on trial still counts
 # each held start below, and the previous one is put back when its tries run out.
-if [ "${T5_BOARD:-}" = checkers618 ] && [ -e "$LOGDIR/hold-until-lifted" ]; then
+if { [ "${T5_BOARD:-}" = checkers618 ] || [ "${T5_BOARD:-}" = crown618 ]; } && [ -e "$LOGDIR/hold-until-lifted" ]; then
 	touch /run/techo5/hold
 	log "hold: the daemon is not started until rm /run/techo5/hold ($LOGDIR/hold-until-lifted)"
 fi
@@ -233,8 +235,9 @@ mkdir -p /dev/graphics
 # and kept sugov:0 at 13-15% of a core; at 10 ms, about 400-600 and 1.5-2.5%. The wake word's
 # per-frame time got shorter, and the camera stream kept its rate at 4 and 20 ms. Amazon's kernel has
 # neither the driver nor the governor. All measured on the 2nd gen; the 1st gen (checkers) has the same
-# SoC, driver and regulator, and has not been measured.
-if grep -qE 'amazon,(cronos|checkers)' /proc/device-tree/compatible 2>/dev/null &&
+# SoC, driver and regulator, and has not been measured. So has the 1st gen Show 8 (crown): at 1 ms, idle, about
+# 1 750 I2C interrupts a second and 5% of a core for sugov:0.
+if grep -qE 'amazon,(cronos|checkers|crown)' /proc/device-tree/compatible 2>/dev/null &&
 	[ "$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver 2>/dev/null)" = mtk-cpufreq ] &&
 	[ -w /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us ]; then
 	echo 10000 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us ||
@@ -284,6 +287,40 @@ fi
 hostname -F /etc/hostname
 log "slot $(cat /run/techo5/slot 2>/dev/null || echo '?'): $(cat /etc/techo5-release 2>/dev/null)"
 
+# --- The TECHO5 mark until the daemon draws (BOOT_SPLASH=1, device.conf: the MT8163 boards on 6.18). Their
+# display driver takes the bootloader's logo away as it starts, seconds into the boot, and the daemon opens
+# the screen some 20 s later: the screen was black in between (#1264). In the background and bounded, so
+# nothing waits for it. It is stopped at the end of this script at the latest: the daemon and this must
+# never draw at the same time.
+SPLASH_PID=
+if [ "${BOOT_SPLASH:-0}" = 1 ]; then
+	(
+		trap 'exit 0' TERM
+		n=0; while [ $n -lt 5 ] && [ ! -e /dev/fb0 ]; do sleep 1; n=$((n+1)); done
+		[ -e /dev/fb0 ] || { log "screen: no framebuffer for the boot mark"; exit 0; }
+		# A stop between the start and p=$! is kept until p is known. The wait is for the screen to be let go of.
+		stop=; trap 'stop=1' TERM
+		# Under a name of its own, which t5_daemon_pid leaves out: stuck in the display driver of a bad kernel,
+		# it must not pass for a daemon that settled.
+		ln -sf /usr/local/bin/techo5 /run/techo5/boot-mark
+		/run/techo5/boot-mark tools boot-splash >/run/boot-splash.out 2>&1 &
+		p=$!
+		trap 'kill -9 $p 2>/dev/null; wait $p 2>/dev/null; exit 0' TERM
+		[ -z "$stop" ] || { kill -9 $p 2>/dev/null; wait $p 2>/dev/null; exit 0; }
+		n=0; while [ $n -lt 10 ] && kill -0 $p 2>/dev/null; do sleep 1; n=$((n+1)); done
+		kill -9 $p 2>/dev/null
+		wait $p; rc=$?
+		if [ $rc = 0 ]; then
+			log "screen: the boot mark is up, seen at $(cut -d' ' -f1 /proc/uptime) s"
+		elif [ $rc = 137 ]; then
+			log "screen: the boot mark's program was stopped after $n s: $(tail -n 1 /run/boot-splash.out 2>/dev/null)"
+		else
+			log "screen: the boot mark could not be shown: $(tail -n 1 /run/boot-splash.out 2>/dev/null)"
+		fi
+	) &
+	SPLASH_PID=$!
+fi
+
 # --- Vendor tree: the Wi-Fi and Bluetooth drivers, firmware and audio tuning from the unit's own
 # LineageOS. Images don't carry it (it isn't ours to publish): it is kept once in the store, taken
 # from wherever this unit already has it (the installer puts it there; a unit coming from an image
@@ -332,7 +369,13 @@ if [ "${VENDOR_VDEC_STORE:-0}" = 1 ]; then
 	modprobe mtk-vcodec-legacy 2>/dev/null || log "vendor vdec: mtk-vcodec-legacy did not load; video decodes in software"
 fi
 
-# --- Screen: the daemon paints it (feature/display); the bootloader's logo stays until then.
+# The hardware JPEG encoder where it is a module (JPEG_ENC_MODULE, device.conf). Not fatal: without it the cores
+# encode the camera's pictures.
+if [ -n "${JPEG_ENC_MODULE:-}" ]; then
+	modprobe "$JPEG_ENC_MODULE" 2>/dev/null || log "jpeg encoder: $JPEG_ENC_MODULE did not load; the cores encode"
+fi
+
+# --- Screen: the daemon paints it (feature/display); the bootloader's logo, or the mark above, stays until then.
 # `fbprobe -hold 1m` is still there for a bare-panel check from the console.
 
 # --- Root shell on USB serial (techo5-console attaches to it), and RNDIS where USB_RNDIS is set.
@@ -346,6 +389,74 @@ fi
 # --- Inbound on Wi-Fi closed except what the device serves, before there is any network
 # (usr/local/sbin/techo5-firewall).
 /usr/local/sbin/techo5-firewall > $LOGDIR/firewall.log 2>&1
+
+# --- Busy: what a reboot would cut off. The daemon says so in /run/techo5/busy (echod feature/busy): an
+# alarm or timer ringing, a voice request, a call, a sound, music, the wake light, or an alarm due
+# within 30 minutes. The network keeper, the Wi-Fi guard and the kernel loop below wait for it.
+# Not forever: after BUSY_LIMIT seconds of busy in a row only a ring, or an alarm or timer due within
+# the minute, still holds a reboot, so a unit that is never idle still gets its network, its update or its verdict.
+BUSY_LIMIT=${BUSY_LIMIT:-7200}
+# t5_busy WHO: whether a reboot now would cut something off; WHO names the caller in the log. The
+# marker names the daemon's pid and the uptime it was written at, and the daemon writes it again every
+# few seconds: one more than a minute old, or whose pid is not the daemon's (gone, or reused), says
+# nothing. busy_since is the caller's, kept across calls.
+t5_busy() {
+	bp=$(sed -n 's/^pid //p' /run/techo5/busy 2>/dev/null)
+	ba=$(sed -n 's/^at //p' /run/techo5/busy 2>/dev/null)
+	bt=$(cut -d. -f1 /proc/uptime)
+	case "$bp" in ""|*[!0-9]*) ba=-999;; esac
+	case "$ba" in ""|*[!0-9]*) ba=-999;; esac
+	if [ $((bt-ba)) -gt 60 ] || [ "$(cat "/proc/$bp/comm" 2>/dev/null)" != techo5 ]; then
+		busy_since=
+		return 1
+	fi
+	if [ -z "$busy_since" ]; then
+		busy_since=$bt
+		log "$1: waiting to reboot, the unit is busy: $(grep -vE '^(pid|at) ' /run/techo5/busy | xargs)"
+	fi
+	[ $((bt-busy_since)) -lt $BUSY_LIMIT ] && return 0
+	# past the limit, only what rings now or within the minute
+	grep -qxE 'ring|soon' /run/techo5/busy
+}
+
+# --- Wi-Fi guard: the keeper's 15 minutes, kept apart from it (WIFI_GUARD, device.conf). A chip
+# reset can stick in the kernel, where nothing ends the process that waits, and the keeper's own restart is
+# in that process's loop. So the keeper (and the boot's own join and Bluetooth below) leaves the uptime in keeper-beat,
+# and this restarts a unit whose beat is 15 minutes old, under the keeper's rules. It reads files in /run,
+# /proc and /data only, never the network or the driver. The restart is forced, with no init, shutdown.sh
+# or sync in the way; a kernel that then hangs shutting the devices down is reset by its watchdog
+# (mt8163 kernel patch 0080).
+(
+	t5_wifi_guarded || exit 0
+	busy_since=
+	while true; do
+		sleep 60
+		read -r beat phase 2>/dev/null < /run/techo5/keeper-beat || continue
+		case "$beat" in ""|*[!0-9]*) continue;; esac
+		now=$(cut -d. -f1 /proc/uptime)
+		[ $((now-beat)) -ge 900 ] || { busy_since=; continue; }
+		if [ -e /run/techo5/wifi-setup ] || [ -e /run/techo5/wifi-quiet ] || t5_wifi_reloading; then
+			busy_since=
+			continue
+		fi
+		# Not for the boot's own join: the daemon and the kernel trial's own deadline start only after it.
+		if [ "$phase" != boot ]; then
+			grep -q '^network={' $LOGDIR/wpa_supplicant.conf 2>/dev/null || continue
+			[ -n "${KERNEL_UPDATE:-}" ] && grep -q '^trial' /data/techo5-linux/kernel/state 2>/dev/null && continue
+		fi
+		t5_busy guard && continue
+		log "wifi: the network keeper${phase:+, or the start of Wi-Fi or Bluetooth,} has been stuck for $(((now-beat)/60)) min; forcing a restart"
+		# In the background: a write or a sync that hangs must not hold the restart.
+		(
+			echo recovery > $LOGDIR/restart-reason
+			mkdir -p $LOGDIR/wifi-fail
+			dmesg | tail -n 400 > $LOGDIR/wifi-fail/stuck.txt
+			sync
+		) &
+		sleep 10
+		reboot -n -f
+	done
+) &
 
 # --- Network. Credentials: the file on userdata, first written from Android's saved network.
 t5_wifi_conf $LOGDIR/wpa_supplicant.conf
@@ -391,9 +502,13 @@ t5_wifi_p2p_off "$WIFI_MODULE"
 # The full 60 and 30 kept the logo up for a minute and a half when the router gave no lease at all.
 # On a network that gives no IPv4 address at all but where the device has its own IPv6 address and
 # route, the lease wait ends after 5 s (T5_V6_EARLY, t5_lease_wait, #1063): only here, at boot.
+# The Wi-Fi guard's deadline holds for this join as well.
+echo "$(cut -d. -f1 /proc/uptime) boot" > /run/techo5/keeper-beat
 WIFI_WAIT=20 WIFI_LEASE_WAIT=10 T5_V6_EARLY=1
 t5_wifi_up $WIFI_MODULE $LOGDIR/wpa_supplicant.conf
 unset WIFI_WAIT WIFI_LEASE_WAIT T5_V6_EARLY
+# No beat but around Bluetooth's start until the keeper runs: the rest is not the chip's.
+rm -f /run/techo5/keeper-beat
 # The sign-in hotspot is offered on such a unit only once the driver has said it took the setting, its
 # own "key = value" line as it loads, never on the file alone (feature/portal, here_spot.go).
 if [ -n "${WIFI_DRIVER_CONF:-}" ] && dmesg | grep -qF "${WIFI_DRIVER_CONF%%=*} = ${WIFI_DRIVER_CONF#*=}"; then
@@ -411,43 +526,25 @@ if [ -n "$IP" ] || t5_ipv6_only wlan0; then
 fi
 
 # --- Bluetooth (only on a kernel that has it; see t5_bt_up).
-t5_bt_up "$BT_MODULE" /var/log
-
-# --- Busy: what a reboot would cut off. The daemon says so in /run/techo5/busy (echod feature/busy): an
-# alarm or timer ringing, a voice request, a call, a sound, music, the wake light, or an alarm due
-# within 30 minutes. The network keeper and the kernel loop below wait for it. Not forever: after
-# BUSY_LIMIT seconds of busy in a row only a ring, or an alarm or timer due within the minute, still
-# holds a reboot, so a unit that is never idle still gets its network, its update or its verdict.
-BUSY_LIMIT=${BUSY_LIMIT:-7200}
-# t5_busy WHO: whether a reboot now would cut something off; WHO names the caller in the log. The
-# marker names the daemon's pid and the uptime it was written at, and the daemon writes it again every
-# few seconds: one more than a minute old, or whose pid is not the daemon's (gone, or reused), says
-# nothing. busy_since is the caller's, kept across calls.
-t5_busy() {
-	bp=$(sed -n 's/^pid //p' /run/techo5/busy 2>/dev/null)
-	ba=$(sed -n 's/^at //p' /run/techo5/busy 2>/dev/null)
-	bt=$(cut -d. -f1 /proc/uptime)
-	case "$bp" in ""|*[!0-9]*) ba=-999;; esac
-	case "$ba" in ""|*[!0-9]*) ba=-999;; esac
-	if [ $((bt-ba)) -gt 60 ] || [ "$(cat "/proc/$bp/comm" 2>/dev/null)" != techo5 ]; then
-		busy_since=
-		return 1
-	fi
-	if [ -z "$busy_since" ]; then
-		busy_since=$bt
-		log "$1: waiting to reboot, the unit is busy: $(grep -vE '^(pid|at) ' /run/techo5/busy | xargs)"
-	fi
-	[ $((bt-busy_since)) -lt $BUSY_LIMIT ] && return 0
-	# past the limit, only what rings now or within the minute
-	grep -qxE 'ring|soon' /run/techo5/busy
-}
+# Beside the daemon where device.conf says so (BT_EARLY: the ThinkSmart View), before it elsewhere. There its driver
+# sits on the Wi-Fi chip's card and can stick in the kernel as well, before the keeper and the daemon are there: the
+# Wi-Fi guard's deadline holds here too.
+if [ "${BT_EARLY:-}" = 1 ]; then
+	t5_bt_early "$BT_MODULE" /var/log
+else
+	echo "$(cut -d. -f1 /proc/uptime) boot" > /run/techo5/keeper-beat
+	t5_bt_up "$BT_MODULE" /var/log
+	rm -f /run/techo5/keeper-beat
+fi
 
 # --- Network keeper: bring Wi-Fi back if it is gone, and reboot after 15 minutes
 # without an address — an unattended unit must never sit unreachable. While the unit is busy
 # (t5_busy) that reboot waits, and Wi-Fi is tried again every minute as before.
 (
-	down=0; lost=0; v6only=; busy_since=
+	down=0; lost=0; v6only=; busy_since=; asked=
 	while true; do
+		# For the Wi-Fi guard. No more once a reboot was asked for: one that stalls is its to end.
+		[ -n "$asked" ] || cut -d. -f1 /proc/uptime > /run/techo5/keeper-beat
 		sleep 60
 		# Someone is choosing a network on the screen: not a fault, no reboot.
 		[ -e /run/techo5/wifi-setup ] && { down=0; lost=0; continue; }
@@ -532,6 +629,7 @@ t5_busy() {
 			elif ! t5_busy network; then
 				log "network: rebooting"
 				echo recovery > $LOGDIR/restart-reason
+				asked=1
 				sync
 				reboot
 			fi
@@ -629,6 +727,16 @@ trial_security() {
 	t5_has_security_gate || return 0
 	t5_security_ok
 }
+# t5_daemon_pid: the running daemon's pid, or nothing. Never the boot mark's program (above), which is the same
+# file: busybox's pidof finds a process by its file as well as by its name.
+t5_daemon_pid() {
+	for _t5_dp in $(pidof techo5); do
+		[ "$(cat "/proc/$_t5_dp/comm" 2>/dev/null)" = boot-mark ] && continue
+		echo "$_t5_dp"
+		return 0
+	done
+	return 1
+}
 # on_trial <slot>: whether the slot still has to commit.
 on_trial() {
 	case "$(cat /store/slots/$1.state 2>/dev/null)" in trial*) return 0;; esac
@@ -642,7 +750,7 @@ on_trial() {
 	while true; do
 		sleep 15
 		now=$(cut -d. -f1 /proc/uptime)
-		pid=$(pidof techo5 | cut -d' ' -f1)
+		pid=$(t5_daemon_pid)
 		if [ -n "$pid" ]; then
 			started=$(awk '{print int($22/100)}' /proc/$pid/stat 2>/dev/null)
 			if [ -n "$started" ] && [ $((now-started)) -ge $TRIAL_SETTLE ] && trial_network && trial_security; then
@@ -912,7 +1020,7 @@ if [ -n "${KERNEL_UPDATE:-}" ]; then
 			now=$(cut -d. -f1 /proc/uptime)
 			ip route show default 2>/dev/null | grep -q default && routed=1
 			up=
-			pid=$(pidof techo5 | cut -d' ' -f1)
+			pid=$(t5_daemon_pid)
 			if [ -n "$pid" ]; then
 				started=$(awk '{print int($22/100)}' /proc/$pid/stat 2>/dev/null)
 				# The slot trial above commits at this same moment: wait for the slot to be good.
@@ -963,6 +1071,14 @@ if [ -x $LOGDIR/rc.local ]; then
 	mv -f $LOGDIR/rc.local.log $LOGDIR/rc.local.log.1 2>/dev/null
 	($LOGDIR/rc.local > $LOGDIR/rc.local.log 2>&1) &
 	log "rc.local started"
+fi
+
+# The daemon starts next and opens the screen: the boot mark's program must be gone by then. Bounded, since
+# a process stuck in the display driver must not hold up the start.
+if [ -n "$SPLASH_PID" ]; then
+	kill $SPLASH_PID 2>/dev/null
+	n=0; while [ $n -lt 3 ] && kill -0 $SPLASH_PID 2>/dev/null; do sleep 1; n=$((n+1)); done
+	if kill -0 $SPLASH_PID 2>/dev/null; then log "screen: the boot mark's program did not stop"; fi
 fi
 
 cp /run/boot.log $LOGDIR/boot.log 2>/dev/null

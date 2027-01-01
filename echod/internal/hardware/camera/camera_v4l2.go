@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -81,7 +82,7 @@ var cronosV4L2 = v4l2Spec{sensor: "ov02b10 ", capture: ".cam", what: "OV02B10", 
 // ov02b10Margin is the OV02B10 driver's exposure margin: the shutter runs to the frame's lines less it.
 const ov02b10Margin = 7
 
-// checkersV4L2: the 1st gen Show 5 on its mainline kernel (OV9734 -> the same seninf and Pass-1 as
+// checkersV4L2: the 1st gen Show 5, and the 1st gen Show 8 with the same sensor, on their mainline kernel (OV9734 -> the same seninf and Pass-1 as
 // cronos, patches 0019-0022 and 0057). The driver's 1280x720 mode is BGGR, as Amazon's 4.9 driver
 // declares the sensor (SENSOR_OUTPUT_FORMAT_RAW_B). Analog gain is 0x10 for 1x up to 0xf8, the 1/64
 // steps over four, as Amazon's gain2reg. The frame is 802 lines and the shutter stops 4 short of it.
@@ -95,7 +96,7 @@ var v4l2SpecFor = func() v4l2Spec {
 	if layout.CronosMainline() {
 		return cronosV4L2
 	}
-	if layout.CheckersMainline() {
+	if layout.CheckersMainline() || layout.CrownMainline() {
 		return checkersV4L2
 	}
 	return athenaV4L2
@@ -164,6 +165,28 @@ func findChain() (v4l2Chain, error) {
 
 // v4l2Available is whether the whole chain is there.
 func v4l2Available() bool {
+	availMu.Lock()
+	defer availMu.Unlock()
+	if now := time.Now(); availAt.IsZero() || now.Sub(availAt) >= availFor {
+		availAt, availWas = now, v4l2Look()
+	}
+	return availWas
+}
+
+// availFor is how long the last look for the chain's nodes is taken as it found them. The screen
+// asks on every frame it draws, and each look reads the name of every V4L2 node in sysfs, dozens of
+// them on a CAMSS board: several milliseconds of each frame of a scroll, for an answer that changes
+// only when the sensor comes or goes.
+const availFor = 2 * time.Second
+
+var (
+	availMu  sync.Mutex
+	availAt  time.Time
+	availWas bool
+)
+
+// v4l2Look is whether the chain's nodes are all there now.
+func v4l2Look() bool {
 	if camssBoard() {
 		_, err := findCAMSS()
 		return err == nil

@@ -241,6 +241,7 @@ func formatVendorWakeAdoptErr(err error) error {
 func newVendorWakeAdoptCmd() *cobra.Command {
 	var (
 		systemDir string
+		davsDir   string
 		storeDir  string
 		locales   []string
 		words     []string
@@ -253,12 +254,14 @@ func newVendorWakeAdoptCmd() *cobra.Command {
 		Long: "Copies libpryon.so, its 32-bit ARM DT_NEEDED library closure, the 32-bit bionic\n" +
 			"linker, and the ALEXA keyword models from a read-only Fire OS /system mount into\n" +
 			"<store>/vendor-wake as a mini root for the sandboxed helper.\n\n" +
-			"Nothing is read from or written outside --system and --store, and nothing is\n" +
+			"Where that system has no Alexa in any language, the models Fire OS downloaded\n" +
+			"(--davs) are read instead. Nothing is written outside --store, and nothing is\n" +
 			"rewritten when the existing manifest and file checksums already match.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			res, err := vendorwake.Adopt(vendorwake.Options{
 				SystemDir: systemDir,
+				DavsDir:   davsDir,
 				StoreDir:  storeDir,
 				Locales:   locales,
 				Words:     words,
@@ -290,7 +293,7 @@ func newVendorWakeAdoptCmd() *cobra.Command {
 				action = "dry-run (would adopt)"
 			}
 			fmt.Fprintf(out, "vendor-wake: %s: %d files, %d bytes, locales %s, words %s, found words %s, build %s, pryon_sha256 %s, linker_sha256 %s\n",
-				action, res.Files, res.Bytes, strings.Join(res.Locales, ","), strings.Join(res.Words, ","), strings.Join(res.FoundWords, ","), res.BuildID, res.PryonSHA256, res.LinkerSHA256)
+				action, res.Files, res.Bytes, strings.Join(res.Locales, ","), strings.Join(res.Words, ","), strings.Join(res.FoundWords.Words(), ","), res.BuildID, res.PryonSHA256, res.LinkerSHA256)
 			if res.UnseenBuild {
 				fmt.Fprintf(out, "vendor-wake: warning: libpryon.so/linker build not seen before (pryon_sha256=%s linker_sha256=%s)\n",
 					res.PryonSHA256, res.LinkerSHA256)
@@ -300,6 +303,7 @@ func newVendorWakeAdoptCmd() *cobra.Command {
 	}
 
 	c.Flags().StringVar(&systemDir, "system", "", "mounted Fire OS /system directory (read-only)")
+	c.Flags().StringVar(&davsDir, "davs", vendorwake.DavsDir, "Fire OS's downloads, read for Alexa when --system has none (empty: don't look)")
 	c.Flags().StringVar(&storeDir, "store", "", "writable device store directory")
 	c.Flags().StringSliceVar(&locales, "locales", nil, "extra comma-separated locales to adopt alongside en-US")
 	c.Flags().StringSliceVar(&words, "words", nil, "comma-separated words besides Alexa to copy (keyword folder names such as COMPUTER); the words the store holds are kept")

@@ -11,9 +11,10 @@
 // A pause, a play and a skip on the device reach an AirPlay sender over DACP, its remote control
 // (dacp.go), so the phone pauses with the speaker and the track stays paused on the screen: until half
 // an hour after the phone ends its session, if it does not play again (airplayKeptFor). A pause on the
-// phone shows there too. Spotify Connect has no such way back, nor has an AirPlay sender whose session
-// names none: a pause on the device stops its track, and the phone plays on to a speaker that drops
-// what it sends until it goes quiet.
+// phone shows there too. An AirPlay sender whose session names none (AirPlay 2) plays on: a pause on the
+// device pauses only the device, which drops what comes until it is played again (media.WaitUntaken).
+// Spotify Connect has no way back either: a pause on the device stops its track, and the phone plays on to
+// a speaker that drops what it sends until it goes quiet.
 //
 // Where the image carries it, AirPlay is AirPlay 2 (airplay.go), which an iPhone can group with other speakers;
 // otherwise, or when it will not start, it is the classic receiver, which plays on its own.
@@ -43,6 +44,7 @@ func init() {
 	if Here {
 		component.Register(component.Network, Get(), component.Order(80))
 		media.ReceiverControl(home.AirPlayName, airplayRemote.control)
+		media.WaitUntaken(home.AirPlayName)
 		media.TellPending(home.AirPlayName, airplayPending)
 		media.StopOnPause(home.SpotifyName)
 	}

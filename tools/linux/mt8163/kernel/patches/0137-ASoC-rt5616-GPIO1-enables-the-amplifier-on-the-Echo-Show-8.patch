@@ -1,0 +1,90 @@
+From: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ASoC: rt5616: GPIO1 enables the amplifier on the Echo Show 8
+
+Amazon's 4.9 drives the codec's GPIO1 on the 1st gen Show 8 (crown,
+amp_control = <1>): high right after the line-out is unmuted, low before it
+is muted again. Its probe leaves the pin an output, low. Until now it was a
+floating input here.
+
+What the pin does on the board is not known. The property's name follows
+Amazon's comment, "Crown add a AMP control". The amplifier's other enable,
+the SoC's GPIO35, stays with the machine driver.
+
+With "amzn,lineout-amp-gpio1" on the codec node the driver does the same,
+through the register cache. It also sets the pin low at shutdown, before
+the mutes there, which 4.9 does not: a stream's power-down can still be
+waiting then. Without the property nothing changes.
+
+Nothing else of the line-out differs from 4.9: crown is single-ended
+(hw_mode = <0>), and every input of the stereo DAC mixer is at 0 dB there
+while it plays, which is the chip's reset value (0x5252).
+
+Not run on a unit yet.
+
+Origin: TECHO5 crown 6.18, from Amazon's sound/soc/codecs/rt5616.c
+Signed-off-by: HuskerMinion <28571744+HuskerMinion@users.noreply.github.com>
+---
+--- a/sound/soc/codecs/rt5616.c
++++ b/sound/soc/codecs/rt5616.c
+@@ -142,6 +142,7 @@ struct rt5616_priv {
+ 	struct snd_soc_component *component;
+ 	struct delayed_work patch_work;
+ 	struct regmap *regmap;
++	bool lineout_amp_gpio1;
+ 	struct clk *mclk;
+ 
+ 	int sysclk;
+@@ -620,6 +621,21 @@ static int rt5616_hp_event(struct snd_so
+ 	return 0;
+ }
+ 
++/*
++ * The codec's GPIO1 as the amplifier's enable, as Amazon's 4.9 drives it on crown (amp_control 1): an output,
++ * high once the line-out is unmuted, low before it is muted again and whenever it is off.
++ */
++static void rt5616_lineout_amp(struct rt5616_priv *rt5616, bool on)
++{
++	if (!rt5616->lineout_amp_gpio1)
++		return;
++
++	regmap_update_bits(rt5616->regmap, RT5616_GPIO_CTRL2,
++			   RT5616_GP1_DR_MASK | RT5616_GP1_OUT_MASK | RT5616_GP1_P_MASK,
++			   RT5616_GP1_DR_OUT | RT5616_GP1_P_NOR |
++			   (on ? RT5616_GP1_OUT_HI : RT5616_GP1_OUT_LO));
++}
++
+ static int rt5616_lout_event(struct snd_soc_dapm_widget *w,
+ 			     struct snd_kcontrol *kcontrol, int event)
+ {
+@@ -631,9 +647,11 @@ static int rt5616_lout_event(struct snd_
+ 				    RT5616_PWR_LM, RT5616_PWR_LM);
+ 		snd_soc_component_update_bits(component, RT5616_LOUT_CTRL1,
+ 				    RT5616_L_MUTE | RT5616_R_MUTE, 0);
++		rt5616_lineout_amp(snd_soc_component_get_drvdata(component), true);
+ 		break;
+ 
+ 	case SND_SOC_DAPM_PRE_PMD:
++		rt5616_lineout_amp(snd_soc_component_get_drvdata(component), false);
+ 		snd_soc_component_update_bits(component, RT5616_LOUT_CTRL1,
+ 				    RT5616_L_MUTE | RT5616_R_MUTE,
+ 				    RT5616_L_MUTE | RT5616_R_MUTE);
+@@ -1377,6 +1395,10 @@ static int rt5616_i2c_probe(struct i2c_c
+ 	if (ret != 0)
+ 		dev_warn(&i2c->dev, "Failed to apply regmap patch: %d\n", ret);
+ 
++	rt5616->lineout_amp_gpio1 = device_property_read_bool(&i2c->dev,
++							      "amzn,lineout-amp-gpio1");
++	rt5616_lineout_amp(rt5616, false);
++
+ 	regmap_update_bits(rt5616->regmap, RT5616_PWR_ANLG1,
+ 			   RT5616_PWR_LDO_DVO_MASK, RT5616_PWR_LDO_DVO_1_2V);
+ 
+@@ -1392,6 +1414,7 @@ static void rt5616_i2c_shutdown(struct i
+ {
+ 	struct rt5616_priv *rt5616 = i2c_get_clientdata(client);
+ 
++	rt5616_lineout_amp(rt5616, false);
+ 	regmap_write(rt5616->regmap, RT5616_HP_VOL, 0xc8c8);
+ 	regmap_write(rt5616->regmap, RT5616_LOUT_CTRL1, 0xc8c8);
+ }

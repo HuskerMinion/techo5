@@ -1,4 +1,4 @@
-//go:build (!dot && !spot && !panel) || donut || cannoli
+//go:build (!dot && !spot && !panel) || donut || cannoli || lidar
 
 package mic
 
@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,9 +47,10 @@ import (
 // beamformer, the leveler and everything raw downstream read athena as they read crown.
 //
 // Alignment. The two streams run off the same AFE clocks, so they do not drift; what can differ is
-// where each starts. Both are configured and prepared first and then started back to back, reference
-// first, so the reference is never behind the microphones (a canceller can only remove an echo whose
-// cause it has already seen). An overrun on either starts both over the same way. The two decimators
+// where each starts. Both are configured and prepared first and then started back to back, and what the
+// reference has more than the microphones is dropped (startPair): a sound sits further into the longer
+// stream, and a canceller can only remove an echo whose cause it has already seen. An overrun on either
+// starts both over the same way. The two decimators
 // delay by the same time (lib/audio), so they add nothing. `techo5 echo` reports the lag that is
 // left.
 const (
@@ -292,11 +294,11 @@ func athenaRunning() *athenaKernel {
 func athenaWrite(m *alsa.Mixer, name string, v uint32) bool {
 	c, err := m.Lookup(name)
 	if err != nil {
-		slog.Warn("athena: mixer control not on this unit", "control", name)
+		openLog.warn("athena: mixer control not on this unit", "control", name)
 		return false
 	}
 	if err := m.Set(c, v); err != nil {
-		slog.Error("athena: mixer write failed", "control", name, "err", err)
+		openLog.error("athena: mixer write failed", "control", name, "err", err)
 		return false
 	}
 	return true
@@ -336,7 +338,7 @@ func athenaGainWrite(m *alsa.Mixer, name string, db int) bool {
 func athenaInit(k *athenaKernel) {
 	m, err := alsa.OpenMixer(Card)
 	if err != nil {
-		slog.Error("opening the mixer failed", "err", err)
+		openLog.error("opening the mixer failed", "err", err)
 		return
 	}
 	defer m.Close()
@@ -365,7 +367,7 @@ func athenaInit(k *athenaKernel) {
 	slog.Info("athena: converter set up", "controls", len(k.controls), "failed", failed, "software_mute", cut)
 	if skipped {
 		if off, err := athenaCodecRead(); err == nil && off {
-			slog.Warn("athena: the converter's channels are off; the daemon's mute holds them")
+			openLog.warn("athena: the converter's channels are off; the daemon's mute holds them")
 		}
 	}
 }
@@ -544,7 +546,7 @@ func openAthena() (capture, error) {
 			micRate = rate
 			break
 		}
-		slog.Warn("athena: microphones refused a rate", "rate", rate, "err", err)
+		openLog.warn("athena: microphones refused a rate", "rate", rate, "err", err)
 	}
 	if err != nil {
 		if ref != nil {
@@ -592,7 +594,7 @@ func openAthenaRef(k *athenaKernel) *alsa.Capture {
 		Periods:    periodsOr(k.refPeriods, athenaRefPeriods),
 	})
 	if err != nil {
-		slog.Warn("athena: no playback reference", "device", k.refDevice, "err", err)
+		openLog.warn("athena: no playback reference", "device", k.refDevice, "err", err)
 		return nil
 	}
 	return ref
@@ -605,7 +607,7 @@ func athenaRefRoutes(k *athenaKernel) bool {
 	}
 	m, err := alsa.OpenMixer(Card)
 	if err != nil {
-		slog.Warn("athena: no playback reference", "err", err)
+		openLog.warn("athena: no playback reference", "err", err)
 		return false
 	}
 	ok := true
@@ -614,7 +616,7 @@ func athenaRefRoutes(k *athenaKernel) bool {
 	}
 	_ = m.Close()
 	if !ok {
-		slog.Warn("athena: no playback reference, its routes could not be set")
+		openLog.warn("athena: no playback reference, its routes could not be set")
 	}
 	return ok
 }
@@ -682,17 +684,92 @@ func newPairedCaptureFor(k *athenaKernel, micRate int) *pairedCapture {
 	return c
 }
 
-// start runs both streams, the reference first.
+// start runs both streams, the reference first, and lines them up.
 func (c *pairedCapture) start() error {
-	if c.ref != nil {
-		if err := c.ref.Start(); err != nil {
+	if c.ref == nil {
+		return c.mics.Start()
+	}
+	return startPair(c.ref, c.mics, c.k.refRate, c.micRate, c.ref.Config().PeriodSize*c.ref.Config().Periods)
+}
+
+// The two streams start with a call each, so a stall between them leaves the reference the longer one: the
+// echo then comes that much earlier against it, for as long as the streams run, and the canceller reaches
+// only back. On a 2019 Dot 3 the reference is 4 or 5 frames behind after most starts, and was 8 and 47 frames
+// ahead after 2 of 40 (2026-12-28, techo5-dot#212). It is read off before anything is, and dropped.
+const (
+	pairLooks = 5    // readings of the two positions, the middle one taken
+	pairSlack = 8000 // 1/pairSlack s ahead is left: the readings' own spread
+	pairTries = 3    // starts, when a stream overruns while they are lined up
+)
+
+// pairStream is a capture as startPair uses it.
+type pairStream interface {
+	Start() error
+	Rewind() error
+	Delay() (int, error)
+	Read([]byte) (int, error)
+	FrameBytes() int
+}
+
+// startPair starts ref and mics and drops what ref is ahead by. ring is how many frames ref's holds. An overrun
+// meanwhile restarts the one stream alone (alsa.Capture.Read), so both are started over, and the last time
+// they run as they started: never lined up is better than not running. It never returns alsa.ErrOverrun.
+func startPair(ref, mics pairStream, refRate, micRate, ring int) error {
+	for try := 1; ; try++ {
+		if err := ref.Start(); err != nil {
+			return err
+		}
+		if err := mics.Start(); err != nil {
+			return err
+		}
+		if try == pairTries {
+			openLog.warn("athena: the two captures could not be lined up")
+			return nil
+		}
+		ahead, ok := pairAhead(ref.Delay, mics.Delay, refRate, micRate)
+		if !ok || ahead >= int64(ring)/2 { // a position no stream just started can be at
+			slog.Debug("athena: where the two captures started could not be read", "ahead", ahead)
+			return nil
+		}
+		if ahead <= int64(refRate/pairSlack) {
+			return nil
+		}
+		err := readFull(ref, make([]byte, int(ahead)*ref.FrameBytes()))
+		if err == nil {
+			slog.Info("athena: the reference started ahead of the microphones, lined up", "frames", ahead, "rate", refRate)
+			return nil
+		}
+		if !errors.Is(err, alsa.ErrOverrun) {
+			return err
+		}
+		if err := ref.Rewind(); err != nil {
+			return err
+		}
+		if err := mics.Rewind(); err != nil {
 			return err
 		}
 	}
-	return c.mics.Start()
 }
 
-// restart starts both over together after either lost audio, so the two stay lined up.
+// pairAhead is how many of its own frames the reference has more than the microphones, from what each has
+// captured and nobody has read yet. The reference is read on both sides of the microphones, which takes out
+// the time between the calls.
+func pairAhead(ref, mics func() (int, error), refRate, micRate int) (int64, bool) {
+	var ahead []int64
+	for range pairLooks {
+		r1, err1 := ref()
+		m, err2 := mics()
+		r2, err3 := ref()
+		if err1 != nil || err2 != nil || err3 != nil || r1 < 0 || m < 0 || r2 < 0 {
+			return 0, false
+		}
+		ahead = append(ahead, (int64(r1)+int64(r2))/2-int64(m)*int64(refRate)/int64(micRate))
+	}
+	slices.Sort(ahead)
+	return ahead[len(ahead)/2], true
+}
+
+// restart starts both over together after either lost audio, and start lines them up again.
 func (c *pairedCapture) restart() error {
 	if c.ref != nil {
 		if err := c.ref.Rewind(); err != nil {
@@ -855,7 +932,7 @@ func (c *pairedCapture) lost(err error) error {
 		return err
 	}
 	if rerr := c.restart(); rerr != nil {
-		return fmt.Errorf("mic: starting the capture over: %w", rerr)
+		return fmt.Errorf("mic: starting the capture over: %v", rerr) // %v: never taken for an overrun got over
 	}
 	return alsa.ErrOverrun
 }
@@ -984,7 +1061,7 @@ func putRef(frame []byte, a, b float32, meter *[athenaRefChannels]float64) {
 }
 
 // readFull reads until buf is full: a read the runtime's signals cut short is carried on.
-func readFull(pcm *alsa.Capture, buf []byte) error {
+func readFull(pcm interface{ Read([]byte) (int, error) }, buf []byte) error {
 	for got := 0; got < len(buf); {
 		n, err := pcm.Read(buf[got:])
 		if err != nil {

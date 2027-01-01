@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -153,7 +154,7 @@ T5_SYS_BT={td}/nosys
 
     def test_other_boards_untouched(self):
         dep = (LINUX / "deploy-rootfs.sh").read_text()
-        self.assertIn('if [ "$board" = cronos618 ] || [ "$board" = checkers618 ]; then', dep)
+        self.assertIn('if [ "$board" = cronos618 ] || [ "$board" = checkers618 ] || [ "$board" = crown618 ]; then', dep)
         # the wireless-regdb license directory only stays in a cronos618 image
         self.assertRegex(dep, r'else\n\trm -rf "\$STAGE/overlay/usr/share/licenses/wireless-regdb"\nfi')
         # the 4.9 Shows have no overlay: no board, so the kbase GPU branch still runs for them
@@ -178,11 +179,11 @@ class KernelInRootfs(unittest.TestCase):
 
     def test_deploy_carries_boot_cronos_img_for_this_board_only(self):
         dep = (LINUX / "deploy-rootfs.sh").read_text()
-        self.assertIn("athena|skylight|thinksmart|cronos618|checkers618|rook618) ;;", dep)
+        self.assertIn("athena|skylight|thinksmart|cronos618|checkers618|crown618|rook618) ;;", dep)
         # the 6.18 boards (cronos618, and rook618 since S6) carry boot-<board>.img: cronos for cronos618
-        self.assertIn('if [ "$kboard" = cronos618 ] || [ "$kboard" = checkers618 ] || [ "$kboard" = rook618 ]; then', dep)
+        self.assertIn('if [ "$kboard" = cronos618 ] || [ "$kboard" = checkers618 ] || [ "$kboard" = crown618 ] || [ "$kboard" = rook618 ]; then', dep)
         self.assertIn('kname=${kboard%618}', dep)
-        self.assertIn('cronos618|checkers618) ktgz=$MODULES_TGZ kvar=MODULES_TGZ ;;', dep)
+        self.assertIn('cronos618|checkers618|crown618) ktgz=$MODULES_TGZ kvar=MODULES_TGZ ;;', dep)
         # the 6.18 image is checked as a released image with the release init, and against a hardening baseline
         # (run on a synthetic image for both boards in test_rook618_rootfs.py)
         self.assertIn('--board "$kname" --system --baseline "$kdir/hardening-baseline-$kname-llvm.json"', dep)
@@ -298,9 +299,9 @@ class HardwareVideoDecoder(unittest.TestCase):
         self.assertRegex(m.group(1), r"modprobe mtk-vcodec-legacy [^\n]*\|\| log")  # not fatal either
         # after the vendor tree is in the store, whose lib/ the adoption reads
         self.assertGreater(m.start(), boot.index("vendor tree: /vendor is the store's"))
-        # only the two Show 5s on 6.18 name it
+        # only the Shows on 6.18 name it
         for p in LINUX.glob("*/overlay/etc/techo5/device.conf"):
-            if p.parts[-5] not in ("cronos618", "checkers618"):
+            if p.parts[-5] not in ("cronos618", "checkers618", "crown618"):
                 self.assertNotIn("VENDOR_VDEC_STORE", p.read_text(), p)
 
     def test_module_is_in_the_tree_modprobe_indexes(self):
@@ -318,7 +319,7 @@ class HardwareVideoDecoder(unittest.TestCase):
         self.assertIn("techo5-vdec:x:%s:'" % m.group(2), mk)
         self.assertNotIn("techo5-vdec", re.search(r"inet:.*", mk).group(0))  # no network group
         dep = (LINUX / "deploy-rootfs.sh").read_text()
-        d = re.search(r'if \[ "\$board" = cronos618 \] \|\| \[ "\$board" = checkers618 \]; then\n\tV=\$ROOT/bin/techo5-vdec-arm\n(.*?)\nfi\n', dep, re.S)
+        d = re.search(r'if \[ "\$board" = cronos618 \] \|\| \[ "\$board" = checkers618 \] \|\| \[ "\$board" = crown618 \]; then\n\tV=\$ROOT/bin/techo5-vdec-arm\n(.*?)\nfi\n', dep, re.S)
         self.assertIsNotNone(d, "the vdec branch of deploy-rootfs.sh moved")
         self.assertIn('cp "$V" "$STAGE/bin/techo5-vdec"', d.group(1))
         self.assertIn("-j18 -N2", d.group(1))  # checked to be an ELF32 for ARM, static
@@ -326,6 +327,93 @@ class HardwareVideoDecoder(unittest.TestCase):
         self.assertRegex(d.group(1), r'^\t\[ -e "\$V" \] \|\| \{ echo "[^"]*is missing[^"]*" >&2; exit 1; \}')
         self.assertRegex(dep, r'elif \[ "\$board" = cronos618 \]; then\n(?:\t\t#.*\n)*\t\techo "[^"]*are missing[^"]*" >&2\n\t\texit 1')
         self.assertNotIn("techo5-vdec", "".join(l for l in dep.splitlines() if "athena" in l and "board" in l))
+
+
+class BootSplash(unittest.TestCase):
+    """The boot mark's program is stopped before boot.sh ends, whatever it is doing: the daemon draws next."""
+
+    def run_blocks(self, program, middle, fb=True):
+        boot = (LINUX / "rootfs/etc/techo5/boot.sh").read_text()
+        start = re.search(r"^SPLASH_PID=\n.*?^fi\n", boot, re.S | re.M).group(0)
+        stop = re.search(r'^if \[ -n "\$SPLASH_PID" \]; then\n.*?^fi\n', boot, re.S | re.M).group(0)
+        self.assertLess(boot.index(stop), boot.index('log "boot script done"'))
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tool = d / "techo5"
+            tool.write_text("#!/bin/sh\necho $$ > %s/pid\ncat /proc/$$/comm > %s/comm\n%s\n" % (d, d, program))
+            tool.chmod(0o755)
+            if fb:
+                (d / "fb0").touch()
+            text = (start + middle + "\n" + stop).replace("/dev/fb0", str(d / "fb0"))
+            text = text.replace("/usr/local/bin/techo5", str(tool)).replace("/run/boot-splash.out", str(d / "out"))
+            text = text.replace("/run/techo5/boot-mark", str(d / "boot-mark"))
+            script = 'log() { echo "$*" >> %s/log; }\nBOOT_SPLASH=1\n%s' % (d, text)
+            began = time.monotonic()
+            subprocess.run(["sh", "-c", script], check=True, timeout=30)
+            took = time.monotonic() - began
+            pid = (d / "pid").read_text().strip() if (d / "pid").exists() else ""
+            alive = bool(pid) and Path("/proc/%s" % pid).exists()
+            log = (d / "log").read_text() if (d / "log").exists() else ""
+            if pid:  # the name t5_daemon_pid leaves out
+                self.assertEqual((d / "comm").read_text().strip(), "boot-mark")
+            return took, pid, alive, log
+
+    def test_a_stuck_program_never_counts_as_the_daemon(self):
+        boot = (LINUX / "rootfs/etc/techo5/boot.sh").read_text()
+        self.assertEqual(boot.count("pid=$(t5_daemon_pid)"), 2)  # the slot's trial and the kernel's
+        func = re.search(r"^t5_daemon_pid\(\) \{\n.*?^\}\n", boot, re.S | re.M).group(0)
+        with tempfile.TemporaryDirectory() as d:
+            procs = []
+            try:
+                for name in ("boot-mark", "techo5"):
+                    p = Path(d) / name
+                    p.write_text("#!/bin/sh\nsleep 20 & trap 'kill $!; exit' TERM; echo up; wait\n")
+                    p.chmod(0o755)
+                    procs.append(subprocess.Popen([str(p)], stdout=subprocess.PIPE))
+                    procs[-1].stdout.readline()
+                mark, daemon = (p.pid for p in procs)
+                for pids, want in (("%d" % mark, ""), ("%d %d" % (mark, daemon), str(daemon)),
+                                   ("%d %d" % (daemon, mark), str(daemon)), ("", "")):
+                    r = subprocess.run(["sh", "-c", 'pidof() { echo "%s"; }\n%st5_daemon_pid' % (pids, func)],
+                                       capture_output=True, text=True, timeout=10)
+                    self.assertEqual(r.stdout.strip(), want, pids)
+            finally:
+                for p in procs:
+                    p.terminate()
+                    p.wait()
+                    p.stdout.close()
+
+    def test_a_running_program_is_killed_at_the_end(self):
+        took, pid, alive, log = self.run_blocks("exec sleep 20", "sleep 1")
+        self.assertTrue(pid)
+        self.assertFalse(alive)
+        self.assertNotIn("did not stop", log)
+        self.assertLess(took, 6)
+
+    def test_waiting_for_the_framebuffer_is_stopped_too(self):
+        took, pid, _, log = self.run_blocks("exit 0", "sleep 1", fb=False)
+        self.assertEqual(pid, "")
+        self.assertNotIn("did not stop", log)
+        self.assertLess(took, 5)
+
+    def test_a_program_that_is_done_is_left_alone(self):
+        _, pid, alive, log = self.run_blocks("exit 0", "sleep 3")
+        self.assertTrue(pid)
+        self.assertFalse(alive)
+        self.assertIn("the boot mark is up", log)
+        self.assertNotIn("did not stop", log)
+
+    def test_a_program_that_hangs_is_stopped_and_logged(self):
+        took, pid, alive, log = self.run_blocks("echo opening the screen; exec sleep 40", "sleep 13")
+        self.assertTrue(pid)
+        self.assertFalse(alive)
+        self.assertIn("was stopped after 10 s: opening the screen", log)
+        self.assertNotIn("did not stop", log)
+        self.assertLess(took, 20)
+
+    def test_a_failure_says_why(self):
+        _, _, _, log = self.run_blocks("echo no screen >&2; exit 1", "sleep 3")
+        self.assertIn("could not be shown: no screen", log)
 
 
 if __name__ == "__main__":

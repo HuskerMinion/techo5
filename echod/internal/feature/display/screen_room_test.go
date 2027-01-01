@@ -126,3 +126,53 @@ func TestScreenPowerIsTheLightsOffAndOn(t *testing.T) {
 		t.Errorf("the screen came back at %d%%; want the 37%% it was left at", pct)
 	}
 }
+
+// Home Assistant's lowest brightness, 1 of 255, is under half a percent. The screen is lit at its lowest,
+// never at 0, which reads as no brightness set: the settings then said 60%, and off and on came back at
+// that (#1326). One saved as 0 before is the lowest too, and one never saved is still the default.
+func TestTheLowestBrightnessIsNotUnset(t *testing.T) {
+	for name, tc := range map[string]struct {
+		saved string
+		set   float32
+		want  int
+	}{
+		"1 of 255 from Home Assistant": {`{"on":true,"brightness":37}`, 1. / 255, 1},
+		"2 of 255 from Home Assistant": {`{"on":true,"brightness":37}`, 2. / 255, 1},
+		"4 of 255 from Home Assistant": {`{"on":true,"brightness":37}`, 4. / 255, 2},
+		"all of it":                    {`{"on":true,"brightness":37}`, 1, 100},
+		"saved as 0":                   {`{"on":true,"brightness":0}`, 0, 1},
+		"never saved":                  {`{"on":true}`, 0, config.DefaultScreenBrightness},
+	} {
+		t.Run(name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "state.json")
+			if err := os.WriteFile(file, []byte(`{"screen":`+tc.saved+`}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			useConfig(t, file)
+			d := roomLightsDisplay()
+			c := config.Get().Screen
+			d.apply(c.On, c.Brightness, false) // as Restore does
+			if tc.set > 0 {
+				d.command(esphome.LightState{On: true, Brightness: tc.set})
+			}
+			check := func(when string) {
+				t.Helper()
+				if got, ha := d.ceilingOrDefault(), d.light.Get().Brightness; got != tc.want || ha != float32(tc.want)/100 {
+					t.Errorf("%s: the settings show %d%%, Home Assistant %v; want %d%%", when, got, ha, tc.want)
+				}
+			}
+			check("set")
+			for _, on := range []bool{false, true} {
+				s := d.light.Get()
+				s.On = on
+				d.command(s)
+			}
+			check("off and on again")
+			d.command(esphome.LightState{}) // off with a brightness of 0, which another client may send
+			check("off with no brightness")
+			if got := config.Get().Screen.Brightness; got != tc.want {
+				t.Errorf("saved %d%%, want %d%%", got, tc.want)
+			}
+		})
+	}
+}

@@ -130,11 +130,22 @@ func SetGain(db int) error {
 	if err := config.Set().Microphone().Gain(db); err != nil {
 		return err
 	}
+	if providerOf(Get().device()) != 0 {
+		return nil // it sets its own gain; open applies this one when the board's capture is back
+	}
 	applyGain(db)
-
-	// The converter's own noise moves with this, and that is what the room is measured against.
-	Get().leveler.atGain(db)
-	// So do the levels a voice in the room is measured against while something plays.
-	Get().cancel.atGain(db)
+	Get().atGain(db)
 	return nil
+}
+
+// atGain tells everything that measures the microphones their analog gain.
+func (s *Source) atGain(db int) {
+	// The converter's own noise moves with this, and that is what the room is measured against.
+	s.leveler.atGain(db)
+	// So do the levels a voice in the room is measured against while something plays.
+	s.cancel.atGain(db)
+	if c := s.command; c != nil {
+		c.leveler.atGain(db)
+		c.cancel.atGain(db)
+	}
 }

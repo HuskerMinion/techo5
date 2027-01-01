@@ -1,0 +1,18 @@
+fs: a sequence number in struct inode
+
+The clock's later kernel (Oct 2021) has the stable fix for CVE-2020-14381 (mainline 8019ad13ef7f, "futex: Fix
+inode life-time issue"), which gives struct inode a sequence number for the futex code. Of what the Bluetooth
+modules can see, it is all that changed since the kernel of Dec 2020: with the field, every symbol version
+they import is the later kernel's. The rest of the fix is inside the kernel and is left out.
+
+diff --git a/include/linux/fs.h b/include/linux/fs.h
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -653,6 +653,7 @@
+ 		struct rcu_head		i_rcu;
+ 	};
+ 	u64			i_version;
++	atomic64_t		i_sequence; /* see futex */
+ 	atomic_t		i_count;
+ 	atomic_t		i_dio_count;
+ 	atomic_t		i_writecount;

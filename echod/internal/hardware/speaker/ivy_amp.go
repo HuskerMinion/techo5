@@ -36,12 +36,20 @@ const (
 	ivyRegBook   = 0x7f
 	ivyRegState  = 0x03
 	ivyRegVolume = 0x4c
+	ivyRegGain   = 0x54
 	ivyRegReport = 0x68
 
 	ivyDeepSleep = 0x00
 	ivyHiZ       = 0x02
 	ivyPlay      = 0x03
 	ivyMuted     = 0xff
+
+	// How far under its loudest the amplifier is set, in half dB: its analog gain and its digital volume
+	// together, which both count down from their loudest. The factory firmware's table comes to 40 (20 dB
+	// under), and ivyCurve was judged by ear on a display with it. The retail firmware's comes to 27.
+	ivyAmpLevel   = 40
+	ivyVolumeZero = 0x30 // the volume register's 0 dB
+	ivyGainMost   = 0x1f // the gain register's 5 bits: 15.5 dB under
 )
 
 // Where things are and how long they take. Tests stand in for all of them.
@@ -102,6 +110,36 @@ func ivyAmpTables() (hiz, setup []byte, volume uint8, err error) {
 		return nil, nil, 0, fmt.Errorf("%s is not this amplifier's setup (%d volume writes, state %#x)", ivyAmpInitPath, volumes, state)
 	}
 	return hiz, setup, volume, nil
+}
+
+// ivyAmpLevelGain lowers the analog gain in a setup that is louder than the factory firmware's to the
+// same level, so that a volume step means the same on every display. It never makes one louder, and
+// leaves the volume alone.
+//
+// This is worked out from the two firmwares' tables and TI's datasheet. The retail table sounded clear on a
+// display, but nobody compared its level. It takes both to have the same speaker and amplifier supply.
+func ivyAmpLevelGain(setup []byte, volume uint8) {
+	var page, book uint8
+	for i := 0; i < len(setup); i += 2 {
+		reg, val := setup[i], setup[i+1]
+		switch {
+		case reg == ivyRegPage:
+			page = val
+		case page != 0:
+		case reg == ivyRegBook:
+			book = val
+		case book != 0:
+		case reg == ivyRegGain:
+			gain := int(val & ivyGainMost)
+			over := ivyAmpLevel - (gain + int(volume) - ivyVolumeZero)
+			if over <= 0 {
+				continue
+			}
+			to := min(gain+over, ivyGainMost)
+			setup[i+1] = val&^ivyGainMost | uint8(to)
+			slog.Info("ivy: amplifier gain lowered to the factory firmware's level (worked out, not heard)", "dB", float64(to-gain)/2)
+		}
+	}
 }
 
 // ivyAmpWait sleeps, or ends early with ctx's error.
@@ -175,6 +213,7 @@ func ivyAmpSetup(ctx context.Context) (volume uint8, err error) {
 	if err != nil {
 		return 0, err
 	}
+	ivyAmpLevelGain(setup, volume)
 	amp, err := ivyOpenAmp()
 	if err != nil {
 		return 0, err

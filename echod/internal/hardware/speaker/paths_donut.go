@@ -3,7 +3,6 @@
 package speaker
 
 import (
-	"math"
 	"os"
 	"slices"
 	"strings"
@@ -196,24 +195,6 @@ func boardCurves(cupcake bool) map[Output][VolumeSteps + 1]float64 {
 	}
 }
 
-// mute is the attenuation the curves use for step 0.
-const mute = -90
-
-// gainForStep converts a volume step to a linear gain using the output's curve.
-func gainForStep(out Output, step int) float32 {
-	curve, ok := volumeCurves[out]
-	if !ok {
-		curve = volumeCurves[OutputSpeaker]
-	}
-	step = max(0, min(step, VolumeSteps))
-
-	db := curve[step]
-	if db <= mute {
-		return 0
-	}
-	return float32(math.Pow(10, db/20))
-}
-
 // The playback ring: over 36 KB, always, and inside the quiet margin. The MT8516 AFE driver puts a DL1
 // ring of 36 KB or less in its internal SRAM (mt8167-afe-pcm.c, max_sram_size), mapped as device
 // memory, and zeroing it at the start of the stream (a memset that uses DC ZVA) takes an alignment
@@ -281,15 +262,16 @@ func formatFor(out Output) cardFormat {
 // MediaService is the init service that owns Android's audio HAL on Fire OS.
 const MediaService = "media"
 
-// AmpSwitch is empty: the TAS2770 has no gate of its own on this card; its digital volume carries the
-// speaker's on and off (pathSequence).
+// AmpSwitch is empty: the card has no switch for the TAS2770. Its digital volume carries the speaker's
+// on and off (pathSequence), and idleGate puts it to sleep while nothing plays.
 const AmpSwitch = ""
 
 // MuteSwitch is empty: no separate amplifier mute.
 const MuteSwitch = ""
 
-// idleGate is none: nothing on this card to put to sleep (idle.go).
-var idleGate *ampGate
+// idleGate shuts the TAS2770 down while nothing has wanted the speaker for ampIdleAfter (idle.go,
+// amp_donut.go), nil on the Echo Input, which has no amplifier.
+var idleGate = donutIdleGate()
 
 // mayHaveTAS5805M is false: the amplifier is a TAS2770.
 const mayHaveTAS5805M = false

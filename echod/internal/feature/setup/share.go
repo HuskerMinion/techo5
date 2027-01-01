@@ -119,8 +119,8 @@ func shareSection(w http.ResponseWriter, token string) {
 			for _, st := range sec.Settings {
 				fmt.Fprintf(w, `<tr><td>%s<input type="hidden" name="id" value="%s"></td>
 				 <td><input type="checkbox" name="keep_%s" value="1"%s aria-label="%s"></td>`,
-					html.EscapeString(st.Name), html.EscapeString(st.ID), html.EscapeString(st.ID),
-					checked(s.Kept(st.ID)), html.EscapeString(trf("web_share_keep_mine_s", st.Name)))
+					html.EscapeString(shareLabel(st)), html.EscapeString(st.ID), html.EscapeString(st.ID),
+					checked(s.Kept(st.ID)), html.EscapeString(trf("web_share_keep_mine_s", shareLabel(st))))
 				for _, d := range devices {
 					asked := ""
 					switch {
@@ -131,7 +131,7 @@ func shareSection(w http.ResponseWriter, token string) {
 					}
 					fmt.Fprintf(w, `<td><input type="checkbox" name="link_%s" value="%s"%s aria-label="%s">%s</td>`,
 						html.EscapeString(st.ID), html.EscapeString(d), checked(s.LinkedWith(st.ID, d)),
-						html.EscapeString(trf("web_share_s_with_s", st.Name, d)), asked)
+						html.EscapeString(trf("web_share_s_with_s", shareLabel(st), d)), asked)
 				}
 				from := ""
 				if f, ok := s.From[st.ID]; ok {
@@ -161,7 +161,7 @@ func shareSection(w http.ResponseWriter, token string) {
 			fmt.Fprintf(w, `<details><summary>%s</summary>`, html.EscapeString(opt(sec.Name)))
 			for _, st := range sec.Settings {
 				fmt.Fprintf(w, `<label><input type="checkbox" name="copy" value="%s"> %s</label><br>`,
-					html.EscapeString(st.ID), html.EscapeString(st.Name))
+					html.EscapeString(st.ID), html.EscapeString(shareLabel(st)))
 			}
 			fmt.Fprint(w, `</details>`)
 		}
@@ -337,12 +337,21 @@ func (f *Feature) copyShare(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `<p><a href="/setup?tab=system">%s</a></p></fieldset></div>`, tr("web_back_to_setup"))
 }
 
+// shareLabel is a setting's name on the page: the entity's, or for the assistant's text, which is none, the
+// label its box has under Voice assistant.
+func shareLabel(st share.Setting) string {
+	if st.ID == share.AssistantKnows {
+		return tr("web_brain_prompt")
+	}
+	return st.Name
+}
+
 // shareName is a setting's name as the page shows it.
 func shareName(id string) string {
 	for _, sec := range share.Sections() {
 		for _, st := range sec.Settings {
 			if st.ID == id {
-				return st.Name
+				return shareLabel(st)
 			}
 		}
 	}

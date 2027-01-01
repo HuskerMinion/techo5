@@ -33,7 +33,8 @@ import (
 //     wake word clips, presence and gestures), which are changed on purpose, one device at a time; the speaker it is paired with; the amplifier's gain, which is the hardware's; and what it
 //     is in the middle of (snoozes, occurrences left out, timers, a held wake light, calendar pop-ups
 //     shown, the calendars hidden
-//     on its calendar page, the lock's count of wrong tries, the version it last ran).
+//     on its calendar page, the lock's count of wrong tries, the version it last ran); and realtime
+//     voice's house tools, which loosen its lockout for the tools of this device's Home Assistant.
 //
 // Everything else is the settings, and a restore replaces them. Settings this build has no field for,
 // kept from the file on disk for a newer build (unknown.go), are left as they were.
@@ -439,8 +440,11 @@ func KeepOwn(c *Config, from Config) {
 		c.Wake.Words[i].Realtime = i < len(from.Wake.Words) && from.Wake.Words[i].Realtime
 		// So is sending a slot's room audio into a call to a contact.
 		c.Wake.Words[i].CallContact = ""
+		// And to an add-on, which may send it anywhere.
+		c.Wake.Words[i].Talk = ""
 		if i < len(from.Wake.Words) {
 			c.Wake.Words[i].CallContact = from.Wake.Words[i].CallContact
+			c.Wake.Words[i].Talk = from.Wake.Words[i].Talk
 		}
 	}
 	// Hours off the network take the device out of reach: chosen on the device, never by a file.
@@ -449,6 +453,10 @@ func KeepOwn(c *Config, from Config) {
 	c.WifiBand = from.WifiBand
 	// What realtime voice has used today is the device's count.
 	c.Realtime.UsedDay, c.Realtime.UsedSeconds = from.Realtime.UsedDay, from.Realtime.UsedSeconds
+	// Which of Home Assistant's tools may run after one another in a realtime turn loosens its lockout,
+	// and names the tools of this device's Home Assistant, as the token does: chosen on the device, never
+	// by a file.
+	c.Realtime.HouseTools = slices.Clone(from.Realtime.HouseTools)
 
 	// Sendspin keeps a port open and says so on the network; the Bluetooth proxy hears nearby phones for
 	// Home Assistant. Neither is a restore's to turn on: Sendspin is on by default, so a file from before
@@ -480,6 +488,9 @@ func KeepOwn(c *Config, from Config) {
 	c.Microphone.ClapSense = from.Microphone.ClapSense
 	c.CamStream = from.CamStream
 	c.Remote.On = from.Remote.On
+	// The Zigbee and Thread radio is a port with no login of its own, and the address it lets in is one on
+	// this device's network.
+	c.Zigbee = from.Zigbee
 	// Being on a tailnet is this device's: a restore never turns Tailscale or the old NetBird on or off.
 	c.Tailscale = from.Tailscale
 	c.Netbird = from.Netbird

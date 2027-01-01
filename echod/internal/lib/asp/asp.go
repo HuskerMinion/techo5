@@ -217,6 +217,34 @@ var (
 		VendorDynamics: true,
 	}
 
+	// Lidar is the Echo Plus 2nd gen: the Echo 2nd gen's chain on three buckets. Its AFE.cfg's Playback
+	// path ("Hardware Definition": "Lidar"), read off a unit's Fire OS NS6571 system partition 2026-12-31,
+	// is UserEQ, the FIR, a parametric EQ, MBCL and a trim of nothing:
+	//
+	//	"External Coefficients" : [ "EQ_50.cfg", "EQ_90.cfg", "EQ_100.cfg" ],
+	//	"Volume Boundary"       : [ 50, 90, 100 ]
+	//	"Parametric EQ":  { "External Config" : "ParametricEQ.cfg" },
+	//	"MBCL": { "External Config" : [ "MBCL_CriticalPower.cfg", "MBCL_LowPower.cfg",
+	//	          "MBCL_MediumPower.cfg", "MBCL.cfg" ], "Speaker Power Modes" : [ -1, 1, 3, 5 ] }
+	//	"OutputTrim":     { "GaindB" : 0.0 }
+	//
+	// Mode 5 is no throttling, as on the Echo Dot 3rd gen, so MBCL.cfg is the one that plays. The woofer
+	// and tweeter are split after all this, in the codec, so the chain is one lane. The directory looks
+	// like the Dot's to SetFor (EQ_50.cfg), so the board asks for it by name (LoadSet). Automatic Volume
+	// Leveling, which is in the same path, is not run. The dynamics are taken to be the Echo 2nd gen's
+	// library's; the cross-fade is not read out of this unit's, so it switches at once.
+	Lidar = Set{
+		Name: "lidar",
+		EQ: []Bucket{
+			{0.5, "EQ_50.cfg"}, {0.9, "EQ_90.cfg"}, {1.0, "EQ_100.cfg"},
+		},
+		MBCL:           "MBCL.cfg",
+		UserEQ:         "UserEQ.cfg",
+		Taps:           tapsRadar,
+		PEQ:            "ParametricEQ.cfg",
+		VendorDynamics: true,
+	}
+
 	// Cannoli is the Echo Dot 5th gen: sixteen biquads for the driver, a volume EQ of four in front of
 	// them in ten steps ("Volume Levels": [10, 20, ..., 100]), and two limiters (iir.go). Its directory
 	// holds an EQ_100.cfg its AFE.cfg never names, so it is asked for by name too (LoadSet).
@@ -343,7 +371,7 @@ func VendorSet(dir, name string) (*Tuning, error) {
 	if name == "" {
 		return Load(dir)
 	}
-	for _, s := range []Set{Dot, Show, Crown, Spot, Radar, Donut, Cannoli, Laser} {
+	for _, s := range []Set{Dot, Show, Crown, Spot, Radar, Donut, Lidar, Cannoli, Laser} {
 		if s.Name == name {
 			return LoadSet(dir, s)
 		}
@@ -406,7 +434,7 @@ func (t *Tuning) FlatAlerts() bool { return t.set.FlatAlerts }
 // MixAfter reports whether the vendor mixes a single driver's channels after the tuning (Set.MixAfter).
 func (t *Tuning) MixAfter() bool { return t.set.MixAfter }
 
-// Name is which set this is: "dot", "show", "crown", "spot", "radar", "donut", "cannoli" or "laser".
+// Name is which set this is: "dot", "show", "crown", "spot", "radar", "donut", "lidar", "cannoli" or "laser".
 func (t *Tuning) Name() string { return t.set.Name }
 
 // Dir is the directory this tuning was loaded from.

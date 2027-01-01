@@ -1,6 +1,12 @@
 package detect
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
+)
 
 // The stop word keeps its existing fixed allowance when the speaker plays.
 //
@@ -84,6 +90,49 @@ func TestWakeThresholdOverrideOnlyAppliesDuringPlayback(t *testing.T) {
 	}
 	if got := thresholdWithPlayback(StopSlot, base, 0.7, true, playing); got != 0.7-playingSlack {
 		t.Fatalf("stop word threshold = %v, want legacy slack", got)
+	}
+}
+
+func TestHomeAssistantDefaultCutoffsInBothSlots(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	for _, slot := range []int{0, 1} {
+		if err := config.Set().Wake(slot).ID("home_assistant"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := func(slot int) float64 {
+		if slot == HangupSlot {
+			return config.Get().Wake.Hangup.ThresholdAt()
+		}
+		return wakeword.Threshold(slot)
+	}
+	for _, slot := range []int{0, 1} {
+		if got := thresholdWithPlayback(slot, base, config.DefaultStopThreshold, false, wakeword.PlayingThreshold); got != config.HomeAssistantDefaultThreshold {
+			t.Errorf("slot %d home_assistant quiet = %v, want %v", slot, got, config.HomeAssistantDefaultThreshold)
+		}
+		if got := thresholdWithPlayback(slot, base, config.DefaultStopThreshold, true, wakeword.PlayingThreshold); got != config.HomeAssistantDefaultPlayingThreshold {
+			t.Errorf("slot %d home_assistant playing = %v, want %v", slot, got, config.HomeAssistantDefaultPlayingThreshold)
+		}
+	}
+	if err := config.Set().Wake(0).ID("computer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Wake(1).ID("marvin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range []int{0, 1} {
+		if got := thresholdWithPlayback(slot, base, config.DefaultStopThreshold, false, wakeword.PlayingThreshold); got != config.DefaultThreshold {
+			t.Errorf("slot %d switched quiet = %v, want %v", slot, got, config.DefaultThreshold)
+		}
+		if got := thresholdWithPlayback(slot, base, config.DefaultStopThreshold, true, wakeword.PlayingThreshold); got != 0.75 {
+			t.Errorf("slot %d switched playing = %v, want 0.75", slot, got)
+		}
+	}
+	if err := config.Set().Hangup().ID("home_assistant"); err != nil {
+		t.Fatal(err)
+	}
+	if got := thresholdWithPlayback(HangupSlot, base, config.DefaultStopThreshold, false, wakeword.PlayingThreshold); got != config.HomeAssistantDefaultThreshold {
+		t.Errorf("hangup home_assistant quiet = %v, want %v", got, config.HomeAssistantDefaultThreshold)
 	}
 }
 

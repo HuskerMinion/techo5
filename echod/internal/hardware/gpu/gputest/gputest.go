@@ -90,7 +90,7 @@ func Use(t testing.TB, cfg Config) *Log {
 	}
 	gpu.SetHelperPath(exe)
 	t.Cleanup(func() {
-		gpu.Stop(fmt.Errorf("gputest: test over"))
+		gpu.Stop(gpu.OnPurpose("gputest: test over"))
 		gpu.SetHelperPath("/nonexistent/techo5-gpu")
 	})
 	return l

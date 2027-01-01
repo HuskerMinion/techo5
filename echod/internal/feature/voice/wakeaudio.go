@@ -176,6 +176,18 @@ func (c *conversation) dropWakeCrossing(slot int, token uint64) {
 	}
 }
 
+// wordEndedAt is when the word of slot's wake heard at at ended, by its engine, or zero when that is not
+// known. The crossing is left for the turn.
+func (c *conversation) wordEndedAt(slot int, at time.Time) time.Time {
+	c.crossingMu.Lock()
+	defer c.crossingMu.Unlock()
+	cr, ok := c.crossings[slot]
+	if !ok || cr.addon || at.Sub(cr.at).Abs() > crossingWindow {
+		return time.Time{}
+	}
+	return cr.ended
+}
+
 // crossingEntryFor consumes and returns the wakeCrossing recorded for slot. Local crossings match
 // within crossingWindow of at when token is 0; add-on crossings match only the exact turn token
 // returned by WakeCrossedAddon so a stale add-on detection can never be consumed by another woke

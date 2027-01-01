@@ -39,6 +39,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"screen.standin":    "Can show its page in place of TECHO5's forecast page, if you choose it.",
 		"library.read":      "Reads the files in the folders of your network libraries that you choose for it: Your game collection; Saved games.",
 		"camera.view":       "Shows the cameras you choose on this screen, and takes still pictures from them while they are shown.",
+		"ble.connect":       "Connects to these Bluetooth devices when they are near this device, and talks to them: ES-SNG01, Flower care.",
 		"listen.longer":     "Can keep the device listening for a while after an answer, without the wake word. What is said near it in that time goes to your voice service.",
 		"voice.events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
 		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
@@ -46,6 +47,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"answer.control":    "Controls the Home Assistant entities an answer is about when somebody touches its page or card, and is told their state for as long as that goes on: lights, switches, fans, humidifiers, heating and cooling, blinds, playback and volume. Never locks, alarms, scenes or scripts, and it opens nothing Home Assistant has as a door, garage, gate or window.",
 		"mic.listen":        "Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.",
 		"wake.detect":       "Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.",
+		"talk":              "Answers a wake word you choose for it. From then until the conversation ends, everything said near this device goes to this add-on as sound, and it can send it to an internet service.",
 		"ha.read":           "Reads these from Home Assistant, as they change: light.example, weather.example (its temperature).",
 		"ha.call":           "Asks Home Assistant to run these actions, on the entities it reads and no others: light.turn_on, light.turn_off.",
 		"buttons":           "Is told when this device's buttons are pressed; the device still does what it always does.",
@@ -66,7 +68,9 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 	l.Version.HARead, l.Version.HACall = []string{"light.example", "weather.example:temperature"}, []string{"light.turn_on", "light.turn_off"}
 	l.Version.Assistant = &addonapi.Assistant{Commands: []addonapi.AssistantCommand{{Name: "start_cooking", Description: "Starts a recipe."}},
 		Sends: "Sends the recipe's name to <Example AI>"}
+	l.Version.Talk = &addonapi.TalkTerms{Sends: "To <Example AI>, which bills you"}
 	l.Version.Libraries = []addonapi.LibraryUse{{ID: "roms", For: "Your game collection"}, {ID: "saves", For: "Saved games"}}
+	l.Version.BLE = []string{"ES-SNG01", "Flower care"}
 	for _, c := range addonapi.Capabilities {
 		if got := capabilityLine(c, l.Version); got != want[c] {
 			t.Errorf("%s says %q, not %q", c, got, want[c])
@@ -88,7 +92,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 	// Holding the screen, the transcripts' line and what reaches into the rest of the home are in bold,
 	// as root is, and no other capability's line is.
 	for _, c := range []string{addonapi.CapScreenHold, addonapi.CapPanel, addonapi.CapVoiceTranscripts, addonapi.CapAnswerEntities, addonapi.CapAnswerControl, addonapi.CapMicListen, addonapi.CapWakeDetect, addonapi.CapHARead, addonapi.CapHACall,
-		addonapi.CapLibraryRead, addonapi.CapAssistant} {
+		addonapi.CapLibraryRead, addonapi.CapAssistant, addonapi.CapBLEConnect} {
 		if !strings.Contains(body, "<li><strong>"+escaped(want[c])+"</strong></li>") {
 			t.Errorf("the %s line is not in bold:\n%s", c, body)
 		}
@@ -97,7 +101,10 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 	if !strings.Contains(body, "<li><strong>What it sends out, in its author's words: Sends the recipe&#39;s name to &lt;Example AI&gt;</strong></li>") {
 		t.Errorf("what it sends out is not said in bold:\n%s", body)
 	}
-	if n := strings.Count(body, "<li><strong>"); n != 14 {
+	if !strings.Contains(body, "<li><strong>Where the sound goes, in its author's words: To &lt;Example AI&gt;, which bills you</strong></li>") {
+		t.Errorf("where the sound goes is not said in bold:\n%s", body)
+	}
+	if n := strings.Count(body, "<li><strong>"); n != 17 {
 		t.Errorf("%d lines in bold", n)
 	}
 	// A listing without the API says nothing of it.

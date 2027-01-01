@@ -41,6 +41,7 @@ var boardDeviceNames = map[string][]string{
 	"brownie":        {"brownie", "ganache"}, // ganache: the Echo Dot 4th gen with clock, unchecked
 	"laser":          {"laser"},              // unchecked: the Echo 4th gen, against no real file yet
 	"churro":         {"churro"},             // unchecked: the Echo Pop, against no real file yet
+	"lidar":          {"lidar"},              // unchecked: the Echo Plus 2nd gen, against no real file yet
 }
 
 // BoardMismatchError is CheckBoard's refusal of a file made for another device. Got is the
@@ -77,6 +78,13 @@ func CheckBoard(info SourceInfo, board string) error {
 	}
 
 	dev := strings.TrimSpace(info.Device)
+	if info.Kind == SourceAssistModels {
+		// Words alone, whichever Echo saved them: never this board's own system.
+		if dev == "" {
+			dev = "echo-dot-assist"
+		}
+		return &BoardMismatchError{Got: dev, Want: board}
+	}
 	if dev == "" {
 		return fmt.Errorf("%w: source does not identify a device (missing ro.product.device)", ErrFormat)
 	}
@@ -103,6 +111,9 @@ func CheckBoard(info SourceInfo, board string) error {
 func CheckBoardWords(info SourceInfo, board string) (wordsOnly bool, err error) {
 	err = CheckBoard(info, board)
 	var bm *BoardMismatchError
+	if info.Kind == SourceAssistModels && errors.As(err, &bm) {
+		return true, nil
+	}
 	if err == nil || !errors.As(err, &bm) || !knownEchoDevice(bm.Got) {
 		return false, err
 	}

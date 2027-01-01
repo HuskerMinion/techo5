@@ -1,7 +1,79 @@
 # What's new
 
-Every bigger change from September to December 2026, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
+Every bigger change from September 2026 on, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
 
+- 🎵 **Music and the shopping list as home pages, your own doorbell, Amazon's engine on two more Echos** (v1.6.94,
+  spot-v1.4.94, dot-v1.0.122). Music and your shopping list can be home pages on the Show ([#1451](https://github.com/HuskerMinion/techo5/pull/1451),
+  thanks adocampo). The doorbell can ring with a recording you upload ([#1460](https://github.com/HuskerMinion/techo5/pull/1460), thanks DevFlorian).
+  "Anything the assistant should know" can be linked or copied between your devices
+  ([D1469](https://github.com/HuskerMinion/techo5/discussions/1469), thanks dzats2019). Dashcast can show pages larger or smaller
+  ([#1428](https://github.com/HuskerMinion/techo5/pull/1428), thanks chrisboyle). Amazon's "Alexa" works on the Echo Pop ([dot#258](https://github.com/HuskerMinion/techo5-dot/issues/258), thanks PlasmaSoftUK) and the
+  Echo Plus 2nd gen, which also plays with Fire OS's own speaker tuning ([#1473](https://github.com/HuskerMinion/techo5/pull/1473), thanks HOW-YOU1). "Alexa, what time is it" in one
+  breath keeps its first word when Home Assistant listens for the wake word ([#1472](https://github.com/HuskerMinion/techo5/pull/1472), thanks HeimdallMidgard). Pausing one device
+  in an AirPlay group pauses only that one ([dot#249](https://github.com/HuskerMinion/techo5-dot/issues/249), [dot#250](https://github.com/HuskerMinion/techo5-dot/issues/250), thanks JLIspace). A reply sent to another TECHO5 speaker is as loud
+  as its own ([#1481](https://github.com/HuskerMinion/techo5/issues/1481), thanks bongkage). Nearest device tells devices apart in a quiet room, so update all your devices
+  together ([#1415](https://github.com/HuskerMinion/techo5/issues/1415), thanks dev-z). An update fits beside Amazon's wake word files on the 2019 Echo Dot 3rd gen, from the next update on
+  ([dot#189](https://github.com/HuskerMinion/techo5-dot/issues/189), thanks benlewisbot and dzats2019).
+- 🧠 **Realtime voice remembers, and unmute from Home Assistant on two more Shows** (v1.6.93, spot-v1.4.93,
+  dot-v1.0.121). For five minutes after an answer, realtime voice knows what you just talked about
+  ([#1392](https://github.com/HuskerMinion/techo5/pull/1392), thanks markusbaumg). It can run Home Assistant scripts you pick, one after another
+  ([#1391](https://github.com/HuskerMinion/techo5/pull/1391), thanks markusbaumg), and its instructions can be 6,000 characters long
+  ([#1434](https://github.com/HuskerMinion/techo5/pull/1434), thanks markusbaumg). Home Assistant can undo its own mute on the Echo Show 5
+  1st gen and the Echo Show 8 1st gen ([#902](https://github.com/HuskerMinion/techo5/issues/902), thanks BenHur2018 and apnar). Dates, weather and voice phrases come in
+  Lithuanian ([#1423](https://github.com/HuskerMinion/techo5/pull/1423), thanks masimusas). An add-on can connect to a Bluetooth device it names, once
+  you agree ([#1409](https://github.com/HuskerMinion/techo5/pull/1409), thanks dwyschka), and a home screen from an add-on can draw the timers
+  ([#1406](https://github.com/HuskerMinion/techo5/pull/1406), thanks mohoel). The first word after the wake word isn't lost when Home Assistant
+  confirms it ([#1444](https://github.com/HuskerMinion/techo5/issues/1444), thanks chrisby4563). The Echo Dot 5th gen with clock dims further in a dark
+  room ([#1445](https://github.com/HuskerMinion/techo5/pull/1445), thanks mpross512), and an Echo's Wi-Fi that stays off is brought back without
+  unplugging it. On Linux 6.18, the Echo Show 5 1st gen's camera uses its JPEG encoder
+  ([#1410](https://github.com/HuskerMinion/techo5/pull/1410), thanks filiporlo). On the Lenovo Smart Clock 1st gen, video plays.
+- 📡 **The Echo Plus 2nd gen, the Lenovo Smart Display 8, and quiet hours of your own** (v1.6.92, spot-v1.4.92,
+  dot-v1.0.120). The Echo Plus 2nd gen is supported, and can be Home Assistant's Zigbee or Thread radio
+  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-lidar.md), thanks LeagueRaINi and davidwatters). The Lenovo Smart Display 8 is
+  supported, with an image you build yourself ([guide](https://github.com/HuskerMinion/techo5-lenovo/blob/main/docs/install-amber.md), [#1288](https://github.com/HuskerMinion/techo5/issues/1288), thanks trader987).
+  Quiet hours can have their own start and end ([#1379](https://github.com/HuskerMinion/techo5/issues/1379), thanks dabo53ck). Long titles slide on Now Playing
+  ([#1313](https://github.com/HuskerMinion/techo5/issues/1313), thanks trader987). Drawn dashboards show graphs from an apexcharts-card ([#1360](https://github.com/HuskerMinion/techo5/issues/1360), thanks ksuvar).
+  An intercom call rings for a minute ([#1374](https://github.com/HuskerMinion/techo5/issues/1374), thanks SK19XX). "Home Assistant" as the wake word can wake the
+  device ([#1385](https://github.com/HuskerMinion/techo5/issues/1385), thanks Telium-io). The Dots, the Echo 4th gen and the Echo Input can undo a mute that Home
+  Assistant made ([#1373](https://github.com/HuskerMinion/techo5/issues/1373), thanks apnar). The Echo Dot 2nd gen can lend Home Assistant its Bluetooth connections
+  ([techo5-dot#236](https://github.com/HuskerMinion/techo5-dot/issues/236), thanks 95gabor and Seji64). The Echo Spot reads its light right on Linux 6.18
+  ([techo5-spot#25](https://github.com/HuskerMinion/techo5-spot/issues/25), thanks goncal), and the Echo 2nd gen has Bluetooth again on Linux 6.1 ([techo5-dot#211](https://github.com/HuskerMinion/techo5-dot/issues/211), thanks
+  ghry5). The Echo Dot 5th gen's install has nothing left to compile.
+- 🕰️ **The Echo Dot 5th gen with clock, pictures that fade, and live voice for add-ons** (v1.6.91, spot-v1.4.91,
+  dot-v1.0.119). The Echo Dot 5th gen with clock is supported, with its display
+  ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-cannoli.md), [#1053](https://github.com/HuskerMinion/techo5/issues/1053), thanks
+  DieSchatten and graetzu). A picture card on a drawn dashboard can fade to its new picture ([#1349](https://github.com/HuskerMinion/techo5/issues/1349), thanks
+  bongkage). An add-on can hold a live voice conversation, on a wake word you give it ([#1276](https://github.com/HuskerMinion/techo5/issues/1276), thanks
+  getOffIt). The 1st gen Echo Show 8's camera works on units where the picture stayed black ([#1303](https://github.com/HuskerMinion/techo5/issues/1303), thanks
+  dabo53ck). The Echo Show 5 on Linux 6.18 restarts on its own when Wi-Fi gets stuck. The 1st gen Echo Show 8 on Linux
+  6.18 gets a fix for a blurry, flickering picture ([#1344](https://github.com/HuskerMinion/techo5/pull/1344), thanks borky and leonw-04). The Echo Pop's light bar
+  fills from left to right, and it has five segment lights instead of twelve ([techo5-dot#219](https://github.com/HuskerMinion/techo5-dot/issues/219), thanks
+  thecodecommander2580). The Echo 2nd gen's Wi-Fi stays up on Linux 6.1 ([techo5-dot#211](https://github.com/HuskerMinion/techo5-dot/issues/211), thanks ghry5). The log no
+  longer grows without a limit ([#1343](https://github.com/HuskerMinion/techo5/issues/1343), thanks Nixo-ID). Lenovo's displays have their own repository,
+  [techo5-lenovo](https://github.com/HuskerMinion/techo5-lenovo).
+- 🌊 **A new start logo, the 1st gen Echo Show 8 on Linux 6.18, and tone controls on the setup page** (v1.6.90,
+  spot-v1.4.90, dot-v1.0.118). The Echo Shows and the Spot start with a small, sharp TECHO5 logo whose waves
+  move until the clock is up. On Linux 6.18 it also shows while an add-on opens ([#1299](https://github.com/HuskerMinion/techo5/issues/1299), thanks Mentai87).
+  The 1st gen Echo Show 8 can move to TECHO5's own Linux 6.18, and its 4.9 system stays on it
+  ([guide](install.md#the-1st-gen-show-8-on-linux-618)). Bass, Treble and Speaker EQ are on the setup page
+  ([#1247](https://github.com/HuskerMinion/techo5/issues/1247), thanks cwendel16834). The first requests after an unmute are loud enough again ([techo5-dot#182](https://github.com/HuskerMinion/techo5-dot/issues/182), thanks
+  caviglia80), and a tap soon after an answer starts listening again ([#1242](https://github.com/HuskerMinion/techo5/issues/1242), thanks CodeFinder2). An Echo Show
+  on the 4.9 kernel resets its sound by itself when it breaks up ([#1283](https://github.com/HuskerMinion/techo5/issues/1283), thanks Open-Supporter). The camera
+  view is faster ([#1297](https://github.com/HuskerMinion/techo5/issues/1297), thanks trader987). The Spot can hide the menu button on its Rooms page ([#1286](https://github.com/HuskerMinion/techo5/issues/1286),
+  thanks dabo53ck). The Echo 2nd gen can lend Home Assistant its Bluetooth connections ([#1274](https://github.com/HuskerMinion/techo5/issues/1274), thanks
+  daloki83). The Echo 4th gen restarts more cleanly ([techo5-dot#203](https://github.com/HuskerMinion/techo5-dot/issues/203), thanks apnar).
+- 📻 **"Stop" heard better, and Bluetooth, the jack and a Zigbee radio on the Echo 4th gen** (v1.6.89,
+  spot-v1.4.89, dot-v1.0.117). "Stop" is heard much better while a device talks or plays music
+  ([#1261](https://github.com/HuskerMinion/techo5/issues/1261), thanks Binaryman1979). The Echo 4th gen plays music from your phone over Bluetooth. Its 3.5 mm
+  jack works for headphones or as a line in. It can also be a Zigbee and Thread radio for Home Assistant, off
+  until you turn it on ([guide](zigbee-thread.md)). The Echo Dot 5th gen understands requests over music better.
+  The Echo Dot 4th gen with clock shows the temperature outside after a weather question ([#1269](https://github.com/HuskerMinion/techo5/issues/1269), thanks
+  dev-z). The Echo Spot's night clock can be brighter ([#840](https://github.com/HuskerMinion/techo5/issues/840), thanks Mentai87). The TECHO5 logo shows early
+  on the Echo Show 5 and Echo Spot with Linux 6.18 ([#1264](https://github.com/HuskerMinion/techo5/issues/1264), thanks Mentai87). The Echo Pop installs on units
+  Fire OS has updated ([techo5-dot#143](https://github.com/HuskerMinion/techo5-dot/issues/143), thanks rqffael), pairs with a phone ([#1257](https://github.com/HuskerMinion/techo5/issues/1257), thanks anasyd) and has a Wi-Fi
+  address of its own ([techo5-dot#197](https://github.com/HuskerMinion/techo5-dot/issues/197), thanks dev-z). Music no longer stays silent until the next restart
+  ([techo5-dot#199](https://github.com/HuskerMinion/techo5-dot/issues/199), thanks dev-z). Reactor is a new wake effect ([#1260](https://github.com/HuskerMinion/techo5/issues/1260), thanks LoganSample680). Every add-on has
+  a switch in Home Assistant ([#1262](https://github.com/HuskerMinion/techo5/issues/1262), thanks gitze).
 - 📷 **The 1st gen Echo Show 5 on Linux 6.18, cameras and voice commands for add-ons, updates without
   internet** (v1.6.88, spot-v1.4.88, dot-v1.0.115). The 1st gen Echo Show 5 can move to TECHO5's own Linux
   6.18, and its 4.9 system stays on it ([guide](install.md#the-1st-gen-show-5-on-linux-618)). An add-on you
@@ -36,7 +108,7 @@ Every bigger change from September to December 2026, newest first. Each [release
   spot-v1.4.86, dot-v1.0.113). TECHO5 runs on the Echo 4th gen
   ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-laser.md)) and on the Echo Dot
   4th gen with clock ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md)),
-  both thanks to A-x-0. The 1st gen Lenovo Smart Clock has an installer, thanks to jegoforth
+  both thanks to A-x-0. The 1st gen Lenovo Smart Clock has an installer, thanks to SwayneManor
   ([guide](install-sparrow.md)). An add-on you allow can play WAV files you upload
   ([#962](https://github.com/HuskerMinion/techo5/issues/962), thanks Noursme). The Now Playing star shows and changes your Music Assistant favorites
   ([#1120](https://github.com/HuskerMinion/techo5/issues/1120), thanks jokerigno). With your own text-to-speech server, a reply starts playing while the rest is

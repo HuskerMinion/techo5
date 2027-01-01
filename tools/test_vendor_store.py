@@ -50,6 +50,7 @@ class ShellSyntax(unittest.TestCase):
         os.path.join('rootfs', 'etc', 'techo5', 'boot.sh'),
         os.path.join('cronos618', 'overlay', 'etc', 'techo5', 'device.conf'),
         os.path.join('checkers618', 'overlay', 'etc', 'techo5', 'device.conf'),
+        os.path.join('crown618', 'overlay', 'etc', 'techo5', 'device.conf'),
         os.path.join('athena', 'overlay', 'etc', 'techo5', 'device.conf'),
         os.path.join('thinksmart', 'thinksmart-firmware'),
         os.path.join('thinksmart', 'init'),

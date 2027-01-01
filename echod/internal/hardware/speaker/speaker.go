@@ -85,6 +85,8 @@ const (
 	// OutputModeBoth plays the speaker and, when plugged in, the headphones too, where the board can
 	// (HasBoth); elsewhere it is OutputModeAuto.
 	OutputModeBoth
+	// OutputModeLineIn is the speaker, with the jack an input (HasLineIn, linein.go).
+	OutputModeLineIn
 )
 
 // Player owns the speaker: one playback stream held open for the life of the process, with the
@@ -152,6 +154,13 @@ type Player struct {
 	jack         Output
 	outputMode   OutputMode
 	outputModeMu sync.Mutex
+	// lineInMode is outputMode being OutputModeLineIn, for LineInWanted. lineIn is the path of the open
+	// LineIn, guarded by pathMu, and lineInUp whether the jack is still its input (linein.go).
+	lineInMode atomic.Bool
+	lineInUp   atomic.Bool
+	lineIn     *lineInPath
+	// reforming is the write loop opening the stream again for another output (reformat).
+	reforming atomic.Bool
 
 	voiceMu    sync.Mutex
 	voice      Resampler
@@ -220,6 +229,11 @@ type Player struct {
 	addonTone atomic.Value // [asp.MaxTonePeaks]asp.Peak
 	applied   asp.Tone
 
+	// plainTone is Bass and Treble where there is no tuning (ToneWithoutTuning), nil elsewhere; plainLane
+	// is its period and plainDry the same one with no tone. The write loop's alone.
+	plainTone           *asp.PlainTone
+	plainLane, plainDry []float32
+
 	// speaking is how many claims for words are playing (Driver.ClaimSpeech), and clearer the Clearer
 	// speech switch: with both, the write loop adds the speech shelf to the listener's own.
 	speaking atomic.Int32
@@ -260,9 +274,23 @@ type Player struct {
 	// jackWakeFails is the jack's wakes that failed in a row (jackUp).
 	jackWakeFails atomic.Int32
 
+	// jackDual is true while a secondary untuned jack PCM stream (jack_dual.go) is open in OutputBoth.
+	// jackRaw, jackOut, jackDelay and jackFilled belong solely to the Run write loop.
+	jackDual   atomic.Bool
+	jackRaw    []byte
+	jackOut    []byte
+	jackDelay  jackDelayLine
+	jackFilled bool
+
 	// underruns is the card running out while we were away. Write blocks against the whole ring, so
 	// each one means the loop was starved for as long as the ring is deep.
 	underruns atomic.Uint64
+	// dry says them in the log. The write loop's own.
+	dry dryLog
+	// storm watches them for a run that only opening the stream again may end. The write loop's own.
+	storm storm
+	// stormReset is whether such a run gets the stream opened again on this board (stormReset).
+	stormReset bool
 
 	// deaf counts what was thrown away for want of a device.
 	deaf atomic.Uint64
@@ -374,10 +402,11 @@ const OutputExtra = time.Millisecond
 // keeps it at, and the card after it; the tuning's and the upsampler's delay come on top.
 const DefaultLatency = time.Duration(period*periods)*time.Second/Rate + OutputExtra
 
-// LateBy is what the path adds after the ring now: OutputExtra, the tuning's delay while it plays (its
-// limiters' look-ahead, asp.Chain.Delay) and the upsampler's, where the card runs faster than Rate.
+// LateBy is what the path adds after the ring now: OutputExtra and the board's own (boardOutputLate),
+// the tuning's delay while it plays (its limiters' look-ahead, asp.Chain.Delay) and the upsampler's,
+// where the card runs faster than Rate.
 func (p *Player) LateBy() time.Duration {
-	return OutputExtra + time.Duration(p.tuneLate.Load()+p.upLate.Load())
+	return OutputExtra + boardOutputLate + time.Duration(p.tuneLate.Load()+p.upLate.Load())
 }
 
 // Latency is how long a frame rendered now waits before it is heard: the frames the card still had
@@ -444,6 +473,9 @@ func New() *Player {
 	p.SetVolume(VolumeSteps)
 	p.on.Store(config.DefaultASP)
 
+	if ToneWithoutTuning {
+		p.plainTone = newPlainTone()
+	}
 	if !DriverTuning {
 		slog.Info("this board plays without the driver tuning for now", "board", layout.Board)
 		return p
@@ -661,6 +693,7 @@ func (p *Player) open() error {
 
 	p.devMu.Lock()
 	p.pb, p.mixer, p.hold, p.pbFormat = pb, m, hold, f
+	p.stormReset = stormReset(hold != nil)
 	p.mainline = mainline
 	p.devMu.Unlock()
 	return nil
@@ -683,12 +716,27 @@ func (p *Player) route() {
 		return
 	}
 	// The codec keeps its registers across a restart of the daemon, so the jack a previous run opened
-	// is still open: the speaker closes it, as setOutput does.
-	if p.out == OutputSpeaker {
-		p.apply(headphoneOff)
+	// is still open: the speaker closes it, as setOutput does. In dual-PCM OutputBoth, keep the jack
+	// muted until the secondary stream is open.
+	if p.out == OutputSpeaker || p.jackWaiting() {
+		p.jackOff()
 	}
-	p.apply(p.path(p.out))
+	p.apply(p.activePath(p.out))
 	p.jackAwake()
+}
+
+// jackWaiting reports whether OutputBoth requires a secondary jack stream that is not open yet.
+func (p *Player) jackWaiting() bool {
+	return p.out == OutputBoth && jackFormatFor(p.out) != nil && !p.jackDual.Load()
+}
+
+// activePath returns headphoneOff while a dual-PCM OutputBoth waits for its secondary stream,
+// otherwise out's normal path. Called with pathMu held.
+func (p *Player) activePath(out Output) []kctl {
+	if out == OutputBoth && jackFormatFor(out) != nil && !p.jackDual.Load() {
+		return headphoneOff
+	}
+	return p.path(out)
 }
 
 // path is out's sequence, with the Speaker gain in it where the board writes that with the path
@@ -697,6 +745,9 @@ func (p *Player) route() {
 // pathMu held, which is what guards gainDB where gainOnPath is set (setPathGain).
 func (p *Player) path(out Output) []kctl {
 	if !gainOnPath {
+		if out == OutputSpeaker {
+			return p.lineInPathOr(pathSequence[out])
+		}
 		return pathSequence[out]
 	}
 	return withSpeakerGain(pathSequence[out], out, p.gainDB)
@@ -826,6 +877,7 @@ func (p *Player) setOutput(out Output) {
 	// The tuning's history is of what went out the old way: Headphone to Both starts it again, and
 	// it should not start from audio it never processed.
 	p.stale.Store(true)
+	p.lineInOver()
 	p.apply(ampOff())
 	if out == OutputHeadphone && p.sink.Load() == nil {
 		if _, mixer := p.device(); mixer != nil {
@@ -839,10 +891,10 @@ func (p *Player) setOutput(out Output) {
 			p.draining = false
 		}
 	}
-	if out == OutputSpeaker {
+	if out == OutputSpeaker || p.jackWaiting() {
 		p.apply(headphoneOff)
 	}
-	p.apply(p.path(out))
+	p.apply(p.activePath(out))
 	p.jackAwake()
 	p.pathMu.Unlock()
 
@@ -855,13 +907,21 @@ func (p *Player) setOutput(out Output) {
 	slog.Info("output changed", "output", out)
 }
 
+// hasJackDetect is whether the board has a hardware plug-detect switch for its 3.5 mm jack.
+// Boards with a jack but no hardware detect (paths_lidar.go) clear this so manual selection of
+// Headphones / AUX and Line In is not blocked by DetectOutput reporting the speaker.
+var hasJackDetect = true
+
+// HasJackDetect reports whether the board can tell that something is in its jack.
+func HasJackDetect() bool { return hasJackDetect }
+
 // desiredOutput resolves the selected mode to the output the codec should use.
 func (p *Player) desiredOutput(detected Output) Output {
 	switch p.outputMode {
-	case OutputModeSpeaker:
+	case OutputModeSpeaker, OutputModeLineIn:
 		return OutputSpeaker
 	case OutputModeHeadphone:
-		if detected == OutputHeadphone {
+		if !hasJackDetect || detected == OutputHeadphone {
 			return OutputHeadphone
 		}
 		return OutputSpeaker
@@ -875,12 +935,14 @@ func (p *Player) desiredOutput(detected Output) Output {
 	}
 }
 
-// SetOutputMode selects automatic jack detection, the speaker, or headphones when plugged in.
+// SetOutputMode selects automatic jack detection, the speaker, headphones when plugged in, or the speaker
+// with the jack an input.
 func (p *Player) SetOutputMode(mode OutputMode) {
 	p.outputModeMu.Lock()
 	defer p.outputModeMu.Unlock()
 
 	p.outputMode = mode
+	p.lineInMode.Store(mode == OutputModeLineIn)
 	p.setOutput(p.desiredOutput(DetectOutput()))
 }
 
@@ -909,7 +971,7 @@ func (p *Player) Reopen() {
 			}
 		}
 	}
-	p.apply(headphoneOff)
+	p.jackOff()
 	p.apply(p.path(OutputSpeaker))
 	p.jackAwake()
 	p.pathMu.Unlock()
@@ -922,8 +984,12 @@ func (p *Player) Reopen() {
 	slog.Info("speaker path written again")
 }
 
-// watchJack tracks the physical headphone jack and updates playback routing.
+// watchJack tracks the physical headphone jack and updates playback routing. Without a switch in the jack
+// there is nothing to track, and SetOutputMode does all the routing.
 func (p *Player) watchJack(ctx context.Context) {
+	if !hasJackDetect {
+		return
+	}
 	t := time.NewTicker(jackPoll)
 	defer t.Stop()
 
@@ -1110,6 +1176,50 @@ func (p *Player) Run(ctx context.Context) error {
 			return err
 		}
 	}
+	_, runMixer := p.device()
+	var aux *dualJack
+	var auxFailed *jackStream
+	openAux := func(want *jackStream) {
+		if want == nil || aux != nil || want.same(auxFailed) {
+			return
+		}
+		p.pathMu.Lock()
+		stillWant := jackFormatFor(p.out)
+		if !want.same(stillWant) {
+			p.pathMu.Unlock()
+			return
+		}
+		nj, err := startDualJack(runMixer, want)
+		p.pathMu.Unlock()
+		if err != nil {
+			slog.Error("speaker: opening dual jack stream failed; keeping speaker active alone",
+				"device", want.device, "rate", want.rate, "err", err)
+			auxFailed = want
+			return
+		}
+		aux = nj
+		p.jackDelay.reset()
+		p.jackDual.Store(true)
+	}
+	closeAux := func() {
+		if aux == nil {
+			return
+		}
+		spec := aux.spec
+		p.jackDual.Store(false)
+		aux.close(nil)
+		aux = nil
+		p.jackDelay.reset()
+		p.pathMu.Lock()
+		// Mute LineOut before disconnecting the crossbar so teardown stays pop-free.
+		if p.out != OutputHeadphone {
+			p.apply(headphoneOff)
+		}
+		p.apply(spec.close)
+		p.pathMu.Unlock()
+	}
+	defer closeAux()
+	openAux(jackFormatFor(out))
 	p.route()
 	// Written on every start, even at 0 dB: 110 (0 dB) is the TAS5805M driver's own default (probe
 	// sets its vol to 110, and every unmute writes that cached vol to the chip), so at 0 dB this
@@ -1178,9 +1288,23 @@ func (p *Player) Run(ctx context.Context) error {
 		default:
 		}
 
+		// Keep any secondary dual-PCM jack stream aligned with the selected output before reformatting
+		// the primary stream (on MT8512 4.9, DL3 must release O20/O21 before DL2 moves to 48 kHz).
+		out := p.Output() // once: both streams go by the same output
+		wantJack := jackFormatFor(out)
+		if wantJack == nil {
+			auxFailed = nil
+		}
+		if aux != nil && (aux.failed.Load() || !wantJack.same(aux.spec)) {
+			if aux.failed.Load() {
+				auxFailed = aux.spec
+			}
+			closeAux()
+		}
+
 		// The output moved to one the device is opened differently for: it is closed and opened
 		// again in the new format, here, where nothing else is writing to it.
-		if want := formatFor(p.Output()); !want.same(cur) {
+		if want := formatFor(out); !want.same(cur) {
 			np, err := p.reformat(ctx, pb, want)
 			if err != nil {
 				return err
@@ -1188,11 +1312,18 @@ func (p *Player) Run(ctx context.Context) error {
 			pb, cur = np, want
 			upFor(cur)
 		}
+		if wantJack != nil && aux == nil && !wantJack.same(auxFailed) {
+			openAux(wantJack)
+			if aux != nil {
+				p.route()
+			}
+		}
 
 		// An amplifier waking from its idle sleep (idle.go) is not ready for what is queued: the queue
 		// waits, and the card gets silence, until it is.
 		// Nor is a headphone path coming back from its own idle sleep (jack.go).
 		p.driven = false
+		p.jackFilled = false
 		hold := p.gate != nil && p.idleStep()
 		if HasJack && p.jackStep() {
 			hold = true
@@ -1211,7 +1342,19 @@ func (p *Player) Run(ctx context.Context) error {
 			to = silence
 			sinking = true
 		}
+		if aux != nil {
+			if p.jackFilled && !sinking && !hold {
+				aux.push(p.jackOut)
+			} else {
+				// Clear any tail held in jackDelay so exiting hold or sink playback never replays stale audio.
+				p.jackDelay.reset()
+				aux.push(silence)
+			}
+		}
 		sent := to
+		if softEQ != nil && !sinking {
+			softEQ(to)
+		}
 		if ch := cur.chans(); ch != Channels {
 			// A card with a slot per driver: the sink, the spectrum and the echo reference keep the
 			// stereo period, the card gets the drivers.
@@ -1229,7 +1372,18 @@ func (p *Player) Run(ctx context.Context) error {
 			wide = widenS16(to, wide[:0])
 			to = wide
 		}
-		if err := p.send(ctx, pb, to); err != nil {
+		err := p.send(ctx, pb, to)
+		for errors.Is(err, errStorm) {
+			slog.Warn("speaker: nothing but underruns, opening playback again", "times", p.underruns.Load())
+			np, rerr := p.reopen(ctx, pb, cur, false)
+			if rerr != nil {
+				err = rerr
+				break
+			}
+			pb = np
+			err = p.send(ctx, pb, to)
+		}
+		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -1255,11 +1409,15 @@ func (p *Player) Run(ctx context.Context) error {
 		w := p.written.Add(period)
 		if err == nil && d >= 0 {
 			p.ring.Store(&ringReading{written: w, frames: int64(d), at: at})
+			if aux != nil {
+				aux.logSync(d, p.jackDelay.frames)
+			}
 			if softRef && echoref.InUse() {
 				// sent is post-tuning: only the upsampler, the ring ahead of it, and OutputExtra sit
 				// between sent and the speaker, but for a split board's crossover and limiters
 				// (spreadDrivers), which come after it.
-				echoref.Push(sent, Rate, at.Add(time.Duration(d)*time.Second/Rate+OutputExtra+time.Duration(p.upLate.Load())))
+				echoref.Push(sent, Rate, at.Add(time.Duration(d)*time.Second/Rate+OutputExtra+boardOutputLate+
+					time.Duration(p.upLate.Load())))
 			}
 		} else {
 			p.ring.Store(nil)
@@ -1274,6 +1432,15 @@ func (p *Player) Run(ctx context.Context) error {
 // in the format of the output it then has. The format's routes can change what the output's path set
 // (the jack's mutes the amplifier), so the path is written again once the stream is open.
 func (p *Player) reformat(ctx context.Context, pb playback, want cardFormat) (playback, error) {
+	return p.reopen(ctx, pb, want, true)
+}
+
+// reopen is reformat, writing the output's path again only with route. A stream opened again as it was
+// (errStorm) leaves the mixer alone: the path would let go of the mute in front of an amplifier the idle gate
+// has put to sleep, behind the gate's back.
+func (p *Player) reopen(ctx context.Context, pb playback, want cardFormat, route bool) (playback, error) {
+	p.reforming.Store(true)
+	defer p.reforming.Store(false) // once the path is written again too
 	_, mixer := p.device()
 	_ = pb.Close()
 	// Nothing holds a stream until the new one opens, so a Close meanwhile (a shutdown during a wait
@@ -1289,7 +1456,9 @@ func (p *Player) reformat(ctx context.Context, pb playback, want cardFormat) (pl
 			p.devMu.Lock()
 			p.pb, p.pbFormat = np, want
 			p.devMu.Unlock()
-			p.route()
+			if route {
+				p.route()
+			}
 			slog.Info("playback opened again for the output", "output", p.Output(), "rate", want.rate, "bits", want.bits)
 			return np, nil
 		}
@@ -1302,6 +1471,10 @@ func (p *Player) reformat(ctx context.Context, pb playback, want cardFormat) (pl
 	}
 	return nil, fmt.Errorf("speaker: opening playback again at %d Hz: %w", want.rate, err)
 }
+
+// softEQ, where a board sets it, shapes each period for the speaker, in place, as the last thing before the
+// card (eq_iris.go): S16_LE stereo at Rate. A sink gets the audio without it.
+var softEQ func(period []byte)
 
 // reopenTries and reopenWait are how often, and how far apart, reformat tries a stream that will not open.
 const (
@@ -1350,8 +1523,13 @@ func (p *Player) send(ctx context.Context, to io.Writer, buf []byte) error {
 		if err != alsa.ErrUnderrun {
 			return err
 		}
-		if n := p.underruns.Add(1); n == 1 || n%100 == 0 {
-			slog.Warn("playback underrun", "times", n)
+		times := p.underruns.Add(1)
+		if since, longest, ok := p.dry.underrun(time.Now()); ok {
+			slog.Warn("playback underrun", "times", times, "since_last_line", since,
+				"longest_render_ms", longest.Milliseconds())
+		}
+		if p.stormReset && p.storm.underrun(time.Now()) {
+			return errStorm
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -1427,8 +1605,9 @@ func (p *Player) fill(buf []byte) {
 	drain := fed || p.fed
 	p.fed = fed
 
-	// The tuning is for the internal drivers, not a line-out or external sink. In Both mode,
-	// the shared mixer feeds the same tuned output to the speaker and the headphones.
+	// The tuning is for the internal drivers, not a line-out or external sink. In Both mode with a
+	// shared mixer, both outputs receive the same tuned signal; where a secondary jack PCM stream is
+	// active (jackDual), the jack receives its own untuned stereo copy delayed to match tuneLate + upLate.
 	// Publish tuneLate whenever the tuning is active on this output (even while idle) so Latency
 	// and Position already include the chain's delay before the first frame of a stream arrives.
 	willTune := speaker && p.hasTuning() && p.on.Load()
@@ -1442,6 +1621,12 @@ func (p *Player) fill(buf []byte) {
 		p.OnLate.Emit(struct{}{})
 	}
 	tuned := willTune && drain
+	jackDual := out == OutputBoth && !sinking && p.jackDual.Load()
+	p.jackFilled = jackDual
+	if jackDual && len(p.jackRaw) < period*Channels*2 {
+		p.jackRaw = make([]byte, period*Channels*2)
+		p.jackOut = make([]byte, period*Channels*2)
+	}
 
 	// There is one gain after the tuning, so two levels are made from it: the output goes at the
 	// louder of the two, and whichever lane is quieter is scaled down by the difference before the
@@ -1554,6 +1739,22 @@ func (p *Player) fill(buf []byte) {
 		}
 	}
 
+	// Without a tuning, Bass and Treble are a stage of their own over the same samples. Flat, it is not
+	// there: the loop below writes the period, and nothing touches it afterwards.
+	var plainWant asp.Tone
+	shaped := false
+	if p.plainTone != nil {
+		plainWant = p.plainToneFor()
+		if mono && !tuned && drain {
+			shaped = p.plainTone.Active(plainWant)
+		} else {
+			p.plainTone.Settle(plainWant)
+		}
+	}
+	if shaped && p.plainLane == nil {
+		p.plainLane, p.plainDry = make([]float32, period), make([]float32, period)
+	}
+
 	minStep := topLimitStep()
 	topLimit := speaker && minStep > 0 && step >= minStep
 	if !speaker {
@@ -1603,6 +1804,11 @@ func (p *Player) fill(buf []byte) {
 			l = int32(float32(l)*mediaK + bl*bellK)
 			r = int32(float32(r)*mediaK + br*bellK)
 		}
+		if jackDual {
+			jk := ramped(from.gain, gain, j)
+			binary.LittleEndian.PutUint16(p.jackRaw[i*2:], uint16(limit(float32(l)*OutputBoost*jk)))
+			binary.LittleEndian.PutUint16(p.jackRaw[(i+1)*2:], uint16(limit(float32(r)*OutputBoost*jk)))
+		}
 		// The real athena speaker wiring reverses the standard PCM L/R order.
 		// Apply this before either DSP branch so the same physical mapping is
 		// used with tuning enabled or disabled. The software reference taps
@@ -1624,8 +1830,26 @@ func (p *Player) fill(buf []byte) {
 			continue
 		}
 		k := ramped(from.gain, gain, j)
+		if shaped {
+			v := float32(l) * OutputBoost * k
+			p.plainLane[j], p.plainDry[j] = v/full, float32(limit(v))/full
+			continue
+		}
 		binary.LittleEndian.PutUint16(buf[i*2:], uint16(limit(float32(l)*OutputBoost*k)))
 		binary.LittleEndian.PutUint16(buf[(i+1)*2:], uint16(limit(float32(r)*OutputBoost*k)))
+	}
+	if jackDual {
+		dFrames := int(math.Round(float64(p.tuneLate.Load()+p.upLate.Load()) * Rate / float64(time.Second)))
+		p.jackDelay.setDelay(dFrames)
+		p.jackDelay.apply(p.jackRaw[:period*Channels*2], p.jackOut[:period*Channels*2])
+	}
+	if shaped {
+		p.plainTone.Process(p.plainLane, p.plainDry, plainWant)
+		for j, v := range p.plainLane {
+			s := uint16(clamp16(v * full))
+			binary.LittleEndian.PutUint16(buf[j*Channels*2:], s)
+			binary.LittleEndian.PutUint16(buf[(j*Channels+1)*2:], s)
+		}
 	}
 	if !tuned {
 		if (topLimit && drain) || !p.topLim.idle() {
@@ -1751,7 +1975,10 @@ func (p *Player) render() []int16 {
 	p.srcBuf = p.srcBuf[:period*Channels]
 	clear(p.srcBuf)
 
+	began := time.Now()
 	src.Render(p.written.Load(), p.srcBuf)
+	done := time.Now()
+	p.dry.rendered(done, done.Sub(began))
 	if slices.ContainsFunc(p.srcBuf, func(s int16) bool { return s != 0 }) {
 		p.srcQuiet.Store(0)
 	} else if q := p.srcQuiet.Load(); q < srcQuietAfter {
@@ -1896,8 +2123,9 @@ func (p *Player) SetASP(on bool) bool {
 	return on
 }
 
-// SetTone hands the write loop the listener's own shelves. It is the tuning's own stage, so it does
-// nothing on a device playing untuned — there is no chain to put it in.
+// SetTone hands the write loop the listener's own shelves. They are the tuning's own stage, or one by
+// itself on a board without a tuning that has one (ToneWithoutTuning); a device that is neither plays on
+// as it was.
 func (p *Player) SetTone(t asp.Tone) { p.tone.Store(t) }
 
 // SetAddonTone hands the write loop an add-on's peaking filters (sound.tone, #927), applied in the
@@ -2403,6 +2631,10 @@ func (p *Player) Volume() float32 { return math.Float32frombits(p.volume.Load())
 // Start can take it again, which is how a restart works.
 func (p *Player) Close() error {
 	p.initializeMixer()
+	// The jack's input is muted and its power taken off while there is a mixer to do it with.
+	p.pathMu.Lock()
+	p.lineInOver()
+	p.pathMu.Unlock()
 
 	p.devMu.Lock()
 	pb, mixer, hold := p.pb, p.mixer, p.hold

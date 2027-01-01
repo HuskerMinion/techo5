@@ -90,6 +90,9 @@ type attribute struct {
 // device that disconnects without Disconnect being asked. Both are called on the bus's goroutines
 // and must not block.
 func OpenCentral(value func(address string, handle uint16, data []byte), lost func(address string)) (*Central, error) {
+	if err := starting(time.Now()); err != nil {
+		return nil, err
+	}
 	conn, err := SystemBus()
 	if err != nil {
 		return nil, fmt.Errorf("system bus: %w", err)
@@ -336,27 +339,61 @@ func (c *Central) Connect(ctx context.Context, address string, random bool) (int
 	c.mu.Unlock()
 	stopAll(stops)
 
+	services, err := c.Services(address)
+	if err := usable(path, services, err); err != nil {
+		c.abandon(address, l)
+		return 0, err
+	}
+
+	// Any characteristic says the link's MTU.
 	mtu := defaultMTU
-	if _, err := c.Services(address); err == nil {
-		// Any characteristic says the link's MTU.
-		var char dbus.ObjectPath
-		c.mu.Lock()
-		for _, a := range l.attrs {
-			if a.ifc == gattCharIfc {
-				char = a.path
-				break
-			}
+	var char dbus.ObjectPath
+	c.mu.Lock()
+	for _, a := range l.attrs {
+		if a.ifc == gattCharIfc {
+			char = a.path
+			break
 		}
-		c.mu.Unlock()
-		if char != "" {
-			if v, err := c.conn.Object(service, char).GetProperty(gattCharIfc + ".MTU"); err == nil {
-				if m, ok := v.Value().(uint16); ok && int(m) > mtu {
-					mtu = int(m)
-				}
+	}
+	c.mu.Unlock()
+	if char != "" {
+		if v, err := c.conn.Object(service, char).GetProperty(gattCharIfc + ".MTU"); err == nil {
+			if m, ok := v.Value().(uint16); ok && int(m) > mtu {
+				mtu = int(m)
 			}
 		}
 	}
 	return mtu, nil
+}
+
+// usable is why a connected device's services cannot be used, or nil. bluetoothd says they are resolved also
+// when it dropped every one of them (bluez issue 3127). A link with none is no use to whoever asked for it, and
+// reported as a good one it keeps Home Assistant from trying another proxy. The services bluetoothd keeps to
+// itself, such as the battery's, are not in the list: a device with only those could not be read before either.
+func usable(path dbus.ObjectPath, services []Service, err error) error {
+	if err != nil {
+		return fmt.Errorf("bluez: reading the services of %s: %w", path, err)
+	}
+	if len(services) == 0 {
+		return fmt.Errorf("bluez: %s: connected, but no services were found", path)
+	}
+	return nil
+}
+
+// abandon ends a link Connect made and does not hand on.
+func (c *Central) abandon(address string, l *link) {
+	c.mu.Lock()
+	l.closing = true
+	if c.links[address] != l {
+		c.mu.Unlock()
+		return // gone by itself, or the device is a newer link's now
+	}
+	stops := c.drop(address, l)
+	c.mu.Unlock()
+	stopAll(stops)
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+	defer cancel()
+	_ = c.conn.Object(service, l.path).CallWithContext(ctx, deviceIfc+".Disconnect", 0).Err
 }
 
 // resolved waits for a connected device's services to be discovered.
@@ -748,6 +785,10 @@ func (c *Central) Write(ctx context.Context, address string, handle uint16, data
 // StartNotify reports them as changes to Value, which a read changes too. It is offered only for a
 // characteristic that notifies rather than indicates, and only while no one else has notifications
 // on it; StartNotify covers the rest.
+//
+// A characteristic without a CCCD goes straight to StartNotify: there is nothing to write to turn it
+// on, so bluetoothd (5.86) finishes AcquireNotify before it has kept the message to answer. No reply
+// comes, and the characteristic stays acquired, so StartNotify is refused too.
 func (c *Central) Notify(ctx context.Context, address string, handle uint16, on bool) error {
 	address = strings.ToUpper(address)
 	a, err := c.attribute(address, handle)
@@ -764,6 +805,7 @@ func (c *Central) Notify(ctx context.Context, address string, handle uint16, on 
 		return fmt.Errorf("bluez: %s not connected", address)
 	}
 	stop, running := l.notifying[handle]
+	acquire := hasCCCD(l.attrs, handle)
 	if !on && running {
 		delete(l.notifying, handle)
 	}
@@ -781,7 +823,9 @@ func (c *Central) Notify(ctx context.Context, address string, handle uint16, on 
 	o := c.conn.Object(service, a.path)
 	var fd dbus.UnixFD
 	var mtu uint16
-	if err := o.CallWithContext(ctx, gattCharIfc+".AcquireNotify", 0, map[string]dbus.Variant{}).Store(&fd, &mtu); err == nil {
+	if !acquire {
+		slog.Debug("bluez: no CCCD, using StartNotify", "handle", handle)
+	} else if err := o.CallWithContext(ctx, gattCharIfc+".AcquireNotify", 0, map[string]dbus.Variant{}).Store(&fd, &mtu); err == nil {
 		// Non-blocking, so the runtime polls it and Close wakes the reader.
 		if err := unix.SetNonblock(int(fd), true); err != nil {
 			_ = unix.Close(int(fd))
@@ -809,6 +853,16 @@ func (c *Central) Notify(ctx context.Context, address string, handle uint16, on 
 		return err
 	}
 	return nil
+}
+
+// hasCCCD reports whether the characteristic has a Client Characteristic Configuration descriptor.
+func hasCCCD(attrs map[uint16]attribute, char uint16) bool {
+	for _, a := range attrs {
+		if a.char == char && a.uuid == cccd {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Central) notifying(address string, l *link, handle uint16, stop func()) {

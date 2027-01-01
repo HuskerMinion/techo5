@@ -101,6 +101,13 @@ func (d *Decimator) Reset() {
 	d.at, d.phase, d.zeros = 0, 0, len(d.h)
 }
 
+// CopyFrom copies src's filter state into d (same factor and tap count).
+// Used by callers whose stereo channels stayed identical (L == R) and skipped updating d until they diverge.
+func (d *Decimator) CopyFrom(src *Decimator) {
+	copy(d.hist, src.hist)
+	d.at, d.phase, d.zeros = src.at, src.phase, src.zeros
+}
+
 // Upsampler takes interleaved 16-bit audio up by a whole factor: each input sample becomes factor
 // outputs, the images between them filtered out. It keeps its history between calls.
 type Upsampler struct {

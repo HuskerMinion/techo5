@@ -55,6 +55,10 @@ func main() {
 		// The Echo Pop 1st gen (churro) has a 64-bit userspace ("arm64-churro", internal/update/arch_churro.go).
 		arm64Churro  = flag.String("arm64-churro", "", "the Echo Pop 1st gen build (-tags dot,cannoli,churro), hashed and measured")
 		rootfsChurro = flag.String("rootfs-arm64-churro", "", "the Echo Pop 1st gen rootfs tarball, hashed and measured")
+		// The Echo Plus 2nd gen (lidar) is 64-bit too ("arm64-lidar", internal/update/arch_lidar.go). Its rootfs is a
+		// whole slot: kernel, device tree and root filesystem.
+		arm64Lidar  = flag.String("arm64-lidar", "", "the Echo Plus 2nd gen build (-tags dot,lidar), hashed and measured")
+		rootfsLidar = flag.String("rootfs-arm64-lidar", "", "the Echo Plus 2nd gen update tarball, hashed and measured")
 		// The Echo Spot likewise ("arm-spot", internal/update/arch_spot.go).
 		// The Echo Dot 4th gen's 6.18 SquashFS image (internal/update/image618.go): published under the key
 		// arm64-brownie618, with the lowest kernel ABI it boots on and what its tree takes on flash.
@@ -83,6 +87,9 @@ func main() {
 		// A rootfs under a key no flag here names: a board's own, keyed "<arch>-<board>"
 		// (internal/update/arch_cronos.go, boardRootfs).
 		extraRootfs = rootfsFiles{}
+		// Files another repository's release of this version publishes (techo5-lenovo's), named here at their own
+		// addresses, for units and installers that ask this repository.
+		include = flag.String("include", "", "the signed manifest.json (its .sig beside it) of another repository's release of this version, signed with -sign-key: its rootfses and assets are named here as well")
 		// A rootfs's pack and index (cmd/mkpack), so units with the delta client fetch only what changed.
 		deltas = deltaFiles{}
 		// How long devices believe the signed manifest (update.Manifest.Expires); 0 stamps no expiry.
@@ -111,6 +118,7 @@ func main() {
 		"arm64-brownie": *arm64Brownie,
 		"arm-laser":     *armLaser,
 		"arm64-churro":  *arm64Churro,
+		"arm64-lidar":   *arm64Lidar,
 		"arm-spot":      *armSpot,
 	}
 	rootfses := map[string]string{
@@ -123,6 +131,7 @@ func main() {
 		"arm64-brownie618": *imageBrownie618,
 		"arm-laser":        *rootfsLaser,
 		"arm64-churro":     *rootfsChurro,
+		"arm64-lidar":      *rootfsLidar,
 		"arm-spot":         *rootfsSpot,
 		"arm-athena":       *rootfsAthena,
 		"arm-skylight":     *rootfsSkylight,
@@ -140,6 +149,12 @@ func main() {
 		m.Expires = now().Add(*expires).UTC().Truncate(time.Second)
 	}
 	var err error
+	if *include != "" {
+		if err := includeRelease(&m, *include, *signKey); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
 	if rootfsExtras, err = brownieExtras(rootfses, *minABIBrownie618, *treeFlashBrownie618, *treeFlashBrownie); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -257,6 +272,59 @@ func withRootfs(rootfses map[string]string, extra rootfsFiles) error {
 	return nil
 }
 
+// includeRelease puts the rootfses and assets another release's manifest names into m, as they are there: the
+// address, the size and the hash. That manifest has to carry the signature this key makes (ed25519 gives the
+// same one each time) and be of the same version, so what one release vouched for is all that is taken over.
+func includeRelease(m *update.Manifest, path, keyFile string) error {
+	if keyFile == "" {
+		return errors.New("mkmanifest: -include needs -sign-key, the key that manifest is signed with")
+	}
+	manifest, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	sig, err := os.ReadFile(path + ".sig")
+	if err != nil {
+		return err
+	}
+	seed, err := os.ReadFile(keyFile)
+	if err != nil {
+		return err
+	}
+	want, err := update.Sign(manifest, string(seed))
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(sig)) != strings.TrimSpace(want) {
+		return fmt.Errorf("mkmanifest: -include %s is not signed with this key", path)
+	}
+	var other update.Manifest
+	if err := json.Unmarshal(manifest, &other); err != nil {
+		return fmt.Errorf("mkmanifest: -include %s: %w", path, err)
+	}
+	if err := other.Valid(); err != nil {
+		return fmt.Errorf("mkmanifest: -include %s: %w", path, err)
+	}
+	if other.Version != m.Version {
+		return fmt.Errorf("mkmanifest: -include %s is %s, not %s: a unit is offered this release's version", path, other.Version, m.Version)
+	}
+	if len(other.Rootfs) == 0 {
+		return fmt.Errorf("mkmanifest: -include %s names no rootfs", path)
+	}
+	for key, b := range other.Rootfs {
+		if !strings.HasPrefix(b.URL, "https://") || len(b.SHA256) != 2*sha256.Size || b.Size <= 0 {
+			return fmt.Errorf("mkmanifest: -include %s: its %s rootfs has no usable address, hash or size", path, key)
+		}
+	}
+	for name, b := range other.Assets { // Valid has checked the hash and the size
+		if !strings.HasPrefix(b.URL, "https://") {
+			return fmt.Errorf("mkmanifest: -include %s: %s has no usable address", path, name)
+		}
+	}
+	m.Rootfs, m.Assets = other.Rootfs, other.Assets
+	return nil
+}
+
 // sign writes the detached signature over the manifest exactly as written.
 func sign(out, keyFile string) error {
 	if out == "" {
@@ -315,7 +383,7 @@ func runDelta(m update.Manifest, from string, builds map[string]string, rootfses
 		}
 	}
 	if m.Version == "" || from == "" || !hasBuild {
-		return fmt.Errorf("mkmanifest: -version, -from and at least one of -arm64/-arm/-arm-dot/-arm-donut/-arm-cannoli/-arm-brownie/-arm64-brownie/-arm-laser/-arm64-churro/-arm-spot are required")
+		return fmt.Errorf("mkmanifest: -version, -from and at least one of -arm64/-arm/-arm-dot/-arm-donut/-arm-cannoli/-arm-brownie/-arm64-brownie/-arm-laser/-arm64-churro/-arm64-lidar/-arm-spot are required")
 	}
 	if err := checkVersion(m.Version); err != nil {
 		return err
@@ -355,6 +423,9 @@ func runDelta(m update.Manifest, from string, builds map[string]string, rootfses
 		if x, ok := rootfsExtras[arch]; ok {
 			b.MinKernelABI, b.TreeFlashBytes = x.minKernelABI, x.treeFlashBytes
 		}
+		if _, seen := m.Rootfs[arch]; seen {
+			return fmt.Errorf("mkmanifest: the %s rootfs is given here and by -include", arch)
+		}
 		if m.Rootfs == nil {
 			m.Rootfs = make(map[string]update.Binary)
 		}
@@ -370,7 +441,7 @@ func runDelta(m update.Manifest, from string, builds map[string]string, rootfses
 		if _, seen := m.Assets[name]; seen {
 			// Two files with the same base name would quietly overwrite each other here, and the
 			// installer would then check one download against the other's hash and refuse it.
-			return fmt.Errorf("mkmanifest: -asset %s was given twice under the name %s", path, name)
+			return fmt.Errorf("mkmanifest: -asset %s was given twice, or once here and once by -include, under the name %s", path, name)
 		}
 		b, err := measure(path)
 		if err != nil {

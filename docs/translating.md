@@ -15,27 +15,27 @@ can be complete and still never have been looked at on a real screen.
 <!-- status:begin -->
 | Language | Strings | Coverage | Translated by | Tried on a device |
 |---|---:|---:|---|---|
-| English | 3290 | source | | |
-| Catalan (ca) | 3238 | 98% | adocampo | Echo Show 5 1st gen, v1.6.46 (local build) |
-| Dutch (nl) | 3237 | 98% | christianschmidt (#365) | Echo Show 5 1st gen, v1.6.36 (local build) |
-| French (fr) | 3238 | 98% | royto (#346) | Not yet |
-| Galician (gl) | 3238 | 98% | Xocko12 (#368) | Echo Show 5 2nd gen, v1.6.17 |
-| German (de) | 3290 | 100% | christianschmidt (#322) | Echo Show 5 1st gen, v1.6.12 (#322) |
-| Italian (it) | 3238 | 98% | angelor87 (#310, #353) | Echo Show 5 1st gen (#353) |
-| Japanese (ja) | 3238 | 98% | lem0njuice0 (#270) | Echo Show 5 2nd gen (#270) |
-| Polish (pl) | 3238 | 98% | Szaman | Echo Show 8 1st gen, v1.6.50 |
-| Romanian (ro) | 3238 | 98% |  | Echo Show 5 1st gen, v1.6.48 (local build) |
-| Spanish (es) | 3238 | 98% | KOPYk4T (#327), mactron254 (#608) | Echo Show 5 2nd gen, v1.6.12 (#327) |
-| Turkish (tr) | 3238 | 98% | senolsun (#349) | Not yet |
-| Valencian (ca-valencia) | 3238 | 98% | rubenzori86 | Echo Show 5 2nd gen, v1.6.47 (local build) |
+| English | 3325 | source | | |
+| Catalan (ca) | 3273 | 98% | adocampo | Echo Show 5 1st gen, v1.6.46 (local build) |
+| Dutch (nl) | 3272 | 98% | christianschmidt (#365) | Echo Show 5 1st gen, v1.6.36 (local build) |
+| French (fr) | 3273 | 98% | royto (#346) | Not yet |
+| Galician (gl) | 3273 | 98% | Xocko12 (#368) | Echo Show 5 2nd gen, v1.6.17 |
+| German (de) | 3325 | 100% | christianschmidt (#322) | Echo Show 5 1st gen, v1.6.12 (#322) |
+| Italian (it) | 3273 | 98% | angelor87 (#310, #353) | Echo Show 5 1st gen (#353) |
+| Japanese (ja) | 3273 | 98% | lem0njuice0 (#270) | Echo Show 5 2nd gen (#270) |
+| Polish (pl) | 3273 | 98% | Szaman | Echo Show 8 1st gen, v1.6.50 |
+| Romanian (ro) | 3273 | 98% |  | Echo Show 5 1st gen, v1.6.48 (local build) |
+| Spanish (es) | 3273 | 98% | KOPYk4T (#327), mactron254 (#608) | Echo Show 5 2nd gen, v1.6.12 (#327) |
+| Turkish (tr) | 3273 | 98% | senolsun (#349) | Not yet |
+| Valencian (ca-valencia) | 3273 | 98% | rubenzori86 | Echo Show 5 2nd gen, v1.6.47 (local build) |
 <!-- status:end -->
 
 The setup page's strings (the `web_` keys, new in #818) are a first pass in every language that has not
 been read by a native speaker yet, so *Translated by* above is who translated the screen. Corrections are
 welcome, in the language's issue or in a new one: the same keys and the same way of sending them as below.
 
-Portuguese and Russian write the clock's day and date, the forecast and the weather's words;
-the rest of their screen is English, and neither has a catalog of its own yet. Dutch covers almost the
+Portuguese, Russian and Lithuanian write the clock's day and date, the forecast and the weather's words;
+the rest of their screen is English, and none has a catalog of its own yet. Dutch covers almost the
 whole catalog now, in a first pass that has not been read by a native speaker; its settings screens have
 also been looked at on a Show, the dialogs and the drawer less so. Corrections are welcome in #365.
 

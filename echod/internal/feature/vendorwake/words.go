@@ -186,9 +186,39 @@ func adoptedFolders(store, locale string) []string {
 	return out
 }
 
+// heldElsewhere is the first locale, in keywords.Order, that has a set in the store waking on the word. A word
+// added from another device's file can be in a language this unit's own Fire OS has nothing for (techo5-dot#127),
+// and a copy from a Fire OS without US English holds Alexa in another language alone (keywords.Base).
+func heldElsewhere(store, word string) string {
+	for _, loc := range keywords.Order(nil, heldLocales(store)) {
+		if WordFolder(store, loc, word) != "" {
+			return loc
+		}
+	}
+	return ""
+}
+
+// heldLocales lists the locales the store holds keyword folders for, sorted.
+func heldLocales(store string) []string {
+	if store == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(filepath.Clean(store), DirName, "system", "local", "models", "keyword"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries { // ReadDir sorts
+		if e.IsDir() && isValidWantLocale(e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
 // WordLocale is the locale a word's model set is taken from: the active one when the store holds the
 // word there, else en-US (owner, 2026-12-18: each word once, in the device's language when the source
-// has it, US English otherwise; Spanish and French have no Computer). Empty when neither has it.
+// has it, US English otherwise; Spanish and French have no Computer), else any language it is held in. Empty when none has it.
 func WordLocale(store, active, word string) string {
 	if active != "" && WordFolder(store, active, word) != "" {
 		return active
@@ -196,15 +226,22 @@ func WordLocale(store, active, word string) string {
 	if WordFolder(store, Locale, word) != "" {
 		return Locale
 	}
-	return ""
+	return heldElsewhere(store, word)
 }
 
-// OfferedWords is the words the store offers for the device's locale: those held for it, and those held
-// for en-US only. Alexa is offered before any copy too (OfferedPhrase says when it still needs one).
+// OfferedWords is the words the store offers for the device's locale: those held for it, those held
+// for en-US only, and those held in another language alone. Alexa is offered before any copy too (OfferedPhrase says when it still needs one).
 func OfferedWords(store, locale string) []string {
 	words := AdoptedWords(store, Locale)
 	if locale != "" && locale != Locale {
 		for _, w := range AdoptedWords(store, locale) {
+			if !slices.Contains(words, w) {
+				words = append(words, w)
+			}
+		}
+	}
+	for _, loc := range heldLocales(store) {
+		for _, w := range AdoptedWords(store, loc) {
 			if !slices.Contains(words, w) {
 				words = append(words, w)
 			}

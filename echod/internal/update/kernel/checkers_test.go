@@ -68,12 +68,13 @@ func checkersSlotWith(t *testing.T, img []byte) string {
 }
 
 // Every board on the 6.18 pair takes its own image and no other board's, in every pairing, and an
-// image whose trees name no board, an unknown board, two boards or the Show 8 is nobody's.
+// image whose trees name no board, an unknown board, or two boards is nobody's.
 func TestEachBoardTakesOnlyItsOwn618Image(t *testing.T) {
 	tree := func(c ...string) []byte { return mkFDT(append(c, "mediatek,mt8163")...) }
 	own := map[Board][]byte{
 		Cronos:   mkBoardImage("c", cronos618Cmdline, tree("amazon,cronos-v4.3", "amazon,cronos", "amzn,cronos"), tree("amazon,cronos")),
 		Checkers: mkBoardImage("k", cronos618Cmdline, tree("amazon,checkers", "amzn,checkers"), tree("amazon,checkers", "amzn,checkers")),
+		Crown:    mkBoardImage("w", cronos618Cmdline, tree("amazon,crown"), tree("amazon,crown")),
 		Rook:     mkBoardImage("r", cronos618Cmdline, tree("amazon,rook-pvt", "amazon,rook")),
 	}
 	for b := range own {
@@ -91,7 +92,7 @@ func TestEachBoardTakesOnlyItsOwn618Image(t *testing.T) {
 			"no tree":         mkBoardImage("n", cronos618Cmdline),
 			"no board":        mkBoardImage("m", cronos618Cmdline, tree()),
 			"an unknown one":  mkBoardImage("u", cronos618Cmdline, tree("amazon,other")),
-			"the Show 8":      mkBoardImage("w", cronos618Cmdline, tree("amazon,crown")),
+			"checkers+crown":  mkBoardImage("7", cronos618Cmdline, tree("amazon,checkers"), tree("amazon,crown")),
 			"checkers+cronos": mkBoardImage("2", cronos618Cmdline, tree("amazon,checkers"), tree("amazon,cronos")),
 			"rook+checkers":   mkBoardImage("3", cronos618Cmdline, tree("amazon,checkers"), tree("amazon,rook")),
 			"cronos+rook":     mkBoardImage("4", cronos618Cmdline, tree("amazon,rook"), tree("amazon,cronos")),

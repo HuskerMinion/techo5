@@ -1,8 +1,15 @@
 package config
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
-var errWakeMode = errors.New("wake word: choose either a wake call or realtime voice")
+// errAddonWord is an add-on asked to answer a wake word that an add-on listens for, itself or another one:
+// add-ons would open turns, which only a person in the room may.
+var errAddonWord = errors.New("wake word: an add-on listens for that word, so no add-on can answer it")
+
+var errWakeMode = errors.New("wake word: choose one of a wake call, realtime voice and an add-on")
 
 // Wake is the wake word configuration, indexed by Home Assistant's wake word slot.
 type Wake struct {
@@ -159,7 +166,7 @@ func (h Hangup) ModelID() string {
 // ThresholdAt is the score the hang-up word has to reach.
 func (h Hangup) ThresholdAt() float64 {
 	if h.Threshold <= 0 {
-		return DefaultThreshold
+		return DefaultThresholdFor(h.ID)
 	}
 	return h.Threshold
 }
@@ -224,7 +231,7 @@ type WakeWord struct {
 	// CallContact is a phone book contact, by its first name, that a wake of this slot calls in place
 	// of opening a turn, while the phone is idle (feature/voice). Empty, the default, is the usual
 	// assistant. The number stays in the phone book. Like Realtime, it is the device's own choice: never
-	// in a settings file, and never together with Realtime.
+	// in a settings file, and never together with Realtime or Talk.
 	CallContact string `json:"call_contact,omitempty"`
 
 	ID string `json:"id"`
@@ -236,6 +243,11 @@ type WakeWord struct {
 
 	// Threshold is the score a detection has to reach. Per word, because models disagree on scale.
 	Threshold float64 `json:"threshold"`
+
+	// ThresholdChosen records that the user set Threshold themselves, so an explicit 0.85 is kept
+	// instead of falling back to a word's own default. Omitted when untouched so older builds still
+	// read a valid Threshold on disk.
+	ThresholdChosen bool `json:"threshold_chosen,omitempty"`
 
 	// PlayingThreshold is the independent cutoff while echo cancellation is active. Zero means an
 	// older config: retain its original 0.10 allowance, including the 0.50 floor.
@@ -280,15 +292,21 @@ type WakeWord struct {
 
 	// Realtime is this slot answered by realtime voice (config.Realtime) in place of its assistant.
 	Realtime bool `json:"realtime,omitempty"`
+
+	// Talk is the id of the add-on that answers this slot with live voice (addonapi "talk1") in place of its
+	// assistant. The device's own choice as Realtime is, and never together with it or CallContact.
+	Talk string `json:"talk,omitempty"`
 }
 
 const (
-	DefaultThreshold    = 0.85
-	DefaultPlayingSlack = 0.10
-	MinWakeThreshold    = 0.50
-	DefaultEffect       = "Pulse"
-	DefaultTone         = ToneHA
-	DefaultDelivery     = DeliveryWhole
+	DefaultThreshold                     = 0.85
+	HomeAssistantDefaultThreshold        = 0.75
+	HomeAssistantDefaultPlayingThreshold = 0.70
+	DefaultPlayingSlack                  = 0.10
+	MinWakeThreshold                     = 0.50
+	DefaultEffect                        = "Pulse"
+	DefaultTone                          = ToneHA
+	DefaultDelivery                      = DeliveryWhole
 
 	DefaultMaxListen = 15
 	DefaultMaxThink  = 90
@@ -301,13 +319,57 @@ const (
 	DefaultBuffer = 650
 )
 
-// PlayingThresholdAt is the effective playback cutoff. Missing settings retain the old formula,
-// so an existing custom threshold keeps exactly its former behavior after an update.
+// DefaultThresholdFor is the default quiet-room cutoff for a built-in wake word ID.
+func DefaultThresholdFor(id string) float64 {
+	if id == "home_assistant" {
+		return HomeAssistantDefaultThreshold
+	}
+	return DefaultThreshold
+}
+
+// DefaultPlayingThresholdFor is the default playback cutoff for a built-in wake word ID.
+func DefaultPlayingThresholdFor(id string) float64 {
+	if id == "home_assistant" {
+		return HomeAssistantDefaultPlayingThreshold
+	}
+	return max(DefaultThreshold-DefaultPlayingSlack, MinWakeThreshold)
+}
+
+func (w WakeWord) defaultID() string {
+	if w.Addon != "" {
+		return ""
+	}
+	return w.ID
+}
+
+// customThreshold reports whether this slot holds a user-chosen Threshold rather than the stored
+// default. Devices saved before ThresholdChosen existed wrote DefaultThreshold (0.85) on untouched
+// slots, so any other positive value is treated as user-chosen too.
+func (w WakeWord) customThreshold() bool {
+	if w.Threshold <= 0 {
+		return false
+	}
+	return w.ThresholdChosen || w.Threshold != DefaultThreshold
+}
+
+// ThresholdAt is the effective score a detection has to reach in a quiet room.
+func (w WakeWord) ThresholdAt() float64 {
+	if w.customThreshold() {
+		return w.Threshold
+	}
+	return DefaultThresholdFor(w.defaultID())
+}
+
+// PlayingThresholdAt is the effective playback cutoff. Missing settings retain the old formula for
+// a custom threshold, and use the word's own playback default when the slot is on defaults.
 func (w WakeWord) PlayingThresholdAt() float64 {
 	if w.PlayingThreshold > 0 {
 		return w.PlayingThreshold
 	}
-	return max(w.Threshold-DefaultPlayingSlack, MinWakeThreshold)
+	if w.customThreshold() {
+		return max(w.Threshold-DefaultPlayingSlack, MinWakeThreshold)
+	}
+	return DefaultPlayingThresholdFor(w.defaultID())
 }
 
 // DefaultWakeWord is a slot nobody has set: switched off, and everything else ready for when it is.
@@ -447,7 +509,7 @@ type WakeWriter struct {
 }
 
 // CallContact chooses the contact a wake of the slot calls, or none with "". Refused for a slot set for
-// realtime voice, checked in the same update as it is written.
+// realtime voice or an add-on's, checked in the same update as it is written.
 func (w WakeWriter) CallContact(v string) error {
 	if w.slot < 0 {
 		return errSlot(w.slot)
@@ -458,7 +520,7 @@ func (w WakeWriter) CallContact(v string) error {
 			c.Wake.Words = append(c.Wake.Words, DefaultWakeWord())
 		}
 		word := &c.Wake.Words[w.slot]
-		if v != "" && word.Realtime {
+		if v != "" && (word.Realtime || word.Talk != "") {
 			conflict = true
 			return
 		}
@@ -470,21 +532,75 @@ func (w WakeWriter) CallContact(v string) error {
 	return err
 }
 
+// Talk chooses the add-on that answers the slot with live voice, or none with "". Refused for a slot with
+// no wake word, for one set for realtime voice or a wake call, and for a word an add-on listens for.
+func (w WakeWriter) Talk(addon string) error {
+	if w.slot < 0 {
+		return errSlot(w.slot)
+	}
+	var refused error
+	err := w.st.Update(func(c *Config) {
+		if w.slot == 0 && len(c.Wake.Words) == 0 {
+			c.Wake.Words = append(c.Wake.Words, DefaultWakeWord())
+		}
+		if w.slot >= len(c.Wake.Words) {
+			refused = errSlot(w.slot)
+			return
+		}
+		word := &c.Wake.Words[w.slot]
+		switch {
+		case addon != "" && (word.Realtime || word.CallContact != ""):
+			refused = errWakeMode
+		case addon != "" && word.Addon != "":
+			refused = errAddonWord
+		case addon != "" && w.slot > 0 && word.ID == "":
+			refused = errSlot(w.slot)
+		default:
+			word.Talk = addon
+		}
+	})
+	if err == nil {
+		err = refused
+	}
+	return err
+}
+
+// ForgetTalk takes a removed add-on off every slot it answers, which their usual assistant has again.
+func (w Writer) ForgetTalk(addon string) error {
+	has := func(word WakeWord) bool { return addon != "" && word.Talk == addon }
+	if !slices.ContainsFunc(w.st.Get().Wake.Words, has) {
+		return nil
+	}
+	return w.st.Update(func(c *Config) {
+		for i := range c.Wake.Words {
+			if has(c.Wake.Words[i]) {
+				c.Wake.Words[i].Talk = ""
+			}
+		}
+	})
+}
+
 func (w WakeWriter) ID(v string) error {
 	return w.Choice(v, "")
 }
 
 // Choice sets the slot's wake word ID and owning add-on ID (empty for non-add-on words) in one
-// write to state.json.
+// write to state.json. An add-on that answered the slot no longer does once an add-on listens for the word.
 func (w WakeWriter) Choice(id, addon string) error {
 	return w.word(func(word *WakeWord) {
 		word.ID = id
 		word.Addon = addon
+		if addon != "" {
+			word.Talk = ""
+		}
 	})
 }
 
 func (w WakeWriter) Threshold(v float64) error {
-	return w.word(func(word *WakeWord) { word.Threshold = v })
+	return w.word(func(word *WakeWord) {
+		word.Threshold = v
+		word.ThresholdChosen = true
+	})
 }
 
 func (w WakeWriter) PlayingThreshold(v float64) error {

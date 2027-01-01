@@ -80,3 +80,41 @@ func TestSaidIsWhatTheQueuePlayed(t *testing.T) {
 		t.Errorf("%v kept, more than %v", d, SaidLength)
 	}
 }
+
+// The level is of what is being heard, not of the newest: it follows `ago` back into the reply, rises
+// with the voice, and is nothing in silence or with no reply.
+func TestSaidLevelIsOfWhatIsHeard(t *testing.T) {
+	var s said
+	if got := s.level(0); got != 0 {
+		t.Fatalf("no reply reads %v", got)
+	}
+	const n = 4 // periods of each, longer than levelSpan on every board
+	for _, v := range []int16{800, 6000, 0} {
+		for range n {
+			s.note(saidChunk(v, period), true)
+		}
+	}
+	silent, loud, soft := s.level(0), s.level(n*period), s.level(2*n*period)
+	if silent != 0 || soft <= 0 || loud <= soft || loud > 1 {
+		t.Errorf("soft %v, loud %v, silent %v", soft, loud, silent)
+	}
+}
+
+// Words in a reply's first second are still there when a near miss is looked at 3 seconds in (#1219).
+func TestSaidStillHasTheStartOfAReply(t *testing.T) {
+	var s said
+	const word, looked = 9 * Rate / 10, 3 * Rate
+	for at := 0; at < looked; at += period {
+		v := int16(100)
+		if at <= word && word < at+period {
+			v = 9000
+		}
+		s.note(saidChunk(v, period), true)
+	}
+	for _, v := range s.last() {
+		if v == 9000 {
+			return
+		}
+	}
+	t.Error("the word at 0.9 seconds is gone after 3")
+}

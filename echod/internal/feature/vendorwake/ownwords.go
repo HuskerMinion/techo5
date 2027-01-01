@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -22,36 +21,26 @@ import (
 const FoundWordsName = "found-words"
 
 // maxFoundWordsBytes bounds the read of FoundWordsName.
-const maxFoundWordsBytes = 4096
+const maxFoundWordsBytes = 32 << 10
 
 type foundWordsRecord struct {
-	Build string   `json:"build"` // the Fire OS build the list is of: a later copy from another build replaces it
-	Words []string `json:"words"`
+	Build string         `json:"build"` // the Fire OS build the list is of: a later copy from another build replaces it
+	Found keywords.Found `json:"found"` // nil in a list from before it held languages, which missed words
 }
 
-// RecordFoundWords saves the words a copy from the unit's own Fire OS found besides Alexa, for the build
-// the store's manifest names.
-func RecordFoundWords(store string, words []string) error {
+// RecordFoundWords saves the words a copy from the unit's own Fire OS found besides Alexa, with their
+// languages, for the build the store's manifest names.
+func RecordFoundWords(store string, found keywords.Found) error {
 	m, ok := readManifestMeta(store)
 	if !ok {
 		return errors.New("no copy of Amazon's engine to record the words of")
 	}
-	clean, ok := keywords.Words(words)
-	if !ok {
-		clean = nil
-		for _, w := range words {
-			if keywords.ValidWord(w) && w != keywords.Alexa && !slices.Contains(clean, w) {
-				clean = append(clean, w)
-			}
-		}
-		slices.Sort(clean)
-	}
-	if clean == nil {
-		clean = []string{}
-	}
-	data, err := json.Marshal(foundWordsRecord{Build: m.BuildID, Words: clean})
+	data, err := json.Marshal(foundWordsRecord{Build: m.BuildID, Found: cleanFound(found)})
 	if err != nil {
 		return err
+	}
+	if len(data) >= maxFoundWordsBytes {
+		return errors.New("too many words to record")
 	}
 	return writeStoreFile(filepath.Clean(store), FoundWordsName, append(data, '\n'))
 }
@@ -59,7 +48,7 @@ func RecordFoundWords(store string, words []string) error {
 // OwnFoundWords is the words the unit's own Fire OS holds besides Alexa, as the last copy from it found
 // them, and whether a list for the store's copy exists (false before any copy, or after one from
 // another build).
-func OwnFoundWords(store string) ([]string, bool) {
+func OwnFoundWords(store string) (keywords.Found, bool) {
 	m, ok := readManifestMeta(store)
 	if !ok {
 		return nil, false
@@ -69,17 +58,21 @@ func OwnFoundWords(store string) ([]string, bool) {
 		return nil, false
 	}
 	var rec foundWordsRecord
-	if json.Unmarshal(raw, &rec) != nil || rec.Build != m.BuildID {
+	if json.Unmarshal(raw, &rec) != nil || rec.Build != m.BuildID || rec.Found == nil {
 		return nil, false
 	}
-	var out []string
-	for _, w := range rec.Words {
-		if keywords.ValidWord(w) && w != keywords.Alexa && !slices.Contains(out, w) {
-			out = append(out, w)
+	return cleanFound(rec.Found), true
+}
+
+// cleanFound is found with only what can be a word in a language.
+func cleanFound(found keywords.Found) keywords.Found {
+	out := keywords.Found{}
+	for w, locales := range found {
+		for _, l := range locales {
+			out.Add(w, l)
 		}
 	}
-	slices.Sort(out)
-	return out, true
+	return out
 }
 
 // HasEngineCopy is whether the store holds a copy of Amazon's engine (its manifest lists libpryon.so):

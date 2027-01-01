@@ -3,6 +3,7 @@
 package display
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"image"
@@ -231,8 +232,11 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 			{id: "volume", label: tr("volume"), kind: ctlStepper, value: fmt.Sprintf(tr("level_of"), st.volume, sheetVolumeSteps)},
 			{id: "voicevol", label: tr("ui_voice_volume"), sub: tr("replies_and_announcements"), kind: ctlStepper, value: offsetText(config.Get().Speaker.VoiceOffset)},
 			{id: "callvol", label: tr("ui_call_volume"), sub: tr("ui_steps_from_the_volume"), kind: ctlStepper, value: offsetText(config.Get().Speaker.CallOffset)},
-			{id: "bass", label: tr("bass"), sub: toneSub(), kind: ctlStepper, value: toneValue(config.Get().Speaker.Bass)},
-			{id: "treble", label: tr("treble"), kind: ctlStepper, value: toneValue(config.Get().Speaker.Treble)},
+		}
+		if media.Get().ToneAvailable() {
+			rows = append(rows,
+				settingRow{id: "bass", label: tr("bass"), sub: toneSub(), kind: ctlStepper, value: toneValue(config.Get().Speaker.Bass)},
+				settingRow{id: "treble", label: tr("treble"), kind: ctlStepper, value: toneValue(config.Get().Speaker.Treble)})
 		}
 		if speaker.HasJack {
 			rows = append(rows, settingRow{id: "output", label: tr("audio_output"), sub: tr("where_the_sound_goes_with_headphones_in"),
@@ -251,7 +255,7 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 				{id: "mic", label: tr("microphone"), sub: tr("the_mute_button_does_this_too"), kind: ctlToggle, on: !st.muted, value: mic},
 				{id: "wakeword", label: tr("wake_word"), sub: repeatedWordNote(), kind: ctlChoice, value: st.wakeWord},
 				{id: "wakesens", label: tr("wake_word_threshold"), sub: tr("higher_wakes_by_mistake_less_often"), kind: ctlStepper,
-					value: fmt.Sprintf("%.2f", config.Get().Wake.Slot(0).Threshold)},
+					value: fmt.Sprintf("%.2f", config.Get().Wake.Slot(0).ThresholdAt())},
 				{id: "wakesensplaying", label: tr("wake_word_threshold_playing"), sub: tr("higher_wakes_by_mistake_less_often"), kind: ctlStepper,
 					value: fmt.Sprintf("%.2f", config.Get().Wake.Slot(0).PlayingThresholdAt())},
 				{id: "waketone", label: tr("wake_sound"), kind: ctlChoice, value: config.Get().Wake.Slot(0).Tone.Label()},
@@ -529,7 +533,7 @@ func connectionRows(sv sheetView) []settingRow {
 	case !bt.Available:
 		rows = append(rows, settingRow{label: tr("bluetooth_audio"), sub: tr("not_available_on_this_build"), kind: ctlValue})
 	case bt.Connected != "":
-		rows = append(rows, settingRow{id: "bt", label: bt.Connected, sub: cmpOr(btStatus(bt.Status), tr("ui_bluetooth_audio_connected")), kind: ctlButton, button: tr("ui_disconnect")})
+		rows = append(rows, settingRow{id: "bt", label: bt.Connected, sub: cmp.Or(btStatus(bt.Status), tr("ui_bluetooth_audio_connected")), kind: ctlButton, button: tr("ui_disconnect")})
 	case bt.Remembered != "":
 		// What it is doing, while it does something; otherwise plainly not connected.
 		row := settingRow{id: "bt", label: bt.Remembered, sub: tr("bluetooth_audio"), kind: ctlButton, value: tr("not_connected"), button: tr("connect")}
@@ -538,9 +542,9 @@ func connectionRows(sv sheetView) []settingRow {
 		}
 		rows = append(rows, row)
 	default:
-		rows = append(rows, settingRow{label: tr("bluetooth_audio"), sub: cmpOr(btStatus(bt.Status), tr("ui_earbuds_or_a_speaker")), kind: ctlValue, value: tr("ui_none_yet")})
+		rows = append(rows, settingRow{label: tr("bluetooth_audio"), sub: cmp.Or(btStatus(bt.Status), tr("ui_earbuds_or_a_speaker")), kind: ctlValue, value: tr("ui_none_yet")})
 	}
-	if name := cmpOr(bt.Connected, bt.Remembered); bt.Available && name != "" {
+	if name := cmp.Or(bt.Connected, bt.Remembered); bt.Available && name != "" {
 		rows = append(rows, forgetRow(sv, name))
 	}
 	if bt.Available {
@@ -667,7 +671,7 @@ func minuteText(m int) string {
 // nightCustomRow is the night list's last choice: any start and end, picked hour then minutes.
 const nightCustomRow = "Custom…"
 
-// nightDraft holds the custom night's start while its end is being picked.
+// nightDraft holds the start of a custom night, or of custom quiet hours, while the end is being picked.
 var nightDraft struct {
 	sync.Mutex
 	fromHour, from, toHour int
@@ -765,21 +769,31 @@ func pickerForRaw(id string, sv sheetView) (pickerView, bool) {
 			p.cur = len(p.opts) - 1
 		}
 		return p, true
-	case "nightfromh", "nighttoh":
+	case "nightfromh", "nighttoh", "quietfromh", "quiettoh":
 		title := tr("ui_night_starts")
-		if id == "nighttoh" {
+		switch id {
+		case "nighttoh":
 			title = tr("ui_night_ends")
+		case "quietfromh":
+			title = tr("ui_quiet_hours_start")
+		case "quiettoh":
+			title = tr("ui_quiet_hours_end")
 		}
 		p := pickerView{title: title, cur: -1}
 		for h := 0; h < 24; h++ {
 			p.opts = append(p.opts, hourText(h))
 		}
 		return p, true
-	case "nightfromm", "nighttom":
+	case "nightfromm", "nighttom", "quietfromm", "quiettom":
 		nightDraft.Lock()
 		h, title := nightDraft.fromHour, tr("ui_night_starts_at")
-		if id == "nighttom" {
+		switch id {
+		case "nighttom":
 			h, title = nightDraft.toHour, tr("ui_night_ends_at")
+		case "quietfromm":
+			title = tr("ui_quiet_hours_start")
+		case "quiettom":
+			h, title = nightDraft.toHour, tr("ui_quiet_hours_end")
 		}
 		nightDraft.Unlock()
 		p := pickerView{title: title, cur: -1}
@@ -953,28 +967,27 @@ func (d *Display) choose(id string, i int) {
 		} else if i == len(nightPresets)+1 {
 			d.nightLeftToHA()
 		}
-	case "nightfromh", "nighttoh":
+	case "nightfromh", "nighttoh", "quietfromh", "quiettoh":
 		if i < 0 || i > 23 {
 			return
 		}
 		nightDraft.Lock()
-		next := "nightfromm"
-		if id == "nighttoh" {
-			nightDraft.toHour, next = i, "nighttom"
+		if id == "nighttoh" || id == "quiettoh" {
+			nightDraft.toHour = i
 		} else {
 			nightDraft.fromHour = i
 		}
 		nightDraft.Unlock()
-		d.openPicker(next)
-	case "nightfromm":
+		d.openPicker(strings.TrimSuffix(id, "h") + "m") // then its minutes
+	case "nightfromm", "quietfromm":
 		if i < 0 || i >= len(nightMinutes) {
 			return
 		}
 		nightDraft.Lock()
 		nightDraft.from = nightDraft.fromHour*60 + nightMinutes[i]
 		nightDraft.Unlock()
-		d.openPicker("nighttoh")
-	case "nighttom":
+		d.openPicker(strings.TrimSuffix(id, "fromm") + "toh")
+	case "nighttom", "quiettom":
 		if i < 0 || i >= len(nightMinutes) {
 			return
 		}
@@ -982,7 +995,11 @@ func (d *Display) choose(id string, i int) {
 		from, to := nightDraft.from, nightDraft.toHour*60+nightMinutes[i]
 		nightDraft.Unlock()
 		if from == to {
-			slog.Info("night hours: the start and the end are the same time; not changed")
+			slog.Info("night or quiet hours: the start and the end are the same time; not changed")
+			return
+		}
+		if id == "quiettom" {
+			_ = media.Get().SetQuietTimes(quarterText(from), quarterText(to))
 			return
 		}
 		d.setNight(config.FormatWindow(from, to))
@@ -1138,7 +1155,7 @@ func (d *Display) choose(id string, i int) {
 	case "sleep":
 		chooseSleep(i)
 	case "quiet":
-		chooseQuiet(i)
+		d.chooseQuiet(i)
 	case "output":
 		if opts := media.OutputChoices(); speaker.HasJack && i < len(opts) {
 			media.Get().SetOutput(opts[i])
@@ -1361,7 +1378,7 @@ func (d *Display) rowTap(id string, p part, opt int) {
 			slog.Error("changing speaker gain failed", "err", err)
 		}
 	case "wakesens":
-		v := config.Get().Wake.Slot(0).Threshold
+		v := config.Get().Wake.Slot(0).ThresholdAt()
 		switch p {
 		case partMinus:
 			v -= 0.01
@@ -1700,7 +1717,7 @@ var wakeWordShown struct {
 }
 
 func wakeWordLabel(m wake.Model) string {
-	return cmpOr(m.Phrase, strings.ReplaceAll(m.ID, "_", " "))
+	return cmp.Or(m.Phrase, strings.ReplaceAll(m.ID, "_", " "))
 }
 
 func resolveWakeWordChoice(opt int, drawn string, models []wake.Model) string {

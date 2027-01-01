@@ -306,21 +306,21 @@ type EntryMeta struct {
 
 // End is the mandatory terminating record on the child -> parent output stream.
 type End struct {
-	ErrKind    ErrKind  `json:"err_kind,omitempty"`
-	ErrMsg     string   `json:"err_msg,omitempty"`
-	GotBoard   string   `json:"got_board,omitempty"`
-	WantBoard  string   `json:"want_board,omitempty"`
-	Files      int      `json:"files,omitempty"`
-	Libs       int      `json:"libs,omitempty"`
-	ModelFiles int      `json:"model_files,omitempty"`
-	Bytes      int64    `json:"bytes,omitempty"`
-	Locales    []string `json:"locales,omitempty"`
-	Words      []string `json:"words,omitempty"`       // words besides Alexa staged
-	WordsOnly  bool     `json:"words_only,omitempty"`  // the file is another model's: only words were staged
-	FoundWords []string `json:"found_words,omitempty"` // words besides Alexa the file holds: what the owner may choose
+	ErrKind    ErrKind        `json:"err_kind,omitempty"`
+	ErrMsg     string         `json:"err_msg,omitempty"`
+	GotBoard   string         `json:"got_board,omitempty"`
+	WantBoard  string         `json:"want_board,omitempty"`
+	Files      int            `json:"files,omitempty"`
+	Libs       int            `json:"libs,omitempty"`
+	ModelFiles int            `json:"model_files,omitempty"`
+	Bytes      int64          `json:"bytes,omitempty"`
+	Locales    []string       `json:"locales,omitempty"`
+	Words      []string       `json:"words,omitempty"`      // words besides Alexa staged
+	WordsOnly  bool           `json:"words_only,omitempty"` // the file is another model's: only words were staged
+	Found      keywords.Found `json:"found,omitempty"`      // words besides Alexa the file holds, with their languages: what the owner may choose
 }
 
-// MaxFoundWords bounds End's word lists.
+// MaxFoundWords bounds each of End's word lists.
 const MaxFoundWords = 64
 
 // Validate checks bounds on all End fields.
@@ -357,7 +357,17 @@ func (e End) Validate() error {
 			return fmt.Errorf("%w: invalid end locale %q", ErrProtocol, loc)
 		}
 	}
-	for _, list := range [][]string{e.Words, e.FoundWords} {
+	for w, locales := range e.Found {
+		if len(locales) == 0 || len(locales) > keywords.MaxLocales {
+			return fmt.Errorf("%w: end word %q in %d languages", ErrProtocol, w, len(locales))
+		}
+		for _, l := range locales {
+			if !keywords.ValidLocale(l) {
+				return fmt.Errorf("%w: invalid end word language %q", ErrProtocol, l)
+			}
+		}
+	}
+	for _, list := range [][]string{e.Words, e.Found.Words()} {
 		if len(list) > MaxFoundWords {
 			return fmt.Errorf("%w: end words %d exceed %d", ErrLimit, len(list), MaxFoundWords)
 		}

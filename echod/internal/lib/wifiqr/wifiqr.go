@@ -149,13 +149,25 @@ func Parse(raw string) (Network, error) {
 // readValue reads one field value starting at start until an unescaped ';' or the end of s.
 // Backslash escapes for \, ;, ,, : and " are decoded in the same pass so a value ending in an
 // escaped backslash ("\\;") does not swallow the field separator.
+//
+// Quotes around the whole value are left out: the format puts them around a name or passphrase that
+// could be read as hex ("ABCD1234"). A quote that belongs to the value is escaped, and stays.
 func readValue(s string, start int) (string, int, error) {
 	var b strings.Builder
+	endQuote := false // the last byte read is a quote that is not escaped
+	value := func() string {
+		v := b.String()
+		if endQuote && len(v) > 1 && s[start] == '"' {
+			return v[1 : len(v)-1]
+		}
+		return v
+	}
 	for i := start; i < len(s); i++ {
 		c := s[i]
 		if c == ';' {
-			return b.String(), i + 1, nil
+			return value(), i + 1, nil
 		}
+		endQuote = c == '"'
 		if c == '\\' {
 			if i+1 >= len(s) {
 				return "", i, ErrInvalid
@@ -173,5 +185,5 @@ func readValue(s string, start int) (string, int, error) {
 		}
 		b.WriteByte(c)
 	}
-	return b.String(), len(s), nil
+	return value(), len(s), nil
 }

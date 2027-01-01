@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 
@@ -134,7 +135,7 @@ func (r *Recording) Replay(sink StageSink, words []string, lim StageLimits) (Sta
 	if err != nil {
 		return Staged{}, err
 	}
-	out := Staged{Locales: slices.Clone(r.Staged.Locales), FoundWords: slices.Clone(r.Staged.FoundWords)}
+	out := Staged{Locales: slices.Clone(r.Staged.Locales), Found: maps.Clone(r.Staged.Found)}
 	for _, w := range r.Staged.Words {
 		if slices.Contains(words, w) {
 			out.Words = append(out.Words, w)

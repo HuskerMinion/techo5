@@ -11,7 +11,10 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	neturl "net/url"
+	"path"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,6 +57,7 @@ const (
 	outputSpeaker   = "Internal speaker"
 	outputHeadphone = "Headphones / AUX"
 	outputBoth      = "Speaker and headphones"
+	outputLineIn    = "Internal speaker, jack is line in"
 )
 
 type Player struct {
@@ -83,6 +87,8 @@ type Player struct {
 	gainApply    func(int) error
 	gainMu       sync.Mutex
 	quiet        *esphome.Select
+	quietStart   *esphome.Select
+	quietEnd     *esphome.Select
 
 	// night is the night volume, the most quiet hours play at (night.go).
 	night *esphome.Number
@@ -119,6 +125,8 @@ type Player struct {
 	// speaking is set while a reply or an announcement is sounding, which Home Assistant is told is
 	// playing: its mapper has no case for announcing and raises on it.
 	speaking atomic.Bool
+	// announced is the last announcement sent to the media player (announce), for a stop meant for it alone.
+	announced atomic.Pointer[speaker.Claim]
 
 	// over is the sound playing over the music rather than instead of it — a camera's own stream — the
 	// requests waiting for one, and what became of the last few of them. See overlay.go.
@@ -413,7 +421,7 @@ func build() *Player {
 			},
 		},
 	}
-	p.quiet = newQuiet()
+	p.quiet, p.quietStart, p.quietEnd = newQuiet(p)
 	p.night = newNight()
 	p.voiceVol = newLaneOffset("voice_volume", "Voice volume", "mdi:account-voice")
 	p.callVol = newLaneOffset("call_volume", "Call volume", "mdi:phone-in-talk")
@@ -450,7 +458,7 @@ func build() *Player {
 
 	// The player itself stays on the device: it is what people reach for. These are how it behaves.
 	bases := []*esphome.Base{&p.resampling.Base, &p.onTurn.Base, &p.duck.Base, &p.jack.Base, &p.asp.Base,
-		&p.bass.Base, &p.treble.Base, &p.quiet.Base, &p.night.Base, &p.voiceVol.Base, &p.callVol.Base, &p.nearMiss.Base, &p.haSounds.Base, &p.louder.Base, &p.clearer.Base}
+		&p.bass.Base, &p.treble.Base, &p.quiet.Base, &p.quietStart.Base, &p.quietEnd.Base, &p.night.Base, &p.voiceVol.Base, &p.callVol.Base, &p.nearMiss.Base, &p.haSounds.Base, &p.louder.Base, &p.clearer.Base}
 	if speaker.HasJack {
 		bases = append(bases, &p.output.Base)
 	}
@@ -478,6 +486,11 @@ func build() *Player {
 				return
 			}
 			mode = config.OutputModeBoth
+		case outputLineIn:
+			if !speaker.HasLineIn {
+				return
+			}
+			mode = config.OutputModeLineIn
 		default:
 			return
 		}
@@ -500,7 +513,7 @@ func build() *Player {
 			}
 		})
 	}
-	p.output.Set(outputAutomatic)
+	p.output.Set(automatic())
 	component.Bind(p.resampling, speaker.Resamplings(), speaker.Get().SetResampling,
 		config.Set().Speaker().Resampling)
 
@@ -508,14 +521,7 @@ func build() *Player {
 	// is saved is what was asked, not what it managed — a device that cannot tune today may be able to
 	// tomorrow, when its coefficients arrive or a release learns its tuning, and writing the settled
 	// false back would leave it untuned forever with nobody having chosen that.
-	p.asp.OnCommand = func(want bool) {
-		settled := speaker.Get().SetASP(want)
-		p.asp.Set(settled)
-		if err := config.Set().Speaker().ASP(want); err != nil {
-			slog.Error("saving a setting failed", "setting", p.asp.ObjectID, "err", err)
-		}
-		slog.Info("setting changed", "setting", p.asp.ObjectID, "using", settled, "asked", want)
-	}
+	p.asp.OnCommand = p.SetSpeakerEQ
 
 	p.stereo.OnCommand = p.SetStereo
 
@@ -559,7 +565,7 @@ func build() *Player {
 			slog.Error("saving the ducking level failed", "err", err)
 		}
 	}
-	// The tone control is the tuning's own stage, so what it is set to is kept whether or not the
+	// The tone control is mostly the tuning's own stage, so what it is set to is kept whether or not the
 	// tuning is on: a device that cannot tune today still remembers what somebody asked for.
 	p.bass.OnCommand = func(v float32) { p.SetBass(float64(v)) }
 	p.treble.OnCommand = func(v float32) { p.SetTreble(float64(v)) }
@@ -703,9 +709,21 @@ func (p *Player) SetLouderSpeech(on bool) {
 }
 
 func (p *Player) Entities() []esphome.Entity {
-	out := []esphome.Entity{p.mp, p.vol, p.jack, p.resampling, p.onTurn, p.duck, p.asp, p.bass, p.treble,
-		p.quiet, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel,
+	out := []esphome.Entity{p.mp, p.vol, p.jack, p.resampling, p.onTurn, p.duck, p.asp,
+		p.quiet, p.quietStart, p.quietEnd, p.night, p.voiceVol, p.callVol, p.nearMiss, p.haSounds, p.louder, p.clearer, p.sleep.sel,
 		p.nextTrack, p.previousTrack}
+	// Not where a jack has no switch to read (the Echo Plus 2nd gen): it would say empty for good.
+	if !speaker.HasJackDetect() {
+		out = slices.DeleteFunc(out, func(e esphome.Entity) bool { return e == esphome.Entity(p.jack) })
+	}
+	if !p.EQAvailable() {
+		out = slices.DeleteFunc(out, func(e esphome.Entity) bool {
+			return e == esphome.Entity(p.asp) || e == esphome.Entity(p.clearer)
+		})
+	}
+	if p.ToneAvailable() {
+		out = append(out, p.bass, p.treble)
+	}
 	// Asked as the entities are listed (once, as the API starts): the mixer if it opens by then,
 	// which leaves out a board that turned out not to have the amplifier, or still may have it.
 	if p.gain != nil && (speaker.GainAvailable() || speaker.GainPossible()) {
@@ -732,30 +750,35 @@ func (p *Player) Entities() []esphome.Entity {
 // OutputChoices are the Audio output choices, as Home Assistant lists them; Output is the one in force,
 // and SetOutput chooses one, as Home Assistant does. Only on a device with a jack (speaker.HasJack).
 func OutputChoices() []string {
-	choices := []string{outputAutomatic, outputSpeaker, outputHeadphone}
+	choices := []string{outputSpeaker, outputHeadphone}
+	if speaker.HasJackDetect() {
+		choices = slices.Insert(choices, 0, outputAutomatic)
+	}
 	if speaker.HasBoth {
 		choices = append(choices, outputBoth)
 	}
+	if speaker.HasLineIn {
+		choices = append(choices, outputLineIn)
+	}
 	return choices
 }
+
+// automatic is what the automatic mode is shown as: the speaker, which it is, where the jack cannot tell that
+// something is in it.
+func automatic() string {
+	if speaker.HasJackDetect() {
+		return outputAutomatic
+	}
+	return outputSpeaker
+}
+
 func (p *Player) Output() string          { return p.output.Get() }
 func (p *Player) SetOutput(choice string) { p.output.OnCommand(choice) }
 
-// QuietChoices are the Quiet hours choices, as Home Assistant lists them, Off first; Quiet is the one
-// in force, and SetQuiet chooses one, as Home Assistant does.
+// QuietChoices are the Quiet hours choices, as Home Assistant lists them, Off first and Custom last, and
+// SetQuiet chooses one, as Home Assistant does.
 func (p *Player) QuietChoices() []string { return p.quiet.Options }
 func (p *Player) SetQuiet(choice string) { p.quiet.OnCommand(choice) }
-
-// Quiet is read from what is saved.
-func (p *Player) Quiet() string {
-	cur := config.Get().Speaker.QuietHours
-	for _, w := range quietWindows {
-		if w == cur {
-			return quietLabel(w)
-		}
-	}
-	return quietOff
-}
 
 // applyOutputMode routes playback and publishes the selected option on devices with a jack.
 func (p *Player) applyOutputMode(mode config.OutputMode) {
@@ -775,15 +798,24 @@ func (p *Player) applyOutputMode(mode config.OutputMode) {
 	case config.OutputModeBoth:
 		if !speaker.HasBoth {
 			speaker.Get().SetOutputMode(speaker.OutputModeAuto)
-			p.output.Set(outputAutomatic)
+			p.output.Set(automatic())
 			return
 		}
 		speaker.Get().SetOutputMode(speaker.OutputModeBoth)
 		p.output.Set(outputBoth)
 
+	case config.OutputModeLineIn:
+		if !speaker.HasLineIn {
+			speaker.Get().SetOutputMode(speaker.OutputModeAuto)
+			p.output.Set(automatic())
+			return
+		}
+		speaker.Get().SetOutputMode(speaker.OutputModeLineIn)
+		p.output.Set(outputLineIn)
+
 	default:
 		speaker.Get().SetOutputMode(speaker.OutputModeAuto)
-		p.output.Set(outputAutomatic)
+		p.output.Set(automatic())
 	}
 }
 
@@ -842,7 +874,8 @@ func (p *Player) Restore(c config.Config) {
 	slog.Info("restored", "what", p.asp.ObjectID, "using", settled, "asked", want)
 	p.stereo.Set(speaker.Get().SetStereo(c.Speaker.Stereo))
 
-	restoreQuiet(p.quiet, c)
+	p.showQuiet()
+	slog.Info("restored", "what", p.quiet.ObjectID, "using", c.Speaker.QuietHours)
 	p.night.Set(float32(c.Speaker.NightVolume))
 	p.voiceVol.Set(float32(c.Speaker.VoiceOffset))
 	p.callVol.Set(float32(c.Speaker.CallOffset))
@@ -853,6 +886,32 @@ func (p *Player) Restore(c config.Config) {
 	p.applyTone()
 	slog.Info("restored", "what", "tone", "bass", c.Speaker.Bass, "treble", c.Speaker.Treble)
 }
+
+// EQAvailable is whether Speaker EQ and Clearer speech are offered: not on the Echo Plus 2nd gen, which has no
+// tuning yet, nor on the Smart Clock Essential, whose own EQ is always on, so neither would do a thing.
+func (p *Player) EQAvailable() bool {
+	return speaker.DriverTuning || layout.Board != "lidar" && !layout.Iris()
+}
+
+// SpeakerEQ is whether Speaker EQ is asked for, in force or not (asp.OnCommand).
+func (p *Player) SpeakerEQ() bool { return config.Get().Speaker.ASPWanted() }
+
+// SetSpeakerEQ turns Speaker EQ on or off, from Home Assistant's switch or the setup page.
+func (p *Player) SetSpeakerEQ(want bool) {
+	settled := speaker.Get().SetASP(want)
+	p.asp.Set(settled)
+	if err := config.Set().Speaker().ASP(want); err != nil {
+		slog.Error("saving a setting failed", "setting", p.asp.ObjectID, "err", err)
+	}
+	slog.Info("setting changed", "setting", p.asp.ObjectID, "using", settled, "asked", want)
+}
+
+// ToneAvailable is whether Bass and Treble are put up at all: they are left out on a board where they
+// would do nothing (speaker.ToneAvailable).
+func (p *Player) ToneAvailable() bool { return speaker.ToneAvailable() }
+
+// ToneNeedsEQ is whether they work only with Speaker EQ on, being a stage of the driver tuning.
+func (p *Player) ToneNeedsEQ() bool { return speaker.DriverTuning }
 
 // SetBass sets the bass in dB, from Home Assistant's number or the screen's row, and both show it.
 func (p *Player) SetBass(db float64) { p.setTone(p.bass, config.Set().Speaker().Bass, db) }
@@ -962,6 +1021,13 @@ func (p *Player) command(c esphome.MediaCommand) {
 	case esphome.MediaPlayerUnmute:
 		p.Mute(false)
 	case esphome.MediaPlayerStop:
+		// One sent as an announcement ends the announcement, if one is playing, and not the music under it,
+		// as ESPHome's own player has it. Home Assistant's media_stop never says so; openHAB does after each
+		// reply, which left the music it was given over silent (techo5-dot#120).
+		if c.Announcement {
+			speaker.Sound().End(p.announced.Load())
+			break
+		}
 		// A remote's track (Music Assistant over Sendspin), or one already held for it, is paused rather
 		// than dropped so the server keeps its queue and play picks it up again. Everything else - a
 		// station, a stream Home Assistant sent with play_media, or a received track - ends back to idle,
@@ -997,12 +1063,15 @@ func (p *Player) command(c esphome.MediaCommand) {
 
 // announce plays a url over whatever is going on, which is what Home Assistant means by one: a
 // doorbell or a spoken alert, not a track. It plays as it arrives (#559), at the level it arrives at:
-// a chime is not speech, and nothing here has ever made one louder.
+// a chime is not speech, and nothing here has ever made one louder. What comes from Home Assistant's own
+// speech address is speech, and plays as a reply does: another TECHO5 speaker's reply, sent here with
+// Replies play on (#1481).
 func (p *Player) announce(url string) {
 	p.Sounding(true)
 	claim := speaker.Sound().ClaimSpeech("announce", func(ctx context.Context, spk *speaker.Player) error {
-		return PlaySpeech(ctx, url, &SpeechStream{Buffer: AnnounceBuffer}, spk)
+		return PlaySpeech(ctx, url, asAnnounced(url), spk)
 	})
+	p.announced.Store(claim)
 
 	// The claim ends once the audio has been heard, not once it has been queued, so this is where
 	// the player stops saying it is playing.
@@ -1014,6 +1083,27 @@ func (p *Player) announce(url string) {
 			slog.Error("playing the announcement failed", "url", safeURL(url), "err", safeErr(err, url)) // a stop is not a failure
 		}
 	})
+}
+
+// asAnnounced is how the announcement at url plays: brought to speech's level and through Louder speech
+// when it is speech.
+func asAnnounced(url string) *SpeechStream {
+	speech := IsSpeechURL(url)
+	return &SpeechStream{Buffer: AnnounceBuffer, Gain: speech, Louder: speech}
+}
+
+// IsSpeechURL is whether raw is Home Assistant's address for something it says (tts_proxy), in a format
+// speech plays from here (decode): one in another has to come through Home Assistant's converter.
+func IsSpeechURL(raw string) bool {
+	u, err := neturl.Parse(raw)
+	if err != nil || !strings.HasPrefix(u.Path, "/api/tts_proxy/") {
+		return false
+	}
+	switch strings.ToLower(path.Ext(u.Path)) {
+	case ".wav", ".mp3", ".ogg", ".oga", ".opus":
+		return true
+	}
+	return false
 }
 
 // Sounding marks a reply or an announcement as playing, and puts back whatever the player was doing
@@ -1728,8 +1818,9 @@ func receiverSkipReaches(name string) bool {
 
 // tellSender passes t on to the sender of the received track named from, after whatever was passed on
 // before it (senderQueue). A pause the sender takes is marked taken then (pauseTook). A pause the
-// sender does not take ends the track here instead, as for a sender no pause reaches (StopOnPause),
-// unless something has played it again meanwhile.
+// sender does not take ends the track here instead, as for a sender no pause reaches (StopOnPause), or
+// leaves it paused here while the sender plays on (WaitUntaken), unless something has played it again
+// meanwhile.
 func (p *Player) tellSender(from string, t Transport) {
 	ctl := receiverControl(from)
 	if ctl == nil {
@@ -1746,7 +1837,7 @@ func (p *Player) tellSender(from string, t Transport) {
 		}
 		slog.Info("the sender of a received track was not reached", "from", from, "transport", t)
 		if t == TransportPause {
-			p.stream.stopPaused(from)
+			p.stream.pauseMissed(from, seq)
 		}
 	})
 }
@@ -1840,8 +1931,20 @@ func (p *Player) ReceiverPaused(name string, paused bool) {
 		p.stream.senderPause()
 		return
 	}
-	p.stoppedAt.Add(1)
-	p.stream.Unpause()
+	// One paused only here has a sender that never stopped: going on after a skip is no play asked for here.
+	// A sender that starts to play says so (ReceiverStarts).
+	if p.stream.unpauseIf(func(*track, bool) bool { return !p.stream.untaken }) {
+		p.stoppedAt.Add(1)
+	}
+}
+
+// ReceiverStarts is the sender of the received track named name starting to play: a session beginning, or
+// going on after a pause of its own. A track paused only here, its sender playing on (WaitUntaken), plays
+// again with it.
+func (p *Player) ReceiverStarts(name string) {
+	if p.stream.unpauseIf(func(t *track, _ bool) bool { return t.received && t.item == name && p.stream.untaken }) {
+		p.stoppedAt.Add(1)
+	}
 }
 
 // SenderPaused is whether the received track loaded was paused by its sender, not from here.

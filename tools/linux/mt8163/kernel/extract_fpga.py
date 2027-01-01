@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Extract the mic FPGA program from a cronos, checkers or Echo Spot (rook) 4.9 boot image (host side).
+"""Extract the mic FPGA program from a cronos, checkers, crown or Echo Spot (rook) 4.9 boot image (host side).
 
     extract_fpga.py BOOT.img OUT_DIR [NAME]
 
 The program (cronos: i2s_to_spi_4ch_v208.bin, an iCE40UL640 bitstream; checkers:
-i2s_to_spi_4ch_v193.bin, an iCE40UL1K bitstream; the Spot: i2s_to_spi_6ch_v183.bin, also iCE40UL1K)
+i2s_to_spi_4ch_v193.bin, an iCE40UL1K bitstream; crown and the Spot: i2s_to_spi_6ch_v183.bin, also iCE40UL1K)
 is Amazon's. It is never shipped in a TECHO5
 image, rootfs or repository: only its SHA-256, length and part are pinned here.
 Amazon's 4.9 kernel has it compiled in (CONFIG_EXTRA_FIRMWARE), so it sits inside the
@@ -43,7 +43,7 @@ KNOWN = {
         30961,
         "d0afcb0543f09040e75c4176b36adaf3367e060c71d21b3b9de792d5823ee145",
     ),
-    # The Echo Spot's (rook): Amazon's GPL source release carries the same file (Echo Spot 3.18 tree).
+    # The Echo Show 8 1st gen's (crown) and the Echo Spot's (rook): Amazon's GPL source release carries the same file (Echo Spot 3.18 tree).
     "i2s_to_spi_6ch_v183.bin": (
         30964,
         "58d6afad21d97e87f8d996aec9ea6293943ab9135d2f3dba719eebd047d854b8",

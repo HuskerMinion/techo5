@@ -1402,6 +1402,20 @@ func TestScreenFaceVersion(t *testing.T) {
 	if man.Face == nil || !man.Face.Time {
 		t.Fatalf("manifest.Face = %+v, want Time=true", man.Face)
 	}
+	// "timers" (face2) needs alarms.read beside screen.face.
+	noAlarms := strings.Replace(withFace, `{"time":true}`, `{"timers":true}`, 1)
+	if _, err := ParseManifest([]byte(noAlarms)); err == nil || !strings.Contains(err.Error(), "alarms.read") {
+		t.Errorf(`"face": {"timers": true} without alarms.read: %v`, err)
+	}
+	withAlarms := strings.Replace(noAlarms, `"screen.face"]`, `"screen.face","alarms.read"]`, 1)
+	if m, err := ParseManifest([]byte(withAlarms)); err != nil || m.Face == nil || !m.Face.Timers {
+		t.Errorf(`"face": {"timers": true} with alarms.read: %v`, err)
+	}
+	both := Version{Capabilities: []string{addonapi.CapScreen, addonapi.CapScreenFace, addonapi.CapAlarmsRead}}
+	if !both.mayRequire(addonapi.LevelFace2) || (Version{Capabilities: both.Capabilities[:2]}).mayRequire(addonapi.LevelFace2) {
+		t.Error("face2 is for a version with screen.face and alarms.read")
+	}
+
 	mv := mealsVersion("0.1.0")
 	mv.Capabilities = append(mv.Capabilities, addonapi.CapScreen, addonapi.CapScreenFace)
 	if err := man.Matches("meals", mv, "arm"); err != nil {

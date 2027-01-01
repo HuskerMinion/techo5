@@ -116,6 +116,30 @@ func (w BrainWriter) SetReplyPlayer(id string) error {
 	return w.st.Update(func(c *Config) { c.Brain.ReplyPlayer = id })
 }
 
+// PromptMost is how long Brain.Prompt may be, as BoxLength counts. It is added to the device's own
+// instructions and sent to the model with every conversation, at the start of every session of realtime
+// voice, so the limit is also what a long text may cost: 6,000 is what a house of several rooms with its own
+// rules needs in a language wordier than English (2,000 at first, 4,000 for #1369).
+const PromptMost = 6000
+
+// BoxLength is how long a text is to a box's maxlength: UTF-16 units, so a character outside the basic
+// plane is two, and a line ending one, though a form sends it as CRLF.
+func BoxLength(s string) int {
+	n := 0
+	for _, r := range strings.ReplaceAll(s, "\r\n", "\n") {
+		n++
+		if r > 0xFFFF {
+			n++
+		}
+	}
+	return n
+}
+
+// SetPrompt changes what the assistant should know alone, and nothing else of Brain (feature/share).
+func (w BrainWriter) SetPrompt(text string) error {
+	return w.st.Update(func(c *Config) { c.Brain.Prompt = text })
+}
+
 func (w BrainWriter) SetKey(key string) error {
 	return w.st.Update(func(c *Config) { c.Brain.Key = key })
 }

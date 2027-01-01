@@ -13,6 +13,7 @@ The A/B record is checked here with Python's own decoding (struct, zlib.crc32), 
 """
 import hashlib
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -55,6 +56,8 @@ def setUpModule():
         put('/src/sysinit-lib.sh', f.read().replace(b'\r\n', b'\n'))
     with open(os.path.join(LINUX, 'rootfs', 'etc', 'techo5', 'boot.sh'), 'rb') as f:
         put('/src/boot.sh', f.read().replace(b'\r\n', b'\n'))
+    with open(os.path.join(LINUX, 'rootfs', 'etc', 'techo5', 'shutdown.sh'), 'rb') as f:
+        put('/src/shutdown.sh', f.read().replace(b'\r\n', b'\n'))
 
 
 def tearDownModule():
@@ -671,7 +674,7 @@ class Slotctl(unittest.TestCase):
 
     def test_the_pair_install_of_the_1st_gen_show5(self):
         """checkers618 takes an arm-checkers618 root and neither sibling's; cronos618 and rook618 take none of its."""
-        boards = ('cronos618', 'checkers618', 'rook618')
+        boards = ('cronos618', 'checkers618', 'crown618', 'rook618')
         tars = {b: self.tarball618(b + '.tgz', key='arm-' + b, board=b) for b in boards}
         mixed = [self.tarball618('mk.tgz', key='arm-checkers618', board='cronos618'),
                  self.tarball618('mb.tgz', key='arm-cronos618', board='checkers618'),
@@ -683,10 +686,11 @@ class Slotctl(unittest.TestCase):
                 rc, out = self.pc('618', 'install %s' % tgz, ok=False)
                 self.assertNotEqual(rc, 0, (running, tgz, out))
                 self.assertEqual(self.tree(), before, (running, tgz))
-        self.pair(board='checkers618')
-        rc, out = self.pc('618', 'install %s' % tars['checkers618'])
-        self.assertIn('slot 618b', out)
-        self.assertEqual((self.state('618b'), self.state('618'), self.a618()), ('trial 3', 'good', '618b'))
+        for board in ('checkers618', 'crown618'):
+            self.pair(board=board, active='618')
+            rc, out = self.pc('618', 'install %s' % tars[board])
+            self.assertIn('slot 618b', out)
+            self.assertEqual((self.state('618b'), self.state('618'), self.a618()), ('trial 3', 'good', '618b'))
         self.ab_untouched()
 
     def test_a_1st_gen_618_root_never_goes_into_a_4_9_slot(self):
@@ -1229,6 +1233,33 @@ class WifiPrefer5(unittest.TestCase):
         self.assertTrue(out.endswith('set freq_list \nset bssid any\nreassociate\n'), out)
 
 
+class BtEarly(unittest.TestCase):
+    """techo5-lib.sh's t5_bt_early: Bluetooth beside the daemon, which waits for the marker to go (#1348)."""
+
+    def run_it(self, up):
+        return sh('rm -rf /run/techo5-bt-again.busy /e; log() { :; }; . /src/techo5-lib.sh; '
+                  't5_bt_up() { echo "up $*" > /e; sleep 1; ' + up + '; }; '
+                  't5_bt_early builtin /var/log; echo rc=$?; cat /run/techo5-bt-again.busy; wait; cat /e; '
+                  '[ -e /run/techo5-bt-again.busy ] && echo left; echo end')[1].split('\n')
+
+    def test_the_marker_is_there_first_and_goes_with_the_start(self):
+        for up in ('return 0', 'return 1'):  # a Bluetooth that did not come up holds nothing either
+            self.assertEqual([x for x in self.run_it(up) if x], ['rc=0', 'boot', 'up builtin /var/log', 'end'])
+
+    def test_another_markers_owner_keeps_it(self):
+        self.assertIn('left', self.run_it('echo 3 > /run/techo5-bt-again.busy'))
+
+    def test_the_view_alone(self):
+        on = []
+        for board in sorted(os.listdir(LINUX)):
+            conf = os.path.join(LINUX, board, 'overlay/etc/techo5/device.conf')
+            if os.path.exists(conf):
+                with open(conf, encoding='utf-8') as f:
+                    if '\nBT_EARLY=' in f.read():
+                        on.append(board)
+        self.assertEqual(on, ['thinksmart'])
+
+
 class BtStackModules(unittest.TestCase):
     """techo5-lib.sh's t5_bt_stack_modules and t5_bt_wifi_addr (sparrow: a stock kernel without Bluetooth)."""
 
@@ -1241,6 +1272,7 @@ class BtStackModules(unittest.TestCase):
             put('/b/btmtksdio.ko', b'x')
         return sh('log() { echo "log: $*"; }; . /src/techo5-lib.sh; t5_tmp() { echo /b/run; }; mdev() { echo mdev; }; '
                   'ip() { %s; }; insmod() { echo "insmod $1"; case "$1" in *"/%s.ko") echo no >&2; return 1;; esac; }; '
+                  't5_bt_guard_set() { echo marker; }; '
                   'BT_WIFI_WAIT=0 T5_VHCI=/b/vhci T5_MODULES=/b/m T5_PROC_MODULES=/b/loaded; '
                   't5_bt_stack_modules /b/btmtksdio.ko; echo rc=$?' % ('true' if wlan else 'false', fail or '-'))[1]
 
@@ -1248,6 +1280,7 @@ class BtStackModules(unittest.TestCase):
         out = self.run_it()
         self.assertEqual([x.split('/')[-1] for x in out.splitlines() if x.startswith('insmod')],
                          ['bluetooth.ko', 'hci_vhci.ko', 'rfcomm.ko'])
+        self.assertLess(out.index('marker'), out.index('insmod'))
         self.assertIn('mdev', out)
         self.assertIn('rc=0', out)
 
@@ -1255,6 +1288,7 @@ class BtStackModules(unittest.TestCase):
         for kw in ({'driver': False}, {'modules': ('bluetooth', 'hci_vhci')}, {'wlan': False}):
             out = self.run_it(**kw)
             self.assertNotIn('insmod', out, kw)
+            self.assertNotIn('marker', out, kw)
             self.assertIn('rc=1', out, kw)
 
     def test_a_loaded_module_is_not_loaded_again(self):
@@ -1267,6 +1301,73 @@ class BtStackModules(unittest.TestCase):
         self.assertIn('insmod bluetooth.ko failed: no', out)
         self.assertNotIn('hci_vhci.ko', out)
         self.assertIn('rc=1', out)
+
+    def guard(self, setup='', disk='/dev/x', settle=0):
+        return sh('rm -rf /b/g; mkdir -p /b/g; echo this > /b/boot; %s; log() { echo "log: $*"; }; . /src/techo5-lib.sh; '
+                  'df() { printf "h\\n%s 1 1 1 1%% /\\n"; }; sleep() { :; }; pidof() { echo 7; }; '
+                  'T5_BT_GUARD_DIR=/b/g T5_BOOT_ID=/b/boot T5_BT_SETTLE=%d; t5_bt_guard && t5_bt_guard_set; echo rc=$?; '
+                  '[ -e /b/g/bluetooth-loading ] && echo marked; wait; [ -e /b/g/bluetooth-loading ] || echo cleared'
+                  % (setup or ':', disk, settle))[1]
+
+    def test_the_guard_marks_the_start_and_clears_once_it_settled(self):
+        out = self.guard(settle=20)
+        self.assertIn('rc=0', out)
+        self.assertIn('marked', out)
+        self.assertIn('cleared', out)
+
+    def test_a_stuck_start_logo_is_not_the_daemon(self):
+        # Process 7 is the logo's program. Alone it never settles (the 50th look ends the wait); beside a daemon it is skipped.
+        look = ('cat() { case "$1" in /proc/7/comm) echo boot-mark;; *) command cat "$@";; esac; }; '
+                'pidof() { echo %s; }; n=0; sleep() { n=$((n+1)); [ $n -lt 50 ] || { echo gave up; exit 0; }; }')
+        for pids, want in (('7', 'gave up'), ('9 7', 'cleared')):
+            out = sh('rm -rf /b/g; mkdir -p /b/g; : > /b/g/bluetooth-loading; log() { echo "log: $*"; }; . /src/techo5-lib.sh; '
+                     'sync() { :; }; %s; T5_BT_SETTLE=20; (t5_bt_guard_clear /b/g/bluetooth-loading) 2>&1; '
+                     '[ -e /b/g/bluetooth-loading ] || echo cleared' % (look % pids))[1]
+            self.assertIn(want, out, pids)
+            self.assertEqual('cleared' in out, pids != '7', out)
+
+    def test_a_marker_from_an_earlier_start_means_no_bluetooth_this_time(self):
+        out = self.guard('echo earlier > /b/g/bluetooth-loading', settle=20)
+        self.assertIn('rc=1', out)
+        self.assertIn('goes without it', out)
+        self.assertIn('cleared', out)
+
+    def test_no_bluetooth_without_a_marker_that_lasts(self):
+        for kw in ({'disk': 'tmpfs'}, {'setup': 'rmdir /b/g'}):
+            self.assertIn('rc=1', self.guard(**kw), kw)
+
+    def test_no_marker_until_a_module_is_about_to_load(self):
+        # t5_bt_up itself, as boot.sh calls it: nothing on userdata from a unit that has no wlan0 or lacks a module.
+        def up(modules='bluetooth hci_vhci rfcomm', wlan='true'):
+            return sh('rm -rf /b; mkdir -p /b/g /b/m/extra /b/run; echo this > /b/boot; : > /b/loaded; : > /b/drv.ko; '
+                      'for m in %s; do : > /b/m/extra/$m.ko; done; log() { echo "log: $*"; }; . /src/techo5-lib.sh; '
+                      't5_tmp() { echo /b/run; }; t5_private_logs() { :; }; mdev() { :; }; ip() { %s; }; '
+                      't5_bt_guard_clear() { :; }; df() { printf "h\\n/dev/x 1 1 1 1%% /\\n"; }; '
+                      'insmod() { echo "insmod ${1##*/} with $(cat /b/g/bluetooth-loading 2>&1)"; return 1; }; '
+                      'BT_STACK=modules BT_WIFI_WAIT=0 T5_VHCI=/b/vhci T5_MODULES=/b/m T5_PROC_MODULES=/b/loaded; '
+                      'T5_SYS_BT=/b/bt T5_BT_GUARD_DIR=/b/g T5_BOOT_ID=/b/boot; t5_bt_up /b/drv.ko /b/run; echo rc=$?; '
+                      'echo "files:" $(ls /b/g)' % (modules, wlan))[1]
+        for kw in ({'modules': 'bluetooth hci_vhci'}, {'wlan': 'false'}):
+            out = up(**kw)
+            self.assertNotIn('insmod bluetooth.ko with', out, kw)
+            self.assertTrue(out.endswith('rc=1\nfiles:\n'), (kw, out))
+        out = up()
+        self.assertIn('insmod bluetooth.ko with this\n', out)
+        self.assertIn('files: bluetooth-loading', out)
+
+    def test_a_restart_on_purpose_takes_this_starts_marker_off(self):
+        # shutdown.sh up to where it stops everything else, with the marker as its first sync finds it.
+        def down(marker, daemon=True):
+            return sh('m=/data/techo5-linux/bluetooth-loading; mkdir -p /data/techo5-linux; rm -f $m /tmp/techo5; %s; %s; '
+                      'pidof() { [ -e /tmp/techo5 ] && echo 7; }; kill() { rm /tmp/techo5; }; killall() { :; }; '
+                      'sync() { if [ -e $m ]; then echo kept; else echo gone; fi; }; '
+                      'sed "/^sync$/q" /src/shutdown.sh > /tmp/down.sh; PATH_=$PATH; . /tmp/down.sh; PATH=$PATH_; '
+                      'rm -rf /data/techo5-linux' % (marker, ': > /tmp/techo5' if daemon else ':'))[1].strip()
+        ours = 'cat /proc/sys/kernel/random/boot_id > $m'
+        self.assertEqual(down(ours), 'gone')
+        self.assertEqual(down(ours, daemon=False), 'kept')
+        self.assertEqual(down('echo earlier > $m'), 'kept')
+        self.assertEqual(down(': > $m'), 'kept')
 
     def test_the_address_from_wifi(self):
         for wifi, want in (('00:0c:43:26:60:1f', '020c4326601f'), ('a4:12:00:00:00:01', 'a61200000001'),
@@ -1412,6 +1513,188 @@ exec sleep 600
 """
 
 
+class WifiGuard(unittest.TestCase):
+    """boot.sh's Wi-Fi guard: a chip reset stuck in the kernel. The stuck write is a FIFO nothing reads, standing
+    in for the SDIO host's unbind. reboot, sync, dmesg and rmmod are stand-ins."""
+
+    # A fake board and clock. Each sleep of 60 is a minute of the fake uptime, up to END.
+    BOARD = r"""
+        rm -rf /t /run/techo5; mkdir -p /t/proc/42 /t/drv/11250000.mmc /run/techo5; cd /t
+        echo techo5 > /t/proc/42/comm; echo '1000.0 0.0' > /t/proc/uptime
+        printf 'network={\n}\n' > /t/wpa_supplicant.conf
+        mkfifo /t/drv/unbind; : > /t/drv/bind
+        LOGDIR=/t; T5_RUN=/run/techo5; T5_KERNEL_BUILD=/t/kernel-build; echo 7 > $T5_KERNEL_BUILD
+        uname() { echo '#7 SMP PREEMPT 2026'; }
+        WIFI_GUARD=1; WIFI_SDIO_HOST=/t/drv/11250000.mmc; WIFI_MODULE=/t/mt76x8_wlan.ko
+        . /src/techo5-lib.sh
+        log() { echo "$*" >> /t/log; }
+        reboot() { echo "reboot $* at $(now)" >> /t/reboots; exit 0; }
+        sync() { :; }; dmesg() { echo 'made-up kernel log'; }; rmmod() { :; }
+        now() { cut -d. -f1 /t/proc/uptime; }
+        sleep() {
+            [ "$1" != 10 ] || [ -n "${HUNG:-}" ] || wait  # the guard's writes, done before the restart
+            [ "$1" = 60 ] || return 0
+            t=$(($(now)+60)); [ $t -le ${END:-4000} ] || exit 0
+            echo "$t.0 0.0" > /t/proc/uptime
+        }
+        sed 's,/proc/,/t/proc/,g; s,/usr/local/sbin/techo5-net,/t/none,g' /src/boot.sh > /t/boot.sh
+        eval "$(sed -n '/^BUSY_LIMIT=/p; /^t5_busy() {/,/^}/p' /t/boot.sh)"
+        sed -n '/^# --- Wi-Fi guard/,/^) &$/p' /t/boot.sh | sed 's/^) &$/)/' > /t/guard.sh
+        sed -n '/^# --- Network keeper/,/^) &$/p' /t/boot.sh | sed 's/^) &$/)/' > /t/keeper.sh
+    """
+
+    def run_it(self, script):
+        rc, out = sh(self.BOARD + script)
+        self.assertEqual(rc, 0, out)
+        return out
+
+    def test_a_reset_stuck_in_the_kernel_is_still_restarted(self):
+        out = self.run_it(r"""
+            rm -rf /data/techo5-linux/wifi-fail
+            t5_wifi_joined() { return 1; }; t5_ip() { :; }; t5_ipv6_only() { return 1; }
+            t5_wifi_up() { t5_wifi_reset "$1"; }; pidof() { return 1; }; killall() { :; }
+            . /t/keeper.sh >/dev/null 2>&1 &
+            k=$!
+            n=0; while [ ! -e /data/techo5-linux/wifi-fail/.count ] && [ $n -lt 50 ]; do /bin/sleep 0.1; n=$((n+1)); done
+            /bin/sleep 0.5
+            echo "stuck_at=$(now) beat=$(cat /run/techo5/keeper-beat)"
+            . /t/guard.sh
+            echo "keeper_alive=$(kill -0 $k && echo 1)"
+            cat /t/reboots /t/restart-reason /t/wifi-fail/stuck.txt /t/log
+            kill -9 $k
+        """)
+        self.assertIn('stuck_at=1060 beat=1000\n', out)
+        self.assertIn('keeper_alive=1\n', out)
+        self.assertIn('reboot -n -f at 1900\nrecovery\nmade-up kernel log\n', out)
+        self.assertIn('wifi: the network keeper has been stuck for 15 min; forcing a restart\n', out)
+
+    def test_a_write_that_hangs_does_not_hold_the_restart(self):
+        out = self.run_it(r"""
+            HUNG=1; mkfifo /t/restart-reason
+            echo 1000 > /run/techo5/keeper-beat
+            . /t/guard.sh
+            cat /t/reboots; cat /t/restart-reason
+        """)
+        self.assertEqual(out, 'reboot -n -f at 1900\nrecovery\n')
+
+    def test_only_a_kernel_whose_watchdog_ends_a_hung_restart(self):
+        have = [b for b in sorted(os.listdir(LINUX))
+                if os.path.exists(os.path.join(LINUX, b, 'overlay', 'etc', 'techo5', 'device.conf'))
+                and re.search(r'^WIFI_GUARD=1$', open(os.path.join(LINUX, b, 'overlay', 'etc', 'techo5', 'device.conf'),
+                                                      encoding='utf-8').read(), re.M)]
+        self.assertEqual(have, ['checkers618', 'cronos618', 'crown618'])  # another only once its released kernel has patch 0080
+
+    def guard(self, setup, beat='echo 1000 > /run/techo5/keeper-beat'):
+        return self.run_it(r"""
+            %s
+            %s
+            . /t/guard.sh
+            cat /t/reboots 2>/dev/null; true
+        """ % (beat, setup))
+
+    def test_the_keepers_rules_hold(self):
+        self.assertEqual(self.guard(':'), 'reboot -n -f at 1900\n')
+        for why, setup in (
+                ('a network is being chosen', ': > /run/techo5/wifi-setup'),
+                ('quiet hours', ': > /run/techo5/wifi-quiet'),
+                ('no saved network', ': > /t/wpa_supplicant.conf'),
+                ('a driver reload', 'mkdir /run/techo5/wifi-reload.lock; '
+                                    'echo "$$ $(cut -d. -f1 /proc/uptime)" > /run/techo5/wifi-reload.lock/owner'),
+                ('a ringing alarm', 't5_busy() { return 0; }'),
+                ('a kernel on trial', 'KERNEL_UPDATE=1; grep() { case "$*" in *kernel/state*) return 0;; esac; '
+                                      'command grep "$@"; }')):
+            self.assertEqual(self.guard(setup), '', why)
+
+    def test_the_boots_join_is_ended_on_a_trial_and_with_no_saved_network(self):
+        boot = 'echo "1000 boot" > /run/techo5/keeper-beat'
+        trial = 'KERNEL_UPDATE=1; grep() { case "$*" in *kernel/state*) return 0;; esac; command grep "$@"; }'
+        for setup in (trial, ': > /t/wpa_supplicant.conf'):
+            self.assertEqual(self.guard(setup, beat=boot), 'reboot -n -f at 1900\n', setup)
+        self.assertEqual(self.guard(': > /run/techo5/wifi-setup', beat=boot), '')
+
+    def test_quiet_hours_do_not_count_as_busy(self):
+        # Busy from the start, quiet from 2000 to 9000: the two hours of busy start again after it.
+        self.assertEqual(self.guard(
+            'END=20000; sleep() { [ "$1" = 60 ] || return 0; t=$(($(now)+60)); [ $t -le $END ] || exit 0; '
+            'echo "$t.0 0.0" > /t/proc/uptime; printf "pid 42\\nat %s\\nmusic\\n" $t > /run/techo5/busy; '
+            'if [ $t -ge 2000 ] && [ $t -le 9000 ]; then : > /run/techo5/wifi-quiet; '
+            'else rm -f /run/techo5/wifi-quiet; fi; }'), 'reboot -n -f at 16240\n')
+
+    def test_busy_is_the_daemons_marker(self):
+        busy = ('sleep() { [ "$1" = 60 ] || return 0; t=$(($(now)+60)); [ $t -le 4000 ] || exit 0; '
+                'echo "$t.0 0.0" > /t/proc/uptime; '
+                '[ $t -ge 2500 ] || printf "pid 42\\nat %s\\nring\\n" $t > /run/techo5/busy; }')
+        self.assertEqual(self.guard(busy), 'reboot -n -f at 2560\n')
+
+    def test_no_beat_a_fresh_beat_or_another_board(self):
+        self.assertEqual(self.guard(':', beat=':'), '')
+        for beat in ('echo', 'echo x', 'echo 10x boot'):
+            self.assertEqual(self.guard(':', beat=beat + ' > /run/techo5/keeper-beat'), '', beat)
+        self.assertEqual(self.guard('sleep() { t=$(($(now)+60)); [ $t -le 4000 ] || exit 0; '
+                                    'echo "$t.0 0.0" > /t/proc/uptime; echo $t > /run/techo5/keeper-beat; }'), '')
+        for other in ('WIFI_GUARD=', 'WIFI_SDIO_HOST=', 'WIFI_SDIO_HOST=/t/none', 'WIFI_MODULE=builtin',
+                      "uname() { echo '#71 SMP PREEMPT 2026'; }", 'rm $T5_KERNEL_BUILD', ': > $T5_KERNEL_BUILD'):
+            self.assertEqual(self.guard(other), '', other)
+
+    def test_the_boots_own_join_is_covered(self):
+        with open(os.path.join(LINUX, 'rootfs', 'etc', 'techo5', 'boot.sh')) as f:
+            s = f.read()
+        join = s.index('\nt5_wifi_up $WIFI_MODULE $LOGDIR/wpa_supplicant.conf\n')
+        for before in ('\n# --- Wi-Fi guard', '\necho "$(cut -d. -f1 /proc/uptime) boot" > /run/techo5/keeper-beat\n'):
+            self.assertLess(s.index(before), join + 1, before)
+        self.assertLess(join, s.index('\nrm -f /run/techo5/keeper-beat\n'))
+
+    def test_the_boots_bluetooth_is_covered(self):
+        # As boot.sh has it, with a driver that sticks in the kernel, then with one that loads.
+        with open(os.path.join(LINUX, 'rootfs', 'etc', 'techo5', 'boot.sh')) as f:
+            s = f.read()
+        self.assertLess(s.index('\nt5_wifi_up $WIFI_MODULE'), s.index('\n# --- Bluetooth'))
+        bt = r"""
+            sed -n '/^# --- Bluetooth/,/^# --- Network keeper/p' /t/boot.sh > /t/bt.sh
+            BT_MODULE=modules; t5_bt_up() { %s; }
+            %s
+            . /t/guard.sh
+            [ -z "$p" ] || kill -9 $p
+            cat /t/reboots /t/log 2>/dev/null; ls /run/techo5; true
+        """
+        out = self.run_it(bt % ('echo > /t/stuck', """mkfifo /t/stuck; . /t/bt.sh >/dev/null 2>&1 &
+            p=$!; n=0; while [ ! -s /run/techo5/keeper-beat ] && [ $n -lt 50 ]; do /bin/sleep 0.1; n=$((n+1)); done"""))
+        self.assertIn('reboot -n -f at 1900\n', out)
+        self.assertIn('or the start of Wi-Fi or Bluetooth, has been stuck for 15 min', out)
+        out = self.run_it(bt % (':', 'p=; . /t/bt.sh'))
+        self.assertNotIn('reboot', out)
+        self.assertNotIn('keeper-beat', out)
+
+    def test_the_views_early_bluetooth_leaves_the_beat_alone(self):
+        # BT_EARLY runs beside the keeper, whose beat it must not write or remove.
+        out = self.run_it(r"""
+            sed -n '/^# --- Bluetooth/,/^# --- Network keeper/p' /t/boot.sh > /t/bt.sh
+            BT_EARLY=1; BT_MODULE=modules
+            t5_bt_early() { echo "early $* beat=$(cat /run/techo5/keeper-beat 2>/dev/null)"; }
+            t5_bt_up() { echo waited; }
+            rm -f /run/techo5/keeper-beat; . /t/bt.sh; ls /run/techo5
+            echo 1000 > /run/techo5/keeper-beat; . /t/bt.sh; echo "after=$(cat /run/techo5/keeper-beat)"
+        """)
+        self.assertEqual(out, 'early modules /var/log beat=\nearly modules /var/log beat=1000\nafter=1000\n')
+
+    def keeper(self, setup):
+        return self.run_it(r"""
+            END=2500
+            t5_wifi_joined() { return 1; }; t5_ip() { :; }; t5_ipv6_only() { return 1; }
+            t5_wifi_up() { :; }; pidof() { return 1; }; killall() { :; }
+            %s
+            . /t/keeper.sh
+            echo "beat=$(cat /run/techo5/keeper-beat) now=$(now)"
+            cat /t/reboots 2>/dev/null; true
+        """ % setup)
+
+    def test_the_keeper_reboots_as_before(self):
+        self.assertIn('reboot  at 1900\n', self.keeper(':'))
+
+    def test_a_reboot_that_stalls_leaves_the_beat_to_age(self):
+        out = self.keeper('reboot() { echo asked >> /t/reboots; }')
+        self.assertIn('beat=1840 now=2500\n', out)  # the round that asked was its last
+
 class WatchdogHandover(unittest.TestCase):
     """techo5-run and techo5-lib.sh's t5_wdog_*: on the 6.18 roots (WATCHDOG_HANDOVER=1) busybox's watchdog
     daemon is stopped right before the daemon is exec'd and comes back whenever nobody holds the device. The
@@ -1511,7 +1794,7 @@ class WatchdogHandover(unittest.TestCase):
                 with open(os.path.join(root, 'device.conf')) as f:
                     if 'WATCHDOG_HANDOVER=1\n' in f.read():
                         have.add(os.path.relpath(root, LINUX).split(os.sep)[0])
-        self.assertEqual(have, {'cronos618', 'checkers618', 'rook618'})
+        self.assertEqual(have, {'cronos618', 'checkers618', 'crown618', 'rook618'})
 
     def test_the_hand_over_is_the_last_step_before_the_exec(self):
         with open(os.path.join(LINUX, 'rootfs', 'usr', 'local', 'sbin', 'techo5-run')) as f:

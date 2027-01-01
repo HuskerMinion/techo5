@@ -293,7 +293,7 @@ var tabFor = map[string]string{
 	"camstream": "cameras",
 
 	"wifi": "network", "forget": "network", "address": "network", "adopt": "network", "haaccess": "network", "timeserver": "network",
-	"tailscale": "network", "tailnetonly": "network", "netbird": "network", "wallclock": "network", "ownca": "network", "ownca-remove": "network",
+	"tailscale": "network", "tailnetonly": "network", "netbird": "network", "wallclock": "network", "zigbee": "network", "ownca": "network", "ownca-remove": "network",
 	"webtls": "network", "webtls-remove": "network", "webtls-on": "network", "webtls-off": "network",
 
 	"now": "status", "resources": "status", "switchedon": "status", "diagnostics": "status",
@@ -304,7 +304,7 @@ var tabFor = map[string]string{
 	"updates": "system", "update-install": "system", "update-check": "system", "update-auto": "system", "update-source": "system",
 	"storage": "system", "fsck-next": "system", "fsck-cancel": "system", "fsck-reboot": "system",
 	"addons": "system", "addon-install": "system", "addon-update": "system", "addon-start": "system",
-	"addon-stop": "system", "addon-release": "system", "addon-remove": "system", "addon-check": "system", "addon-settings": "system", "addon-cameras": "system", "addon-listen": "system", "addon-library": "system",
+	"addon-stop": "system", "addon-release": "system", "addon-remove": "system", "addon-check": "system", "addon-settings": "system", "addon-cameras": "system", "addon-listen": "system", "addon-talk": "system", "addon-library": "system",
 	"addon-sound": "system", "addon-sound-delete": "system",
 	"addon-own-look": "system", "addon-own-install": "system", "addon-own-forget": "system", "addon-own-check": "system",
 	"libraries": "system", "library-add": "system", "library-edit": "system", "library-remove": "system", "library-clear": "system", "library-limit": "system",

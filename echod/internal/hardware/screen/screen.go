@@ -16,7 +16,6 @@ package screen
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"image"
 	"log/slog"
@@ -91,7 +90,7 @@ func ioctl(fd uintptr, req uintptr, arg unsafe.Pointer) error {
 
 // Device is the open framebuffer.
 type Device struct {
-	// closing is the daemon going away (Blank): the GPU helper is not brought back for a last frame.
+	// closing is the daemon going away (Blank, Close), set under yieldMu: the GPU helper is not brought back for a last frame.
 	closing bool
 	f       *os.File
 	mem     []byte
@@ -143,9 +142,13 @@ type Device struct {
 
 	// yieldMu serializes Yield, Reclaim, SuspendForVideo, ResumeFromVideo, Present and PresentFrame
 	// when an add-on takes the panel.
-	yieldMu        sync.Mutex
-	yielded        bool
-	yieldedFB      bool // a framebuffer client can change the virtual height under our mapping
+	yieldMu   sync.Mutex
+	yielded   bool
+	yieldedFB bool // a framebuffer client can change the virtual height under our mapping
+	// yields counts Yield, so a frame of Waiting's from before the last one is refused; waitShown is
+	// whether this one's first is up.
+	yields         int
+	waitShown      bool
 	videoSuspended bool // true while an add-on's DRM lease is suspended for echod hardware video
 	revoked        bool
 	granted        []savedNode
@@ -168,6 +171,21 @@ func Open() (*Device, error) {
 	if d := openOutput(); d != nil {
 		return d, nil
 	}
+	d, err := openFB()
+	if err != nil {
+		return nil, err
+	}
+	d.useGPU()
+	return d, nil
+}
+
+// OpenStill is Open for one picture drawn before the daemon is up (`techo5 tools boot-splash`): the
+// framebuffer on the cores, with no GPU helper started for it. What it presents stays on the panel after
+// Close, until the daemon draws.
+func OpenStill() (*Device, error) { return openFB() }
+
+// openFB is the framebuffer alone.
+func openFB() (*Device, error) {
 	f, err := os.OpenFile(devPath, os.O_RDWR, 0)
 	if err != nil {
 		if f, err = os.OpenFile(altPath, os.O_RDWR, 0); err != nil {
@@ -236,7 +254,6 @@ func Open() (*Device, error) {
 	} else {
 		d.canvas = image.NewRGBA(image.Rect(0, 0, d.panelW, d.panelH))
 	}
-	d.useGPU()
 	return d, nil
 }
 
@@ -479,6 +496,11 @@ const rotateWorkers = 2
 func (d *Device) rotateRows(img *image.RGBA, dst, shadow []byte, rows [][]byte, lo, hi, height int, fast, swap, whole bool) {
 	sr, sg, sb, sa := d.shift[0], d.shift[1], d.shift[2], d.shift[3]
 	rowBytes := d.panelW * 4
+	// A panel turned over (turnedOver) gets each row reversed into flip and written at the far end.
+	var flip []byte
+	if turnedOver {
+		flip = make([]byte, rowBytes)
+	}
 	for x0 := lo; x0 < hi; x0 += band {
 		n := min(band, hi-x0)
 		// One loop per layout, so the choice is made once a band and not once a pixel.
@@ -533,12 +555,31 @@ func (d *Device) rotateRows(img *image.RGBA, dst, shadow []byte, rows [][]byte, 
 		for k := 0; k < n; k++ {
 			at := (x0 + k) * d.line
 			row := rows[k][:rowBytes]
+			if turnedOver {
+				reverseInto(flip, row)
+				row, at = flip, (d.panelH-1-x0-k)*d.line
+			}
 			if !whole && bytes.Equal(row, shadow[at:at+rowBytes]) {
 				continue
 			}
 			copy(shadow[at:at+rowBytes], row)
 			copy(dst[at:at+rowBytes], row)
 		}
+	}
+}
+
+// turnedOver is a panel mounted half a turn from the way rotate lays the canvas on it: each panel row
+// goes to the far end of the panel, its pixels in reverse order, so the picture is turned over whole.
+// Only a rotated panel is turned (rotateRows, paintFrame); false on every Echo, the Smart Display 8
+// sets it (amber.go).
+var turnedOver = false
+
+// reverseInto writes src's pixels into dst last first. Both are whole 32-bit pixels, word aligned.
+func reverseInto(dst, src []byte) {
+	s, t := words(src), words(dst)
+	n := len(s)
+	for i, v := range s {
+		t[n-1-i] = v
 	}
 }
 
@@ -593,7 +634,9 @@ func (d *Device) Blank() {
 	if d.canvas == nil {
 		return
 	}
+	d.yieldMu.Lock()
 	d.closing = true
+	d.yieldMu.Unlock()
 	blank(d.canvas)
 	if err := d.Present(); err != nil {
 		slog.Warn("screen: painting the panel black on the way out failed", "err", err)
@@ -602,10 +645,15 @@ func (d *Device) Blank() {
 
 // Close unmaps and closes the framebuffer. The last frame stays on the panel; Blank first to clear it.
 func (d *Device) Close() error {
+	// Under yieldMu, and closing from here on: an add-on may be starting up, with frames of Waiting's
+	// still coming for the memory let go of below.
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	d.closing = true
 	_ = d.settle()
 	_ = d.settleGPU() // the last frame stays on the panel: it has to be there first
 	if d.gpuPath.disp != nil {
-		d.gpuPath.disp.Release(errors.New("screen: closed"))
+		d.gpuPath.disp.Release(gpu.OnPurpose("screen: closed"))
 		d.gpu = nil
 	}
 	if d.out != nil {

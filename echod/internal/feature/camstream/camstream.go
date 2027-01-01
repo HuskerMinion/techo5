@@ -629,13 +629,17 @@ func (p panelJPEGImage) At(x, y int) color.Color {
 	return color.Black
 }
 
-// hwStream is whether the stream's JPEGs are made by the 2nd gen Show 8's JPEG encoder: its mainline
-// kernel, with the encoder there (mtk-jpeg-enc). No other board looks for it.
-var hwStream = layout.AthenaMainline() && jpegenc.Available()
+// hwStream is whether the stream's JPEGs are made by a JPEG encoder: the 2nd gen Show 8's or the 1st gen
+// Show 5's, on their mainline kernels, with the encoder there (mtk-jpeg-enc). No other board looks for it.
+var hwStream = (layout.AthenaMainline() || layout.CheckersMainline()) && jpegenc.Available()
+
+// hwFaster is whether the stream goes at hwFPS with the encoder. The 1st gen Show 5 stays at maxFPS: there
+// the encoder is to save the cores' time, and every picture more is one more to develop.
+var hwFaster = !layout.CheckersMainline()
 
 // streamFPS is the most pictures a second the stream sends, and says it sends (ONVIF).
 func streamFPS() int {
-	if hwStream {
+	if hwStream && hwFaster {
 		return hwFPS
 	}
 	return maxFPS

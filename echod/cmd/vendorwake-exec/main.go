@@ -75,7 +75,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--uid UID] [--as-limit-mb MB] [--trace] [--verbose]")
 	fmt.Fprintln(w, "      Stream a 16 kHz mono 16-bit PCM WAV file through the sandboxed Pryon helper.")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "  vendorwake-exec adopt --system DIR --store DIR [--locales L1,L2] [--words W1,W2] [--dry-run]")
+	fmt.Fprintln(w, "  vendorwake-exec adopt --system DIR --store DIR [--davs DIR] [--locales L1,L2] [--words W1,W2] [--dry-run]")
 	fmt.Fprintln(w, "      Copy the engine from a read-only Fire OS /system into <store>/vendor-wake (as echod tools")
 	fmt.Fprintln(w, "      vendor-wake-adopt does, without starting a second echod beside the daemon).")
 	fmt.Fprintln(w, "")
@@ -89,6 +89,7 @@ func printUsage(w io.Writer) {
 func runAdopt(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("adopt", flag.ContinueOnError)
 	system := fs.String("system", "", "mounted Fire OS /system directory (read-only)")
+	davs := fs.String("davs", vendorwake.DavsDir, "Fire OS's downloads, read for Alexa when --system has none (empty: don't look)")
 	store := fs.String("store", "", "writable device store directory")
 	locales := fs.String("locales", "", "extra comma-separated locales to adopt alongside en-US")
 	words := fs.String("words", "", "comma-separated words besides Alexa to copy (keyword folder names such as COMPUTER); the words the store holds are kept")
@@ -112,7 +113,7 @@ func runAdopt(args []string, out io.Writer) error {
 			ws = append(ws, w)
 		}
 	}
-	res, err := vendorwake.Adopt(vendorwake.Options{SystemDir: *system, StoreDir: *store, Locales: ls, Words: ws, DryRun: *dryRun, TECHO5Build: *build})
+	res, err := vendorwake.Adopt(vendorwake.Options{SystemDir: *system, DavsDir: *davs, StoreDir: *store, Locales: ls, Words: ws, DryRun: *dryRun, TECHO5Build: *build})
 	if err != nil {
 		return err
 	}
@@ -134,7 +135,7 @@ func runAdopt(args []string, out io.Writer) error {
 		action = "dry-run (would adopt)"
 	}
 	fmt.Fprintf(out, "vendor-wake: %s: %d files, %d bytes, locales %s, words %s, found words %s, build %s, pryon_sha256 %s, linker_sha256 %s\n",
-		action, res.Files, res.Bytes, strings.Join(res.Locales, ","), strings.Join(res.Words, ","), strings.Join(res.FoundWords, ","), res.BuildID, res.PryonSHA256, res.LinkerSHA256)
+		action, res.Files, res.Bytes, strings.Join(res.Locales, ","), strings.Join(res.Words, ","), strings.Join(res.FoundWords.Words(), ","), res.BuildID, res.PryonSHA256, res.LinkerSHA256)
 	if res.UnseenBuild {
 		fmt.Fprintf(out, "vendor-wake: warning: libpryon.so/linker build not seen before (pryon_sha256=%s linker_sha256=%s)\n",
 			res.PryonSHA256, res.LinkerSHA256)

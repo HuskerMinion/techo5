@@ -189,10 +189,14 @@ func monoNS(t time.Time) int64 {
 // once measured exactly as well as seven cancellers averaged, and 5 dB better than the center microphone
 // alone. Which path it reads is cancelInput's choice.
 type canceller struct {
-	// filter is swapped by fitTaps from the capture loop while SetAdapting reaches it from elsewhere.
+	// who names a canceller that is not the main one, for the log.
+	who string
+
+	// filter is swapped by fitTaps. Only the capture loop does that, or sets whether the filter learns
+	// (apply): two at once could leave the cascade's halves apart, one learning and one not.
 	filter atomic.Pointer[filterSlot]
 
-	// adapting is what SetAdapting last asked for, so a filter built by fitTaps starts the same way.
+	// adapting is what SetAdapting last asked for; apply hands it to the filter with the next frame.
 	adapting atomic.Bool
 
 	// ext is WebRTC's canceller in a helper process (webrtc.go), used instead of filter while it is
@@ -246,6 +250,11 @@ type canceller struct {
 	// frame without heap allocation.
 	diagMu sync.Mutex
 	diag   nearDiag
+
+	// chime is what lets a filter new to the room learn from a wake sound (chime_learn.go), and louder
+	// is what hands on the microphone while the filter makes things worse (louder.go).
+	chime  chimeLearn
+	louder louder
 
 	// hold counts down the samples still to filter after the loopback went quiet. Reader-only.
 	hold int
@@ -494,7 +503,7 @@ func (c *canceller) fitTaps(taps int) {
 	}
 	f.SetAdapting(c.adapting.Load())
 	c.filter.Store(&filterSlot{f})
-	f.SetAdapting(c.adapting.Load()) // a SetAdapting between the two lines above reached the old filter
+	c.chime.forget()
 	slog.Info("echo cancellation filter length", "from", old.Taps(), "to", taps)
 }
 
@@ -519,6 +528,7 @@ func (c *canceller) resetStats() {
 	c.winCount = 0
 	c.leak = 0
 	c.leakSet = false
+	c.louder = louder{}
 	floor := max(c.roomFloor, c.levels().minFloorMS)
 	c.diagMu.Lock()
 	c.diag = nearDiag{roomFloor: floor, failed: "idle"}
@@ -592,8 +602,14 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 		// local room noise floor on the same fixed microphone path.
 		c.updateFloor(meanSquare(mic))
 		if c.active.Swap(false) {
-			slog.Info("echo cancellation idle",
-				"best_db", float64(c.best.Load())/1000, "last_db", float64(c.erle.Load())/1000)
+			attrs := []any{"best_db", float64(c.best.Load()) / 1000, "last_db", float64(c.erle.Load()) / 1000}
+			if c.louder.frames > 0 { // how long the microphone was handed on in the filter's place
+				attrs = append(attrs, "passed_ms", int64(c.louder.frames)*FrameSamples*1000/Rate)
+			}
+			if c.who != "" {
+				attrs = append(attrs, "for", c.who)
+			}
+			slog.Info("echo cancellation idle", attrs...)
 			c.resetStats()
 		}
 		return nil
@@ -605,9 +621,16 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 		if c.engine == "builtin" {
 			attrs = append(attrs, "taps", c.filter.Load().Taps()) // WebRTC's canceller has its own
 		}
+		if c.who != "" {
+			attrs = append(attrs, "for", c.who)
+		}
 		slog.Info("echo cancellation running", attrs...)
 	}
 
+	// The only place a running filter is told whether to learn: SetAdapting only says what is wanted.
+	if f, on := c.filter.Load(), c.adapting.Load() || c.chime.now(monoNS(c.clock())); f.Adapting() != on {
+		f.SetAdapting(on)
+	}
 	out, erleDB, err := c.process(mic, c.ref)
 	if err != nil {
 		slog.Error("echo cancellation failed", "err", err)
@@ -618,7 +641,9 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 	if erle > c.best.Load() {
 		c.best.Store(erle)
 	}
-	c.noteNear(mic, out, c.ref, erleDB)
+	if c.who == "" { // only the main one is asked for a voice near the device (NearOverEcho)
+		c.noteNear(mic, out, c.ref, erleDB)
+	}
 
 	// The engines hand back a buffer of their own that the next block overwrites, and the caller runs
 	// the denoiser and the leveler over what this returns, so the block is moved somewhere they may
@@ -629,6 +654,10 @@ func (c *canceller) apply(raw []byte, mic []int16) []int16 {
 	}
 	c.mono = c.mono[:len(out)]
 	copy(c.mono, out)
+	if c.ext == nil {
+		c.chime.note(monoNS(c.clock()), c.ref, erleDB)
+		c.louder.fix(mic, c.mono)
+	}
 	return c.mono
 }
 
@@ -1097,6 +1126,9 @@ func (s *Source) SetCanceling(on bool) {
 		s.cancel.hold = 0
 		s.cancel.resetStats()
 	}
+	if !on && s.command != nil {
+		s.command.rest()
+	}
 }
 
 // SetCancelEngine chooses which canceller runs — "builtin" or "webrtc" — and reports what it
@@ -1126,9 +1158,13 @@ func (s *Source) CancelEngine() string {
 // reference for from an echo it predicted badly, so it treats the voice as its own error and fits itself
 // to it — at exactly the moment canceling matters. What it already learned stays correct: the room did
 // not change because somebody spoke.
+//
+// It takes hold with the next frame that has something playing (apply).
 func (s *Source) SetAdapting(on bool) {
 	if s.cancel != nil {
 		s.cancel.adapting.Store(on)
-		s.cancel.filter.Load().SetAdapting(on)
+	}
+	if s.command != nil {
+		s.command.cancel.adapting.Store(on)
 	}
 }

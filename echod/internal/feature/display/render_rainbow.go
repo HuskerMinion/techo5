@@ -4,6 +4,7 @@ package display
 
 import (
 	"image"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/rainbow"
 )
@@ -87,12 +88,13 @@ func rainbowKeyOf(s scene) (rainbowPageKey, bool) {
 func (r *renderer) rainbowKept(s scene) bool {
 	k, quiet := rainbowKeyOf(s)
 	r.rainbowReused = false // the frame's answer, whether or not the page is kept
-	if !quiet || !r.rainbowPageOK || k != r.rainbowKey || !r.rainbow.Active() || r.rainbowPage == nil || r.rainbowPage.Rect != r.dst.Rect {
+	if !quiet || r.picSky.running() || !r.rainbowPageOK || k != r.rainbowKey || !r.rainbow.Active() || r.rainbowPage == nil || r.rainbowPage.Rect != r.dst.Rect {
 		return false
 	}
 	copy(r.dst.Pix, r.rainbowPage.Pix)
 	r.marked, r.footAt, r.lcarsDrawn = r.rainbowDrew.marked, r.rainbowDrew.footAt, r.rainbowDrew.lcars
 	r.rainbowReused = true
+	r.picSky.stay(s.now)
 	return true
 }
 
@@ -106,9 +108,10 @@ type rainbowDrew struct {
 func (r *renderer) rainbowTurn(s scene) {
 	k, quiet := rainbowKeyOf(s)
 	if !r.rainbowReused && r.rainbow.Active() {
-		if !quiet {
+		if !quiet || r.picSky.running() {
 			// Nothing is kept of a page a card, a strip, the light before an alarm or a skip answer is
-			// over: the copy would outlive what was laid over it (rainbowKeyOf).
+			// over: the copy would outlive what was laid over it (rainbowKeyOf). Nor of one with a
+			// picture fading, which would stand half way.
 			r.rainbowPageOK = false
 		} else {
 			// The page as drawn, to put back while it stays the same (rainbowKept).
@@ -127,5 +130,22 @@ func (r *renderer) rainbowTurn(s scene) {
 	r.setCaptionsAt(at)
 	if !r.rainbow.Busy() && !r.rainbow.Active() {
 		r.rainbowPageOK = false
+	}
+}
+
+// running is whether a card has a fade under way, also before the frame being drawn has come to the page.
+func (w *picWeather) running() bool {
+	for _, f := range w.fades {
+		if f.to != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// stay keeps what the cards showed over a frame that put the page back as it was rather than draw it.
+func (w *picWeather) stay(now time.Time) {
+	for _, f := range w.fades {
+		f.used, f.seen = true, now
 	}
 }

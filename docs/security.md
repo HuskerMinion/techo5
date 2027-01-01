@@ -12,7 +12,7 @@ writes against the 35 MB/day baseline).
   `techo5-video`, `techo5-dns`, `avahi`, `messagebus`, and isolated add-on UIDs), and unintentional
   eMMC flash wear across kernel upgrades.
 - **Out of scope (physical access):** Echo devices keep Amazon's boot chain unlocked via `kaeru` (or
-  `lk2nd` on the ThinkSmart View) so owners never risk relocking a unit by flashing bootloader
+  `lk2nd` on the ThinkSmart View and the Smart Display 8) so owners never risk relocking a unit by flashing bootloader
   partitions (`docs/mainline-plan.md` Rule 1). Someone holding the physical device with a USB cable
   can boot recovery or reflash it, as today.
 
@@ -36,8 +36,8 @@ writes against the 35 MB/day baseline).
   - **Trial settle-gate scope:** `boot.sh` enforces `--settle-gate --require-mainline` **only** when
     running a mainline (`>= 6.x`) trial kernel or slot that ships a board baseline JSON under
     `/usr/share/techo5/security/baseline*.json` (or when `TRIAL_NEEDS_SECURITY_CHECK=1` is set). On
-    today's `3.18`/`4.4`/`4.9` vendor kernels and existing unbaselined `athena`, `skylight`, and
-    `thinksmart` builds, `security-check` only reports in diagnostics and Home Assistant and never
+    today's `3.18`/`4.4`/`4.9` vendor kernels and existing unbaselined `athena`, `skylight`,
+    `thinksmart` and `amber` builds, `security-check` only reports in diagnostics and Home Assistant and never
     blocks trial settle or `techo5 tools kernel apply`.
 - **Planned as each mainline board and release stage lands:**
   - **Per-board Kconfig baselines:** merging `kernel/configs/hardening.config` +

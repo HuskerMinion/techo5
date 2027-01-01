@@ -159,6 +159,10 @@ OURS = [
 CHECKERS_REVISIONS = ["arch/arm64/boot/dts/mediatek/mt8163-amazon-checkers-%s.dts" % r
                       for r in ("proto", "hvt", "evt", "dvt")]
 
+# Asked of crown only, for the same reason.
+CROWN_REVISIONS = ["arch/arm64/boot/dts/mediatek/mt8163-amazon-crown-%s.dts" % r
+                   for r in ("proto", "evt", "evt-1.1", "dvt")]
+
 # Every trial build patches this file in; a release tree never has it.
 TRIAL_FILE = "drivers/soc/mediatek/techo5-pin-report.c"
 
@@ -248,7 +252,7 @@ def check(source, img, config=None, baseline=None, trial=False):
                 errors.append("%s: the source of a trial build, never to be released" % name)
             if m.isfile() and BUILT.search(rest):
                 errors.append("build output: %s" % name)
-            if m.isfile() and (rest in MARKERS or rest in OURS or rest in ROOK_REVISIONS or rest in CHECKERS_REVISIONS or rest in (CONFIG, BUILD_ID, "Makefile")):
+            if m.isfile() and (rest in MARKERS or rest in OURS or rest in ROOK_REVISIONS or rest in CHECKERS_REVISIONS or rest in CROWN_REVISIONS or rest in (CONFIG, BUILD_ID, "Makefile")):
                 found[rest] = t.extractfile(m).read()
 
     if top is None:
@@ -305,6 +309,8 @@ def check(source, img, config=None, baseline=None, trial=False):
             bdata = baseline
         if bdata.get("board") == "checkers":
             errors.extend("%s is missing" % path for path in CHECKERS_REVISIONS if path not in found)
+        if bdata.get("board") == "crown":
+            errors.extend("%s is missing" % path for path in CROWN_REVISIONS if path not in found)
         if bdata.get("board") == "rook":
             for path in ROOK_REVISIONS:
                 if path not in found:

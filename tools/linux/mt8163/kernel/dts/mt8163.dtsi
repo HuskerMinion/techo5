@@ -25,6 +25,7 @@
 #include <dt-bindings/clock/mediatek,mt8163-mmsys.h>
 #include <dt-bindings/clock/mediatek,mt8163-topckgen.h>
 #include <dt-bindings/clock/mediatek,mt8163-vdecsys.h>
+#include <dt-bindings/clock/mediatek,mt8163-vencsys.h>
 #include <dt-bindings/gce/mediatek,mt8163-gce.h>
 #include <dt-bindings/memory/mt8163-larb-port.h>
 #include <dt-bindings/pinctrl/mt8163-pinfunc.h>
@@ -1092,6 +1093,58 @@
 				 <&iommu M4U_PORT_HW_VDEC_PRED_WR_EXT>,
 				 <&iommu M4U_PORT_HW_VDEC_PPWRAP_EXT>;
 			power-domains = <&spm MT8163_POWER_DOMAIN_VDEC>;
+			status = "disabled";
+		};
+
+		vencsys: clock-controller@17000000 {
+			compatible = "mediatek,mt8163-vencsys", "syscon";
+			reg = <0 0x17000000 0 0x1000>;
+			#clock-cells = <1>;
+			power-domains = <&spm MT8163_POWER_DOMAIN_VENC>;
+			status = "disabled";
+		};
+
+		larb3: larb@17001000 {
+			compatible = "mediatek,mt8163-smi-larb";
+			reg = <0 0x17001000 0 0x1000>;
+			interrupts = <GIC_SPI 207 IRQ_TYPE_LEVEL_LOW>;
+			mediatek,smi = <&smi_common>;
+			mediatek,larb-id = <3>;
+			clocks = <&vencsys CLK_VENC_CKE1>,
+				 <&vencsys CLK_VENC_CKE0>;
+			clock-names = "apb", "smi";
+			power-domains = <&spm MT8163_POWER_DOMAIN_VENC>;
+			status = "disabled";
+		};
+
+		venc: video-codec@17002000 {
+			compatible = "mediatek,mt8163-vcodec-enc";
+			reg = <0 0x17002000 0 0x1000>;
+			interrupts = <GIC_SPI 206 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&vencsys CLK_VENC_CKE1>;
+			clock-names = "venc";
+			iommus = <&iommu M4U_PORT_VENC_RCPU>,
+				 <&iommu M4U_PORT_VENC_REC>,
+				 <&iommu M4U_PORT_VENC_BSDMA>,
+				 <&iommu M4U_PORT_VENC_SV_COMV>,
+				 <&iommu M4U_PORT_VENC_RD_COMV>,
+				 <&iommu M4U_PORT_VENC_CUR_LUMA>,
+				 <&iommu M4U_PORT_VENC_CUR_CHROMA>,
+				 <&iommu M4U_PORT_VENC_REF_LUMA>,
+				 <&iommu M4U_PORT_VENC_REF_CHROMA>;
+			power-domains = <&spm MT8163_POWER_DOMAIN_VENC>;
+			status = "disabled";
+		};
+
+		jpgenc: jpgenc@17003000 {
+			compatible = "mediatek,mt8163-jpgenc", "mediatek,mtk-jpgenc";
+			reg = <0 0x17003000 0 0x1000>;
+			interrupts = <GIC_SPI 208 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&vencsys CLK_VENC_CKE2>;
+			clock-names = "jpgenc";
+			iommus = <&iommu M4U_PORT_JPGENC_RDMA>,
+				 <&iommu M4U_PORT_JPGENC_BSDMA>;
+			power-domains = <&spm MT8163_POWER_DOMAIN_VENC>;
 			status = "disabled";
 		};
 	};

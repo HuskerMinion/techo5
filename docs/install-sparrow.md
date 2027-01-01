@@ -172,13 +172,14 @@ sudo apt install gcc-9-aarch64-linux-gnu bc bison flex python3
 tools/linux/sparrow/build-bt-modules.sh
 ```
 
-The build then picks it up from `build/sparrow-bt-modules`. Without it the clock runs without Bluetooth. A
+It builds one set of modules for each of Lenovo's two known kernels, from Dec 2020 and Oct 2021. The clock picks
+its own at every start. The build then picks them up from `build/sparrow-bt-modules`. Without them the clock runs without Bluetooth. A
 clock installed by an older copy of the installer lacks a driver too, and needs
 [installing again](#installing-again).
 
-If a phone pairs and drops after a second, turn off **Bluetooth Secure Connections**, forget the clock on the
-phone and pair again. [Setup](setup.md) has more. A Galaxy Z Flip7 did that once here and stayed connected
-with it off.
+Bluetooth Secure Connections is always off on the clock, and there is no switch for it. With it on, a Pixel and
+a Galaxy phone both paired and dropped right away. If you paired a phone before this change and it won't stay
+connected, forget the clock on the phone and pair again.
 
 ## Other ways to install
 

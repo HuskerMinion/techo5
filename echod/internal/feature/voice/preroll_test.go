@@ -8,6 +8,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/endpoint"
 )
 
@@ -196,6 +197,178 @@ func TestAConfirmedWakeReachesBackToTheScore(t *testing.T) {
 		if got := historyFor(0, false, true, 0, time.Minute); got != mic.Held {
 			t.Errorf("tone %v, scored a minute ago: history %v, want at most %v", tone, got, mic.Held)
 		}
+	}
+}
+
+// A faint wake Home Assistant confirmed starts where the engine said the word ended, with or without a wake
+// sound, and not a fixed 250 ms before the wake was heard, which lost the first word of a request said in
+// one breath (#1444). With no end known, or one less than 250 ms before, it keeps the 250 ms: it never
+// starts later than that.
+func TestAConfirmedFaintWakeStartsAtTheWordsEnd(t *testing.T) {
+	const window, asked = 200 * time.Millisecond, 700 * time.Millisecond
+	for _, tone := range []config.Tone{config.ToneNone, config.ToneHA} {
+		for _, l := range []struct {
+			name  string
+			ago   time.Duration // how long before the wake was heard the word ended, zero for not known
+			again bool          // the word said again before Home Assistant answers, with an end of its own
+			want  time.Duration
+		}{
+			{"reported late", 450 * time.Millisecond, false, window + asked + 450*time.Millisecond + wordEndMargin},
+			{"reported quickly", 60 * time.Millisecond, false, window + asked + mic.History},
+			{"end not known", 0, false, window + asked + mic.History},
+			{"said again", 450 * time.Millisecond, true, window + asked + 450*time.Millisecond + wordEndMargin},
+			{"said again, first end not known", 0, true, window + asked + mic.History},
+		} {
+			t.Run(string(tone)+" "+l.name, func(t *testing.T) {
+				w := faintWatcher(t, 8)
+				_ = config.Set().Wake(0).Tone(tone)
+				_ = config.Set().Microphone().Cancel(true)
+				heard := w.at
+				var ended time.Time
+				if l.ago > 0 {
+					ended = heard.Add(-l.ago)
+				}
+				w.wakeCrossed(0, 1, 0.97, heard, ended)
+				w.at = heard.Add(window)
+				w.handle(event{kind: evFaint, slot: 0, at: heard, then: func() { t.Error("opened without asking") }})
+				took := make(chan time.Duration, 4)
+				w.listen = func(_ string, d time.Duration) (<-chan []int16, []int16, func()) {
+					took <- d
+					ch := make(chan []int16)
+					close(ch)
+					return ch, nil, func() {}
+				}
+				w.at = w.at.Add(asked)
+				if l.again {
+					w.wakeCrossed(0, 1, 0.97, w.at.Add(-100*time.Millisecond), w.at.Add(-150*time.Millisecond))
+				}
+				w.handle(event{kind: evWakeEnd})
+				select {
+				case got := <-took:
+					if w.phase != phaseListening || got != l.want {
+						t.Errorf("phase %s, history taken %v, want %v", w.phase, got, l.want)
+					}
+				case <-time.After(5 * time.Second):
+					t.Error("the turn took no audio")
+				}
+			})
+		}
+	}
+}
+
+// A wake word said over this device's own reply opens its turn only once that run has closed. What was said
+// meanwhile is kept, with or without a wake sound: "Alexa, stop" in one breath lost its "stop" (#1462).
+func TestAWakeOverAReplyKeepsWhatWasSaidWhileTheRunClosed(t *testing.T) {
+	const closing, ago = 600 * time.Millisecond, 150 * time.Millisecond
+	for _, l := range []struct {
+		name    string
+		tone    config.Tone
+		preroll bool
+		ended   bool
+		want    time.Duration
+	}{
+		{"no sound, end known", config.ToneNone, false, true, closing + ago + wordEndMargin},
+		{"no sound, end not known", config.ToneNone, false, false, closing + mic.History},
+		{"sound, end known", config.ToneHA, false, true, closing + ago + wordEndMargin},
+		{"sound, end not known", config.ToneHA, false, false, closing},
+		{"sound with the pre-roll on, end known", config.ToneHA, true, true, closing + ago + wordEndMargin},
+		{"sound with the pre-roll on, end not known", config.ToneHA, true, false, closing + mic.History},
+	} {
+		t.Run(l.name, func(t *testing.T) {
+			r := newWakeRig(t, "Home Assistant 2026.5.3")
+			_ = config.Set().Wake(0).Tone(l.tone)
+			_ = config.Set().Microphone().PrerollWithSound(l.preroll)
+			_ = config.Set().Microphone().Cancel(true)
+			r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
+			r.drain()
+			r.think()
+			r.enter(phaseReplying)
+
+			var took []time.Duration
+			listen := r.listen
+			r.listen = func(name string, d time.Duration) (<-chan []int16, []int16, func()) {
+				took = append(took, d)
+				return listen(name, d)
+			}
+			heard := r.at
+			var ended time.Time
+			if l.ended {
+				ended = heard.Add(-ago)
+			}
+			r.wakeCrossed(0, 1, 0.97, heard, ended)
+			r.handle(event{kind: evStart, slot: 0, woke: true, at: heard})
+			if r.phase != phaseIdle || r.pending == nil {
+				t.Fatalf("phase %s, pending %v: the turn did not wait for the old run", r.phase, r.pending)
+			}
+			r.mu.Lock()
+			r.at = r.at.Add(closing)
+			r.mu.Unlock()
+			r.handle(event{kind: evRunEnd})
+			r.drain()
+			if r.phase != phaseListening || len(took) != 1 || took[0] != l.want {
+				t.Errorf("phase %s, history taken %v, want one of %v", r.phase, took, l.want)
+			}
+		})
+	}
+	if got := overTurnHistory(0, false, time.Minute, 0); got != mic.Held {
+		t.Errorf("heard a minute ago: %v, want %v", got, mic.Held)
+	}
+}
+
+// Where the canceller cannot take the cut reply out of the microphones, a wake over it reaches back only to
+// where the reply was over in the room, and never less than a turn that opens at once does (#1462).
+func TestAWakeOverAReplyLeavesAnUncanceledReplyOut(t *testing.T) {
+	const ago = 150 * time.Millisecond
+	for _, l := range []struct {
+		name           string
+		tone           config.Tone
+		cancel, sink   bool
+		ended          bool
+		closing        time.Duration
+		least, clearOf time.Duration
+	}{
+		{"no canceller, no sound, end not known", config.ToneNone, false, false, false, 600 * time.Millisecond, mic.History, speaker.HardwareTail},
+		{"no canceller, sound: no longer reach", config.ToneHA, false, false, true, 600 * time.Millisecond, mic.History, time.Hour},
+		{"bluetooth, sound", config.ToneHA, true, true, true, 740 * time.Millisecond, mic.History, speaker.HardwareTail + followUpSinkLag},
+		{"bluetooth, sound, closed at once", config.ToneHA, true, true, true, 100 * time.Millisecond, 100 * time.Millisecond, speaker.HardwareTail + followUpSinkLag},
+	} {
+		t.Run(l.name, func(t *testing.T) {
+			r := newWakeRig(t, "Home Assistant 2026.5.3")
+			_ = config.Set().Wake(0).Tone(l.tone)
+			_ = config.Set().Microphone().Cancel(l.cancel)
+			r.speaker = speaker.Get()
+			if l.sink {
+				r.speaker.SetSink(noopSink{}, "bt-speaker", speaker.Rate, speaker.Channels)
+				t.Cleanup(func() { r.speaker.SetSink(nil, "", 0, 0) })
+			}
+			r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
+			r.drain()
+			r.think()
+			r.enter(phaseReplying)
+			var took []time.Duration
+			listen := r.listen
+			r.listen = func(name string, d time.Duration) (<-chan []int16, []int16, func()) {
+				took = append(took, d)
+				return listen(name, d)
+			}
+			heard := r.at
+			var ended time.Time
+			if l.ended {
+				ended = heard.Add(-ago)
+			}
+			r.wakeCrossed(0, 1, 0.97, heard, ended)
+			r.handle(event{kind: evStart, slot: 0, woke: true, at: heard})
+			r.mu.Lock()
+			r.at = r.at.Add(l.closing)
+			r.mu.Unlock()
+			r.handle(event{kind: evRunEnd})
+			r.drain()
+			out := max(l.clearOf, r.speakerLatency()+l.clearOf-speaker.HardwareTail)
+			want := max(l.least, l.closing-out-captureLag)
+			if r.phase != phaseListening || len(took) != 1 || took[0] != want {
+				t.Errorf("phase %s, history taken %v, want one of %v", r.phase, took, want)
+			}
+		})
 	}
 }
 

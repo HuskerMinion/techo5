@@ -138,6 +138,62 @@ func TestAPauseTheSenderDoesNotTakeStopsTheTrack(t *testing.T) {
 	waitUntil(t, "the track to stop", func() bool { return p.Receiving() == "" })
 }
 
+// A sender that cannot be asked, of a track that waits all the same (WaitUntaken), plays on: the track
+// stays here paused, what comes is read and goes unheard, the sender going on after a skip does not play
+// it here, and a play here or the sender starting afresh does.
+func TestAPauseTheSenderCannotTakeCanBePlayedAgain(t *testing.T) {
+	const name = "AirPlay (2, in a group)"
+	WaitUntaken(name)
+	t.Cleanup(func() { waitUntaken.Delete(name) })
+	snd := newSender(t, name, false)
+	s := NewStream(speaker.NewDriver(speaker.New()), speaker.New(), func() {}, func(string) {})
+	p := &Player{stream: s}
+	src := newQuietSrc()
+	s.PlayPCM(name, src, speaker.Rate, 2)
+	<-src.reads
+	untaken := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.untaken
+	}
+	paused := func() bool { _, paused := s.Playing(); return paused }
+
+	p.Pause()
+	snd.next(t)
+	waitUntil(t, "the pause to be known as not taken", untaken)
+	if !paused() || p.Receiving() != name {
+		t.Fatal("the track was not left paused")
+	}
+	p.ReceiverPaused(name, false)
+	if !paused() {
+		t.Fatal("the sender going on after a skip played the track here")
+	}
+	p.Resume()
+	snd.next(t)
+	if paused() || untaken() || p.Receiving() != name {
+		t.Fatal("a play here did not bring the track back")
+	}
+
+	p.Pause()
+	snd.next(t)
+	waitUntil(t, "the second pause to be known as not taken", untaken)
+	p.ReceiverStarts("another")
+	if !paused() {
+		t.Fatal("another receiver's start played the track")
+	}
+	p.ReceiverStarts(name)
+	if paused() {
+		t.Fatal("the sender starting afresh did not play the track")
+	}
+
+	// The sender stopping ends it, so that what it sends next is a track that plays.
+	p.Pause()
+	snd.next(t)
+	waitUntil(t, "the third pause to be known as not taken", untaken)
+	src.quiet <- struct{}{}
+	waitUntil(t, "the track to end on the quiet", func() bool { return p.Receiving() == "" })
+}
+
 // The sender pausing or playing again on its own is followed here, and not told back to it; a track
 // by another name is left alone.
 func TestASenderPausingOnItsOwnIsNotToldBack(t *testing.T) {
@@ -477,7 +533,8 @@ func (f *flowSrc) SetReadDeadline(time.Time) error { return nil }
 // A phone's track paused here goes on reading what the phone sends, and drops it, so a phone playing
 // again does not overflow bluez-alsa before the track plays on. An AirPlay track paused with its sender
 // is read on too, so what the receiver wrote before the sender paused is not left to play first on the
-// resume. Held up by a reply, or paused with no sender to tell, an AirPlay or DLNA track waits unread.
+// resume. Line in is live too. Held up by a reply, or paused with no sender to tell, an AirPlay or DLNA
+// track waits unread.
 func TestAPausedPhoneIsReadOn(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -485,6 +542,8 @@ func TestAPausedPhoneIsReadOn(t *testing.T) {
 		readsOn       bool
 	}{
 		{name: BluetoothPrefix + "Phone (read on)", told: true, readsOn: true},
+		{name: LineInName, readsOn: true},
+		{name: LineInName, byReply: true, readsOn: true},
 		{name: "AirPlay (paused, read on)", told: true, readsOn: true},
 		{name: "AirPlay (under a reply, left unread)", told: true, byReply: true},
 		{name: "DLNA (paused, no sender to tell, left unread)"},

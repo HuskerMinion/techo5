@@ -335,7 +335,10 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 	// per-add-on EndSample watermark before entering the command-word contest so a losing concurrent
 	// report cannot leave a held wake in contest or replay an accepted sample across slots.
 	d.addonMu.Lock()
-	still := d.addonSlots[slotIdx] != nil && d.addonSlots[slotIdx].ID == globalID && d.addonSlots[slotIdx].Addon == addonID
+	// An add-on never opens a turn that an add-on answers. The settings refuse the pair, but the slot's word and
+	// who answers it change one after the other, and a report may come in between.
+	own := config.Get().Wake.Slot(slotIdx).Talk != ""
+	still := !own && d.addonSlots[slotIdx] != nil && d.addonSlots[slotIdx].ID == globalID && d.addonSlots[slotIdx].Addon == addonID
 	prevHit := d.addonRefractory[slotIdx]
 	prevEnd, hadPrevEnd = d.addonLastEnd[addonID]
 	if still && !prevHit.IsZero() && now.Sub(prevHit) < Refractory {
@@ -354,6 +357,9 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 		d.addonLastEnd[addonID] = endSample
 	}
 	d.addonMu.Unlock()
+	if own {
+		return 0, "an add-on answers the wake word"
+	}
 	if !still {
 		return 0, "wake word is not selected in any slot"
 	}

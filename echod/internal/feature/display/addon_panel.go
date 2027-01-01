@@ -250,6 +250,7 @@ func (d *Display) takePanel(id string, uid uint32) (addonapi.PanelLease, error) 
 	d.addon.panel.resetEdgeLocked()
 	d.addon.panel.mu.Unlock()
 
+	startLoading(dev)
 	slog.Info("display: yielded panel to add-on", "addon", id, "kind", info.Kind, "device", info.Device, "inputs", len(info.Inputs))
 	return addonapi.PanelLease{
 		Kind:       info.Kind,

@@ -328,6 +328,9 @@ var pinnedRook49 = map[string]string{
 // own is known by the sum its 6.18 installer recorded (unit49File).
 var pinnedCheckers49 = map[string]string{}
 
+// pinnedCrown49 are the same of 1st gen Show 8s: none, for the same reason.
+var pinnedCrown49 = map[string]string{}
+
 // cronosMayOverwrite says whether a cronos boot partition holds something a kernel may be written
 // over (Paths.mayOverwrite for Cronos).
 func cronosMayOverwrite(part []byte) error { return Paths{Board: Cronos}.mayOverwrite(part) }
@@ -441,12 +444,13 @@ func onlyNames(im *image, own string) bool {
 	return found
 }
 
-// cronos618Boot, rookBoot and checkers618Boot are whether im is TECHO5's 6.18 kernel for the 2nd gen
-// Show 5, the Echo Spot and the 1st gen Show 5: cronosBoot's header and command line, and appended
+// cronos618Boot, rookBoot, checkers618Boot and crown618Boot are whether im is TECHO5's 6.18 kernel for
+// the 2nd gen Show 5, the Echo Spot, the 1st gen Show 5 and the 1st gen Show 8: cronosBoot's header and command line, and appended
 // device trees naming that board and no other.
 func cronos618Boot(im *image) bool   { return cronosBoot(im) && onlyNames(im, "amazon,cronos") }
 func rookBoot(im *image) bool        { return cronosBoot(im) && onlyNames(im, "amazon,rook") }
 func checkers618Boot(im *image) bool { return cronosBoot(im) && onlyNames(im, "amazon,checkers") }
+func crown618Boot(im *image) bool    { return cronosBoot(im) && onlyNames(im, "amazon,crown") }
 
 const fdtMagic = 0xd00dfeed
 

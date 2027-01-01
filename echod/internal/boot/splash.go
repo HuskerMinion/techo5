@@ -23,6 +23,9 @@ func walkFor() time.Duration {
 	return waitWalk
 }
 
+// Some boards can pair a phone before Home Assistant connects.
+var watchPhonePairing func(stop context.CancelFunc) func()
+
 // startSplash runs the boot animation and lets go of the ring once the device can actually answer.
 //
 // Not a service: it finishes, and nothing waits on it or restarts it. It holds the boot claim, which
@@ -37,6 +40,13 @@ func startSplash(ctx context.Context, leds *led.Driver, ready, setup func() bool
 		return
 	}
 	safe.Go("splash", func() {
+		if watchPhonePairing != nil {
+			wait, stop := context.WithCancel(ctx)
+			defer stop()
+			unsubscribe := watchPhonePairing(stop)
+			defer unsubscribe()
+			ctx = wait
+		}
 		claim := leds.Claim(led.PriorityBoot)
 		defer claim.Release()
 

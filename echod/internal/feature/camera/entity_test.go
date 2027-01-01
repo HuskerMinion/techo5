@@ -5,8 +5,12 @@ package camera
 import (
 	"bytes"
 	"image/jpeg"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/ygelfand/go-esphome-device/api"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/camera"
 )
@@ -116,5 +120,53 @@ func TestNumberedPicturesDiffer(t *testing.T) {
 	}
 	if len(numbered(nil, 1)) != 0 {
 		t.Error("something of nothing")
+	}
+}
+
+// joined is a connection whose other end joins the chunks as Home Assistant does: by the key alone, a picture
+// being all there was up to one marked done.
+type joined struct {
+	mu       sync.Mutex
+	buf      []byte
+	pictures [][]byte
+}
+
+func (j *joined) Send(m proto.Message) error {
+	r := m.(*api.CameraImageResponse)
+	j.mu.Lock()
+	j.buf = append(j.buf, r.GetData()...)
+	if r.GetDone() {
+		j.pictures, j.buf = append(j.pictures, j.buf), nil
+	}
+	j.mu.Unlock()
+	time.Sleep(50 * time.Microsecond) // the network: another picture's sender gets to run
+	return nil
+}
+
+// A still and a stream's frames sent to one connection at the same time each arrive whole.
+func TestPicturesToOneConnectionDoNotMix(t *testing.T) {
+	still, frame := bytes.Repeat([]byte{'s'}, 40*chunk+7), bytes.Repeat([]byte{'f'}, 10*chunk+3)
+	j := &joined{}
+	var wg sync.WaitGroup
+	for _, p := range [][]byte{still, frame} {
+		wg.Go(func() {
+			for range 5 {
+				if err := send(j, p); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if len(j.pictures) != 10 {
+		t.Errorf("%d pictures arrived, want 10", len(j.pictures))
+	}
+	for i, p := range j.pictures {
+		if !bytes.Equal(p, still) && !bytes.Equal(p, frame) {
+			t.Errorf("picture %d is not one of those sent: %d bytes, %d of the still's", i, len(p), bytes.Count(p, []byte{'s'}))
+		}
+	}
+	if len(turns.of) != 0 {
+		t.Errorf("%d connections kept after their pictures", len(turns.of))
 	}
 }

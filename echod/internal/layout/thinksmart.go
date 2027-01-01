@@ -31,6 +31,8 @@ func defaultName(board string) string {
 		return "ThinkSmart View"
 	case boardSparrow:
 		return "Smart Clock"
+	case boardAmber:
+		return "Smart Display"
 	}
 	return "Echo Show"
 }

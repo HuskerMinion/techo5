@@ -19,10 +19,10 @@ var ErrStreamCaps = errors.New("serve: a capability of this grant needs a folder
 
 // capsNeedFolder are the capabilities whose paths join a second socket onto the add-on's folder —
 // the panel's seat and audio sockets (panel.go), the video stream's (videostream.go), the mic's
-// (mic.go) and the library's (library.go) — so Open makes those listeners for. A stream carries the
+// (mic.go), a live voice turn's (talk.go) and the library's (library.go) — so Open makes those listeners for. A stream carries the
 // API frames and nothing else, so ServePipe refuses a grant that has one of these until the wasm
 // host offers those paths.
-var capsNeedFolder = []string{addonapi.CapPanel, addonapi.CapAudioPlay, addonapi.CapVideoStream, addonapi.CapMicListen, addonapi.CapLibraryRead}
+var capsNeedFolder = []string{addonapi.CapPanel, addonapi.CapAudioPlay, addonapi.CapVideoStream, addonapi.CapMicListen, addonapi.CapTalk, addonapi.CapLibraryRead}
 
 // streamGrantErr is what ServePipe answers a grant it cannot carry over a stream, or nil.
 func streamGrantErr(g Grant) error {

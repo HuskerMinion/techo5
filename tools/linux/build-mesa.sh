@@ -18,6 +18,10 @@
 # filesystem (/usr/lib; mkrootfs.sh's inputs/techo5-mesa.tar.gz). At run time they need libdrm,
 # expat, zlib, zstd-libs, libstdc++ and libgcc from Alpine (mkrootfs.sh adds them with the tarball).
 #
+# tools/linux/patches/mesa/fixes goes into every build: Mesa's own fixes that VERSION does not have yet. Take
+# out what a newer VERSION has. Now it is the memory a picture outgrows when its width is no multiple of 64,
+# which ended the GPU helper after 8 frames of a 720x540 video (#1364; Mesa's !43893).
+#
 # --kbase applies tools/linux/patches/mesa: panfrost on Arm's own kernel driver, kbase (/dev/mali0),
 # which is what the 1st gen Show 5's vendor kernel has for its Mali-T720, with no DRM at all. The
 # output is then bin/techo5-mesa-<arch>-kbase.tar.gz, so that it is never taken for the other: the
@@ -64,12 +68,10 @@ docker run --rm --platform "$PLATFORM" -e VERSION="$VERSION" -e SHA512="$SHA512"
 	echo "$SHA512  mesa-$VERSION.tar.xz" | sha512sum -c -
 	tar -xJf "mesa-$VERSION.tar.xz"
 	cd "mesa-$VERSION"
-	if [ -n "$KBASE" ]; then
-		for p in /patches/*.patch; do
-			echo "patch: $(basename "$p")"
-			patch -p1 -s < "$p"
-		done
-	fi
+	for p in /patches/fixes/*.patch ${KBASE:+/patches/*.patch}; do
+		echo "patch: $(basename "$p")"
+		patch -p1 -s < "$p"
+	done
 	CROSS_FILE= STRIP=strip
 	if [ -n "$CROSS" ]; then
 		# The compiler, and what it links against: Alpine armv7 packages unpacked under /sysroot.

@@ -7,15 +7,21 @@ The unlock check before the flash (#168) and what the wait for the rescue consol
 the unit is (#166), with adb and fastboot stood in for.
 """
 import contextlib
+import errno
 import hashlib
+import http.client
 import importlib.util
 import io
 import os
+import socket
+import ssl
 import sys
 import tempfile
 import time
 import types
 import unittest
+import urllib.error
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location('install_show', os.path.join(HERE, 'install-show.py'))
@@ -385,6 +391,108 @@ class DownloadChecked(unittest.TestCase):
         with self.assertRaises(lib.Fail) as e:
             self.fetch_with([b'cut', b'cut'], b'whole image')
         self.assertIn('3 bytes arrived', str(e.exception))
+
+
+class TrustedRoots(unittest.TestCase):
+    """GitHub's certificate passes beside an expired copy of its root (techo5-dot#215)."""
+
+    # SHA-256 of ISRG Root X1 and X2, from letsencrypt.org/certificates.
+    ROOTS = {'96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6',
+             '69729b8e15a86efc177a57afb7171dfc64add28c2fca8cf1507e34453ccb1470'}
+
+    def test_downloads_trust_the_good_roots_and_still_check(self):
+        with mock.patch.object(lib.ssl, 'create_default_context', lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)):
+            context = lib._trust()  # a computer with no certificates of its own
+        self.assertEqual({hashlib.sha256(c).hexdigest() for c in context.get_ca_certs(binary_form=True)}, self.ROOTS)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
+    def test_a_download_uses_them(self):
+        with mock.patch.object(lib.urllib.request, 'urlopen') as urlopen:
+            lib._open('https://example.com/x')
+        self.assertEqual(urlopen.call_args.kwargs['context'].verify_mode, ssl.CERT_REQUIRED)
+        self.assertGreaterEqual(len(urlopen.call_args.kwargs['context'].get_ca_certs()), 2)
+
+
+class DownloadRetries(unittest.TestCase):
+    """A download that fails on the way is tried again, then ends with a plain message."""
+
+    URL = 'https://example.invalid/model.tflite'
+
+    def setUp(self):
+        self.asked, self.waited = 0, []
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.out = os.path.join(self.dir.name, 'model.tflite')
+
+    def serve(self, answers, call):
+        """call() with each answer served in turn, the last one for good: bytes, or an error to raise."""
+        def answer(url):
+            a = answers[min(self.asked, len(answers) - 1)]
+            self.asked += 1
+            if isinstance(a, Exception):
+                raise a
+            return contextlib.closing(a if hasattr(a, 'read') else io.BytesIO(a))
+        with mock.patch.object(lib, '_open', answer), mock.patch.object(lib.time, 'sleep', self.waited.append), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return call()
+
+    def http(self, code):
+        e = urllib.error.HTTPError(self.URL, code, 'no', {}, io.BytesIO())
+        self.addCleanup(e.close)
+        return e
+
+    def checked(self):
+        lib.download_checked(self.URL, self.out, hashlib.sha256(b'model').hexdigest())
+
+    def test_a_passing_failure_is_tried_again(self):
+        for e in (self.http(503), self.http(429), TimeoutError('timed out'), socket.timeout('timed out'),
+                  ConnectionResetError('reset'), http.client.IncompleteRead(b'mo'),
+                  urllib.error.URLError(socket.gaierror('no name')),
+                  urllib.error.URLError(OSError(errno.ENETUNREACH, 'Network is unreachable')),
+                  urllib.error.URLError(OSError(errno.EHOSTUNREACH, 'No route to host'))):
+            with self.subTest(e=repr(e)):
+                self.asked, self.waited = 0, []
+                self.assertEqual(self.serve([e, b'model'], lambda: lib.fetch(self.URL)), b'model')
+                self.assertEqual((self.asked, self.waited), (2, [lib.DOWNLOAD_WAITS[0]]))
+
+    def test_a_busy_server_ends_with_a_plain_message(self):
+        for call in (lambda: lib.fetch(self.URL), lambda: lib.download(self.URL, self.out), self.checked):
+            self.asked, self.waited = 0, []
+            with self.assertRaises(lib.Fail) as e:
+                self.serve([self.http(503)], call)
+            self.assertIn('run this again', str(e.exception))
+            self.assertIn('503', str(e.exception))
+            self.assertEqual(e.exception.code, 503)
+            self.assertEqual(self.waited, list(lib.DOWNLOAD_WAITS))
+            self.assertEqual(self.asked, len(lib.DOWNLOAD_WAITS) + 1)
+            self.assertFalse(os.path.exists(self.out))
+
+    def test_a_missing_file_a_refused_certificate_or_a_wrong_address_is_not(self):
+        for e in (self.http(404), self.http(403), urllib.error.URLError(ssl.SSLCertVerificationError('refused')),
+                  urllib.error.URLError('unknown url type: htps')):
+            self.asked = 0
+            with self.assertRaises(type(e)):
+                self.serve([e], lambda: lib.fetch(self.URL))
+            self.assertEqual((self.asked, self.waited), (1, []))
+
+    def test_a_connection_that_drops_partway_starts_the_file_over(self):
+        class Drops(io.BytesIO):
+            def read(self, n=-1):
+                got = super().read(n)
+                if not got:
+                    raise ConnectionResetError('reset')
+                return got
+        self.serve([Drops(b'mod'), b'model'], self.checked)
+        with open(self.out, 'rb') as f:
+            self.assertEqual(f.read(), b'model')
+        self.assertEqual(self.asked, 2)
+
+    def test_a_full_disk_is_not_the_servers_fault(self):
+        with mock.patch.object(lib.shutil, 'copyfileobj', side_effect=OSError(28, 'No space left on device')):
+            with self.assertRaises(OSError):
+                self.serve([b'model'], lambda: lib.download(self.URL, self.out))
+        self.assertEqual((self.asked, self.waited), (1, []))
 
 
 class GiftInstall(unittest.TestCase):

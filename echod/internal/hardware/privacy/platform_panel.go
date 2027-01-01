@@ -44,5 +44,7 @@ func (noLED) Bright() (bool, error) { return true, nil }
 
 func platformLight() (LED, error) { return noLED{}, nil }
 
+func platformLightHasLevels() bool { return false }
+
 // A software mute saved from Home Assistant must apply before microphone capture starts.
 func seedSoftwareCut(muted bool) { softwareCut.Store(muted) }

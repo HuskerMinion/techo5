@@ -3,6 +3,7 @@
 package speaker
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -16,12 +17,12 @@ import (
 // before it opens (f.open), and the playback stream in f, the card's own rate and sample width.
 // openDevice also says whether it found the 2nd gen Show 5's mainline card (mt8163cronos), whose
 // playback front end is found by name and needs no DRAM hold. The Echo Spot's 6.18 card (mt8163rook)
-// and the 1st gen Show 5's (mt8163checkers) are found the same way and need no hold either, but their
+// and those of the 1st gen Show 5 and Show 8 (mt8163checkers, mt8163crown) are found the same way and need no hold either, but their
 // codecs are set up as on 4.9, so they are not reported as that card.
 func openDevice(f cardFormat) (playback, *alsa.Mixer, *os.File, bool, error) {
 	card, device, holdPath := Card, PlaybackDevice, DRAMHold
 	mainline := false
-	if id, onMainline := namedPlaybackCard(layout.Board, layout.CronosMainline(), layout.CheckersMainline(), layout.SpotMainline()); id != "" {
+	if id, onMainline := namedPlaybackCard(layout.Board, layout.CronosMainline(), layout.CheckersMainline(), layout.SpotMainline(), layout.CrownMainline()); id != "" {
 		c, d, found, err := alsa.FindPCM(id, "MultiMedia1_Playback", false)
 		switch pick := namedPlayback(onMainline, found, err); pick {
 		case playNone:
@@ -119,6 +120,35 @@ func reopenPlayback(m *alsa.Mixer, f cardFormat) (playback, error) {
 	pb, err := openStream(m, f)
 	if err != nil {
 		return nil, err // not a nil *alsa.Playback in a non-nil interface
+	}
+	return pb, nil
+}
+
+// openAuxPlayback routes and opens a secondary jack PCM stream on the card openDevice found.
+func openAuxPlayback(m *alsa.Mixer, j *jackStream) (playback, error) {
+	if m == nil {
+		return nil, errors.New("speaker: the mixer is not held")
+	}
+	if !applyTo(m, j.open) {
+		return nil, fmt.Errorf("speaker: routing aux playback device %d failed", j.device)
+	}
+	format := alsa.FormatS16_LE
+	if j.bits == 32 {
+		format = alsa.FormatS24_LE
+	}
+	cfg := alsa.Config{
+		Channels:   Channels,
+		Rate:       j.rate,
+		Format:     format,
+		Bits:       j.bits,
+		PeriodSize: hwPeriod(period * j.rate / Rate),
+		Periods:    max(periods, minPeriods),
+		StartFull:  true,
+	}
+	pb, err := alsa.OpenPlayback(opened.card, j.device, cfg)
+	if err != nil {
+		_ = applyTo(m, j.close)
+		return nil, err
 	}
 	return pb, nil
 }

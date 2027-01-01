@@ -2,7 +2,7 @@ package config
 
 import "errors"
 
-// ClockDisplay is the four-digit LED clock of the Echo Dot 4th gen with clock (feature/clockdisplay). Its
+// ClockDisplay is the LED clock of the Echo Dot 4th and 5th gen with clock (feature/clockdisplay). Its
 // 12 or 24 hours are the screen's (Screen.Clock24), which is the one clock setting every build has.
 type ClockDisplay struct {
 	// Off is the readout turned off. On is the default: a clock is what the device was bought as.
@@ -15,6 +15,10 @@ type ClockDisplay struct {
 	// AdaptiveOff is adaptive brightness turned off: the readout then stays at Brightness whatever the
 	// room's light. On is the default.
 	AdaptiveOff bool `json:"adaptive_off,omitempty"`
+
+	// NoAlarmDot keeps the alarm dot of the Echo Dot 5th gen with clock dark. Lit for an alarm due within
+	// a day is the default.
+	NoAlarmDot bool `json:"no_alarm_dot,omitempty"`
 }
 
 // DefaultClockBrightness is the readout's brightness before anyone has chosen one, in percent: 102 of the
@@ -45,6 +49,10 @@ func (w ClockDisplayWriter) Brightness(v int) error {
 
 func (w ClockDisplayWriter) Adaptive(v bool) error {
 	return w.st.Update(func(c *Config) { c.ClockDisplay.AdaptiveOff = !v })
+}
+
+func (w ClockDisplayWriter) AlarmDot(v bool) error {
+	return w.st.Update(func(c *Config) { c.ClockDisplay.NoAlarmDot = !v })
 }
 
 var errClockBrightness = errors.New("config: the clock display's brightness is 1 to 100 percent")

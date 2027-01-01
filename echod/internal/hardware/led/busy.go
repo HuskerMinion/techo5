@@ -34,10 +34,11 @@ const (
 // that got it there, held still because nothing is running to animate it.
 var UpdateColor = Color{R: 0x00, G: 0xB0, B: 0xC0}
 
-// busyLimit is the longest any one piece of work may hold the ring. Whatever ends a busy indication is
-// a signal from elsewhere, and a signal that never arrives would otherwise animate the device for
-// ever.
-const busyLimit = time.Minute
+// busyLimit is the longest any one piece of work may hold the ring without a word from it. Whatever
+// ends a busy indication is a signal from elsewhere, and a signal that never arrives would otherwise
+// animate the device for ever. Work that takes longer says it is still going (Still), and the limit
+// is counted from when it last did. A variable for the tests.
+var busyLimit = time.Minute
 
 // appearance is the motion and color for a kind of work. One motion for all of them on purpose: it
 // means "working", and it is the color that says at what.
@@ -77,6 +78,7 @@ type Task struct {
 	busy  *Busy
 	work  Work
 	timer *time.Timer
+	until time.Time // when it is given up on, moved on by Still; under busy.mu
 }
 
 // Start shows that work is under way. Whoever starts it owns ending it.
@@ -84,11 +86,8 @@ func (b *Busy) Start(w Work) *Task {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	t := &Task{busy: b, work: w}
-	t.timer = time.AfterFunc(busyLimit, func() {
-		slog.Warn("giving up a busy indication nothing finished", "work", w, "after", busyLimit)
-		t.Done()
-	})
+	t := &Task{busy: b, work: w, until: time.Now().Add(busyLimit)}
+	t.timer = time.AfterFunc(busyLimit, t.expire)
 
 	b.tasks = append(b.tasks, t)
 	b.show()
@@ -103,6 +102,19 @@ func (b *Busy) Flash(w Work, d time.Duration) {
 	time.AfterFunc(d, t.Done)
 }
 
+// expire gives up on work nothing finished. Still can have been called as the timer fired, with this
+// waiting for it: the work is going then, and the timer comes again.
+func (t *Task) expire() {
+	t.busy.mu.Lock()
+	defer t.busy.mu.Unlock()
+
+	if slices.Index(t.busy.tasks, t) < 0 || time.Now().Before(t.until) {
+		return
+	}
+	slog.Warn("giving up a busy indication nothing finished", "work", t.work, "after", busyLimit)
+	t.end()
+}
+
 // Done ends one piece of work. Safe to call twice, and on nothing, so a caller may both defer it and
 // end the work early.
 func (t *Task) Done() {
@@ -112,7 +124,11 @@ func (t *Task) Done() {
 
 	t.busy.mu.Lock()
 	defer t.busy.mu.Unlock()
+	t.end()
+}
 
+// end is Done with busy.mu held.
+func (t *Task) end() {
 	i := slices.Index(t.busy.tasks, t)
 	if i < 0 {
 		return
@@ -120,6 +136,27 @@ func (t *Task) Done() {
 	t.timer.Stop()
 	t.busy.tasks = slices.Delete(t.busy.tasks, i, i+1)
 	t.busy.show()
+}
+
+// Still says the work is still under way, for work that can take longer than busyLimit and knows that
+// it is going (an update's download and install report their progress): the limit is counted again
+// from now, so it ends the indication only once the work has gone quiet for that long, which is what
+// it is for. Without it an update that took more than a minute lost the ring halfway, with "giving up
+// a busy indication nothing finished" in the log for work that was finishing. Safe on nothing and on
+// work that is over.
+func (t *Task) Still() {
+	if t == nil {
+		return
+	}
+
+	t.busy.mu.Lock()
+	defer t.busy.mu.Unlock()
+
+	if slices.Index(t.busy.tasks, t) < 0 {
+		return
+	}
+	t.until = time.Now().Add(busyLimit)
+	t.timer.Reset(busyLimit)
 }
 
 // Running reports whether anything is working, for whoever wants to know without holding a task.

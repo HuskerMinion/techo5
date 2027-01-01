@@ -1,4 +1,4 @@
-//go:build dot
+//go:build dot && !iris
 
 package buttons
 
@@ -13,6 +13,14 @@ func TestTheEchoInputHasNoVolumeKeys(t *testing.T) {
 	dot := boardCodes(false, false)
 	if len(dot) != 4 || dot[114] != VolumeDown || dot[115] != VolumeUp {
 		t.Errorf("Dot codes %v, want the four buttons", dot)
+	}
+}
+
+// The Echo Plus 2nd gen has the Dots' four, with a mute key of its own.
+func TestTheEchoPlus2sMuteKey(t *testing.T) {
+	plus := dotCodes(false, false, true)
+	if len(plus) != 4 || plus[248] != Mute || plus[114] != VolumeDown || plus[115] != VolumeUp || plus[138] != Action {
+		t.Errorf("Echo Plus 2nd gen codes %v, want mute (248), volume (114, 115) and action (138)", plus)
 	}
 }
 

@@ -149,7 +149,7 @@ def test_extract_and_install() -> None:
 
 
 def board_check(init: str) -> None:
-    """The release init's board check, run: /board cronos, checkers or rook, and the device tree's compatible agrees."""
+    """The release init's board check, run: /board cronos, checkers, crown or rook, and the device tree's compatible agrees."""
     blk = init[init.index("# Board check:"):init.index("# Partitions by name")]
     with tempfile.TemporaryDirectory(prefix="techo5-board-") as td:
         bf, cf = Path(td) / "board", Path(td) / "compatible"
@@ -173,9 +173,11 @@ def board_check(init: str) -> None:
         assert run(b"rook\r\n", b"amazon,rook\0mediatek,mt8163\0") == "OK rook"
         assert "not a rook" in run(b"rook\n", b"amazon,cronos\0mediatek,mt8163\0")
         assert "not a cronos" in run(b"cronos\n", b"amazon,rook\0mediatek,mt8163\0")
-        assert "for cronos, checkers or rook" in run(b"crown\n", b"amazon,crown\0mediatek,mt8163\0")
+        assert run(b"crown\n", b"amazon,crown\0mediatek,mt8163\0") == "OK crown"
+        assert "not a crown" in run(b"crown\n", b"amazon,checkers\0mediatek,mt8163\0")
+        assert "for cronos, checkers, crown or rook" in run(b"athena\n", b"amazon,athena\0")
         assert "image says: nothing" in run(None, b"amazon,cronos\0")
-        assert "for cronos, checkers or rook" in run(b"\n", b"amazon,cronos\0")
+        assert "for cronos, checkers, crown or rook" in run(b"\n", b"amazon,cronos\0")
 
 
 def test_init_static_and_lib() -> None:
@@ -213,7 +215,7 @@ def test_init_static_and_lib() -> None:
         assert code.index(a) < code.index(b), f"{a} must come before {b}"
     assert "/run/wdt.hb" in code and "WDT_STALL_MAX" in code
     # the board: cronos or rook, from /board, and the device tree must say the same
-    assert "cronos|checkers|rook) ;;" in code and '"amazon,$BAKED_BOARD" /proc/device-tree/compatible' in code
+    assert "cronos|checkers|crown|rook) ;;" in code and '"amazon,$BAKED_BOARD" /proc/device-tree/compatible' in code
     # the Spot's radios get their nudge after the firmware view and the userdata release, before the hand-over;
     # only on the Spot
     for a, b in (("sl_stage_fw", "sl_rook_radios"), ('blockdev --setrw "$DATA_DEV"', "sl_rook_radios"),
@@ -386,8 +388,10 @@ def test_init_static_and_lib() -> None:
                                           "install-fpga-fw.sh --board checkers")
         assert load_lib("rook\n") == (f"OK|i2s_to_spi_6ch_v183.bin|{ROOK_LEN}|{ROOK_SHA}|arm-rook618|"
                                       "install-fpga-fw.sh --board rook")
+        assert load_lib("crown\n") == (f"OK|i2s_to_spi_6ch_v183.bin|{ROOK_LEN}|{ROOK_SHA}|arm-crown618|"
+                                       "install-fpga-fw.sh --board crown")
         # an unknown or empty board: a status, a reason, no values, no functions, never cronos's
-        for b in ("crown\n", "", "\n", None, "rookx\n", "checkersx\n"):
+        for b in ("athena\n", "crownx\n", "", "\n", None, "rookx\n", "checkersx\n"):
             out = load_lib(b)
             assert out.startswith("NO|unknown board") and "defined" not in out and "618" not in out.split("(expected")[0], (b, out)
             assert len(out.splitlines()) == 1, (b, out)
@@ -562,9 +566,12 @@ def test_bench_fpga() -> None:
                 r = subprocess.run(["sh", "-c", sh.replace(f"stage_fpga {board} ", f"stage_fpga {bad} ")],
                                    capture_output=True, text=True)
                 assert r.returncode != 0 and "no FPGA program pinned" in r.stdout and not os.listdir(fw), (bad, r)
-        if board != "crown":  # the release library has no crown
-            block = lib.split(f"\n{board})\n", 1)[1].split(";;", 1)[0]
-            assert f"SL_FPGA_NAME={name}\n" in block and f"SL_FPGA_SHA={sha}\n" in block, board
+        block = lib.split(f"\n{board})\n", 1)[1].split(";;", 1)[0]
+        assert f"SL_FPGA_NAME={name}\n" in block and f"SL_FPGA_SHA={sha}\n" in block, board
+        # install-fpga-fw.sh pins the same program for this board
+        inst = (HERE / "install-fpga-fw.sh").read_text()
+        (iblock,) = re.findall(r"\n(?:\w+\|)*%s(?:\|\w+)*\)\n(.*?);;" % board, inst, re.S)
+        assert f"NAME={name}\n" in iblock and f"SHA={sha}\n" in iblock and f"LEN={ef.KNOWN[name][0]}\n" in iblock, board
     print("PASS: bench/init FPGA program by board: firmware-name, pinned hash, unknown board refused")
 
 
@@ -1158,15 +1165,17 @@ def check_boot_system(chk_boot, pack, build_cpio_gz, show_dtb, quiet_gz, cronos_
         assert any("release init may not contain" in e for e in errs(rd(init_=init + bad))), bad
         assert any("release init may not contain" in e for e in errs(rd(lib_=lib + bad))), bad
     assert any("firmware" in e for e in errs(rd(extra=[("./lib/firmware/x", stat.S_IFREG | 0o644, b"x")])))
-    assert any("--system is for the cronos" in e for e in chk_boot.check(
-        pack.pack(quiet_gz, show_dtb, rd()), bench=False, baseline=cronos_base, board="crown", system=True))
-    # checkers takes --system too (these DTBs are cronos', so other errors stay); its /board must say so
-    def chk_errs(board):
-        return chk_boot.check(pack.pack(quiet_gz, show_dtb, rd(board=board)), bench=False, baseline=cronos_base,
-                              board="checkers", system=True)
+    # checkers and crown take --system too (these DTBs are cronos', so other errors stay); /board must say so
+    def chk_errs(board, name="checkers", bench=False):
+        return chk_boot.check(pack.pack(quiet_gz, show_dtb, rd(board=board)), bench=bench, baseline=cronos_base,
+                              board=name, system=True)
 
-    assert not [e for e in chk_errs(b"checkers\n") if "--system is for" in e or "/board" in e or "ramdisk" in e]
-    assert any("/board is not checkers" in e for e in chk_errs(b"cronos\n"))
+    for name in ("checkers", "crown"):
+        assert not [e for e in chk_errs(name.encode() + b"\n", name)
+                    if "--system is for" in e or "/board" in e or "ramdisk" in e], name
+        assert any("/board is not " + name in e for e in chk_errs(b"cronos\n", name)), name
+    # crown has a system-mode trial as checkers has
+    assert not any("--system is for" in e for e in chk_errs(b"crown\n", "crown", bench=True))
     # release cmdline rules still hold for a system image
     assert any("rdinit" in e or "release cmdline" in e for e in errs(rd(), cmdline=pack.CMDLINE + " rdinit=/init"))
     # system-mode trial: the marker and the library are required, every trial rule stays

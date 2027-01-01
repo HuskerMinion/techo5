@@ -3,15 +3,14 @@
 package speaker
 
 import (
-	"math"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
 )
 
-// Output is one of the device's audio outputs. The Echo 4th gen has a jack with a line out, which is not
-// played here yet (HasJack), so OutputHeadphone and OutputBoth only name the speaker's path.
+// Output is one of the device's audio outputs: the speaker or the 3.5 mm jack. There is no Both here
+// (HasBoth), so OutputBoth only names the speaker's path.
 type Output string
 
 const (
@@ -30,9 +29,11 @@ const (
 // from I22..I25 on and O04/O05 from I40/I41 (DL2, the Echo Dot 4th gen's path) off. DL2 alone reaches
 // only O04/O05, the tweeters, and leaves the woofer silent.
 
-// laserDLMRoute routes DLM (I22..I25) into eTDM2 (O04..O07) and takes DL2 off it; applied at init and on
-// every stream open.
+// laserDLMRoute routes DLM (I22..I25) into eTDM2 (O04..O07), and takes DL2 off it and DLM out of the jack's
+// codec; applied on every open of the speaker's stream.
 var laserDLMRoute = []kctl{
+	{name: "O20 I22 Switch", level: 0, ifPresent: true},
+	{name: "O21 I23 Switch", level: 0, ifPresent: true},
 	{name: "O04 I22 Switch", level: 1},
 	{name: "O05 I23 Switch", level: 1},
 	{name: "O06 I24 Switch", level: 1},
@@ -41,19 +42,54 @@ var laserDLMRoute = []kctl{
 	{name: "O05 I41 Switch", level: 0},
 }
 
-var initSequence = laserDLMRoute
-
-// laserSpeaker is the one path: the amplifiers keep the driver's 0 dB default (110), Fire OS's level.
-var laserSpeaker = []kctl{}
-
-var pathSequence = map[Output][]kctl{
-	OutputSpeaker:   laserSpeaker,
-	OutputHeadphone: laserSpeaker,
-	OutputBoth:      laserSpeaker,
+// laserJackRoute routes DLM's first two channels into O20/O21 instead, the AFE's INT ADDA output: the
+// MT8512's own codec, whose line out is the jack. Fire OS plays the jack out of DL3 into the same two
+// outputs (mixer_paths.xml, "normal-playback headphone"). The speaker's routes are off, since its back end
+// is held at 96 kHz and the codec takes 48 at most, as on the Echo Dot 4th gen (paths_brownie_49.go).
+var laserJackRoute = []kctl{
+	{name: "O04 I22 Switch", level: 0},
+	{name: "O05 I23 Switch", level: 0},
+	{name: "O06 I24 Switch", level: 0},
+	{name: "O07 I25 Switch", level: 0},
+	{name: "O20 I22 Switch", level: 1},
+	{name: "O21 I23 Switch", level: 1},
 }
 
-// headphoneOff is nothing: the jack is not played.
-var headphoneOff = []kctl{}
+// initSequence is written once the stream is open, so it leaves DLM's routes to the format (formatFor):
+// the speaker's written here would take the jack's down on a start with a plug in.
+var initSequence = []kctl{
+	{name: "O04 I40 Switch", level: 0},
+	{name: "O05 I41 Switch", level: 0},
+}
+
+// laserJack is Fire OS's "normal-playback headphone": the line-out amplifier on, the jack turned from an
+// input into an output, and the mute let go last. The extra gain (LineOut_Gain_Enable) stays off, as Fire
+// OS leaves it. It starts with the mute and with the input's power off, which a daemon that stopped short can
+// leave the wrong way (linein.go).
+var laserJack = []kctl{
+	{name: "Line_InOut_Mute", level: 1},
+	{name: "LineIn_Power_Enable", level: 0},
+	{name: "LineOut_Gain_Enable", level: 0},
+	{name: "LineOut_Enable", level: 1},
+	{name: "LineOut_Direction_Select", level: 1},
+	{name: "Line_InOut_Mute", level: 0},
+}
+
+// pathSequence is each output's path. The speaker's only takes the jack's down: the amplifiers keep the
+// driver's 0 dB default (110), Fire OS's level.
+var pathSequence = map[Output][]kctl{
+	OutputSpeaker:   headphoneOff,
+	OutputHeadphone: laserJack,
+	OutputBoth:      headphoneOff,
+}
+
+// headphoneOff mutes the jack before its amplifier goes off, so that it does not pop, and takes the input's
+// power off too: the speaker's start writes this, after a daemon that left the input up.
+var headphoneOff = []kctl{
+	{name: "Line_InOut_Mute", level: 1, ifPresent: true},
+	{name: "LineOut_Enable", level: 0, ifPresent: true},
+	{name: "LineIn_Power_Enable", level: 0, ifPresent: true},
+}
 
 // gainOnPath is off: no Speaker gain is offered (mayHaveTAS5805M).
 const gainOnPath = false
@@ -64,11 +100,17 @@ func withSpeakerGain(seq []kctl, _ Output, _ int) []kctl { return seq }
 // speakerGainControls is nothing.
 func speakerGainControls(int) []kctl { return nil }
 
-// jackPoll is how often the jack would be sampled; it is not (DetectOutput).
-const jackPoll = time.Second
+// jackPoll is how often the jack's switch is sampled.
+const jackPoll = 500 * time.Millisecond
 
-// DetectOutput is always the speaker (HasJack).
-func DetectOutput() Output { return OutputSpeaker }
+// DetectOutput picks the output to use. A switch that cannot be read means no jack detection, so assume
+// the speaker.
+func DetectOutput() Output {
+	if inserted, err := jackSwitch49(); err != nil || !inserted {
+		return OutputSpeaker
+	}
+	return OutputHeadphone
+}
 
 // VolumeSteps is the number of volume steps; the range is config's.
 const VolumeSteps = config.VolumeSteps
@@ -79,7 +121,7 @@ const VolumeSteps = config.VolumeSteps
 // and 100:0, as the Echo Dot 4th gen's (paths_brownie.go), whose row it differs from in places.
 var volumeCurves = map[Output][VolumeSteps + 1]float64{
 	OutputSpeaker:   laserCurve,
-	OutputHeadphone: laserCurve,
+	OutputHeadphone: laserJackCurve,
 	OutputBoth:      laserCurve,
 }
 
@@ -89,21 +131,15 @@ var laserCurve = [VolumeSteps + 1]float64{
 	-10.2, -9.35, -8.5, -7.22, -6.38, -5.53, -4.25, -3.4, -2.12, -0.85, 0,
 }
 
-// mute is the attenuation the curves use for step 0.
-const mute = -90
-
-// gainForStep converts a volume step to a linear gain using the output's curve.
-func gainForStep(out Output, step int) float32 {
-	curve, ok := volumeCurves[out]
-	if !ok {
-		curve = volumeCurves[OutputSpeaker]
-	}
-	step = max(0, min(step, VolumeSteps))
-	db := curve[step]
-	if db <= mute {
-		return 0
-	}
-	return float32(math.Pow(10, db/20))
+// laserJackCurve is Fire OS's for the jack: VolumeCurves.xml's <lineout><music>, the same row as the
+// speaker's (builtinMusicRows), through default_volume_tables.xml's
+// DEFAULT_DEVICE_CATEGORY_HEADSET_VOLUME_CURVE, linear in dB between its points 1:-49.5, 33:-33.5, 66:-17
+// and 100:0.
+var laserJackCurve = [VolumeSteps + 1]float64{
+	-90, -48.5, -47.5, -46.5, -44.5, -42.5, -39.5, -37, -34, -31.5,
+	-29, -26.5, -24, -23, -21.5, -20.5, -18.5, -16.5, -14.5, -13.5,
+	-12, -11, -10, -8.5, -7.5, -6.5, -5, -4, -2.5, -1,
+	0,
 }
 
 // The playback ring: six periods of 1024 frames, as the Echo Dot 4th gen's.
@@ -126,8 +162,16 @@ const softRef = true
 // (driverSlots), and the back end widens them to its 32-bit slots.
 var speakerFormat = cardFormat{rate: 2 * Rate, bits: Bits, channels: len(laserSlots), open: laserDLMRoute}
 
-// formatFor is the one format, whatever the output is called.
-func formatFor(Output) cardFormat { return speakerFormat }
+// jackFormat is the jack's: plain stereo at 48 kHz, the most the SoC's codec takes. The player opens the
+// stream again when the output moves between the two.
+var jackFormat = cardFormat{rate: Rate, bits: Bits, open: laserJackRoute}
+
+func formatFor(out Output) cardFormat {
+	if out == OutputHeadphone {
+		return jackFormat
+	}
+	return speakerFormat
+}
 
 // laserSlots is which driver each of DLM's four slots plays: the left tweeter, the right, the woofer,
 // and nothing.
@@ -178,11 +222,10 @@ var builtinMusicRows = map[string][VolumeSteps + 1]int{
 		85, 87, 90, 92, 95, 98, 100},
 }
 
-// HasJack is false for now: the jack's line out (Fire OS's LineOut_Enable and its routes) has not been
-// read.
-const HasJack = false
+// HasJack is true: the 3.5 mm output is the SoC codec's line out.
+const HasJack = true
 
-// HasBoth is false: one output.
+// HasBoth is false: the speaker's back end runs at 96 kHz alone, and the jack's codec takes 48 at most.
 const HasBoth = false
 
 // PlaybackDevice is DLM on mt-snd-card (laserDLMRoute).

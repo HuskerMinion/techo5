@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,13 +32,17 @@ import (
 // through the reply, under the same claim on the speaker, so whatever outranks a reply cuts it off.
 //
 // Every turn has a session of its own, opened at its start and closed at its end: nothing a turn read is
-// in the next one's session, and the next turn's lockout starts clean because its session does.
+// in the next one's session, and the next turn's lockout starts clean because its session does. What the
+// next one is told of the last exchanges, for a few minutes, has nothing a turn read in it either
+// (realtime_memory.go).
 //
 // The model may call the device's own tools and, with a token for it, Home Assistant's (its MCP server),
 // every call under the same lockout as the assistant's own (feature/assistant's TurnGate): once a turn
 // has read outside words, nothing that changes anything runs in it. A Home Assistant tool changes
 // something unless it is known to only look things up, and brings outside words in unless it is one of
-// Home Assistant's own intents that do not (bringsOutsideWords).
+// Home Assistant's own intents that do not (bringsOutsideWords), or one the owner has listed as only acting
+// in the house (config.Realtime.HouseTools): a house whose Assist tools are scripts could otherwise do one
+// thing a wake word, since the first script would hold back the next.
 //
 // Every session is held to a turn's length (realtimeTurn) and the day's minutes (config.Realtime), which
 // the provider bills by.
@@ -65,7 +72,11 @@ type ToolGate interface {
 	Addon(call llm.ToolCall) (run func(ctx context.Context) (out string, failed bool), refused string, ok bool)
 	Allow(readOnly bool) (ok bool, refused string)
 	Saw(outside bool)
+	// LooksUp is whether one of the device's own tools only looks something up, or may: an add-on's command.
+	LooksUp(name string) bool
 	EndRound()
+	// Read is whether the turn has read outside words, which decides what of it a later session is told.
+	Read() bool
 }
 
 var (
@@ -150,8 +161,20 @@ var (
 	addonTool = slowTool{"add-on command", addonRunning}
 )
 
-// readOnlyTools are Home Assistant's tools known to only look things up.
-var readOnlyTools = map[string]bool{"GetLiveContext": true, "GetDateTime": true}
+// readOnlyTools are Home Assistant's tools known to only look things up, by their names up to 2026.11 and
+// from 2026.12 on, which puts the integration a tool comes from in front of it (#1335).
+var readOnlyTools = map[string]bool{"GetLiveContext": true, "GetDateTime": true,
+	"homeassistant__GetLiveContext": true, "llm__GetDateTime": true}
+
+// intentPrefixes are the integrations of Home Assistant's own whose tools are its own intents, as they stand
+// in front of the name from 2026.12 on (light__HassLightSet). Only these: a script (script__), a sentence of
+// the user's own (intent_script__), an integration from elsewhere and another MCP server's tools have a
+// prefix too, and any of them could call a tool of theirs Hass something.
+var intentPrefixes = map[string]bool{"climate": true, "fan": true, "humidifier": true, "intent": true,
+	"lawn_mower": true, "light": true, "media_player": true, "todo": true, "vacuum": true}
+
+// broadcastTool is HassBroadcast's name from 2026.12 on: it is no longer one of the intents.
+const broadcastTool = "assist_satellite__broadcast"
 
 // outsideWords is part of a tool's name that says it brings outside words into a turn, whatever else is
 // true of it.
@@ -168,6 +191,7 @@ type rtBackend struct {
 	// ha is Home Assistant's tools as last listed, for the token they were listed with.
 	haMu      sync.Mutex
 	haList    []mcp.Tool
+	haLeft    mcp.Left // what that listing left out
 	haToken   string
 	haAt      time.Time
 	haBusy    bool
@@ -179,6 +203,15 @@ type rtBackend struct {
 	preroll []int16
 	ended   bool   // the speaker finished before the session was open
 	phrase  string // the wake word the turn was opened with, which a stop may be said to (stopAlone)
+
+	// mem is the last exchanges, oldest first, for the next wake word's session (realtime_memory.go):
+	// the last ended at memAt, under the settings memFor. memDrop lets them go when their time is up, if
+	// they are still the ones it was set for (memGen).
+	mem     []*exchange
+	memAt   time.Time
+	memFor  memSettings
+	memGen  int
+	memDrop *time.Timer
 
 	// counting is the turns' minutes being counted (closeLocked), off the conversation's goroutine.
 	counting sync.WaitGroup
@@ -196,7 +229,8 @@ type rtTurn struct {
 	at     time.Time // when the session opened, for the day's count
 	gate   ToolGate  // this turn's lockout, never swapped
 	tools  map[string]mcp.Tool
-	token  string // Home Assistant's, for its tools' calls
+	token  string          // Home Assistant's, for its tools' calls
+	house  map[string]bool // the owner's house tools as the turn opened; a list changed since is the next turn's
 	cap    *time.Timer
 	ends   time.Time // when cap ends it
 	saying strings.Builder
@@ -205,6 +239,11 @@ type rtTurn struct {
 	// the pump touches them; nil between answers.
 	rater    *media.VoiceRater
 	from, to int
+	// repeat holds what may be the answer said again after a tool call (realtime_repeat.go); only the pump
+	// touches it.
+	repeat *repeat
+	// looked is whether a call of this answer looked something up or failed (called); the pump's too.
+	looked bool
 	// late is how calls answered as still running finished, under the backend's mu: told to the model
 	// with the next end of speech in this session (End).
 	late []string
@@ -231,6 +270,18 @@ type rtTurn struct {
 	// held is the answer to what is only a stop so far ("stop", "aus"), kept from being spoken: said to one,
 	// "What should I turn off?" is the opposite of what was asked for. More words let it go.
 	held []int16
+	// under is realtime voice's settings as the turn was opened (settingsOf): what it remembers is kept
+	// under them. Not cfg, which has no model in a session that stands in for a refused one.
+	under memSettings
+	// ex is the exchange under way, for what a later session is told (realtime_memory.go). kept is the
+	// last one remembered, whose transcript may come after its answer. readBefore is whether the session
+	// had read outside words before this exchange began. All three are the pump's.
+	ex         exchange
+	kept       *exchange
+	readBefore bool
+	// asked, under the backend's mu, is whether speech has ended since the last answer: what is heard
+	// from then on is the next exchange's.
+	asked bool
 }
 
 // stopped is whether what was heard is only a stop, as far as it is known.
@@ -249,7 +300,7 @@ type rtSession interface {
 
 type mcpClient interface {
 	Start(ctx context.Context) error
-	Tools(ctx context.Context) ([]mcp.Tool, error)
+	Tools(ctx context.Context) ([]mcp.Tool, mcp.Left, error)
 	Call(ctx context.Context, name string, args map[string]any) (string, bool, error)
 }
 
@@ -349,7 +400,14 @@ func (r *rtBackend) open(gen int, phrase string) {
 	if newGate != nil {
 		gate = newGate()
 	}
-	t := &rtTurn{gen: gen, gate: gate, tools: map[string]mcp.Tool{}, token: rc.MCPToken, phrase: phrase}
+	t := &rtTurn{gen: gen, gate: gate, tools: map[string]mcp.Tool{}, token: rc.MCPToken, under: settingsOf(rc),
+		phrase: phrase}
+	if len(rc.HouseTools) > 0 {
+		t.house = make(map[string]bool, len(rc.HouseTools))
+		for _, name := range rc.HouseTools {
+			t.house[name] = true
+		}
+	}
 
 	var fns []realtime.Function
 	seen := map[string]bool{}
@@ -366,7 +424,7 @@ func (r *rtBackend) open(gen int, phrase string) {
 			slog.Info("realtime: a Home Assistant tool left out: its name is taken", "name", ht.Name)
 			continue
 		}
-		if b, _ := json.Marshal(ht.InputSchema); len(b) > maxToolSchema {
+		if schemaTooLong(ht) {
 			slog.Info("realtime: a Home Assistant tool left out: its parameters are too long", "name", ht.Name)
 			continue
 		}
@@ -430,9 +488,16 @@ func (r *rtBackend) connect(t *rtTurn) {
 	if !t.chosen {
 		r.preroll, r.ended = nil, false
 	}
+	// The last exchanges, as they stand now, go before any of that: a note is answered by nothing until
+	// speech ends. A session that stands in for a refused one is told them again, being new as well.
+	note, exchanges := r.recall(t)
+	var noteErr error
 	t.send.Lock()
 	r.turn = t
 	r.mu.Unlock()
+	if note != "" {
+		noteErr = sess.Note(note)
+	}
 	if len(pre) > 0 {
 		_ = sess.Audio(pre)
 	}
@@ -441,6 +506,7 @@ func (r *rtBackend) connect(t *rtTurn) {
 	}
 	t.send.Unlock()
 	slog.Info("realtime: session open", "provider", t.cfg.Provider, "model", t.model(), "functions", len(t.cfg.Functions))
+	recalled(exchanges, noteErr)
 	// The local date and time the model was told, to tell its answers from the device's clock (#1089).
 	slog.Info("realtime: told the model the local time", "now", nowtext.Stamp(t.told))
 	safe.Go("realtime events", func() { r.pump(t) })
@@ -471,9 +537,11 @@ func (r *rtBackend) instead(t *rtTurn, err error) bool {
 	r.closeLocked() // where it had opened: with no turn open, what is said is kept again
 	r.mu.Unlock()
 
-	own := &rtTurn{gen: t.gen, gate: t.gate, tools: t.tools, token: t.token, cfg: t.cfg, told: t.told,
-		phrase: t.phrase, refused: t.cfg.Model, again: t.heard}
+	own := &rtTurn{gen: t.gen, gate: t.gate, tools: t.tools, token: t.token, house: t.house, cfg: t.cfg,
+		told: t.told, refused: t.cfg.Model, again: t.heard, under: t.under, readBefore: t.readBefore,
+		phrase: t.phrase}
 	own.cfg.Model = ""
+	own.ex.heard = t.ex.heard // its own first transcript is the same said twice, and may not come
 	slog.Warn("realtime: the provider refused the chosen model, trying its own",
 		"provider", own.cfg.Provider, "refused", own.refused, "trying", own.model(), "err", err)
 	r.connect(own)
@@ -492,7 +560,9 @@ func (r *rtBackend) stand(t *rtTurn) {
 // a refused one answers, both are logged, since the one that answered may cost more.
 func (r *rtBackend) answering(t *rtTurn) {
 	r.mu.Lock()
-	r.stand(t)
+	if r.turn == t { // or what is kept by now is the next turn's
+		r.stand(t)
+	}
 	r.mu.Unlock()
 	if t.refused != "" {
 		slog.Warn("realtime: the provider's own model answered, not the chosen one", "answered", t.model(), "refused", t.refused)
@@ -562,6 +632,7 @@ func (r *rtBackend) End() error {
 		return nil
 	}
 	r.mu.Lock()
+	t.asked = true
 	late := t.late
 	t.late = nil
 	// A session kept for a follow-up can outlast local midnight (a turn's session runs up to
@@ -664,6 +735,7 @@ func (r *rtBackend) pump(t *rtTurn) {
 		case realtime.Heard:
 			slog.Info("realtime: heard", "text", activity.Said(e.Text))
 			t.words, t.whole = e.Text, true
+			r.hears(t, e.Text)
 			if t.again {
 				t.again = false
 				continue
@@ -671,10 +743,16 @@ func (r *rtBackend) pump(t *rtTurn) {
 			t.heard = true
 			r.postFor(t, event{kind: evHeard, text: strings.TrimSpace(e.Text)})
 		case realtime.Saying:
+			if r.holdWords(t, e.Text, false) {
+				continue
+			}
 			r.mu.Lock()
 			t.saying.WriteString(e.Text)
 			r.mu.Unlock()
 		case realtime.Said:
+			if r.holdWords(t, e.Text, true) {
+				continue
+			}
 			r.mu.Lock()
 			t.saying.Reset()
 			t.saying.WriteString(e.Text)
@@ -683,15 +761,26 @@ func (r *rtBackend) pump(t *rtTurn) {
 			if e.Text != "" {
 				t.words = e.Text
 			}
-			t.held = append(t.held, t.voice(e.PCM, e.Rate)...)
-			if !t.stopped() {
-				r.letGo(t)
-			} else if t.whole || len(t.held) >= heldSeconds*t.to {
-				r.over(t)
-				return
+			// A stop comes before a repeat: its answer is not spoken, said again or not.
+			if t.stopped() {
+				t.held = append(t.held, t.voice(e.PCM, e.Rate)...)
+				if t.whole || len(t.held) >= heldSeconds*t.to {
+					r.over(t)
+					return
+				}
+				continue
 			}
+			r.letGo(t)
+			if r.holdAudio(t, e.PCM, e.Rate) {
+				continue
+			}
+			r.speak(t, t.voice(e.PCM, e.Rate))
 		case realtime.Call:
+			r.calling(t)
+			before := t.hasRead()
 			out := r.call(t, e.Name, e.Args)
+			t.called(e.Name, out)
+			t.keepCall(e.Name, e.Args, out, before)
 			t.send.Lock()
 			_ = t.sess.ToolResult(e.CallID, e.Name, out)
 			t.send.Unlock()
@@ -705,6 +794,9 @@ func (r *rtBackend) pump(t *rtTurn) {
 			r.postFor(t, event{kind: evHeard, text: ""})
 			r.postFor(t, event{kind: evRunEnd})
 		case realtime.Done, realtime.Interrupt:
+			if e.Kind == realtime.Interrupt {
+				t.repeat = nil // the answer held was taken back
+			}
 			if len(t.held) > 0 && t.stopped() {
 				r.over(t)
 				return
@@ -727,6 +819,12 @@ func (r *rtBackend) pump(t *rtTurn) {
 
 // letGo has what was held of the answer spoken.
 func (r *rtBackend) letGo(t *rtTurn) {
+	if len(t.held) == 0 {
+		return
+	}
+	if t.repeat != nil {
+		r.letOut(t) // held before it
+	}
 	r.speak(t, t.held)
 	t.held = nil
 }
@@ -745,6 +843,8 @@ func (r *rtBackend) over(t *rtTurn) {
 // it.
 func (r *rtBackend) finish(t *rtTurn) {
 	t.again = false // what is heard from here on is a follow-up
+	r.settle(t)
+	t.looked = false
 	t.words, t.whole = "", false
 	r.letGo(t)
 	r.speak(t, t.voiceEnd())
@@ -753,10 +853,11 @@ func (r *rtBackend) finish(t *rtTurn) {
 	t.saying.Reset()
 	spoke := t.spoke
 	t.spoke = false
+	r.remember(t, said)
 	r.mu.Unlock()
 
-	// No listening after it, even for a question: the next turn is a session of its own, which would not
-	// know what the question was.
+	// No listening after it, even for a question: the next turn is a session of its own, which is told
+	// the question for a few minutes (realtime_memory.go) but is not opened by it.
 	if said != "" {
 		slog.Info("realtime: replying", "text", activity.Said(said))
 		r.postFor(t, event{kind: evReplyText, text: said, spoken: spoke})
@@ -871,9 +972,10 @@ func (r *rtBackend) refreshHA(token string, ask bool) <-chan struct{} {
 		ctx, cancel := context.WithTimeout(context.Background(), mcpWithin)
 		defer cancel()
 		var ts []mcp.Tool
+		var left mcp.Left
 		err := c.Start(ctx)
 		if err == nil {
-			ts, err = c.Tools(ctx)
+			ts, left, err = c.Tools(ctx)
 		}
 		r.haMu.Lock()
 		defer r.haMu.Unlock()
@@ -882,9 +984,57 @@ func (r *rtBackend) refreshHA(token string, ask bool) <-chan struct{} {
 			slog.Warn("realtime: Home Assistant's tools could not be listed", "err", err)
 			return
 		}
-		r.haList, r.haToken, r.haAt = ts, token, r.now()
+		// What the model will not see of the list is logged when the list is new or has changed, not at
+		// every listing, and not at every wake word.
+		if r.haToken != token || !reflect.DeepEqual(r.haList, ts) || !reflect.DeepEqual(r.haLeft, left) {
+			logShortened(ts, left)
+		}
+		r.haList, r.haLeft, r.haToken, r.haAt = ts, left, token, r.now()
 	})
 	return done
+}
+
+// schemaTooLong is whether a Home Assistant tool's parameters are more than a turn takes.
+func schemaTooLong(t mcp.Tool) bool {
+	b, _ := json.Marshal(t.InputSchema)
+	return len(b) > maxToolSchema
+}
+
+// logShortened says what of Home Assistant's list never reaches the model: the tools whose descriptions
+// are cut, by name and length and never by their words, and the tools the listing left out. A tool left
+// out for its parameters, or for a name that is taken, is logged by the turn that leaves it out, and not
+// here for its description.
+func logShortened(ts []mcp.Tool, left mcp.Left) {
+	// As a turn takes them: a name the device's own tools or an earlier one of the list has is left out.
+	seen := map[string]bool{}
+	if newGate != nil {
+		for _, d := range newGate().Tools() {
+			seen[d.Name] = true
+		}
+	}
+	for _, t := range ts {
+		if seen[t.Name] || schemaTooLong(t) {
+			continue
+		}
+		seen[t.Name] = true
+		if len(t.Description) > maxToolDescription {
+			slog.Warn("realtime: a Home Assistant tool's description is cut, the model sees only its start",
+				"name", t.Name, "bytes", len(t.Description), "limit", maxToolDescription)
+		}
+	}
+	if left.Over > 0 {
+		slog.Warn("realtime: Home Assistant tools left out: more than the device takes",
+			"limit", mcp.MaxTools, "left_out", left.Over, "first", strings.Join(left.OverNames, " "))
+	}
+	if left.Misnamed > 0 {
+		// The names are whatever the server sent: quoted, so nothing in one reads as the log's own.
+		quoted := make([]string, len(left.MisnamedNames))
+		for i, name := range left.MisnamedNames {
+			quoted[i] = strconv.Quote(name)
+		}
+		slog.Warn("realtime: Home Assistant tools left out: their names are not tool names",
+			"left_out", left.Misnamed, "first", strings.Join(quoted, " "))
+	}
 }
 
 // call runs a function the model called, under the turn's lockout: the device's own and the add-ons'
@@ -939,7 +1089,7 @@ func (r *rtBackend) call(t *rtTurn, name, args string) string {
 	}
 	// The lockout counts what it may bring in now, whether it answers in time or is still running: that
 	// answer can come into this turn later (End).
-	t.gate.Saw(bringsOutsideWords(name))
+	t.gate.Saw(t.bringsOutside(name))
 	done := make(chan toolAnswer, 1)
 	safe.Go("realtime home assistant call", func() { done <- callHA(c, name, a, r.now) })
 	return r.await(t, haTool, name, args, done)
@@ -1013,7 +1163,7 @@ func (h toolAnswer) log(msg, name, args string) {
 // turn in the same session (End), if the session is still open.
 func (r *rtBackend) late(t *rtTurn, k slowTool, name, args string, h toolAnswer) {
 	h.log("realtime: "+k.what+" finished after it was answered as still running", name, args)
-	note := "(Not said by the user: the " + k.what + " " + name + ", which was still running when it " +
+	note := notSaid + " the " + k.what + " " + name + ", which was still running when it " +
 		"was answered, has now finished. Its result: " + h.result() + ")"
 	r.mu.Lock()
 	open := r.turn == t && r.gen == t.gen
@@ -1030,18 +1180,37 @@ func (r *rtBackend) late(t *rtTurn, k slowTool, name, args string, h toolAnswer)
 // bringsOutsideWords is whether a Home Assistant tool can bring outside words into a turn: any that is not
 // one of Home Assistant's own intents (Hass..., which act on the house and say what they did), or that
 // looks up what the house knows (the date, the house's own state), is taken to; and any whose name says
-// it reads something from outside is, whatever it is.
+// it reads something from outside is, whatever it is. An intent of Home Assistant's own is judged by its
+// name without the integration in front (intentPrefixes), so todo__HassListAddItem is what HassListAddItem
+// was; any other name is judged whole.
 func bringsOutsideWords(name string) bool {
-	n := strings.ToLower(name)
-	for _, w := range outsideWords {
-		if strings.Contains(n, w) {
-			return true
-		}
+	if from, tool, ok := strings.Cut(name, "__"); ok && intentPrefixes[from] && strings.HasPrefix(tool, "Hass") {
+		name = tool
 	}
-	if readOnlyTools[name] {
+	if namesOutsideWords(name) {
+		return true
+	}
+	if readOnlyTools[name] || name == broadcastTool {
 		return false
 	}
 	return !strings.HasPrefix(name, "Hass")
+}
+
+// namesOutsideWords is whether a tool's name says it reads something from outside (outsideWords).
+func namesOutsideWords(name string) bool {
+	n := strings.ToLower(name)
+	return slices.ContainsFunc(outsideWords, func(w string) bool { return strings.Contains(n, w) })
+}
+
+// bringsOutside is bringsOutsideWords for this turn's Home Assistant tools: one the owner listed as a house
+// tool does not, on the owner's word that it only acts in the house. The list does not speak for a name
+// that says it reads from outside, judged whole, the integration in front included: a line written by
+// mistake, or a script named for the calendar it reads, holds the turn back as it did before.
+func (t *rtTurn) bringsOutside(name string) bool {
+	if !bringsOutsideWords(name) {
+		return false
+	}
+	return !t.house[name] || namesOutsideWords(name)
 }
 
 // clipText is s cut to at most n bytes, at a character's start.

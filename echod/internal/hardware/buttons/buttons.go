@@ -410,6 +410,11 @@ func (c *Controller) Start(context.Context) error {
 		slog.Info("no buttons of the device's own to read")
 		return nil
 	}
+	if boardInit != nil {
+		if err := boardInit(); err != nil {
+			return fmt.Errorf("buttons: %w", err)
+		}
+	}
 	devices, err := input.List()
 	if err != nil {
 		return fmt.Errorf("buttons: listing input devices: %w", err)
@@ -543,7 +548,13 @@ func (c *Controller) isSpent(name Name) bool {
 	return c.spent[name]
 }
 
+// On the Pop the volume-up key can be held with mute for phone pairing.
+var suppressVolumeStep func(*Controller) bool
+
 func (c *Controller) emit(name Name, kind Kind) {
+	if name == VolumeUp && (kind == Repeat || kind == Tap) && suppressVolumeStep != nil && suppressVolumeStep(c) {
+		return
+	}
 	if (kind == Repeat || kind == Hold || kind == LongHold) && c.isSpent(name) {
 		return
 	}
@@ -663,6 +674,9 @@ func (c *Controller) watch(ctx context.Context, d *input.Device) error {
 		}
 	}
 }
+
+// boardInit, where a board sets it, readies its buttons before they are read (iris.go: the pins).
+var boardInit func() error
 
 // boardPoll, where a board sets it, reads buttons that are no input device's (sparrow.go: the Lenovo
 // Smart Clock's, read off its pins) alongside the input nodes, until ctx ends. An error restarts the

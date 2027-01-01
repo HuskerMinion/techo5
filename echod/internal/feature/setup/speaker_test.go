@@ -10,6 +10,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
@@ -73,6 +74,44 @@ func TestSpeakerAndVoiceSavesOnlyWhatChanged(t *testing.T) {
 	}
 }
 
+// Quiet hours of somebody's own: the times count when they are changed or Custom is chosen, a choice from the
+// list wins over them, and times that cannot be used save nothing at all.
+func TestQuietHoursOfYourOwnFromThePage(t *testing.T) {
+	f, c := in(t)
+	save := func(quiet, was, start, end string) string {
+		t.Helper()
+		to := post(t, f, c, url.Values{"what": {"speaker"}, "tab": {"sound"}, "quiet": {quiet}, "was_quiet": {was},
+			"quietstart": {start}, "was_quietstart": {"22:00"}, "quietend": {end}, "was_quietend": {"07:00"},
+			"dnd": {"yes"}, "was_dnd": {"false"}})
+		return to.Query().Get("problem")
+	}
+	off, preset := media.Get().QuietChoices()[0], media.Get().QuietChoices()[2]
+	for _, s := range []struct{ quiet, was, start, end, want string }{
+		{off, off, "22:00", "07:00", ""},
+		{off, off, "21:30", "07:00", "21:30-07:00"},
+		{media.QuietCustom, off, "19:00", "07:00", "19-7"},
+		{preset, off, "21:30", "07:00", "22-6"},
+	} {
+		if err := config.Set().Speaker().QuietHours(""); err != nil {
+			t.Fatal(err)
+		}
+		if problem := save(s.quiet, s.was, s.start, s.end); problem != "" {
+			t.Fatalf("%+v: %s", s, problem)
+		}
+		if got := config.Get().Speaker.QuietHours; got != s.want {
+			t.Errorf("%+v saved %q", s, got)
+		}
+	}
+	if err := config.Set().Home().DoNotDisturb(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, end := range []string{"19:00", ""} {
+		if save(media.QuietCustom, off, "19:00", end) == "" || config.Get().Speaker.QuietHours != "22-6" || config.Get().Home.DoNotDisturb {
+			t.Errorf("19:00 to %q: quiet hours %q, do not disturb %v", end, config.Get().Speaker.QuietHours, config.Get().Home.DoNotDisturb)
+		}
+	}
+}
+
 // Choosing a wake word that is not set up saves the rest of the form, says which word is used instead, and
 // the page shows that word as the one chosen.
 func TestSavingAWordNotSetUpSaysWhatIsHeardInstead(t *testing.T) {
@@ -111,5 +150,75 @@ func TestSavingAWordNotSetUpSaysWhatIsHeardInstead(t *testing.T) {
 	}
 	if got := config.Get().Wake.Slot(0).ID; got != alexa {
 		t.Errorf("saving something else left the wake word %q, want %q", got, alexa)
+	}
+}
+
+// Bass, treble and Speaker EQ are on the Sound tab, and a save changes only the ones changed there.
+func TestSpeakerToneAndEQ(t *testing.T) {
+	f, c := in(t)
+	haveTone(t, true)
+	media.Get().SetBass(2)
+	media.Get().SetTreble(-1)
+	t.Cleanup(func() { media.Get().SetBass(0); media.Get().SetTreble(0) })
+	page := get(f, "/setup?tab=sound", c).Body.String()
+	for _, want := range []string{`name="was_bass" value="2"`, `name="was_treble" value="-1"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the Sound tab does not have %q", want)
+		}
+	}
+	if has, want := strings.Contains(page, `name="eq"`), media.Get().EQAvailable(); has != want {
+		t.Errorf("Speaker EQ on the Sound tab: %v, want %v", has, want)
+	}
+	eq := media.Get().SpeakerEQ()
+	form := url.Values{"what": {"speaker"}, "tab": {"sound"}, "bass": {"-4"}, "was_bass": {"2"},
+		"treble": {"3"}, "was_treble": {"3"}, "was_eq": {strconv.FormatBool(eq)}}
+	if !eq {
+		form.Set("eq", "yes")
+	}
+	if to := post(t, f, c, form); to.Query().Get("problem") != "" {
+		t.Fatalf("saving said %q", to.Query().Get("problem"))
+	}
+	if s := config.Get().Speaker; s.Bass != -4 || s.Treble != -1 || s.ASPWanted() == eq {
+		t.Errorf("bass %v, treble %v, EQ %v; want -4, the -1 it had, %v", s.Bass, s.Treble, s.ASPWanted(), !eq)
+	}
+	if has := strings.Contains(get(f, "/setup?tab=sound", c).Body.String(), "Needs Speaker EQ"); has != (eq && media.Get().ToneNeedsEQ()) {
+		t.Errorf("the page says bass and treble need Speaker EQ: %v, with it %v", has, !eq)
+	}
+	media.Get().SetSpeakerEQ(eq)
+
+	// Out of range saves nothing, the other field included.
+	to := post(t, f, c, url.Values{"what": {"speaker"}, "tab": {"sound"}, "bass": {"1"}, "was_bass": {"-4"},
+		"treble": {"99"}, "was_treble": {"-1"}})
+	if to.Query().Get("problem") == "" || config.Get().Speaker.Bass != -4 {
+		t.Errorf("treble 99: problem %q, bass %v", to.Query().Get("problem"), config.Get().Speaker.Bass)
+	}
+}
+
+// haveTone makes Bass and Treble work, or not, whatever this build's board.
+func haveTone(t *testing.T, there bool) {
+	was := speaker.ToneAvailable
+	speaker.ToneAvailable = func() bool { return there }
+	t.Cleanup(func() { speaker.ToneAvailable = was })
+}
+
+// Where bass and treble would do nothing, the Sound tab leaves them out, and a page from before that still
+// saves the rest without them (#1339).
+func TestSpeakerToneHiddenWhereItDoesNothing(t *testing.T) {
+	f, c := in(t)
+	media.Get().SetBass(2)
+	t.Cleanup(func() { media.Get().SetBass(0) })
+	haveTone(t, false)
+	page := get(f, "/setup?tab=sound", c).Body.String()
+	for _, gone := range []string{`name="bass"`, `name="treble"`} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the Sound tab still has %s", gone)
+		}
+	}
+	if !strings.Contains(page, `name="volume"`) {
+		t.Error("the Sound tab lost its volume")
+	}
+	to := post(t, f, c, url.Values{"what": {"speaker"}, "tab": {"sound"}, "bass": {"5"}, "was_bass": {"2"}})
+	if to.Query().Get("problem") != "" || config.Get().Speaker.Bass != 2 {
+		t.Errorf("a stale page: problem %q, bass %v, want the 2 it had", to.Query().Get("problem"), config.Get().Speaker.Bass)
 	}
 }

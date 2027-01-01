@@ -55,7 +55,7 @@ const (
 	// written says how many were left out.
 	wakeLogBurst    = 10
 	wakeLogInterval = time.Minute
-	// Locale is the fallback keyword model set the helper loads when the device's language has no model
+	// Locale is the usual fallback keyword model set the helper loads when the device's language has no model
 	// on the unit.
 	Locale = "en-US"
 
@@ -168,7 +168,8 @@ var busyRetry, busyFor = 5 * time.Second, 3 * time.Minute
 // word, with no restart; only units that choose it pay the write).
 //
 // When the requested locale's region is absent from the unit's Fire OS, it tries other regional
-// variants of the same language present on the unit before falling back to Locale (en-US). Once an
+// variants of the same language present on the unit before falling back to Locale (en-US), or, on a unit
+// without it (a UK Echo Dot 4), to another English one, or else any it has (fallbackLocale). Once an
 // adoption attempt finds no model for a candidate locale, that absence is remembered (in memory and
 // in the store next to the manifest) so later starts skip Fire OS adoption until the wanted locale
 // changes or the store is re-adopted. It updates <store>/vendor-wake/want to match the active
@@ -212,10 +213,10 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 			return eff, nil
 		}
 		if missing[eff] {
-			if Adopted(store, Locale) {
-				slog.Info("vendor wake: requested locale not in Fire OS; falling back to default", "requested", locale, "active", Locale)
-				syncWantForActive(store, Locale)
-				return Locale, nil
+			if fb := fallbackLocale(AdoptedLocales(store)); Adopted(store, fb) {
+				slog.Info("vendor wake: requested locale not in Fire OS; falling back to default", "requested", locale, "active", fb)
+				syncWantForActive(store, fb)
+				return fb, nil
 			}
 		} else {
 			toAdopt = []string{eff}
@@ -242,9 +243,9 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 
 	// If Fire OS carries an unlisted regional variant for the requested language
 	// (discovered now in manifest.json's available_locales), adopt it once.
-	if active == Locale && localePrimary(locale) != "en" {
+	if localePrimary(active) != localePrimary(locale) {
 		if avail, ok := manifestAvailableLocales(store); ok {
-			if extra := SelectLocale(locale, "", avail); extra != Locale && !slices.Contains(toAdopt, extra) {
+			if extra := SelectLocale(locale, "", avail); localePrimary(extra) == localePrimary(locale) && !slices.Contains(toAdopt, extra) {
 				if err := runAdoptScript(ctx, []string{extra}); err != nil {
 					return "", err
 				}
@@ -267,7 +268,7 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 
 	if active != Locale && Adopted(store, active) {
 		if active != locale {
-			slog.Info("vendor wake: requested region not in Fire OS; using same-language model", "requested", locale, "active", active)
+			slog.Info("vendor wake: requested locale not in Fire OS; using another", "requested", locale, "active", active)
 		}
 		syncWantForActive(store, active)
 		return active, nil
@@ -280,7 +281,7 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 		return Locale, nil
 	}
 	//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
-	return "", fmt.Errorf("Amazon's engine was copied, but without the %s keyword models", Locale)
+	return "", errors.New("Amazon's engine was copied, but without keyword models in any language")
 }
 
 func runAdoptScript(ctx context.Context, locales []string) error {
@@ -679,9 +680,15 @@ func (r *Runner) run(ctx context.Context) {
 	pause := backoffMin
 	for ctx.Err() == nil {
 		started := time.Now()
-		err := r.once(ctx, sets)
+		hctx, end := beginEngine(ctx)
+		err := r.once(hctx, sets)
+		again := hctx.Err() != nil
+		end()
 		if ctx.Err() != nil {
 			return
+		}
+		if again { // its files moved (restartEngines): not a crash, and nothing to wait for
+			continue
 		}
 		if errors.Is(err, errNameless) {
 			slog.Error("vendor wake: the engine's reports have no keyword", "reports", namelessCap)
@@ -723,6 +730,56 @@ func (r *Runner) run(ctx context.Context) {
 	}
 }
 
+// The engines running now, so that one whose files move can be started again from where they are
+// (restartEngines).
+var (
+	enginesMu sync.Mutex
+	engines   = map[*engine]bool{}
+)
+
+type engine struct {
+	stop context.CancelFunc
+	done chan struct{}
+}
+
+// beginEngine is the context one helper runs under; end says the helper is gone.
+func beginEngine(ctx context.Context) (hctx context.Context, end func()) {
+	hctx, stop := context.WithCancel(ctx)
+	e := &engine{stop: stop, done: make(chan struct{})}
+	enginesMu.Lock()
+	engines[e] = true
+	enginesMu.Unlock()
+	return hctx, func() {
+		stop()
+		enginesMu.Lock()
+		delete(engines, e)
+		enginesMu.Unlock()
+		close(e.done)
+	}
+}
+
+// restartEngines ends every helper running now and waits for each, at most d in all. Their Runners start
+// new ones at once.
+func restartEngines(d time.Duration) error {
+	enginesMu.Lock()
+	running := make([]*engine, 0, len(engines))
+	for e := range engines {
+		running = append(running, e)
+		e.stop()
+	}
+	enginesMu.Unlock()
+	late := time.NewTimer(d)
+	defer late.Stop()
+	for _, e := range running {
+		select {
+		case <-e.done:
+		case <-late.C:
+			return errors.New("the vendor engine did not stop in time")
+		}
+	}
+	return nil
+}
+
 // wordSets resolves each word's model set under the active locale (WordLocale), marking the words the
 // unit has no copy of as failed so the rest still run.
 func (r *Runner) wordSets(active string) []WordSet {
@@ -736,7 +793,7 @@ func (r *Runner) wordSets(active string) []WordSet {
 			continue
 		}
 		if loc != active {
-			slog.Info("vendor wake: word not in this language; using the en-US model", "word", w, "locale", active)
+			slog.Info("vendor wake: word not in this language; using another's model", "word", w, "locale", active, "from", loc)
 		}
 		ws := WordSet{Word: w, Locale: loc}
 		if f := WordFolder(r.store, loc, w); f != w {

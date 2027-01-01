@@ -49,7 +49,7 @@ func (d *Display) coverTick(on bool) bool {
 	case closed && on:
 		slog.Info("screen: the cover closed, off")
 		screenLid.dark = true
-		d.apply(false, d.ceilingOrDefault(), false)
+		d.goDark()
 		return true
 	case !closed && screenLid.dark:
 		screenLid.dark = false

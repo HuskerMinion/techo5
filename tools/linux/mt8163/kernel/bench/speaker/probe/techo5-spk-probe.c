@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * TECHO5 speaker trial of the Echo Show 5 1st gen (checkers) only: what the speaker amplifier's enable line
+ * TECHO5 speaker trial of the Echo Show 5 1st gen (checkers) and Show 8 1st gen (crown) only: what the speaker amplifier's enable line
  * (GPIO35, low is ON) and the RT5616's registers really are, read from the pin controller and from the
  * codec over I2C, past the sound driver's own variables and its register cache. It only reads.
  *

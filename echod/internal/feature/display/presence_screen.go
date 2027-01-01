@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/presence"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 )
@@ -68,10 +69,24 @@ func (d *Display) awayTick(now time.Time, on, busy, spoken, night bool) bool {
 		}
 		slog.Info("screen: nobody near, off", "after", after)
 		set(true)
-		d.apply(false, d.ceilingOrDefault(), false)
+		d.goDark()
 		return true
 	}
 	return false
+}
+
+// goDark puts a lit screen out for a while: the room is empty, it is night, or a cover closed over it.
+// Nobody turned it off, so it is not saved as off. Nor does an earlier off stay saved: one turned off in
+// Home Assistant and then lit by a ring or a pop-up, which is not saved, would come up off after a
+// restart, when nothing is left to say that somebody coming near lights it (#1464).
+func (d *Display) goDark() {
+	d.apply(false, d.ceilingOrDefault(), false)
+	if config.Get().Screen.On {
+		return
+	}
+	if err := config.Set().Screen().On(true); err != nil {
+		slog.Error("saving the screen state failed", "err", err)
+	}
 }
 
 // watchRoom wakes the frame loop when somebody comes or goes, so a dark screen lights at once.

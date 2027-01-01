@@ -27,6 +27,9 @@ type PCMSource interface {
 // name (feature/btaudio), so whoever names what plays can tell it from the other received tracks.
 const BluetoothPrefix = "Bluetooth: "
 
+// LineInName is the name the jack's line in is played under (feature/linein).
+const LineInName = "Line in"
+
 // logged is what the log says of the received track named item: the receivers' and the video's names
 // as they are, and only "Bluetooth" for a phone's, whose name (often its owner's: "Sam's iPhone") is
 // not for the log or a diagnostics download.
@@ -195,6 +198,47 @@ func (m *Stream) pauseTook(name string, seq uint64, now time.Time) {
 	}
 }
 
+// waitUntaken holds the received tracks that stay paused here when their sender cannot be asked to pause
+// (WaitUntaken).
+var waitUntaken sync.Map
+
+// WaitUntaken has the received track named name stay, paused, when the sender does not take a pause from
+// here, rather than end. The sender plays on, and what it sends goes by unheard, so a play here comes back
+// in where the sender has got to. An AirPlay 2 sender is the one: it gives the device no way back to it, and
+// a speaker in a group of several that ended its track sat silent in the group, with nothing here to play,
+// until it was taken out and added again (techo5-dot#250).
+func WaitUntaken(name string) { waitUntaken.Store(name, true) }
+
+// pauseMissed is the sender of the received track named name not taking the listener's pause seq. The
+// track ends, or with WaitUntaken stays paused here; either way only while it is paused, and for
+// WaitUntaken by that same pause.
+func (m *Stream) pauseMissed(name string, seq uint64) {
+	if _, ok := waitUntaken.Load(name); !ok {
+		m.stopPaused(name)
+		return
+	}
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.track != nil && m.track.received && m.track.item == name && m.paused && !m.bySender && m.pauses == seq {
+		m.untaken = true
+	}
+}
+
+// untakenOn is whether t is the track loaded, paused here with its sender playing on (WaitUntaken).
+func (m *Stream) untakenOn(t *track) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.track == t && m.untaken
+}
+
+// untakenQuiet is how long the sender of such a track may send nothing before the track ends. It has
+// stopped, and what it sends next is a track of its own, which plays: pausing and playing on the phone
+// brings a speaker back. Short, since the phone may play again within moments.
+const untakenQuiet = 2 * time.Second
+
 // receive reads what the remote sends and queues it, until the remote goes quiet or the track is
 // replaced.
 func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toSpeaker) error {
@@ -218,21 +262,35 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 	// again as it plays. Left in the pipe, it played first on the resume, and the receiver, counting it
 	// as audio still to be heard, laid less of its own silent lead in front of the sender's first frame.
 	// Held up any other way (a reply over music) the track waits unread, as before.
-	readOn := func() bool { return phone || m.pausedWithSender(t) }
+	//
+	// Line in is as live as a phone: nothing can ask what is on the cable to wait.
+	readOn := func() bool { return phone || t.item == LineInName || m.pausedWithSender(t) }
 	for {
+		heldFirst, holdsFirst := m.holdState()
 		if err := m.waitUnless(ctx, readOn); err != nil {
 			return err
+		}
+		if heldFirst || m.heldSince(holdsFirst) {
+			short.read = time.Time{} // held up in the wait above: not this side being late
 		}
 
 		// Armed only around the read, as for a url: waiting for a reply to finish is not the remote
 		// going quiet.
-		_ = src.SetReadDeadline(time.Now().Add(receiveQuiet))
+		quiet := receiveQuiet
+		if m.untakenOn(t) {
+			quiet = untakenQuiet
+		}
+		_ = src.SetReadDeadline(time.Now().Add(quiet))
 		// What emptied the queue while the track was held up (a pause, a reply) was meant to.
 		short.from(m.out.Splices())
 		// Held before the read, after it, or at any time between: a hold that ended while the read
 		// waited, or began and ended within it, emptied the queue on purpose too.
 		heldBefore, holds := m.holdState()
+		asked := time.Now()
+		short.asks(asked)
 		n, err := src.Read(buf)
+		short.waited(n, time.Since(asked))
+		short.read = time.Now()
 		var samples []int16
 		in, whole := carry, 0
 		if n > 0 {
@@ -270,6 +328,7 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 				m.offered(t, samples)
 			}
 			carry = append(carry[:0], in[whole:]...)
+			short.queued(time.Duration(m.out.Queued()) * time.Second / speaker.Rate)
 			short.look(m.out.Splices(), heldBefore || m.heldSince(holds), time.Now())
 			if tell, ok := pendingTo.Load(t.item); ok {
 				tell.(func(time.Duration))(time.Duration(m.out.Queued())*time.Second/speaker.Rate + speaker.OutputLatency)
@@ -280,8 +339,8 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 		case errors.Is(err, os.ErrDeadlineExceeded):
 			// A sender paused along with the track sends nothing until it plays again (ReceiverControl):
 			// the track waits for it, paused, rather than ending, until its receiver says the sender has
-			// gone (ReceiverGone).
-			if paused, _ := m.pausedOn(t); receiverControl(t.item) != nil && paused {
+			// gone (ReceiverGone). One that was never asked has stopped by itself (untakenQuiet).
+			if paused, _ := m.pausedOn(t); receiverControl(t.item) != nil && paused && !m.untakenOn(t) {
 				continue
 			}
 			slog.Info("received audio went quiet", "item", logged(t.item))
@@ -301,29 +360,66 @@ const ranShortEvery = 30 * time.Second
 // (speaker.Bed.Splices) while it plays, which is audio arriving later than it plays out. Without it a
 // stutter left nothing in the log (techo5-dot#96). The first is logged at once, so it can be lined up
 // with what the sender's receiver said around it, then at most once in ranShortEvery, and the count
-// for the whole track as it ends.
+// for the whole track as it ends. Each line has the longest the track waited for audio since the line
+// before: a sender or a network that stopped shows as one long wait, a receiver that hands audio over
+// too slowly as gaps with only short ones. It also has the longest the track took between two reads,
+// which is this side being late, and the most sound that was queued: well under what the receiver keeps
+// ahead (airplayLead), the queue was never filled again after an earlier gap or a skip.
 type ranShort struct {
 	item   string
-	seams  uint64    // the speaker's count when last looked at
-	times  int       // gaps in this track so far
-	logged time.Time // when one was last logged
-	told   int       // times as last logged
+	seams  uint64        // the speaker's count when last looked at
+	times  int           // gaps in this track so far
+	logged time.Time     // when one was last logged
+	told   int           // times as last logged
+	wait   time.Duration // the longest wait for audio since then
+	read   time.Time     // when the last read came back, zero after a hold
+	busy   time.Duration // the longest from one read to the next since the last line
+	most   time.Duration // the most sound queued since the last line
 }
 
 // from starts counting from the speaker's count seams: whatever came before is not this read's.
 func (r *ranShort) from(seams uint64) { r.seams = seams }
+
+// waited takes how long one read waited, and the n bytes it brought. One that brought none is a sender that
+// stopped or paused, not audio that came late: the last read of every track waits out receiveQuiet.
+func (r *ranShort) waited(n int, d time.Duration) {
+	if n > 0 {
+		r.wait = max(r.wait, d)
+	}
+}
+
+// asks takes when a read begins: the time since the last one came back was spent on this side.
+func (r *ranShort) asks(now time.Time) {
+	if !r.read.IsZero() {
+		r.busy = max(r.busy, now.Sub(r.read))
+	}
+}
+
+// queued takes how much sound is queued after a read was added to it.
+func (r *ranShort) queued(d time.Duration) { r.most = max(r.most, d) }
+
+// log writes the line, and starts the longest and the most of each again.
+func (r *ranShort) log(more ...any) {
+	slog.Warn("received audio ran short", append([]any{"item", logged(r.item), "times", r.times,
+		"longest_wait_ms", r.wait.Milliseconds(), "longest_busy_ms", r.busy.Milliseconds(),
+		"most_queued_ms", r.most.Milliseconds()}, more...)...)
+	r.wait, r.busy, r.most = 0, 0, 0
+}
 
 // look takes the speaker's count of seams after a read was queued, and whether the track is held up,
 // which empties its queue on purpose and is not counted.
 func (r *ranShort) look(seams uint64, held bool, now time.Time) {
 	n := seams - r.seams
 	r.seams = seams
+	if held {
+		r.wait, r.busy, r.most, r.read = 0, 0, 0, time.Time{}
+	}
 	if held || n == 0 {
 		return
 	}
 	r.times += int(n)
 	if r.logged.IsZero() || now.Sub(r.logged) >= ranShortEvery {
-		slog.Warn("received audio ran short", "item", logged(r.item), "times", r.times)
+		r.log()
 		r.logged, r.told = now, r.times
 	}
 }
@@ -331,7 +427,7 @@ func (r *ranShort) look(seams uint64, held bool, now time.Time) {
 // done logs the count for the track as it ends, if there were gaps since the last line said so.
 func (r *ranShort) done() {
 	if r.times > r.told {
-		slog.Warn("received audio ran short", "item", logged(r.item), "times", r.times, "track", "ended")
+		r.log("track", "ended")
 	}
 }
 

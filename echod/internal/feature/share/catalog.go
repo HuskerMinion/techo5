@@ -2,13 +2,18 @@ package share
 
 import (
 	"errors"
+	"log/slog"
 	"math"
 	"slices"
 	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
 // The settings that may be shared: Home Assistant's configuration switches, numbers and choices, by their
@@ -20,6 +25,47 @@ import (
 // what opens a door on the network, uses the microphones or the camera for something new, or is this
 // device's own, plus where its voice, words or photos go, and nothing the remote API holds read-only. A
 // test (component/all) changes every setting on the list and checks it touches none of those.
+
+// AssistantKnows is "Anything the assistant should know", under Voice assistant (config.Brain.Prompt): the one
+// shared setting that is a text, and no entity of Home Assistant's. Only that text travels, and nothing else
+// of Brain: no key, no server's address, not what answers.
+//
+// What people write in it can be personal, so it is treated more carefully than a choice or a number: it is
+// never in the log, a device asked what it has (get) does not say it, and copy_settings' "all" leaves it out,
+// so it goes only to devices somebody picked it for.
+const AssistantKnows = "assistant_knows"
+
+// isText is whether a setting is a text, treated as AssistantKnows says.
+func isText(id string) bool { return id == AssistantKnows }
+
+// AssistantText is the text as an entity, so it is shared the way the others are. Made anew each time, with
+// what the settings hold now, and never put up in Home Assistant.
+func AssistantText() *esphome.Text {
+	t := &esphome.Text{Base: esphome.Base{ObjectID: AssistantKnows, Name: "Anything the assistant should know"},
+		MaxLength: config.PromptMost}
+	t.OnCommand = func(v string) {
+		if err := config.Set().Brain().SetPrompt(v); err != nil {
+			slog.Error("saving a setting failed", "setting", AssistantKnows, "err", err)
+		}
+	}
+	t.Set(config.Get().Brain.Prompt)
+	return t
+}
+
+// validText is whether a text from another device is one this takes: as long as the setup page's box takes,
+// and plain text.
+func validText(s string) bool {
+	return utf8.ValidString(s) && config.BoxLength(s) <= config.PromptMost &&
+		!strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' })
+}
+
+// forLog is a setting's value as the log has it: a text only by its length.
+func forLog(id, value string) string {
+	if isText(id) {
+		return strconv.Itoa(config.BoxLength(value)) + " characters"
+	}
+	return value
+}
 
 // group is a section of the settings, as the setup page lists them.
 type group struct {
@@ -45,6 +91,7 @@ var groups = []group{
 		"reply_buffer_1", "max_think_1"}},
 	{"Voice: second wake word", []string{"thinking_effect_2", "replying_effect_2", "reply_delivery_2",
 		"reply_buffer_2", "max_think_2"}},
+	{"Voice assistant", []string{AssistantKnows}},
 	{"Alarms", []string{"alarm_sound", "alarm_snooze_length"}},
 	{"Screen", []string{"screen_skin", "screen_theme_mode", "screen_theme", "screen_light_theme", "screen_font", "screen_text_size", "screen_language", "screen_clock_style", "screen_clock_format",
 		"screen_clock_position", "screen_date_color", "screen_weather_position", "screen_glance_chip_size", "screen_glance_with_music", "screen_clock_style_swipe", "screen_volume_swipe", "screen_clock_tap",
@@ -60,7 +107,7 @@ var groups = []group{
 	{"Calendar", []string{"calendar_opens_on", "calendar_popup_before", "calendar_popup_all_day", "calendar_popup_chime",
 		"calendar_day_timeline", "calendar_coming_up_refined", "calendar_month_details", "calendar_event_icons", "calendar_countdowns", "calendar_week_view", "calendar_chip_size", "calendar_next_up", "calendar_dashboard_events", "calendar_next_up_within", "calendar_weather", "calendar_week_starts_monday"}},
 	{"Dashboard", []string{"screen_dashboard_idle", "screen_dashboard_kiosk", "screen_dashboard_return",
-		"screen_dashboard_tiles", "screen_dashboard_layout", "screen_dashboard_handle", "screen_dashboard_drawn_layout"}},
+		"screen_dashboard_tiles", "screen_dashboard_layout", "screen_dashboard_handle", "screen_dashboard_drawn_layout", "screen_dashboard_rooms_menu"}},
 	{"Calls and cameras", []string{"phone_ring_sound", "camera_sound"}},
 }
 
@@ -90,6 +137,9 @@ func IDs() []string {
 // entities finds the entity for a setting on this device; false when this device has none (a Dot has no
 // screen, say).
 var entities = func(id string) (esphome.Entity, bool) {
+	if id == AssistantKnows {
+		return AssistantText(), true
+	}
 	for _, e := range component.Default().Entities() {
 		if objectID(e) == id {
 			return e, true
@@ -105,6 +155,8 @@ func objectID(e esphome.Entity) string {
 	case *esphome.Number:
 		return v.ObjectID
 	case *esphome.Select:
+		return v.ObjectID
+	case *esphome.Text:
 		return v.ObjectID
 	}
 	return ""
@@ -123,6 +175,8 @@ func name(id string) string {
 		return v.Name
 	case *esphome.Select:
 		return v.Name
+	case *esphome.Text:
+		return v.Name
 	}
 	return id
 }
@@ -138,6 +192,8 @@ func valueOf(e esphome.Entity) (string, bool) {
 	case *esphome.Number:
 		return strconv.FormatFloat(float64(v.Get()), 'g', -1, 32), true
 	case *esphome.Select:
+		return v.Get(), true
+	case *esphome.Text:
 		return v.Get(), true
 	}
 	return "", false
@@ -183,6 +239,12 @@ func apply(e esphome.Entity, value string) error {
 		} else {
 			v.Set(value)
 		}
+		return nil
+	case *esphome.Text:
+		if !validText(value) {
+			return errValue
+		}
+		v.OnCommand(value)
 		return nil
 	}
 	return errValue

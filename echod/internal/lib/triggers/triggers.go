@@ -43,6 +43,22 @@ type Set struct {
 // by a native speaker on hardware. A word that turns out to be wrong makes a page not appear, which
 // is what happens today anyway, so they are worth shipping and worth correcting.
 var Languages = map[string]Set{
+	"lt": {
+		// Use weather phrases rather than a bare "temperatūra": the latter is also a thermostat command.
+		Weather: []string{"kokie orai", "koks oras", "orų prognoz", "oru prognoz", "orai šiandien", "orai siandien",
+			"orai rytoj", "oras rytoj", "oras lauke", "ar lis", "ar lyja", "ar snigs", "ar sninga",
+			"temperatūra lauke", "temperatura lauke", "laipsnių lauke", "laipsniu lauke",
+			"lauke laipsnių", "lauke laipsniu", "kritulių radar", "krituliu radar", "lietaus radar",
+			"kritulių žemėlap", "krituliu zemelap", "lietaus žemėlap", "lietaus zemelap",
+			"orų žemėlap", "oru zemelap"},
+		Radar: []string{"kritulių radar", "krituliu radar", "lietaus radar", "kritulių žemėlap", "krituliu zemelap",
+			"lietaus žemėlap", "lietaus zemelap", "orų žemėlap", "oru zemelap"},
+		NotWeather: []string{"lietaus gars", "lietaus triukšm", "lietaus triuksm", "lietaus šniokšt", "lietaus sniokst",
+			"paleisk lietų", "paleisk lietu", "kambaryje", "virtuvėje", "virtuveje", "termostat"},
+		GoHome: []string{"grįžk prie laikrodžio", "grizk prie laikrodzio", "rodyk laikrodį", "rodyk laikrodi",
+			"pagrindinis ekranas", "pagrindinį ekraną", "pagrindini ekrana"},
+		Camera: []string{"parodyk kamer", "rodyk kamer", "kameros vaizd", "kamerą", "kamera"},
+	},
 	"ja": {
 		// Match phrases rather than single kanji: 雨宮 and 雪子 are names, and
 		// 雪見だいふく is food. A bare レーダー can be a car's radar as well.

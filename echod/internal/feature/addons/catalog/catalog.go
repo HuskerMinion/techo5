@@ -54,7 +54,7 @@ const (
 // voice.transcripts capabilities) and Home Assistant reads and calls (ha.read and ha.call), and
 // "hold1", holding the screen (screen.hold), "turn1", a look for the turn screen (turn.style),
 // "turn2", turn2 pack fields beside turn.style (heading, words, font, pack fps), "skin1", a skin for
-// the whole screen (screen.skin), "face1", an add-on's page as the home screen (screen.face), "standin1", an add-on's page in place of one
+// the whole screen (screen.skin), "face1", an add-on's page as the home screen (screen.face), "face2", one that draws the running timers itself, "standin1", an add-on's page in place of one
 // of the device's own (screen.standin, stands_in),
 // "device1", stage 4: the buttons, the device's state and its alarms (buttons, device.state,
 // alarms.read), which a version with voice.events may also require for the turn and near_miss events,
@@ -68,7 +68,8 @@ const (
 // after the first list (newerBoards: the ThinkSmart View, the Dot 4 and the Dot 5), which an older
 // device would refuse the whole catalog for, "boards3", likewise for the boards added after those
 // (newerBoards3: the Echo 4th gen), which a device that knows boards2 would still refuse, "boards4", likewise
-// again (newerBoards4: the 2019 Echo Dot 3rd gen), and "audio1", an add-on's own audio (audio.play), on
+// again (newerBoards4: the 2019 Echo Dot 3rd gen), "boards5", likewise again (newerBoards5: the Echo Plus
+// 2nd gen), and "audio1", an add-on's own audio (audio.play), on
 // every device, and "category1", an entity's category (Entity.Category), which an older device would
 // refuse the manifest for, "text1", a text entity, a domain an older device does not know, and
 // "place1", the page of the device the entities are on (Version.Place), "upload1", sounds the owner
@@ -78,10 +79,12 @@ const (
 // assistant may call (assistant), and "answer1", the entities an answer is about (answer.entities,
 // answer.control), on every device, and "camera1", showing the cameras the owner ticks for it
 // (camera.view), on the Shows and the Spot, and "listen1", listening on after an answer it gives the
-// voice assistant (listen.longer), on every device. A version that
+// voice assistant (listen.longer), on every device, and "talk1", answering a wake word with live voice
+// (talk), on every device with microphones, and "ble1", the Bluetooth LE devices the owner agrees to by name
+// (ble.connect), on every device with Bluetooth. A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1, addonapi.LevelListen1}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelFace2, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelClaim1, addonapi.LevelWeather1, addonapi.LevelCalendar1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, featureBoards2, featureBoards3, featureBoards4, featureBoards5, addonapi.LevelNowPlaying1, addonapi.LevelAssistant1, addonapi.LevelAnswer1, addonapi.LevelCamera1, addonapi.LevelListen1, addonapi.LevelTalk1, addonapi.LevelBLE1}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -205,6 +208,10 @@ type Version struct {
 	HARead []string `json:"ha_read,omitempty"`
 	HACall []string `json:"ha_call,omitempty"`
 
+	// BLE is the advertised names of the Bluetooth LE devices it may connect to, as its addon.json lists
+	// them (requires "ble1"), each named on the consent screen.
+	BLE []string `json:"ble,omitempty"`
+
 	// Libraries are the library folders it asks for, as its addon.json lists them (requires
 	// "library1"), each named with what it is for on the consent screen.
 	Libraries []addonapi.LibraryUse `json:"libraries,omitempty"`
@@ -213,6 +220,10 @@ type Version struct {
 	// addon.json says (requires "assistant1"), named on the consent screen. A reviewer checks what it
 	// says of what is sent out against what the add-on does.
 	Assistant *addonapi.Assistant `json:"assistant,omitempty"`
+
+	// Talk is where the sound of a live voice turn goes, as its addon.json says (requires "talk1"), named
+	// and reviewed alike.
+	Talk *addonapi.TalkTerms `json:"talk,omitempty"`
 
 	// Icon is the add-on's mark on the device's screen (its tile under the Add-ons tab, its item on the
 	// Spot's dial, its page's name bar and its card's label), a Material Design Icons name as Home
@@ -371,7 +382,7 @@ var Families = []string{"show", "spot", "dot"}
 var Boards = map[string][]string{
 	"show": {"cronos", "checkers", "crown", "athena", "skylight", "thinksmart"},
 	"spot": {"rook"},
-	"dot":  {"biscuit", "radar", "donut", "cupcake", "brownie", "cannoli", "churro", "laser", "crumpet"},
+	"dot":  {"biscuit", "radar", "donut", "cupcake", "brownie", "cannoli", "churro", "laser", "crumpet", "lidar"},
 }
 
 // newerBoards joined Boards after devices shipped with the first list. A device from before them
@@ -397,6 +408,13 @@ var newerBoards4 = []string{"crumpet"}
 // featureBoards4 is the feature a version requires when it names one of newerBoards4.
 const featureBoards4 = "boards4"
 
+// newerBoards5 joined Boards after devices shipped knowing boards4 and newerBoards4, so a version naming
+// one requires featureBoards5, for the same reason.
+var newerBoards5 = []string{"lidar"}
+
+// featureBoards5 is the feature a version requires when it names one of newerBoards5.
+const featureBoards5 = "boards5"
+
 // Arches are the architectures a binary can be for.
 var Arches = []string{"arm", "arm64"}
 
@@ -415,7 +433,7 @@ var Reserved = []Port{
 	{Proto: "tcp", Port: 8940}, {Proto: "tcp", Port: 8181}, {Proto: "tcp", Port: 5000}, {Proto: "udp", From: 6001, To: 6010},
 	{Proto: "tcp", Port: 4070}, {Proto: "tcp", Port: 8554}, {Proto: "udp", Port: 3702}, {Proto: "udp", Port: 1900},
 	{Proto: "tcp", Port: 7000}, {Proto: "udp", From: 319, To: 320}, {Proto: "udp", Port: 68}, {Proto: "udp", Port: 546},
-	{Proto: "tcp", Port: 8443},
+	{Proto: "tcp", Port: 8443}, {Proto: "tcp", Port: 6638}, // 6638: the Echo 4th gen's and the Echo Plus 2nd gen's Zigbee and Thread radio
 }
 
 // Parse reads a catalog, as a device does, and checks every entry in it, refusing the whole file for
@@ -800,8 +818,14 @@ func (v Version) uses() []string {
 	if slices.Contains(v.Capabilities, addonapi.CapCameraView) {
 		f = append(f, addonapi.LevelCamera1)
 	}
+	if slices.Contains(v.Capabilities, addonapi.CapBLEConnect) || len(v.BLE) > 0 {
+		f = append(f, addonapi.LevelBLE1)
+	}
 	if slices.Contains(v.Capabilities, addonapi.CapListenLonger) {
 		f = append(f, addonapi.LevelListen1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapTalk) || v.Talk != nil {
+		f = append(f, addonapi.LevelTalk1)
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapSoundUpload) {
 		f = append(f, addonapi.LevelUpload1)
@@ -870,6 +894,12 @@ func (v Version) uses() []string {
 			break
 		}
 	}
+	for _, b := range v.Boards {
+		if slices.Contains(newerBoards5, b) {
+			f = append(f, featureBoards5)
+			break
+		}
+	}
 	return f
 }
 
@@ -886,6 +916,9 @@ func (v Version) mayRequire(f string) bool {
 		return slices.Contains(v.Capabilities, addonapi.CapTurnStyle)
 	case addonapi.LevelCard1:
 		return slices.Contains(v.Capabilities, addonapi.CapScreen)
+	case addonapi.LevelFace2:
+		// "face": {"timers": true} is in addon.json, which the catalog cannot see.
+		return slices.Contains(v.Capabilities, addonapi.CapScreenFace) && slices.Contains(v.Capabilities, addonapi.CapAlarmsRead)
 	case addonapi.LevelLook2:
 		// A picture that takes a tap is in a canvas scene, which the catalog cannot see: a version with
 		// looks may say it needs one.
@@ -964,7 +997,7 @@ var refPattern = regexp.MustCompile(`^[a-z_]+\.[a-z][a-z0-9_]{0,31}$`)
 // the capabilities, and the commands and entities there exactly when their capabilities are.
 func (v Version) validAPI() error {
 	declares := len(v.Capabilities) > 0 || len(v.Commands) > 0 || len(v.Entities) > 0 || len(v.HARead) > 0 || len(v.HACall) > 0 ||
-		len(v.Libraries) > 0 || v.Assistant != nil
+		len(v.BLE) > 0 || len(v.Libraries) > 0 || v.Assistant != nil || v.Talk != nil
 	switch {
 	case v.API == 0 && declares:
 		return errors.New("it lists capabilities, commands or entities without an api level")
@@ -992,10 +1025,17 @@ func (v Version) validAPI() error {
 		return errors.New("ha_read is listed with the ha.read capability, and only with it")
 	case has(addonapi.CapHACall) != (len(v.HACall) > 0):
 		return errors.New("ha_call is listed with the ha.call capability, and only with it")
+	case has(addonapi.CapBLEConnect) != (len(v.BLE) > 0):
+		return errors.New("ble is listed with the ble.connect capability, and only with it")
 	case has(addonapi.CapLibraryRead) != (len(v.Libraries) > 0):
 		return errors.New("libraries are listed with the library.read capability, and only with it")
 	case has(addonapi.CapAssistant) != (v.Assistant != nil):
 		return errors.New("assistant is listed with the assistant capability, and only with it")
+	case has(addonapi.CapTalk) != (v.Talk != nil):
+		return errors.New("talk is listed with the talk capability, and only with it")
+	}
+	if err := v.Talk.Valid(); err != nil {
+		return err
 	}
 	if err := v.Assistant.Valid(v.Commands); err != nil {
 		return err
@@ -1007,6 +1047,9 @@ func (v Version) validAPI() error {
 		return err
 	}
 	if err := addonapi.ValidHACall(v.HACall); err != nil {
+		return err
+	}
+	if err := addonapi.ValidBLENames(v.BLE); err != nil {
 		return err
 	}
 	for i, c := range v.Commands {
@@ -1283,6 +1326,8 @@ type Asks struct {
 	Entities     []string  `json:"entities,omitempty"`
 	HARead       []string  `json:"ha_read,omitempty"`
 	HACall       []string  `json:"ha_call,omitempty"`
+	// BLE is the Bluetooth LE devices it may connect to, by name; a new one asks again.
+	BLE []string `json:"ble,omitempty"`
 	// Libraries are the library folders' uses, as "id: what it is for"; a new or changed use asks
 	// again.
 	Libraries []string `json:"libraries,omitempty"`
@@ -1290,6 +1335,8 @@ type Asks struct {
 	// other words for it ask again, whatever they say.
 	Assistant []string `json:"assistant,omitempty"`
 	Sends     string   `json:"sends,omitempty"`
+	// TalkSends is where the sound of a live voice turn goes; other words for it ask again too.
+	TalkSends string `json:"talk_sends,omitempty"`
 }
 
 // FilePin is an extra file as it was agreed to.
@@ -1302,9 +1349,12 @@ type FilePin struct {
 func (v Version) Asks(arch string) Asks {
 	a := Asks{Ports: slices.Clone(v.Ports), Root: v.Root, Capabilities: slices.Clone(v.Capabilities),
 		Commands: slices.Clone(v.Commands), Entities: slices.Clone(v.Entities),
-		HARead: slices.Clone(v.HARead), HACall: slices.Clone(v.HACall), Assistant: v.Assistant.Names()}
+		HARead: slices.Clone(v.HARead), HACall: slices.Clone(v.HACall), BLE: slices.Clone(v.BLE), Assistant: v.Assistant.Names()}
 	if v.Assistant != nil {
 		a.Sends = v.Assistant.Sends
+	}
+	if v.Talk != nil {
+		a.TalkSends = v.Talk.Sends
 	}
 	for _, u := range v.Libraries {
 		a.Libraries = append(a.Libraries, u.ID+": "+u.For)
@@ -1369,6 +1419,11 @@ func (a Asks) More(before Asks) []string {
 			more = append(more, "the Home Assistant action "+c)
 		}
 	}
+	for _, n := range a.BLE {
+		if !slices.Contains(before.BLE, n) {
+			more = append(more, "connecting to the Bluetooth device "+n)
+		}
+	}
 	for _, l := range a.Libraries {
 		if !slices.Contains(before.Libraries, l) {
 			more = append(more, "a library folder for "+l)
@@ -1381,6 +1436,9 @@ func (a Asks) More(before Asks) []string {
 	}
 	if a.Sends != "" && a.Sends != before.Sends {
 		more = append(more, "what it sends out: "+a.Sends)
+	}
+	if a.TalkSends != "" && a.TalkSends != before.TalkSends {
+		more = append(more, "where the sound goes: "+a.TalkSends)
 	}
 	return more
 }

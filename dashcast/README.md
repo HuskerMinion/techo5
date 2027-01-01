@@ -3,6 +3,9 @@
 Shows Home Assistant dashboards on TECHO5 screens, exactly as Home Assistant draws them, custom cards
 and themes included.
 
+This isn't the DashCast integration in Home Assistant's Marketplace. That one is for Chromecast and
+Nest Hub. TECHO5's dashcast is its own program, and it streams dashboards to your Echo's screen.
+
 An Echo Show is too small to run Home Assistant's frontend itself. dashcast runs a headless Chrome
 on a machine that can, opens the dashboard at the screen's size, and sends the screen only the parts
 that change, as pictures, over a connection encrypted with a key you choose. Where the screen is touched goes back and is replayed on the page. While
@@ -173,6 +176,7 @@ How they're kept apart:
 | `DASHCAST_PAGES` |                | web pages a device may be shown ([Web pages](#web-pages)) |
 | `DASHCAST_WARM_FOR` | `5m`        | how long a screen's dashboard is kept ready after the screen goes away, as a time like `30m` or `12h` |
 | `DASHCAST_WARM_COUNT` | `4`       | how many of those are kept at once, 1 to 16; the oldest is closed to make room |
+| `DASHCAST_ZOOM` |                  | a CSS zoom to apply to the root element, e.g. `1.3` or `130%`            |
 
 A screen that turns off, or a device that restarts, leaves its dashboard's tab parked: frozen, not
 closed. A screen that comes back within `DASHCAST_WARM_FOR` picks its dashboard up at once; after

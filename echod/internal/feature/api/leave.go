@@ -26,8 +26,11 @@ import (
 // reach Home Assistant (the address and the token) is forgotten, and the key Home Assistant connects
 // with is replaced by a random one nobody holds, so that Home Assistant cannot connect again. Then a
 // restart, to serve the new key. Realtime voice's key and its token for Home Assistant go too: both are
-// the old owner's. So do the Sendspin identity and pairing token, which Home Assistant handed to the old
-// owner's Music Assistant: the device comes back as a new player. Alarms, radio stations, the Wi-Fi and the rest stay as they are.
+// the old owner's. So do its house tools, the old owner's word for that Home Assistant's tools, which the
+// next one's tools of the same names have not earned. So do the Sendspin identity and pairing token, which
+// Home Assistant handed to the old owner's Music Assistant: the device comes back as a new player. The
+// Zigbee and Thread radio is turned off, with the address it was open to. Alarms, radio stations, the Wi-Fi
+// and the rest stay as they are.
 //
 // Never a key of zeros: that is the library's "not provisioned yet", which lets whichever Home
 // Assistant adds the device first set its own key.
@@ -95,8 +98,8 @@ var leaveEntry = func() {
 	hass.Get().Revoke(ctx)
 }
 
-// leave forgets the access first and changes the key second: stopped between the two, the device
-// still has a key Home Assistant knows, and running it again finishes the job. The other way round
+// leave takes the radio back, then forgets the access, and changes the key last: stopped before that, the
+// device still has a key Home Assistant knows, and running it again finishes the job. The other way round
 // would leave it calling a Home Assistant that can no longer reach it.
 func leave(keyPath, hassPath string) error {
 	var k esphome.PSK
@@ -106,11 +109,24 @@ func leave(keyPath, hassPath string) error {
 	if k == (esphome.PSK{}) {
 		return errors.New("api: the new key came out as zeros")
 	}
+	// First, for it has no login: whoever is connected goes by its address (feature/zigbee), and the restart
+	// that serves the new key may wait for a call to end. A step that fails after this leaves it off.
+	if err := config.Set().Zigbee().Clear(); err != nil {
+		return err
+	}
+	peers.Forget()
 	if err := config.Set().Realtime().SetKey(""); err != nil {
 		return err
 	}
 	if err := config.Set().Realtime().SetMCPToken(""); err != nil {
 		return err
+	}
+	// Named in the log as wherever the list changes: it is where an owner sees which tools were let through.
+	if was := config.Get().Realtime.HouseTools; len(was) > 0 {
+		if err := config.Set().Realtime().SetHouseTools(nil); err != nil {
+			return err
+		}
+		slog.Warn("leaving Home Assistant: realtime voice's house tools were cleared", "were", was)
 	}
 	if err := discardSendspin(); err != nil {
 		return err

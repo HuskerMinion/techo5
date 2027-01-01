@@ -48,9 +48,19 @@ const (
 // Source is the capture stream. Listeners receive mono frames; a listener that cannot keep up
 // misses frames rather than stalling the reader.
 type Source struct {
+	// providerAsk is the request for the capture provider, 0 for none: while Built-in is selected, or the
+	// provider is missing or has failed. Each selection of External is a new one, counted in providerAsks, so
+	// that what happens to an old one cannot end it. Guarded by mu.
+	providerAsk, providerAsks uint64
+
 	// aspState gives the daemon's state flags (asp.State*) for a 0xA6 External helper. It is set by
 	// the boot code, which can see the voice and speaker packages this one cannot import.
 	aspState atomic.Pointer[func() uint16]
+
+	// seeded is the saved mute applied, once, before the first open. tookAt is when Android's audio service
+	// was last stopped to take the device (stopDue), guarded by mu.
+	seeded sync.Once
+	tookAt time.Time
 
 	// The hardware, taken by Start and let go by Close. Nil in between: the handle outlives the
 	// device so that a restart can take it again without every listener being rebuilt.
@@ -88,6 +98,9 @@ type Source struct {
 
 	history history
 
+	// command is the command microphone's stream, nil on a board without one (command.go). Set in New.
+	command *commandMic
+
 	// mixer is read by the reader and replaced from Home Assistant, both under mu.
 	mixer  Mixer
 	mixing config.Mixing
@@ -102,6 +115,10 @@ type Source struct {
 	leveler     *leveler
 	wasLeveling bool
 	leveling    atomic.Bool
+
+	// levelHeld is until when the leveler's gain is held (HoldLevel), in nanoseconds after levelEpoch; the
+	// reader compares it on every frame.
+	levelHeld atomic.Int64
 
 	// The same shape for the noise estimator, which also has state to throw away when it is turned off.
 	denoiser *denoise.Stream
@@ -172,6 +189,14 @@ func New() *Source {
 	s.facing.Store(-1)
 	s.leveling.Store(config.Get().Microphone.Leveling)
 	s.denoising.Store(config.Get().Microphone.Denoise)
+	if commandCenter {
+		s.command = newCommandMic()
+	}
+	if config.Get().Microphone.ASP == config.ASPExternal && providerOps.installed() {
+		// Before the first open: a DSP may not get the microphones once echod has read them.
+		s.aspSelected = config.ASPExternal
+		s.askProviderLocked(true)
+	}
 	return s
 }
 
@@ -184,7 +209,7 @@ func init() {
 	// After the speaker: both are held for the life of the process, and the playback path is the one
 	// the vendor's own services fight over.
 	component.Register(component.Hardware, Get(), component.Order(7),
-		component.Supervise(service.Restart(time.Second, 30*time.Second)))
+		component.Supervise(service.Restart(time.Second, 30*time.Second), service.RetryStart()))
 }
 
 // Get is the array. There is one, and everything that wants frames subscribes to it.
@@ -209,10 +234,14 @@ func (s *Source) Start(ctx context.Context) error {
 	// Before the device is opened, so that a unit whose mute is the daemon's own is already cutting
 	// when the first frame arrives. The mute feature restores the same value later in the Device
 	// phase; this is only about the frames captured before it gets there. See privacy.Seed.
-	privacy.Seed(config.Get().Microphone.Muted)
+	// Once: a start tried again later must not undo what the mute feature has set by then.
+	s.seeded.Do(func() {
+		saved := config.Get().Microphone
+		privacy.Seed(saved.Muted || saved.MutedByButton)
+	})
 
 	err := s.open()
-	if err == nil || !errors.Is(err, alsa.ErrBusy) {
+	if err == nil || !errors.Is(err, alsa.ErrBusy) || !s.mayTakeFromAndroid(time.Now()) {
 		return err
 	}
 
@@ -250,6 +279,28 @@ func (s *Source) Start(ctx context.Context) error {
 	return err
 }
 
+// androidStopEvery is the shortest time between two stops of Android's audio service to take the capture
+// device from it. A start that keeps failing is tried again every 30 s (service.RetryStart), and each
+// stop takes the vendor's audio down for the speaker too.
+const androidStopEvery = time.Hour
+
+// mayTakeFromAndroid is whether a busy device may be taken by stopping Android's audio service at now:
+// only on Android, where there is such a service, and once in androidStopEvery.
+func (s *Source) mayTakeFromAndroid(now time.Time) bool {
+	return MediaService != "" && layout.OnAndroid() && s.stopDue(now)
+}
+
+// stopDue is whether androidStopEvery has gone by since it last said so.
+func (s *Source) stopDue(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.tookAt.IsZero() && now.Sub(s.tookAt) < androidStopEvery {
+		return false
+	}
+	s.tookAt = now
+	return true
+}
+
 // Acquire is New and Start together, for a tool that wants the array for the length of one command.
 func Acquire() (*Source, error) {
 	s := New()
@@ -268,7 +319,11 @@ type capture interface {
 }
 
 func (s *Source) open() error {
-	pcm, err := openDevice()
+	pcm, err := s.openProvider()
+	provided := pcm != nil
+	if err == nil && !provided {
+		pcm, err = openDevice()
+	}
 	if err != nil {
 		return fmt.Errorf("mic: opening capture: %w", err)
 	}
@@ -284,8 +339,12 @@ func (s *Source) open() error {
 	s.devMu.Unlock()
 	s.mu.Unlock()
 
-	afterOpen()
+	if !provided { // a provider sets up the converter itself
+		afterOpen()
+		s.atGain(config.Get().Microphone.Gain) // it may have been changed under a provider
+	}
 	s.startRawDump()
+	s.reopenForProvider() // the selection may have changed meanwhile
 	return nil
 }
 
@@ -301,6 +360,10 @@ type listener struct {
 	ch      chan []int16
 	dropped uint64
 	told    uint64
+
+	// fromMain is whether the next frame goes over from the main stream to the command microphone's
+	// (wakeFromMain).
+	fromMain bool
 }
 
 type stampedListener struct {
@@ -417,6 +480,9 @@ func decode(raw []byte, first, n int) [][]int16 {
 func (s *Source) Run(ctx context.Context) error {
 	pcm := s.device()
 	if pcm == nil {
+		if s.rewiring.Swap(false) {
+			return fmt.Errorf("%w: the capture device was handed back on purpose", service.ErrRestart)
+		}
 		return errors.New("mic: the capture device is not held")
 	}
 	raw := make([]byte, FrameSamples*Channels*Bits/8)
@@ -472,9 +538,16 @@ func (s *Source) Run(ctx context.Context) error {
 			// The device was handed back on purpose and this read died with it, so ask to be
 			// started again rather than reporting the handover as a failure.
 			if s.rewiring.Swap(false) {
-				return fmt.Errorf("%w: the capture device was handed back after the mute came off", service.ErrRestart)
+				return fmt.Errorf("%w: the capture device was handed back on purpose", service.ErrRestart)
+			}
+			if p, ok := pcm.(*providerCapture); ok {
+				s.failProvider(p, err)
+				return fmt.Errorf("%w: the capture provider stopped", service.ErrRestart)
 			}
 			return err
+		}
+		if p, ok := pcm.(*providerCapture); ok {
+			external = p.response()
 		}
 		s.broadcastSelected(raw[:n], cut, external)
 	}
@@ -506,6 +579,7 @@ func (s *Source) reportDrops() {
 		slog.Warn("listener behind", "who", l.name, "frames", since,
 			"per_second", float64(since)/dropReport.Seconds(), "total", l.dropped)
 	}
+	s.command.reportDrops()
 }
 
 // broadcast hands the frame to every listener, dropping it for any that is behind. The mono mix is
@@ -572,7 +646,8 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// Before the noise reduction and the leveling, which would take the room out and put gain back on.
 	s.noise.add(raw, frame)
 	// Before the noise reduction, which would lower the floor it is measured against.
-	s.standout.add(frame, s.leveler.leastNow())
+	held := s.LevelHeld()
+	s.standout.add(frame, standoutLeast(s.leveler.leastNow()), held)
 
 	s.findFacing(raw, mics)
 
@@ -595,9 +670,10 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// recovered by switching it off and on rather than by restarting anything.
 	on := s.leveling.Load()
 	if s.leveler.echoing && !echoing && on {
-		slog.Info("mic leveler: echo canceling ended", "gain_db", fmt.Sprintf("%.1f", s.leveler.gainDB()))
+		slog.Info("mic leveler: echo canceling ended", "gain_db", fmt.Sprintf("%.1f", s.leveler.gainDB()),
+			"speech_gain_db", fmt.Sprintf("%.1f", s.leveler.speechGainDB()), "held", held)
 	}
-	s.leveler.echoing = echoing
+	s.leveler.echoing, s.leveler.held = echoing, held
 	switch {
 	case on:
 		s.leveler.applyFrom(frame, exact)
@@ -615,6 +691,7 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	s.wasLeveling = on
 	// Stock DSP and sensors above always process stock data; one final
 	// synchronized selection governs all history, wake, STT and mono listeners.
+	stock := frame
 	frame = s.aspFrameLocked(external, frame)
 	pos := s.remember(frame)
 	spectrum.Mic.Push(frame)
@@ -637,6 +714,12 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 				s.dropped.Add(1)
 			}
 		}
+	}
+
+	if s.command != nil {
+		_, beam := s.mixer.(*steered)
+		own := beam && len(frame) > 0 && len(stock) > 0 && &frame[0] == &stock[0]
+		s.publishCommand(raw, mics, cut, frame, own)
 	}
 
 	if len(s.raw) == 0 {
@@ -681,6 +764,13 @@ func (s *Source) DroppedBy(name string) uint64 {
 			n += l.dropped
 		}
 	}
+	if s.command != nil {
+		for _, l := range s.command.listeners {
+			if l.name == name {
+				n += l.dropped
+			}
+		}
+	}
 	return n
 }
 
@@ -714,7 +804,7 @@ func Mono(raw []byte) []int16 {
 func captureDevice() (int, int, alsa.Config, error) {
 	cfg := alsa.Config{Channels: Channels, Rate: Rate, Format: alsa.FormatS24_3LE,
 		Bits: Bits, PeriodSize: period, Periods: periods}
-	if id := namedCaptureCard(layout.Board, layout.CheckersMainline(), layout.SpotMainline()); id != "" {
+	if id := namedCaptureCard(layout.Board, layout.CheckersMainline(), layout.SpotMainline(), layout.CrownMainline()); id != "" {
 		card, device, found, err := alsa.FindPCM(id, "Microphones", true)
 		if err != nil {
 			return 0, 0, cfg, fmt.Errorf("mic: selecting capture: %w", err)
@@ -733,8 +823,8 @@ func captureDevice() (int, int, alsa.Config, error) {
 // empty where the board's own device number is used. The 2nd gen Show 5 looks on either kernel (only
 // 6.18 names its card mt8163cronos); the Echo Spot only on 6.18, where its card is mt8163rook and the
 // stream is hw:0,1 (on 4.9 it is device 22). The 1st gen Show 5 likewise only on 6.18, as
-// mt8163checkers.
-func namedCaptureCard(board string, checkersMainline, spotMainline bool) string {
+// mt8163checkers, and the 1st gen Show 8 as mt8163crown.
+func namedCaptureCard(board string, checkersMainline, spotMainline, crownMainline bool) string {
 	switch {
 	case board == "cronos":
 		return "mt8163cronos"
@@ -742,6 +832,8 @@ func namedCaptureCard(board string, checkersMainline, spotMainline bool) string 
 		return "mt8163checkers"
 	case board == "rook" && spotMainline:
 		return "mt8163rook"
+	case board == "crown" && crownMainline:
+		return "mt8163crown"
 	}
 	return ""
 }

@@ -16,7 +16,8 @@ import (
 // ownable are the clips a recording of the owner's own can stand in for, in the order the setup page
 // lists them.
 var ownable = []*Clip{ClipWake, ClipFailure, ClipCanceled, ClipTimer, ClipAlarm, ClipMuteOn, ClipMuteOff,
-	ClipListenEnd, ClipButton, ClipVolume, ClipBTConnect, ClipIntercomRing, ClipDropIn, ClipAnnounce}
+	ClipListenEnd, ClipButton, ClipVolume, ClipBTConnect, ClipIntercomRing, ClipDropIn, ClipAnnounce,
+	ClipDoorbell}
 
 // MaxOwnUpload is the most a recording sent from the setup page may be: ten seconds of 16-bit stereo
 // at Rate, and room for the header and the extra chunks a converter writes. Anything longer cannot be
@@ -175,6 +176,13 @@ func PreviewOwn(name string) error {
 	if c == ClipIntercomRing && !c.Own() {
 		return fmt.Errorf("no valid custom intercom ringtone has been uploaded")
 	}
+	notes := previewNotes(c)
+	Sound().Interject(func(p *Player) { p.Chime(previewLevel, notes...) })
+	return nil
+}
+
+// previewNotes is what plays for the clip now: the owner's recording, or the stock sound.
+func previewNotes(c *Clip) []Note {
 	notes := []Note{c.Note()}
 	switch c {
 	case ClipFailure:
@@ -193,7 +201,8 @@ func PreviewOwn(name string) error {
 		notes = DropInSound()
 	case ClipAnnounce:
 		notes = AnnounceSound()
+	case ClipDoorbell:
+		notes = DoorbellSound()
 	}
-	Sound().Interject(func(p *Player) { p.Chime(previewLevel, notes...) })
-	return nil
+	return notes
 }

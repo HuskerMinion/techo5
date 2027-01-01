@@ -609,7 +609,7 @@ func (f *Feature) takeOne(from string, it item, copied bool, c config.Share, now
 			return NotLinked, none, false, nil
 		}
 		n = it.N
-		if n < have.N || (n == have.N && strings.ToLower(origin) <= strings.ToLower(have.Device)) {
+		if n < have.N || (n == have.N && !winsTie(it.ID, it.Value, was, origin, have.Device)) {
 			holder := have.Device
 			if holder == "" {
 				holder = f.me()
@@ -630,8 +630,18 @@ func (f *Feature) takeOne(from string, it item, copied bool, c config.Share, now
 		return BadValue, none, false, nil
 	}
 	slog.Info("share: setting changed by another device", "setting", it.ID, "from", from, "origin", origin,
-		"was", was, "now", it.Value, "copied", copied)
+		"was", forLog(it.ID, was), "now", forLog(it.ID, it.Value), "copied", copied)
 	return Applied, fr, true, nil
+}
+
+// winsTie is whether a linked change under the number this device has already is the one to keep: the later
+// device name's. Where one side of a text is empty the other is kept: a text written before the two were
+// linked has no number, and linking a device that has none must not clear it.
+func winsTie(id, value, here, origin, holder string) bool {
+	if isText(id) && (value == "") != (here == "") {
+		return value != ""
+	}
+	return strings.ToLower(origin) > strings.ToLower(holder)
 }
 
 // linkFrom is another device asking about a link. It can ask (kept as a request here until somebody
@@ -997,7 +1007,7 @@ func (f *Feature) Copy(ctx context.Context, ids, devices []string) map[string]ma
 }
 
 // valuesOf is what this device has for the settings a get asks about: only those on the list, and none it
-// keeps its own, which another device has no say over and so no need to see.
+// keeps its own, which another device has no say over and so no need to see, nor a text (AssistantKnows).
 func valuesOf(items []item) map[string]string {
 	c := config.Get().Share
 	out := map[string]string{}
@@ -1005,7 +1015,7 @@ func valuesOf(items []item) map[string]string {
 		if i >= len(shareable) {
 			break // each setting once at most: more is not a get the page sends
 		}
-		if !Shareable(it.ID) || c.Kept(it.ID) {
+		if !Shareable(it.ID) || c.Kept(it.ID) || isText(it.ID) {
 			continue
 		}
 		if e, ok := entities(it.ID); ok {

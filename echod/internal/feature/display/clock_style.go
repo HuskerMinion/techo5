@@ -41,6 +41,8 @@ const (
 	styleStack     = "stack"
 	styleOverlap   = "overlap"
 	styleWeather   = "weather"
+	styleMusic     = "music"
+	styleShopping  = "shopping"
 )
 
 // clockStyleChoice is one choice on Clock style: its English label (for Home Assistant and the
@@ -49,9 +51,10 @@ type clockStyleChoice struct {
 	label, value string
 }
 
-// clockStyles are the built-in choices, as the screen and Home Assistant name them, with what the
-// config keeps. Installed add-ons granted screen.face are appended after these (addon_face.go).
-var clockStyles = []clockStyleChoice{
+// baseClockStyles are the built-in clock faces, as the screen and Home Assistant name them, with
+// what the config keeps. The pages that aren't clocks follow them (pageStyles), and installed
+// add-ons granted screen.face after those (addon_face.go).
+var baseClockStyles = []clockStyleChoice{
 	{"Classic", styleClassic},
 	{"Big", styleBig},
 	{"Flip", styleFlip},
@@ -69,6 +72,9 @@ var clockStyles = []clockStyleChoice{
 	{"Overlap", styleOverlap},
 	{"Weather", styleWeather},
 }
+
+// clockStyles is every built-in choice: the faces, then the pages this build has room for.
+var clockStyles = append(baseClockStyles, pageStyles()...)
 
 // clockStyleList is every Clock style choice now: the built-in styles, then installed add-ons
 // granted screen.face (addon_face.go).
@@ -143,6 +149,10 @@ func clockStyleNameFor(c clockStyleChoice) string {
 		return tr("clock_style_world")
 	case styleAgenda:
 		return tr("clock_style_agenda")
+	case styleMusic:
+		return tr("clock_style_music")
+	case styleShopping:
+		return tr("clock_style_shopping")
 	case styleGlow:
 		return tr("clock_style_glow")
 	case styleNixie:
@@ -248,7 +258,7 @@ const styleNameFor = 1500 * time.Millisecond
 // from the face just swiped to (#1156).
 func (d *Display) stepClockStyle(step int) {
 	sc := config.Get().Screen
-	list := swipeClockStyles(clockStyleList(), sc.SwipeOrder, sc.SwipeExclude)
+	list := swipeFacesNow(clockStyle())
 	c, ok := stepSwipeStyle(list, clockStyle(), step)
 	if !ok {
 		return

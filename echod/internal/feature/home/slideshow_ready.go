@@ -152,7 +152,7 @@ func (f *Feature) putUp(l *readyLook, dir int) {
 	} else {
 		s.prev = s.image
 	}
-	s.image, s.at = l.img, time.Now()
+	s.image, s.at, s.swiped = l.img, time.Now(), s.stepping
 	s.shown, s.captions, s.tileRects, s.collageYears = l.ids, l.caps, l.tiles, l.collageYears
 	s.upKey, s.upWhole = l.key, l.whole
 	s.turns++
@@ -209,13 +209,13 @@ func (f *Feature) slideshowTurns() int {
 // stutter. Only while the slideshow runs.
 func (f *Feature) readySoon(first int) {
 	f.mu.Lock()
-	running := f.slideshowWake != nil
+	running, fade := f.slideshowWake != nil, f.slideshowFadeNow()
 	f.mu.Unlock()
 	if !running || config.Get().Home.Slideshow.Mode != config.SlideshowScreensaver {
 		return
 	}
 	safe.Go("slideshow ready", func() {
-		time.Sleep(slideshowFade)
+		time.Sleep(fade)
 		f.makeReady(first)
 		f.makeReady(-first)
 	})

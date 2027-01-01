@@ -159,14 +159,6 @@ func clockTime(hour, minute int) string {
 	return clockText(time.Date(2000, 1, 1, hour, minute, 0, 0, time.UTC))
 }
 
-// cmpOr is a, or b when a is empty.
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
 // offsetText is a voice or call volume as the row reads it: how far from the volume, or that it is the
 // volume itself.
 func offsetText(n int) string {

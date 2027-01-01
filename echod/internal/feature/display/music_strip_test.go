@@ -279,7 +279,7 @@ func TestPuttingAwayMusicPageClearsStripFullUntil(t *testing.T) {
 	tapStripSong := func(t *testing.T, d *Display) time.Time {
 		t.Helper()
 		before := time.Now()
-		sr := d.r.stripSong()
+		sr := d.r.stripSong(false)
 		d.gesture(touch.Gesture{Kind: touch.Tap, X: (sr.Min.X + sr.Max.X) / 2, Y: (sr.Min.Y + sr.Max.Y) / 2})
 		d.mu.Lock()
 		until := d.stripFullUntil

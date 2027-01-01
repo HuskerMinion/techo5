@@ -23,6 +23,9 @@ const ringOffset = 320.0
 // the ring wants it. A measured array's finder runs on every frame while it is wanted instead
 // (findFacing, facingWanted).
 func (s *Source) Facing() (float64, bool) {
+	if !bearings {
+		return 0, false
+	}
 	s.wantFacing.Store(true)
 	s.askedAt.Store(time.Now().UnixNano())
 

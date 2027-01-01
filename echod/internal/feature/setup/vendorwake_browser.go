@@ -221,7 +221,13 @@ func (f *Feature) vendorWakeBrowserWords(w http.ResponseWriter, r *http.Request)
 	defer vendorWakeOwnMu.Unlock()
 	// The same one-job slot, lock and free-memory check as an upload the device reads, so the two never
 	// run together on a 1 GB Dot.
-	release, err := vendorWakeAdmit(maxBrowserWordsBody)
+	// It is asked for what the page says it sends, not the most a copy may be: a word of 12 MB is refused on
+	// no device for want of 81 (techo5-dot#127). What is staged is the body's own files, never more than it.
+	size := r.ContentLength
+	if size < 0 || size > maxBrowserWordsBody {
+		size = maxBrowserWordsBody
+	}
+	release, err := vendorWakeAdmit(size)
 	if err != nil {
 		slog.Warn("setup page: copy read on the owner's computer not started", "err", err)
 		http.Error(w, formatVendorWakeError(err).Message, http.StatusConflict)
@@ -230,7 +236,7 @@ func (f *Feature) vendorWakeBrowserWords(w http.ResponseWriter, r *http.Request)
 	defer release()
 	ctx, cancel := context.WithTimeout(r.Context(), browserCopyTimeout)
 	defer cancel()
-	body := newDeadlineBody(ctx, http.NewResponseController(w), http.MaxBytesReader(w, r.Body, maxBrowserWordsBody))
+	body := newDeadlineBody(ctx, http.NewResponseController(w), http.MaxBytesReader(w, r.Body, size))
 	defer body.stop()
 
 	res, err := receiveBrowserFiles(ctx, body, vendorWakeBoard(), words, full)

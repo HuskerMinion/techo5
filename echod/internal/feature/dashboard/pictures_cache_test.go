@@ -177,6 +177,26 @@ func TestTheSameBytesAreNotDrawnAgain(t *testing.T) {
 	}
 }
 
+// So it is with a camera, which has no headers to go by: one on a file sends the same photo until the file
+// changes. A new one is drawn.
+func TestACamerasSameBytesAreNotDrawnAgain(t *testing.T) {
+	var pic atomic.Value
+	pic.Store(solid(t, red))
+	servePictures(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(pic.Load().([]byte)) })
+	want := wanted{camera: "camera.photo"}
+	sh, k, same, err := fetchPicture(context.Background(), want, keeping{})
+	if err != nil || same || sh.img == nil {
+		t.Fatalf("the first photo: same %v, decoded %v, %v", same, sh.img != nil, err)
+	}
+	if sh, k, same, err = fetchPicture(context.Background(), want, k); err != nil || !same || sh.img != nil {
+		t.Errorf("the same photo: same %v, decoded %v, %v", same, sh.img != nil, err)
+	}
+	pic.Store(solid(t, blue))
+	if sh, _, same, err = fetchPicture(context.Background(), want, k); err != nil || same || sh.img == nil {
+		t.Errorf("a new photo: same %v, decoded %v, %v", same, sh.img != nil, err)
+	}
+}
+
 // A no-store picture is fetched again on the page's next redraw, not before (an idle page doesn't
 // poll it), and never sooner than the floor after the last fetch, however often the page is redrawn.
 func TestANoStorePictureIsFetchedOnRedrawNoSoonerThanTheFloor(t *testing.T) {

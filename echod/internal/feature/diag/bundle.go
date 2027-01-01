@@ -239,7 +239,7 @@ func Bundle() string {
 	fmt.Fprintf(&b, "TECHO5 diagnostics, %s\n", time.Now().Format(time.RFC3339))
 	fmt.Fprintf(&b, "Addresses, names, keys and serial numbers have been replaced.\n")
 
-	section("device", strings.Join([]string{
+	device := []string{
 		"model: " + layout.Model,
 		"board: " + layout.Board,
 		"version: " + layout.VersionString(),
@@ -247,7 +247,11 @@ func Bundle() string {
 		"uptime: " + uptime(),
 		"go: " + runtime.Version(),
 		"time zone: " + zoneSummary(),
-	}, "\n"))
+	}
+	if glass := screenType(); glass != "" {
+		device = append(device, "screen type: "+glass)
+	}
+	section("device", strings.Join(device, "\n"))
 
 	section("settings", settingsSummary(c))
 	section("network", networkSection(ctx))
@@ -300,13 +304,16 @@ func settingsSummary(c config.Config) string {
 	add("wake words: %d configured", len(c.Wake.Words))
 	add("volume: %d", c.Speaker.Volume)
 	add("speaker gain: %d dB", c.Speaker.GainDB)
-	add("microphone muted: %t", c.Microphone.Muted)
+	add("microphone muted: %t", c.Microphone.Muted || c.Microphone.MutedByButton)
 	out = append(out, screenSettings(c)...)
 	add("alarms: %d set, %d followed, sunrise=%d min", len(c.Alarms.List), len(c.Alarms.Follow), c.Alarms.SunriseMinutes)
 	add("radio: source=%q own=%d favorites wired=%t", c.Home.RadioSource, len(c.Home.Radio.Own), c.Home.Radio.Configured())
 	add("security: ssh=%t camera_web=%t screen_web=%t talk_back=%t takes=%t baby_monitor=%t settings_lock=%t", c.Security.SSH, c.Security.Camera, c.Security.Screen, c.Security.TalkBack, c.Security.Takes, c.Security.Baby, c.Security.LockPIN != "")
 	add("switches: remote_api=%t camera_streaming=%t camera_discovery=%t camera_login_from_ha=%t nearest=%t noise_sensor=%t claps=%t clap_sense=%s clock_hold=%t",
 		c.Remote.On, c.CamStream.On, c.CamStream.Discovery, c.CamStream.LoginFromHA, c.Nearest.Enabled(), c.Microphone.Noise, c.Microphone.Claps, c.Microphone.ClapSense.Label(), c.Screen.ClockHold)
+	if c.Zigbee.On { // the Echo 4th gen's alone
+		add("zigbee and thread radio: on, another address let in=%t", c.Zigbee.Address != "")
+	}
 	add("updates: channel=%q", c.Update.Channel)
 	add("deck: set=%t pages=%d obs=%t obs_password=%t", c.Deck.Set(), len(c.Deck.Pages), c.Deck.OBS.Addr != "", c.Deck.OBS.Password != "")
 	return strings.Join(out, "\n")
@@ -517,14 +524,23 @@ func tail(path string, n int) string {
 // readLog goes through the log at path once, line by line, so that a log grown large over weeks is
 // never held whole: it keeps its last n lines, and its last wakeN wake word detections and near misses
 // with their scores. Only the wake engine's own lines count, as it writes them - not a song title, an
-// announcement or anything else in the log that happens to say the same words.
+// announcement or anything else in the log that happens to say the same words. The part moved aside when it
+// got too long (path.1) is read before it: right after that, the log itself holds next to nothing.
 func readLog(path string, n, wakeN int) (last, wakes string) {
+	s := newLogScan(n, wakeN)
+	for _, p := range []string{path + ".1", path} {
+		s.file(p)
+	}
+	return s.lines.String(), s.found.String()
+}
+
+// file adds a file's lines, none when it cannot be read.
+func (s logScan) file(path string) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", ""
+		return
 	}
 	defer f.Close()
-	s := newLogScan(n, wakeN)
 	r := bufio.NewReaderSize(f, 64<<10)
 	for {
 		line, err := r.ReadString('\n')
@@ -532,10 +548,9 @@ func readLog(path string, n, wakeN int) (last, wakes string) {
 			s.add(strings.TrimRight(line, "\r\n"))
 		}
 		if err != nil {
-			break
+			return
 		}
 	}
-	return s.lines.String(), s.found.String()
 }
 
 // logScan is the two rings a log is read into: the last n lines, and the last wakeN of the wake
@@ -625,4 +640,29 @@ func snapcastHost(server string) string {
 		return host
 	}
 	return server
+}
+
+// screenType is which of its board's screens this unit has, as the bootloader names it on the kernel's
+// command line (lcm=, and the id it read from the panel): the first thing to know when a picture is wrong
+// on some units only (#1327). Empty where none is named,
+// as on a Dot.
+func screenType() string {
+	b, _ := os.ReadFile("/proc/cmdline")
+	return screenTypeOf(string(b))
+}
+
+func screenTypeOf(cmdline string) string {
+	name, id := "", ""
+	for _, w := range strings.Fields(cmdline) {
+		if v, ok := strings.CutPrefix(w, "lcm="); ok {
+			name = v
+		}
+		if v, ok := strings.CutPrefix(w, "nt35521_id="); ok {
+			id = " (id " + v + ")"
+		}
+	}
+	if name == "" {
+		return ""
+	}
+	return name + id
 }

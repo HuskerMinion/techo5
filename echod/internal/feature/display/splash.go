@@ -10,13 +10,13 @@ import (
 	"image/draw"
 	"image/png"
 	"log/slog"
-	"math"
 	"time"
 
 	xdraw "golang.org/x/image/draw"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
@@ -28,23 +28,18 @@ import (
 //go:embed assets/techo5.png
 var logoPNG []byte
 
+// startPNG is the mark as the Shows' bootloaders paint it at power-on, pixel for pixel: the middle of
+// tools/boot-logo/cronos-wordmark.bin, on black.
+//
+//go:embed assets/techo5-start.png
+var startPNG []byte
+
 const (
 	// logoScale is how much larger than the file the mark is drawn; the file is 330×276.
 	logoScale = 1.25
 
-	// arcCenter is where the signal radiates from, in the file's own pixels: the middle of the
-	// arcs drawn on the mark.
-	arcCenterX, arcCenterY = 164, 105
-
-	// The pulse: arcs leave the mark at arcFrom pixels from the center and fade out by arcTo,
-	// arcCount of them in flight, one full sweep every arcPeriod.
-	arcFrom   = 100.0
-	arcTo     = 380.0
-	arcCount  = 3
-	arcPeriod = 2400 * time.Millisecond
-	arcWidth  = 5.0
-	// arcSpread is how far above and below the horizontal the arcs reach, in radians.
-	arcSpread = 38 * math.Pi / 180
+	// startScale is startPNG's size to that file's: 170 of its 276 rows.
+	startScale = 170.0 / 276
 
 	// waitingAfter is when the splash starts saying what it is waiting for: long enough that a
 	// device which is already adopted is up and gone before it shows, short enough that nobody
@@ -75,13 +70,17 @@ const (
 // onIPv6 is whether the Wi-Fi is on an IPv6 network with no IPv4 (wifi.OnIPv6); a variable, for tests.
 var onIPv6 = wifi.OnIPv6
 
+// onWired is whether a USB Ethernet adapter has an address; a variable, for tests.
+var onWired = func() bool { return len(metrics.WiredAddresses()) > 0 }
+
 // noAddress is whether a device joined to its Wi-Fi with status st has no address to be reached at,
 // which opens the Wi-Fi page by itself noAddressWait after the start. A network that gives no IPv4
 // lease but where the device has its own IPv6 address and route is not that (#1063): the device is on
 // its network, and Home Assistant can reach it over IPv6. Only while joined, as the network keeper asks
 // it (boot.sh): an IPv6 address can outlast the link it came on. Only asked when there is no IPv4 address.
+// Nor is a device on a USB Ethernet adapter, which has no use for the Wi-Fi (D553).
 func noAddress(st wifi.Status) bool {
-	return st.Address == "" && !(st.Connected && onIPv6())
+	return st.Address == "" && !(st.Connected && onIPv6()) && !onWired()
 }
 
 // splashGivesWay is whether the splash ends now, elapsed since the start, and why, for the log: Home
@@ -121,12 +120,14 @@ var splashInProportion = layout.Skylight
 var (
 	// navy is the mark's own background, so it sits on the screen without a rectangle.
 	navy = color.RGBA{28, 31, 36, 255}
-	teal = color.RGBA{20, 147, 180, 255}
 )
 
-// splashScale is how large the mark is drawn on a panel w wide. The Shows keep logoScale: their
-// bootloaders paint the mark at that size, and the splash has to take over without a jump. The
-// Skylight's panel is twice the Show 5's width, and its kernel paints the mark scaled the same way
+// splashSmall is whether the splash is the bootloader's small mark on black (startPNG), so the screen
+// keeps one picture from power-on to the clock: on the Shows and the boards like them. A variable: the
+// Panel app, which no bootloader comes before, keeps the large one.
+var splashSmall = func() bool { return !splashInProportion() }
+
+// splashScale is how large the large mark is drawn on a panel w wide. The Skylight's panel is twice the Show 5's width, and its kernel paints the mark scaled the same way
 // (logoScale × 2, centered on navy), so there it is drawn in proportion, and so it is on a board that
 // says so (splashInProportion): one where nothing paints the mark before the daemon.
 func splashScale(w int) float64 {
@@ -138,40 +139,52 @@ func splashScale(w int) float64 {
 
 // splash is the mark, scaled once, and where its arcs are centered on the canvas.
 type splash struct {
+	arcCenter
 	img    *image.RGBA
 	at     image.Point // top-left on the canvas
-	cx, cy float64     // arc center on the canvas
-	k      float64     // how much larger than on a Show the mark is drawn: the arcs grow with it
+	ground color.RGBA  // what the mark stands on
 }
 
 func newSplash(w, h int) *splash {
-	src, err := png.Decode(bytes.NewReader(logoPNG))
+	file, scale, ground := logoPNG, splashScale(w), navy
+	if splashSmall() {
+		file, scale, ground = startPNG, startScale, color.RGBA{A: 255}
+	}
+	src, err := png.Decode(bytes.NewReader(file))
 	if err != nil {
 		slog.Error("decoding the logo failed", "err", err)
 		return nil
 	}
-	scale := splashScale(w)
-	sw := int(float64(src.Bounds().Dx()) * scale)
-	sh := int(float64(src.Bounds().Dy()) * scale)
+	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
+	if !splashSmall() {
+		sw, sh = int(float64(sw)*scale), int(float64(sh)*scale)
+	}
 	img := image.NewRGBA(image.Rect(0, 0, sw, sh))
-	xdraw.CatmullRom.Scale(img, img.Bounds(), src, src.Bounds(), draw.Src, nil)
+	if splashSmall() {
+		draw.Draw(img, img.Rect, src, src.Bounds().Min, draw.Src)
+	} else {
+		xdraw.CatmullRom.Scale(img, img.Bounds(), src, src.Bounds(), draw.Src, nil)
+	}
 	at := image.Pt((w-sw)/2, (h-sh)/2)
 	return &splash{
-		img: img, at: at,
-		cx: float64(at.X) + arcCenterX*scale,
-		cy: float64(at.Y) + arcCenterY*scale,
-		k:  scale / logoScale,
+		arcCenter: arcCenter{
+			cx: float64(at.X) + arcCenterX*scale,
+			cy: float64(at.Y) + arcCenterY*scale,
+			k:  scale / logoScale,
+		},
+		img: img, at: at, ground: ground,
 	}
 }
 
 // draw paints the splash for the moment t into the elapsed animation.
 func (r *renderer) drawSplash(s *splash, elapsed time.Duration) {
-	fillCanvas(r.dst, navy)
 	if s == nil {
+		fillCanvas(r.dst, navy)
 		r.text(r.title, "TECHO5", (r.w-r.width(r.title, "TECHO5"))/2, r.h/2, amber)
 		return
 	}
-	r.arcs(s, elapsed)
+	fillCanvas(r.dst, s.ground)
+	r.arcs(s.arcCenter, elapsed)
 	draw.Draw(r.dst, s.img.Bounds().Add(s.at), s.img, image.Point{}, draw.Over)
 	if elapsed >= waitingAfter {
 		r.splashWaiting(s)
@@ -204,53 +217,6 @@ func (r *renderer) splashWaiting(s *splash) {
 	}
 	r.text(r.tiny, what, (r.w-r.width(r.tiny, what))/2, y, teal)
 	r.text(r.tiny, where, (r.w-r.width(r.tiny, where))/2, y+lead, dim)
-}
-
-// arcs draws arcCount rings expanding from the mark to both sides, each fading as it travels.
-// Only the band the arcs can reach is scanned, and only pixels near a ring are touched.
-func (r *renderer) arcs(s *splash, elapsed time.Duration) {
-	phase := math.Mod(elapsed.Seconds()/arcPeriod.Seconds(), 1)
-	var radii [arcCount]float64
-	var fades [arcCount]float64
-	for i := range arcCount {
-		p := math.Mod(phase+float64(i)/arcCount, 1)
-		radii[i] = (arcFrom + p*(arcTo-arcFrom)) * s.k
-		fades[i] = (1 - p) * (1 - p) // brighter near the mark, gone at the edge
-	}
-	to, width := arcTo*s.k, arcWidth*s.k
-	x0 := max(int(s.cx-to-width), 0)
-	x1 := min(int(s.cx+to+width), r.w-1)
-	y0 := max(int(s.cy-to*math.Sin(arcSpread)-width), 0)
-	y1 := min(int(s.cy+to*math.Sin(arcSpread)+width), r.h-1)
-	pix := r.dst.Pix
-	for y := y0; y <= y1; y++ {
-		dy := float64(y) - s.cy
-		for x := x0; x <= x1; x++ {
-			dx := float64(x) - s.cx
-			if math.Abs(dy) > math.Abs(dx)*math.Tan(arcSpread) {
-				continue // outside the two sideways cones
-			}
-			d := math.Hypot(dx, dy)
-			for i := range arcCount {
-				w := math.Abs(d - radii[i])
-				if w > width {
-					continue
-				}
-				a := (1 - w/width) * fades[i]
-				// soften the cone edges
-				edge := 1 - math.Abs(dy)/(math.Abs(dx)*math.Tan(arcSpread)+1e-9)
-				a *= math.Min(edge*4, 1)
-				o := r.dst.PixOffset(x, y)
-				pix[o] = blend(pix[o], teal.R, a)
-				pix[o+1] = blend(pix[o+1], teal.G, a)
-				pix[o+2] = blend(pix[o+2], teal.B, a)
-			}
-		}
-	}
-}
-
-func blend(under, over uint8, a float64) uint8 {
-	return uint8(float64(under)*(1-a) + float64(over)*a + 0.5)
 }
 
 // homeAssistantHere is what ends the splash: Home Assistant's voice pipeline listening, or, on a

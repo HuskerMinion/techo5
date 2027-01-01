@@ -16,7 +16,8 @@ state, its alarms and timers, its clock and units, and that it is about to be st
 [addon-api-plan.md](addon-api-plan.md); later levels have plans of their own:
 [face1-plan.md](face1-plan.md) (`face1`, `radio1`), [libraries-plan.md](libraries-plan.md)
 (`library1`), [mic1-plan.md](mic1-plan.md) (`mic1`) and [addon-wake-plan.md](addon-wake-plan.md)
-(`wake1`).
+(`wake1`). An add-on can also answer a wake word itself, with live voice: see
+[Live voice](#live-voice-talk1) (`talk1`).
 
 Everything here is checked by the daemon on every request. An add-on gets only the capabilities its
 catalog entry lists, which the owner saw on the consent screen before ticking the box.
@@ -124,6 +125,7 @@ Each is one line on the consent screen, word for word:
 | `answer.control` | **Controls the Home Assistant entities an answer is about when somebody touches its page or card, and is told their state for as long as that goes on: lights, switches, fans, humidifiers, heating and cooling, blinds, playback and volume. Never locks, alarms, scenes or scripts, and it opens nothing Home Assistant has as a door, garage, gate or window.** | `answer.call` (requires `answer1`; only beside `answer.entities` and `screen`) |
 | `mic.listen` | **Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.** | `mic.start`, `mic.stop`, `mic.status`; `mic.state` events and `mic.sock` (requires `mic1`; Shows, Spot and Dots) |
 | `wake.detect` | **Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.** | `wake.register`, `wake.unregister`, `wake.status`, `wake.report`; `wake.active` events (requires `mic1` and `wake1`; only beside `mic.listen`; Shows, Spot and Dots) |
+| `talk` | **Answers a wake word you choose for it. From then until the conversation ends, everything said near this device goes to this add-on as sound, and it can send it to an internet service.** Under it, also in bold: **Where the sound goes, in its author's words: *your `sends`*** | `talk.ready`, `talk.state`, `talk.flush`, `talk.end`; the `talk.start` and `talk.ended` events, and a socket for each turn (requires `talk1`; Shows, Spot and Dots) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
 | `ha.call` | **Asks Home Assistant to run these actions, on the entities it reads and no others: *light.turn_on*.** | `ha.call` (stage 3, requires `voice1`) |
 | `buttons` | Is told when this device's buttons are pressed; the device still does what it always does. | the `button` event (stage 4, requires `device1`) |
@@ -133,10 +135,11 @@ Each is one line on the consent screen, word for word:
 | `library.read` | **Reads the files in the folders of your network libraries that you choose for it: *Your game collection (.nes, .gba, .chd); System firmware files*.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
 | `listen.longer` | **Can keep the device listening for a while after an answer, without the wake word. What is said near it in that time goes to your voice service.** | `listen_seconds` in `command.reply` (requires `listen1`; only beside `assistant`; Shows, Spot and Dots) |
 | `camera.view` | **Shows the cameras you choose on this screen, and takes still pictures from them while they are shown.** | `camera.list`, `camera.open`, `camera.still`, `camera.close`; the `camera.state` event (requires `camera1`; the Shows and the Spot; refused on the Dots) |
+| `ble.connect` | **Connects to these Bluetooth devices when they are near this device, and talks to them: *ES-SNG01*.** | `ble.connect`, `ble.disconnect`, `ble.write`, `ble.subscribe`; the `ble.seen`, `ble.state` and `ble.value` events (requires `ble1`; only with `"ble"`; every device with Bluetooth) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
 listed, and so are `ha_read`, `ha_call`, `libraries` and `assistant` (below). The `screen.hold`, `panel`,
-`voice.transcripts`, `answer.entities`, `answer.control`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call`, `library.read`, `camera.view`, `listen.longer` and `assistant` lines are drawn in bold,
+`voice.transcripts`, `answer.entities`, `answer.control`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call`, `library.read`, `camera.view`, `ble.connect`, `listen.longer` and `assistant` lines are drawn in bold,
 as running as root is, and every capability's consent line is in every screen language's catalog.
 
 An update that adds only commands, entities, `ha_read` entries or capabilities not in bold can be installed
@@ -777,7 +780,8 @@ a device with no screen for add-ons, every screen op is answered `unavailable`.
 daemon's and cannot be hidden or covered: not even by the device's own pill (the microphone off, a lost
 connection), which over a page sits in the name bar beside the way out, the name kept clear of it. A
 page's chips in the bar (below) come after the name and before the pill and the way out, never over any
-of them. The mark is the icon the catalog's reviewer chose for the
+of them. On a Show the time is at the end of the bar, before the pill and the way out, when the name and the
+chips leave room for it; it never moves them. The mark is the icon the catalog's reviewer chose for the
 version (below), or without one the add-on's initials; never an icon the add-on picks, which could pass
 for one of the device's own (a padlock, a phone). Nothing in a block names a color, a position or a size in
 pixels: a card is marked with one of the theme's own colors by name, a list section's heading with one of
@@ -1637,6 +1641,13 @@ An optional `"face"` object in `addon.json` (`"face": {"time": true}`, allowed o
 **Clock format**: top left on a Show, at the top of the circle on the Spot, in the skin's text color
 on a soft backing in the theme's ground color. Absent or `false`, the add-on draws its own time or none.
 
+`"face": {"timers": true}` (`face2`) says the face draws the running timers itself, from
+[`alarms.read`](#alarmslist-and-alarms-alarmsread), which it needs. A Show then leaves its own timer
+display off that face whatever **Timers on the clock** says, *Big* included; the Spot keeps its timer
+rim. A timer that finishes still rings on the device's own page, and the Classic clock drawn while the
+add-on is not running shows the timers as ever. List `"face2"` in `"requires"` beside `"face1"` and
+`"device1"`: firmware from before it refuses the key.
+
 Only the owner chooses a home face; there is no op by which an add-on chooses itself. Every installed
 add-on granted `screen.face` is listed at the end of **Clock style** (on-screen settings, the setup
 page and Home Assistant's select) as `"Name (Add-on)"`, stored as `clock_style` = `"addon:<id>"`. It
@@ -1649,7 +1660,7 @@ a face, and **Swipe between clock styles** steps onto and off a face like any bu
 - The device draws the add-on's page scene on the whole screen with no name bar and no ×. The device's
   own status pill (microphones off, connection lost) stays where the clock has it, and the add-on's own
   card (`screen`) is not drawn over its own face. On a Show, a running timer in the `"big"` style
-  outranks the face, while the other timer styles, the weather alert badge, and the missed-call/missed-alarm
+  outranks the face (not one that draws the timers itself, `face2`), while the other timer styles, the weather alert badge, and the missed-call/missed-alarm
   line draw over the face as they do over the clock (the Spot keeps its timer rim over the face).
 - **Fallback**: while the add-on is not running, has crashed, or has not set a page scene (including if
   none arrives within 10 seconds of the face being due), the device draws the Classic clock and keeps the
@@ -1945,6 +1956,110 @@ ops, and `Event.Decode` reads `addonapi.EventCameraState` into `addonapi.CameraS
 `techo5-addon-fake` has three cameras, all ticked, with plain colored pictures. From the keyboard,
 `camera close`, `camera replace` and `camera untick` end the view and send `camera.state`. With
 `-family dot` every `camera.*` op answers `unavailable`.
+
+## Bluetooth LE devices (`ble1`)
+
+An add-on runs as a user of its own and cannot use the radio. With `ble.connect` it asks TECHO5 to
+connect to a Bluetooth LE device, such as a kitchen scale, a plant sensor or a thermometer, and to pass
+writes and notifications between them. It names the devices it is for in `addon.json`, by the name they
+advertise, and the consent line lists those names, so the owner agrees to exactly them:
+
+```json
+{"capabilities": ["screen", "ble.connect"], "ble": ["ES-SNG01"]}
+```
+
+The catalog entry repeats `ble` and requires `ble1`:
+
+```json
+{"version": "0.1.0", "requires": ["api1", "ble1"], "api": 1,
+ "capabilities": ["screen", "ble.connect"], "ble": ["ES-SNG01"], "...": "the rest as for any version"}
+```
+
+At most 8 names, each the whole advertised name (the complete local name, else the shortened one), 1 to
+29 bytes, printable, without spaces at either end. An update that adds a name asks for the box again.
+
+While an add-on with `ble.connect` is connected to the API, TECHO5 listens for those names, actively so a
+name sent only in the scan response is heard too. Listening is not connecting: Home Assistant's Bluetooth
+proxy keeps working, and a device the proxy holds for Home Assistant is not given to an add-on (`taken`).
+
+The Echo Dot 3rd gen, the Echo Input and the Echo Plus 2nd gen make no Bluetooth LE connections, so
+there every `ble.*` op answers `unavailable` and nothing listens for an add-on's names.
+
+### ble.seen
+
+Sent when a device with one of the add-on's names is heard, at most once every 2 seconds for each. New
+addresses are told of 8 at once, then one a second; one past that is told of when it is heard again. An
+add-on is kept at most 64 devices to connect to, the one heard longest ago dropped first, so a device
+that keeps changing its address floods neither:
+
+```json
+{"address": "D0:01:02:03:04:05", "random": true, "name": "ES-SNG01", "rssi": -61}
+```
+
+The add-on hears of no other device, and is never told what else is near.
+
+### ble.connect
+
+`{"address": "D0:01:02:03:04:05"}` connects to a device the add-on was told of in a `ble.seen` within the
+last 2 minutes, with the address type it was heard with. It answers ok as the connection starts; a
+`ble.state` says when it is up, with the services the device has, or that it failed. An add-on holds one
+connection at a time, and all add-ons together at most 2.
+
+| Answer | When |
+| --- | --- |
+| `not_found` | no `ble.seen` for that address in the last 2 minutes |
+| `busy` | the add-on holds a connection, or is making one, or add-ons hold 2 already |
+| `unavailable` | the device has no Bluetooth, or makes no connections (above), or it is off |
+| `rate_limited` | past 3 at once, then one every 5 seconds |
+
+### ble.disconnect
+
+Takes `{}`. Ends the add-on's connection, with a `ble.state` whose `why` is `addon`; ok when there is none.
+
+### ble.write
+
+`{"service": "1a10", "characteristic": "1a11", "data": "VaqXAAEBmA==", "response": true}` writes 1 to 512
+bytes (base64) to a characteristic of the connected device, with a write request when `response` is true
+and a write command otherwise. A UUID is 16-bit (`"1a10"`) or 128-bit, in any case. At most 20 at once,
+then one every 50 ms. `not_found` when the device has no such characteristic, `unavailable` without a
+connection.
+
+### ble.subscribe
+
+`{"service": "1a10", "characteristic": "1a12"}` turns on the characteristic's notifications (or
+indications), which then come as `ble.value`. At most 8 for a connection; they end with it.
+
+### ble.state
+
+Sent when the connection comes up or ends, and answers `ble.connect` and `ble.disconnect`:
+
+```json
+{"address": "D0:01:02:03:04:05", "connected": true, "services": ["00001a10-0000-1000-8000-00805f9b34fb"]}
+{"address": "D0:01:02:03:04:05", "connected": false, "why": "lost"}
+```
+
+| `why` | Means |
+| --- | --- |
+| `failed` | the connection could not be made |
+| `lost` | the device went away or ended it |
+| `addon` | the add-on ended it |
+| `taken` | Home Assistant's Bluetooth proxy holds the device |
+| `stopped` | the owner took the add-on's Bluetooth devices away, or the radio was held (pairing) as it connected |
+
+### ble.value
+
+A notification from a subscribed characteristic, at most 50 a second:
+
+```json
+{"service": "00001a10-0000-1000-8000-00805f9b34fb", "characteristic": "00001a12-0000-1000-8000-00805f9b34fb", "data": "VaoQAAUAAAD1AWs="}
+```
+
+The connection ends when the add-on stops, is removed or loses its last connection to the API.
+
+In Go, `Client.BLEConnect`, `Client.BLEDisconnect`, `Client.BLEWrite` and `Client.BLESubscribe` call the
+ops, `addonapi.BLEUUID` makes a 16-bit UUID whole, and `Event.Decode` reads `addonapi.EventBLESeen`,
+`addonapi.EventBLEState` and `addonapi.EventBLEValue` into `addonapi.BLESeen`, `addonapi.BLEState` and
+`addonapi.BLEValue`.
 
 ## Looks (`look1`)
 
@@ -2251,6 +2366,10 @@ goes unreachable or comes back, or the owner picks or removes a folder):
 ```json
 {"use": "roms", "state": "unreachable", "name": "NAS games"}
 ```
+
+While a share is unreachable the device tries it again every minute, so an add-on can wait for this
+event instead of asking. It waits longer, up to ten minutes, while the share answers but fails again within
+a minute. After the share refused the sign-in or access, it does not try again by itself.
 
 ### Data socket (`files.sock`)
 
@@ -2757,8 +2876,10 @@ device (Shows, Spot and Dots).
 Filters run in the tuning's tone stage right after Bass and Treble (or the vendor's UserEQ on tunings
 that have one), before the speaker's FIR/IIR EQ and compressor/limiter. Where a tuning plays words
 and alarms flat (`FlatAlerts`), the add-on's peaking filters play flat too, and return once words or
-the ring ends. With no filters set, or with every filter's gain at `0`, the audio output is unchanged
-sample for sample.
+the ring ends. The Lenovo Smart Clock and Smart Display 7 have no tuning; there the filters run in a tone
+stage of their own, with a limiter after it. On the other devices without a tuning (the ones that show no
+Bass and Treble) the filters are taken and change nothing. With no filters set, or with every filter's
+gain at `0`, the audio output is unchanged sample for sample.
 
 Only one add-on may hold `sound.tone` on a device at a time. While one add-on holds it, a second
 add-on's `tone.set` is refused with `busy` (and a second add-on's `tone.clear` leaves the holder's
@@ -3268,6 +3389,111 @@ wake words and engine in its README. An add-on that relies on a helper outside T
 (such as an engine that needs root) names that helper and what it runs as in its README and listing;
 the catalog lists only the unprivileged add-on.
 
+## Live voice (`talk1`)
+
+With `talk`, your add-on answers a wake word itself, in place of the owner's assistant. It hears the
+room and speaks back at the same time, so people can talk over an answer. Which model you use, how
+you sign in and what sound format it wants are up to you.
+
+`addon.json` and the catalog entry both say where the sound goes:
+
+```json
+"capabilities": ["talk", "settings"],
+"talk": {"sends": "To Example AI, with the key you enter. They bill you for it"}
+```
+
+`sends` is at most 160 characters. Name every service the sound can go to, or say that it goes to a server
+the owner sets. It is on the consent screen in bold, and other words for it ask the owner again. The catalog
+entry requires `api1` and `talk1`. You don't need `mic.listen` or `audio.play`.
+
+The owner picks the wake word under **Wake words it answers** on your add-on's card. Until then you
+hear nothing.
+
+### A turn
+
+1. Send `talk.ready` once you can take a turn: `{"ready": true}`. If you can't, say why in a few words:
+   `{"ready": false, "reason": "Not signed in"}`. The card shows it. A new connection starts as not ready.
+2. Somebody says the wake word or presses the device's button. You get `talk.start`:
+
+   ```json
+   {"turn": 3, "socket": "talk-3.sock", "language": "en-US", "seconds": 300, "near_speech": true}
+   ```
+
+3. Connect to that socket within 5 seconds. It is in the folder of `TECHO5_ADDON_API`. What was said since
+   the wake word is waiting for you.
+4. Read the room from it and write your answer to it, until the turn ends.
+5. You get `talk.ended` with the reason.
+
+Only somebody in the room can start a turn. An add-on can't, and neither can Home Assistant. A wake word that
+an add-on listens for ([`wake.detect`](#wake-words-wake1)) can't be answered by any add-on. If you aren't
+ready, the device plays its failure tone and no sound goes anywhere.
+
+### The sound
+
+The room comes as [`mic.sock` frames](#socket-and-frame-format-micsock) do: 16 kHz mono, 20 ms each, with the
+device's own sound taken out where its echo cancellation is on. The flags are:
+
+| Flag | Means |
+| --- | --- |
+| `0x0001` | The device's speaker is playing. |
+| `0x0004` | The device can tell a person from its own speaker right now. |
+| `0x0008` | A person is talking over the speaker. Only with `0x0004`. It is a hint: a loud answer can set it. |
+
+`near_speech` in `talk.start` says whether this device can set the last two at all. How well a device hears
+somebody over its own voice depends on the model and the volume, and isn't measured on all of them. The wake
+word cuts in as well.
+
+Your voice goes back in pieces, each with a 12-byte big-endian header:
+
+| Bytes | Type | Meaning |
+| --- | --- | --- |
+| `0..3` | `uint32` | Epoch: 0 at first, then the one the last `talk.flush` answered |
+| `4..7` | `uint32` | Sample rate: 16000, 24000 or 48000. Keep to one within an epoch. |
+| `8..9` | `uint16` | `0x0001` on the last piece of an answer, which may be empty |
+| `10..11` | `uint16` | How many samples follow, at most 4800 |
+| `12..` | `int16` (little-endian) | 16-bit mono |
+
+Send as fast as you like. The device keeps a few seconds and then makes you wait.
+
+### Ops
+
+| Op | What it does |
+| --- | --- |
+| `talk.state` `{"turn": 3, "state": "thinking"}` | Says what you are doing: `listening`, `thinking` or `speaking`. The ring and the screen follow it. While your voice is heard the device shows that by itself. Answers `played_ms` and `buffered_ms`. |
+| `talk.flush` `{"turn": 3}` | Drops your voice that was not heard yet, for when somebody talks over it. Answers `played_ms`, where to tell your model it was cut off, `dropped_ms`, and the `epoch` to send from here on. |
+| `talk.end` `{"turn": 3, "reason": "goodbye"}` | You are done. The room's sound stops at once, and what you already sent is still played. With `"failed": true` the rest is dropped and the device plays its failure tone. |
+
+`talk.ended` gives one of these reasons:
+
+| Reason | Means |
+| --- | --- |
+| `done` | Your own `talk.end`. |
+| `stopped` | Somebody said the stop word or a wake word, or pressed the button. |
+| `taken` | A call, an alarm, a timer or an announcement. |
+| `muted` | The microphones were muted. |
+| `time` | The `seconds` were used up. |
+| `error` | You said `failed`, never connected, hung up or broke the format. |
+
+In Go: `Client.TalkReady`, `TalkStartOf`, `Client.DialTalk`, then `Talk.Hear`, `Say`, `Flush`, `State`, `End`
+and `Fail`. [`echod/cmd/techo5-addon-echo`](../echod/cmd/techo5-addon-echo) is a small add-on to start from:
+it says back what it hears, stops when you talk over it, and uses no service.
+
+### What the device sees to
+
+- Muted means no sound at all. A call or a ring ends the turn.
+- A turn lasts 5 minutes at most. Its time counts toward the minutes a day set under **Realtime voice**.
+- During a turn your add-on is shown as listening, on the screen and in Home Assistant, as with
+  [room audio](#privacy-boundary).
+- TECHO5 records nothing of it. If you are too slow to read, frames are dropped and `seq` shows the gap.
+- The owner's Home Assistant doesn't take part. Your add-on can't control the house through `talk`.
+
+### Catalog review rule for `talk`
+
+An add-on may send room audio off the device only during a conversation the user opened with its wake word
+or a button on the device. Its consent line and README must name every service it can send to, or say that it
+goes to a server the user sets. The README also says who pays for the service. The rule for `mic.listen`
+stays as it is.
+
 ## Hardware video stream (`videostream1`)
 
 Every device takes `videostream1` in the catalog, but only one with a hardware video decoder and a DRM
@@ -3415,7 +3641,8 @@ done, and takes from the keyboard what a device would send: `command NAME [JSON]
 `shutdown [WHY]` send `near_miss`, `button`, `device.state`, `alarms`, `locale` and `shutdown`; `weather [TEMP|off]`
 changes the fake's forecast and sends `weather`; `assistant NAME [JSON]` calls a command as the voice
 assistant does, and prints what the model would be told; `calendar [TITLE|off]` changes the fake's calendar and
-sends `calendar`; `help` lists them all. `-settings values.json`
+sends `calendar`; `talk [SECONDS]` opens a live voice turn, in which the add-on hears `-mic`'s sound, and `talk stop`
+ends it; `help` lists them all. `-settings values.json`
 gives it settings to start with, and `-family spot` or `dot` changes the device hello describes (a dot
 refuses the screen, as a Dot does).
 

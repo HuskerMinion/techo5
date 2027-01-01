@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -86,6 +87,10 @@ type Radio struct {
 	// Modes is the shuffle and repeat of the Home Assistant player behind the page, for Now Playing's
 	// two buttons: empty unless that player takes them (playmodes.go).
 	Modes PlayModes
+	// Received is a track something else plays to this device: AirPlay, Spotify, DLNA, the line in, a
+	// phone over Bluetooth or an add-on (its own audio or the media.play it asked for). It is not a
+	// station, so there is no list to save it to.
+	Received bool
 }
 
 type Feature struct {
@@ -136,6 +141,7 @@ type Feature struct {
 	followOpts *component.Options // followSel's options
 	players    []hass.Entity
 	playersAt  time.Time
+	followTold []string // followSel's options as Home Assistant last read them, nil before it has connected
 
 	lyricsSw *esphome.Switch // the words on Now Playing (lyrics.go)
 
@@ -315,6 +321,9 @@ type Feature struct {
 	// slideshowGen so a hide does not throw away a walk of the library under way (keepGathered filters
 	// Hidden itself).
 	hideGen uint64
+
+	// swiping is a swipe's step waiting or at work: the swipes meanwhile are let go of (StepSlideshow).
+	swiping atomic.Bool
 	// slideshowWake has slideshowLoop work out again when to look: a photo was put up outside it (a
 	// swipe, a hide), and may be due before the look it was waiting for. Nil while it is not running.
 	slideshowWake chan struct{}
@@ -369,11 +378,29 @@ func (f *Feature) refreshForecast() {
 	f.Changed.Emit(struct{}{})
 }
 
-// Forecast is the daily forecast as last fetched, today first.
+// Forecast is the daily forecast as last fetched, today first: a day over since then is left out.
 func (f *Feature) Forecast() []hass.Day {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]hass.Day(nil), f.forecast...)
+	return fromToday(f.forecast, time.Now())
+}
+
+// fromToday is a daily forecast without the days before now's. A day given as midnight UTC is the date
+// it has there: west of Greenwich that moment is still the evening before, and today would go too.
+func fromToday(days []hass.Day, now time.Time) []hass.Day {
+	y, m, day := now.Date()
+	here, utc := time.Date(y, m, day, 0, 0, 0, 0, now.Location()), time.Date(y, m, day, 0, 0, 0, 0, time.UTC)
+	var out []hass.Day
+	for _, d := range days {
+		today := here
+		if d.When.Equal(d.When.Truncate(24 * time.Hour)) {
+			today = utc
+		}
+		if d.When.IsZero() || !d.When.Before(today) {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // HourlyForecast is the hourly forecast as last fetched, if the weather source provides one.
@@ -393,6 +420,7 @@ func Get() *Feature {
 		shared = &Feature{poke: make(chan struct{}, 1), metaPoke: make(chan struct{}, 1), nowPoke: make(chan struct{}, 1)}
 		shared.buildWeatherSelect()
 		shared.buildFollowSelect()
+		component.Subscribed.Listen(func(struct{}) { shared.followRead() })
 		shared.buildLyricsSwitch()
 		shared.buildRadarSelect()
 		shared.buildAlertsSwitch()
@@ -779,14 +807,30 @@ func (f *Feature) accessAction() *esphome.Action {
 			// Realtime voice's token is for the Home Assistant it was given for: another address does
 			// not get it. The first address, at setup, does: a token typed in before it is for it, and
 			// a device that left its last Home Assistant cleared the token then (api's leave).
-			if now := hass.Get().Address(); was != "" && now != was && config.Get().Realtime.MCPToken != "" {
-				_ = config.Set().Realtime().SetMCPToken("")
-				slog.Warn("home: Home Assistant's address changed; realtime voice's token for it was cleared")
+			if now := hass.Get().Address(); was != "" && now != was {
+				ForgetRealtimeAccess()
 			}
 			slog.Info("home: home assistant access stored")
 			f.wake()
 			return nil, nil
 		},
+	}
+}
+
+// ForgetRealtimeAccess clears what realtime voice was given for the Home Assistant the device had, now
+// that it has another's address: the token, and the house tools, which name that one's tools. A tool of
+// the same name in the next one may read what the owner never looked at, and nobody there chose to let
+// more run after it. The address comes by the home_assistant action or by signing in on the setup page
+// (feature/setup), and either calls this when it is another than the one before.
+func ForgetRealtimeAccess() {
+	rt := config.Get().Realtime
+	if rt.MCPToken != "" {
+		_ = config.Set().Realtime().SetMCPToken("")
+		slog.Warn("home: Home Assistant's address changed; realtime voice's token for it was cleared")
+	}
+	if len(rt.HouseTools) > 0 {
+		_ = config.Set().Realtime().SetHouseTools(nil)
+		slog.Warn("home: Home Assistant's address changed; realtime voice's house tools were cleared", "were", rt.HouseTools)
 	}
 }
 
@@ -967,6 +1011,7 @@ func carriedFrom(r Radio, s playingSnapshot) Radio {
 			r.Title, r.Artist, r.Album = s.own.Title, s.own.Subtitle, ""
 			r.Art, r.Thumb = nil, nil
 			r.Logo, r.Music = false, false
+			r.Received = s.own.Addon
 			break
 		}
 		if !bluetoothFrom(s.recvFrom) {
@@ -980,6 +1025,7 @@ func carriedFrom(r Radio, s playingSnapshot) Radio {
 		r.Chosen = ""
 		r.Playing, r.Paused = s.ownPlaying, s.ownPaused
 		r.Now, r.Title, r.Artist, r.Album = s.recvFrom, s.recvTitle, s.recvArtist, s.recvAlbum
+		r.Received = true
 		r.Art, r.Thumb = nil, nil
 		r.Logo, r.Music = false, true
 	case playingReceived:
@@ -990,6 +1036,7 @@ func carriedFrom(r Radio, s playingSnapshot) Radio {
 		r.Playing, r.Paused = s.ownPlaying, s.ownPaused
 		r.Now, r.Title, r.Artist, r.Album = receivedSourceName(s), s.recvTitle, s.recvArtist, s.recvAlbum
 		r.Art, r.Thumb = receivedArt(s.recvFrom)
+		r.Received = true
 		r.Logo, r.Music = false, true
 	case playingHeld:
 		// A remote's track paused from here is still the page's, with play on it, after the remote
@@ -1175,7 +1222,9 @@ const (
 	DLNAName    = "DLNA"
 )
 
-// Receiver is whether a received track's name is one of the receivers', or an add-on's (media.AddonPrefix).
+// Receiver is whether a received track's name is one of the receivers', the jack's line in, or an add-on's
+// (media.AddonPrefix).
 func Receiver(from string) bool {
-	return from == AirPlayName || from == SpotifyName || from == DLNAName || strings.HasPrefix(from, media.AddonPrefix)
+	return from == AirPlayName || from == SpotifyName || from == DLNAName || from == media.LineInName ||
+		strings.HasPrefix(from, media.AddonPrefix)
 }

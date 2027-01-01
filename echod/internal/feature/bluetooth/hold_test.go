@@ -177,3 +177,66 @@ func TestOnlyAMissingKernelStackIsForGood(t *testing.T) {
 		t.Fatalf("not lent again after a failure: %v", err)
 	}
 }
+
+// The proxy's switch counts while something on the device keeps the radio scanning: its beacon comes and
+// goes with it, and Home Assistant hears nothing with it off.
+func TestTheSwitchCountsWhileAWatcherScans(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "config.json"))
+	set := func(on bool) {
+		t.Helper()
+		if err := config.Set().Bluetooth().Proxy(on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(false)
+	radio := &holdRadio{}
+	beacon := beaconState{advertisement: []byte{0x02, 0x01, 0x06}, minor: 7}
+	b := &Proxy{proxy: &esphome.BluetoothProxy{}, radio: radio, wanted: make(chan struct{}, 1), reports: make(chan ble.Advertisement, 4)}
+	heard := 0
+	stop := b.Watch(func(ble.Advertisement) { heard++ })
+	defer stop()
+
+	b.tune(beacon)
+	if !radio.scanning || radio.advertisement != nil {
+		t.Fatalf("off, with a watcher: %+v", radio)
+	}
+	b.found(ble.Advertisement{})
+	if heard != 1 || len(b.reports) != 0 {
+		t.Errorf("off: the watcher heard %d, %d were for Home Assistant", heard, len(b.reports))
+	}
+
+	set(true)
+	b.tune(beacon)
+	if !radio.scanning || radio.advertisement == nil {
+		t.Errorf("switched on, no beacon: %+v", radio)
+	}
+	starts := radio.starts
+	b.tune(beacon)
+	if radio.starts != starts {
+		t.Error("started again with nothing changed")
+	}
+
+	set(false)
+	b.tune(beacon)
+	if !radio.scanning || radio.advertisement != nil {
+		t.Errorf("switched off, the beacon goes on: %+v", radio)
+	}
+}
+
+// Watchers come and go while the radio's reader tells them (for the race detector).
+func TestWatchersComeAndGoWhileTheRadioTells(t *testing.T) {
+	b := &Proxy{wanted: make(chan struct{}, 1)}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 500 {
+			tell(ble.Advertisement{})
+		}
+	}()
+	for range 500 {
+		a, c := b.Watch(func(ble.Advertisement) {}), b.Watch(func(ble.Advertisement) {})
+		a()
+		c()
+	}
+	<-done
+}

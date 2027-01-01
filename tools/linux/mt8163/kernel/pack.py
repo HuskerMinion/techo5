@@ -86,9 +86,9 @@ TRIAL_SOUND_DROP_PROPS = ("amzn,dac-codec", "extamp-gpios")
 # the card gets its playback link, and still loses the amplifier switch line, which on the RT5616 boards
 # enables the external amplifier and is absent from the MAX98396 board's DT anyway.
 TRIAL_SPEAKER_DROP_PROPS = ("extamp-gpios",)
-# checkers (RT5616): the sound driver itself must hold the line (it starts it high, off), so nothing is dropped
-# and the hog stays off. Its speaker trial is bench mode only.
-TRIAL_SPEAKER_DROP = {"cronos": TRIAL_SPEAKER_DROP_PROPS, "checkers": ()}
+# checkers and crown (RT5616): the sound driver itself must hold the line (it starts it high, off), so nothing is dropped
+# and the hog stays off. Their speaker trial is bench mode only.
+TRIAL_SPEAKER_DROP = {"cronos": TRIAL_SPEAKER_DROP_PROPS, "checkers": (), "crown": ()}
 # checkers and crown: the speaker amplifier enable (GPIO 35) is ON when low, so taking extamp-gpios away is not
 # enough. Their trees carry a disabled gpio-hog that drives it high, and --trial-dt enables it by removing its
 # status. Not for a speaker trial, where the sound driver needs the line.
@@ -106,7 +106,7 @@ TRIAL_AMP_HOG = "extamp-off-hog"
 # switching to MAINPLL. So the CPUs pass through 1092 MHz at 1.20 V whatever the cap is.
 TRIAL_CPU_OPP_TABLE = "opp-table-cpu"
 TRIAL_CPU_MAX_HZ = 1133000000
-# --trial-cpu-full (cronos only, build.sh CPUFREQ_FULL=1): the trial keeps Amazon's whole table, 1.216 and
+# --trial-cpu-full (the Shows only, build.sh CPUFREQ_FULL=1): the trial keeps Amazon's whole table, 1.216 and
 # 1.3 GHz included (Vproc 1.25-1.30 V on the SYM827 VSEL1 run register, as Amazon's 4.9 runs every day),
 # for the one trial that measures them under load. Nothing above Amazon's own top rate is ever allowed.
 TRIAL_CPU_FULL_HZ = 1300000000
@@ -368,10 +368,10 @@ def pack(
     board="rook", trial_speaker=False, trial_cpu_full=False,
 ):
     if trial_speaker and (not trial_dt or board not in TRIAL_SPEAKER_DROP):
-        raise ValueError("--trial-speaker is for a cronos or checkers --trial-dt image only")
+        raise ValueError("--trial-speaker is for a cronos, checkers or crown --trial-dt image only")
     validate_inputs(image_gz, dtb, ramdisk, ramdisk_addr=ramdisk_addr)
-    if trial_cpu_full and (not trial_dt or board not in ("cronos", "checkers")):
-        raise ValueError("--trial-cpu-full is for a cronos or checkers --trial-dt image only")
+    if trial_cpu_full and (not trial_dt or board not in ("cronos", "checkers", "crown")):
+        raise ValueError("--trial-cpu-full is for a cronos, checkers or crown --trial-dt image only")
     if trial_dt:
         dtb = trial_dtb(dtb, speaker=trial_speaker, speaker_drop=TRIAL_SPEAKER_DROP.get(board, TRIAL_SPEAKER_DROP_PROPS),
                         cpu_max_hz=TRIAL_CPU_FULL_HZ if trial_cpu_full else TRIAL_CPU_MAX_HZ)
@@ -412,7 +412,7 @@ def main(argv):
     ap.add_argument(
         "--trial-speaker",
         action="store_true",
-        help="cronos or checkers speaker trial (with --trial-dt): keep /sound amzn,dac-codec; cronos drops extamp-gpios, "
+        help="cronos, checkers or crown speaker trial (with --trial-dt): keep /sound amzn,dac-codec; cronos drops extamp-gpios, "
         "checkers keeps it and its amplifier hog off",
     )
     ap.add_argument(

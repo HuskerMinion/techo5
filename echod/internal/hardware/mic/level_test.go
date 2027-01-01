@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
@@ -512,5 +513,114 @@ func TestLevelerHoldsItsGainWhileEchoing(t *testing.T) {
 	}
 	if l.gain >= before*0.99 {
 		t.Errorf("gain %.2f did not follow loud speech once the echo was over (was %.2f)", l.gain, before)
+	}
+}
+
+// An unmute reads near full scale for a moment, and so may the sound that says so. The gain turned down for
+// it goes back to where speech had left it, rather than waiting for seconds of speech (techo5-dot#182): on a
+// Dot 4 it went from 20 dB to -2.6, and was still at 5.2 ten minutes on.
+func TestLevelerComesBackAfterALoudMomentThatWasNotSpeech(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(l *leveler, on bool)
+	}{
+		{"unmute", func(l *leveler, on bool) { l.held = on }},
+		{"own sound", func(l *leveler, on bool) { l.echoing = on }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newLeveler()
+			talk(l, -65, -45, 30)
+			before := l.gain
+			quiet := func(d time.Duration) {
+				for range int(d * Rate / time.Second / FrameSamples) {
+					l.apply(speech(-75))
+				}
+			}
+
+			tc.set(l, true)
+			loud := speech(-4)
+			var peak float32
+			for _, v := range loud {
+				peak = max(peak, float32(abs(v)))
+			}
+			l.apply(loud)
+			if l.gain*peak > l.headroom*1.01 {
+				t.Fatalf("gain %.2f on a peak of %.0f clips", l.gain, peak)
+			}
+			quiet(2 * time.Second)
+			if l.gain > before*0.5 {
+				t.Fatalf("gain %.2f came back while still held (was %.2f)", l.gain, before)
+			}
+			if d := l.speechGainDB() - 20*math.Log10(float64(before)); math.Abs(d) > 0.1 {
+				t.Fatalf("the gain kept for speech is %.1f dB off", d)
+			}
+
+			tc.set(l, false)
+			quiet(600 * time.Millisecond)
+			if l.gain < before*0.98 || l.gain > before*1.01 {
+				t.Errorf("gain %.2f half a second later, want the %.2f speech had left", l.gain, before)
+			}
+			if l.kept != 0 {
+				t.Errorf("still going back to %.2f", l.kept)
+			}
+		})
+	}
+}
+
+// Loud speech right after the hold is the room itself: the gain follows it, not the one it was going back to.
+func TestLevelerFollowsLoudSpeechOnTheWayBack(t *testing.T) {
+	l := newLeveler()
+	talk(l, -65, -45, 30)
+	before := l.gain
+	l.held = true
+	l.apply(speech(-4))
+	l.held = false
+	for range 3 * Rate / FrameSamples {
+		l.apply(speech(-12))
+	}
+	if l.gain > before*0.5 {
+		t.Errorf("gain %.2f went back to %.2f over loud speech", l.gain, before)
+	}
+}
+
+// With leveling switched off and on, nothing is left to go back to.
+func TestForgetDropsTheKeptGain(t *testing.T) {
+	l := newLeveler()
+	l.held = true
+	l.apply(speech(-4))
+	l.forget()
+	if l.kept != 0 {
+		t.Errorf("kept %.2f after forget", l.kept)
+	}
+}
+
+// The switch from outside: held for as long as the microphones are cut, and for the settle after. A release
+// asked for again, as every load of the wake words does, neither starts a hold nor moves the end of one.
+func TestTheLevelIsHeldOverAMute(t *testing.T) {
+	s := New()
+	if s.LevelHeld() {
+		t.Fatal("held from the start")
+	}
+	s.ReleaseLevel(time.Minute)
+	if s.LevelHeld() {
+		t.Fatal("held by a release with nothing to release")
+	}
+	s.HoldLevel()
+	if !s.LevelHeld() {
+		t.Fatal("not held while cut")
+	}
+	s.ReleaseLevel(time.Minute)
+	if !s.LevelHeld() {
+		t.Fatal("not held just after")
+	}
+	end := s.levelHeld.Load()
+	s.ReleaseLevel(-time.Minute)
+	if s.levelHeld.Load() != end {
+		t.Fatal("a second release moved the end of the settle")
+	}
+	s.HoldLevel()
+	s.ReleaseLevel(-time.Millisecond)
+	if s.LevelHeld() {
+		t.Fatal("still held once the settle is over")
 	}
 }

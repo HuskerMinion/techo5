@@ -193,6 +193,16 @@ echod (dependency)
   github.com/pion/opus — MIT License, Copyright (c) 2018 (the MIT terms as quoted above)
   Opus decoding for Ogg Opus streams (feature/media) and Sendspin audio.
 
+echod (dependency)
+  github.com/tphakala/go-flac v1.5.0 — MIT License, Copyright (c) 2026 Tomi P. Hakala (the MIT terms as
+  quoted above)
+  FLAC decoding for Sendspin audio and for music played by URL or over DLNA.
+
+echod (dependency)
+  github.com/tphakala/simd v1.16.0 — MIT License, Copyright (c) 2025 Tomi P. Hakala (the MIT terms as
+  quoted above)
+  The vector instructions github.com/tphakala/go-flac uses.
+
 echod (dependency, TECHO5 Panel only)
   github.com/tetratelabs/wazero v1.12.0 — Apache License 2.0, Copyright 2020-2023 wazero authors
   Runs add-ons on the Panel as WebAssembly modules (feature/addons).
@@ -407,10 +417,24 @@ Linux kernel for the Echo Show 5 1st gen on 6.18, tools/linux/mt8163/kernel
   The Wi-Fi and Bluetooth firmware, the microphone FPGA program and the video decoder libraries are not
   shipped: each unit's own are used.
 
+Linux kernel for the Echo Show 8 1st gen on 6.18, tools/linux/mt8163/kernel
+  The same patches, device trees and configuration as the Show 5 2nd gen's above, built for this board
+  (BOARD=crown), under the same licenses, with the same mt76x8_wlan.ko Wi-Fi driver. A release that
+  carries it ships the kernel as techo5-boot-crown618-<version>.img and in the 6.18 root filesystem
+  (usr/share/techo5/kernel/boot-crown.img), and publishes its source and the Wi-Fi module's with it.
+  The Wi-Fi and Bluetooth firmware, the microphone FPGA program and the video decoder libraries are not
+  shipped: each unit's own are used.
+
 Bluetooth modules for the Lenovo Smart Clock, tools/linux/sparrow/bt-modules
-  compat-4.4.95.h is taken word for word from the CIP 4.4 kernel, and vmacache-seqnum-64bit.patch changes
-  Linux: both GPL-2.0. stock-symvers.txt lists the symbols of the clock's own kernel. No release ships the
+  compat-4.4.95.h is taken word for word from the CIP 4.4 kernel, and the patches change Linux: all
+  GPL-2.0. stock-symvers-2020.txt and -2021.txt list symbols of the clock's own two kernels. No release ships the
   modules: tools/linux/sparrow/build-bt-modules.sh builds them on your computer.
+
+Bluetooth modules for the Lenovo Smart Display 7, tools/linux/ivy/build-bt-modules.sh
+  Built with the Smart Clock's compat-4.4.95.h (above) from the CIP 4.4 kernel's Bluetooth code and Lenovo's
+  published kernel source for the display: all GPL-2.0. Neither source is in this repository, and no release
+  ships the modules: the script builds them on your computer. An image with them in it goes to nobody without
+  their source.
 
 Linux kernel for the Skylight Calendar 15, tools/linux/skylight/kernel
   Releases ship Linux 6.18.56 for arm64 in techo5-boot-skylight-<version>.img and the installer
@@ -482,6 +506,11 @@ pack-uboot.py, tools/linux/athena/uboot/pack-uboot.py
   Packs U-Boot as the kernel of the release's athena boot image, for install-athena.py --boot-layer.
   Copied unchanged but for the two comment lines naming where it comes from (build.sh there checks
   it). The MIT License's text is as above, under EchoLocal.
+
+techo5-cheesecake, https://github.com/graetzu/techo5-cheesecake
+  MIT License, Copyright (c) 2026 techo5-cheesecake contributors
+  The LED wiring and the digit and letter shapes of the Echo Dot 5th gen with clock's dot matrix, by
+  graetzu, in echod/internal/hardware/segclock. The MIT License's text is as above, under EchoLocal.
 
 U-Boot, https://u-boot.org (GPL-2.0-or-later), with the boot layer of u-boot-amazon-echo
   The Echo Show 8 2nd gen's boot layer (opt-in): upstream U-Boot v2026.10 (commit 5508406), with
@@ -559,10 +588,11 @@ Mesa, https://mesa3d.org (MIT, with some files under other licenses)
   Every screen model's root filesystem carries Mesa 26.1.6's libraries in /usr/lib for its GPU helper
   (/usr/local/bin/techo5-gpu, TECHO5's own): built with only the panfrost driver, EGL, GLES and GBM by
   tools/linux/build-mesa.sh from https://mesa.freedesktop.org/archive/mesa-26.1.6.tar.xz (its SHA-512 is
-  in the build script). The Show 8 2nd gen's and the Skylight's are unmodified; the other Shows' and the
-  Echo Spot's are built with tools/linux/patches/mesa applied (build-mesa.sh --kbase), a backend for
-  Arm's kbase kernel driver. Patches 0001-0003 are bjakra's, from the sauerkraut5 fork of TECHO5
-  (https://github.com/bjakra/sauerkraut5), under the same MIT License as TECHO5; 0004 and 0005 are TECHO5's.
+  in the build script), with two later fixes of Mesa's own by Takuro Ashie (tools/linux/patches/mesa/fixes).
+  The Echo Spot's and the Shows' on Amazon's kernel are also built with tools/linux/patches/mesa applied
+  (build-mesa.sh --kbase), a backend for Arm's kbase kernel driver. Its patches 0001-0003 are bjakra's,
+  from the sauerkraut5 fork of TECHO5 (https://github.com/bjakra/sauerkraut5), under the same MIT License
+  as TECHO5; 0004 and 0005 are TECHO5's.
   So are, from the same fork and under the same terms, the GPU helper's framebuffer path (EGL
   surfaceless onto /dev/fb0 on the kbase boards), the tools that check the kbase path on a unit
   (tools/gpu/kbase) and the --kbase and --cross builds of build-mesa.sh (with
@@ -781,6 +811,48 @@ echod (dependency)
 echod (dependency)
   github.com/jcmturner/rpc/v2 — Apache License 2.0
   Kerberos support pulled in by go-smb2 (gokrb5 and its helpers).
+
+echod (time zone names)
+  Unicode CLDR's windowsZones.xml — Unicode License V3
+  Windows' names for the time zones, for calendars from Outlook (lib/ical/zones.go).
+
+  COPYRIGHT AND PERMISSION NOTICE
+
+  Copyright © 2001–2026 Unicode, Inc.
+
+  NOTICE TO USER: Carefully read the following legal agreement. BY
+  DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+  SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+  TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+  DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+  Permission is hereby granted, free of charge, to any person obtaining a
+  copy of data files and any associated documentation (the "Data Files") or
+  software and any associated documentation (the "Software") to deal in the
+  Data Files or Software without restriction, including without limitation
+  the rights to use, copy, modify, merge, publish, distribute, and/or sell
+  copies of the Data Files or Software, and to permit persons to whom the
+  Data Files or Software are furnished to do so, provided that either (a)
+  this copyright and permission notice appear with all copies of the Data
+  Files or Software, or (b) this copyright and permission notice appear in
+  associated Documentation.
+
+  THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+  KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+  MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+  THIRD PARTY RIGHTS.
+
+  IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+  BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+  OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+  WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+  ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+  FILES OR SOFTWARE.
+
+  Except as contained in this notice, the name of a copyright holder shall
+  not be used in advertising or otherwise to promote the sale, use or other
+  dealings in these Data Files or Software without prior written
+  authorization of the copyright holder.
 
 echod (spoken prompts)
   The prompts a device with no screen says while it is set up (feature/improv/say) were spoken by

@@ -104,6 +104,47 @@ func TestIntercomRingsAndCanBeDeclined(t *testing.T) {
 	waitFor(t, "idle", func() bool { st := p.State(); return st.Phase == Idle && !st.Intercom })
 }
 
+// A device that rings says so again and again, which keeps a caller on an older release from giving up
+// before the ring is over, and the answer still comes through after it.
+func TestIntercomSaysItStillRings(t *testing.T) {
+	was := ringAgain
+	ringAgain = 20 * time.Millisecond
+	t.Cleanup(func() { ringAgain = was }) // before house, whose own cleanup waits for the call
+	p, peer := house(t)
+	got, l := firstAnswer(t, peer)
+	for range 3 {
+		if got != msgRinging {
+			t.Fatalf("heard %q while it rings", got)
+		}
+		select {
+		case got = <-l.control:
+		case <-time.After(3 * time.Second):
+			t.Fatal("the device did not say again that it rings")
+		}
+	}
+	p.Hangup()
+	for got == msgRinging {
+		select {
+		case got = <-l.control:
+		case <-time.After(3 * time.Second):
+			t.Fatal("the caller never heard it was declined")
+		}
+	}
+	if got != msgDecline {
+		t.Fatalf("declining sent %q", got)
+	}
+}
+
+// The other end's time to ring runs out first, so a call nobody answers ends as it says, not as canceled.
+func TestIntercomRingEndsBeforeTheCallerGivesUp(t *testing.T) {
+	if waitQuiet < intercomRingFor+handshakeFor {
+		t.Errorf("a caller waits %v for a ring of %v", waitQuiet, intercomRingFor)
+	}
+	if old := 40 * time.Second; ringAgain >= old {
+		t.Errorf("said every %v, a ring is given up on by a caller that waits %v", ringAgain, old)
+	}
+}
+
 // A device already on a call says so, and the call it is on carries on.
 func TestIntercomIsBusyOnACall(t *testing.T) {
 	p, peer := house(t)

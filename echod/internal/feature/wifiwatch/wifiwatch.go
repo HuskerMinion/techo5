@@ -7,7 +7,8 @@
 // and cures it at once. The driver is Amazon's, so this is the workaround rather than the fix.
 //
 // It acts only on the one sign that matters: what shows the device can be reached has been gone for a
-// few minutes, and the Wi-Fi is still joined with the gateway still answering. Then it reassociates
+// few minutes, and the Wi-Fi is still joined with the gateway still answering, and not only just back
+// from an outage, which Home Assistant needs a moment to get over too. Then it reassociates
 // once and backs off, and the backoff starts over only once the sign has stayed for an hour, so a sign
 // that comes and goes for its own reasons costs a few seconds of Wi-Fi an hour at most, not a loop.
 //
@@ -55,6 +56,13 @@ const (
 	// membership queries every few minutes; long, because a network that is merely quiet must not be
 	// taken for a deaf radio, and before this the device was never brought back at all.
 	quiet = 20 * time.Minute
+
+	// back is how long the gateway has to have answered again after an outage before the sign being gone
+	// counts: Home Assistant tries the device again only every so often, up to a minute apart, and a
+	// device was reassociated 16 seconds after its network came back, before it had been tried. An
+	// outage is outLooks looks in a row without an answer; one lost ping is not.
+	back     = 3 * time.Minute
+	outLooks = 2
 
 	// firstWait is how long after a reassociation before another is tried, doubling to mostWait while
 	// Home Assistant stays away.
@@ -106,6 +114,10 @@ type Watch struct {
 	notTill time.Time  // no reassociation before this
 	wait    time.Duration
 
+	missAt time.Time // the last look of those
+	misses int       // looks in a row, while the sign is gone, that the gateway could not be reached
+	outAt  time.Time // the last look of an outage; zero without one since the sign went away
+
 	// tried is when the last reassociation was, until what came of it has been said.
 	tried time.Time
 
@@ -114,6 +126,7 @@ type Watch struct {
 	mc *multicast // multicast that stops while the link is up (multicast.go)
 	bc *broadcast // broadcasts that stop while the link is up (broadcast.go)
 	gw *gateway   // default gateway that stops answering while associated (gateway.go)
+	of *offline   // a link that stays off (offline.go)
 }
 
 // settle is how long after a reassociation the sign has to be back before it is said that it is not:
@@ -170,6 +183,12 @@ func New() *Watch {
 			return w.gw != nil && w.gw.settling(now)
 		}
 	}
+	if bringBack {
+		w.of = newOffline()
+		w.of.record = w.record
+		w.of.haConnected = func() bool { return w.haConnected() }
+		w.of.streaming = func() bool { return w.streaming() }
+	}
 	return w
 }
 
@@ -197,9 +216,9 @@ func heardLately(at, now time.Time) bool {
 // home's Receiver). A phone over Bluetooth (media.BluetoothPrefix) and a video's sound (feature/video)
 // are received tracks too, but say nothing about the Wi-Fi: a phone playing over Bluetooth for hours kept
 // the watchers off for as long. Nor does an add-on's track (media.AddonPrefix), which is a receiver's to
-// the screen but need not come over the network.
+// the screen but need not come over the network, or the jack's line in.
 func overNetwork(name string) bool {
-	return home.Receiver(name) && !strings.HasPrefix(name, media.AddonPrefix)
+	return home.Receiver(name) && name != media.LineInName && !strings.HasPrefix(name, media.AddonPrefix)
 }
 
 // record puts the link's evidence in the log, which is what a diagnostics download carries: enough
@@ -228,6 +247,9 @@ func (w *Watch) Run(ctx context.Context) error {
 		case <-t.C:
 			w.moved(ctx)
 			w.lease(ctx)
+			if w.of != nil {
+				w.of.look(ctx) // it asks for itself whether the link is held, or in use
+			}
 			if w.held != nil && w.held() {
 				// A setup or the sign-in hotspot holds the link: no watcher reassociates under it, which
 				// on a one-channel radio would take the hotspot down too, as the keeper's moves would.
@@ -301,6 +323,7 @@ func (w *Watch) look(ctx context.Context) {
 			w.tried = time.Time{}
 		}
 		w.lostAt = time.Time{}
+		w.misses, w.outAt = 0, time.Time{}
 		if w.hereAt.IsZero() {
 			w.hereAt = now
 		}
@@ -322,16 +345,27 @@ func (w *Watch) look(ctx context.Context) {
 		w.record(ctx, "after")
 		w.tried = time.Time{}
 	}
+	// Not joined is the supplicant's own business, and a gateway that does not answer is a network
+	// that is down: neither is what a reassociation cures. Asked at every look while the sign is gone,
+	// not only when a reassociation is due, so that a network just back is known for one.
+	up := w.joined(ctx) && w.gatewayUp(ctx)
+	if up || now.Sub(w.missAt) > gwMissGap {
+		w.misses = 0 // looks left out in between, for a setup or a stream: not in a row
+	}
+	if !up {
+		w.missAt = now
+		if w.misses++; w.misses >= outLooks {
+			w.outAt = now
+		}
+	}
 	if w.lostAt.IsZero() {
 		w.lostAt = now
 		return
 	}
-	if now.Sub(w.lostAt) < gone || now.Before(w.notTill) {
+	if !up || now.Sub(w.lostAt) < gone || now.Before(w.notTill) {
 		return
 	}
-	// Not joined is the supplicant's own business, and a gateway that does not answer is a network
-	// that is down: neither is what a reassociation cures.
-	if !w.joined(ctx) || !w.gatewayUp(ctx) {
+	if !w.outAt.IsZero() && now.Sub(w.outAt) < back {
 		return
 	}
 	w.say("wifi: "+w.sign+" has been gone while the gateway still answers; reassociating",

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -29,8 +30,13 @@ const (
 	// maxAnswer is the most one answer may be: a house's tool list is tens of kilobytes.
 	maxAnswer = 1 << 20
 
-	// maxTools is the most tools taken from a server.
-	maxTools = 128
+	// MaxTools is the most tools taken from a server.
+	MaxTools = 128
+
+	// Of the tools left out, the first maxLeftNames of a kind are named, and a name that is not a tool's
+	// name is cut at maxLeftName bytes: a server can send any number of them, of any length.
+	maxLeftNames = 8
+	maxLeftName  = 64
 )
 
 // callWithin is how long one request may take when its context gives no deadline of its own. A caller
@@ -55,6 +61,14 @@ func (t Tool) ReadOnly() bool {
 }
 
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+// Left is what Tools left out of a server's list: how many tools for a name that is not a tool's name,
+// how many past MaxTools, and the first few names of each. A name that is not a tool's name is whatever
+// the server sent, cut short: quote it before it is logged.
+type Left struct {
+	Misnamed, Over           int
+	MisnamedNames, OverNames []string
+}
 
 // Client is one session with one server.
 type Client struct {
@@ -112,25 +126,46 @@ func (c *Client) Start(ctx context.Context) error {
 	return c.notify(ctx, "notifications/initialized")
 }
 
-// Tools is the server's tools, those with names that look like names, at most maxTools.
-func (c *Client) Tools(ctx context.Context) ([]Tool, error) {
+// Tools is the server's tools, those with names that look like names, at most MaxTools, and what of its
+// list was left out.
+func (c *Client) Tools(ctx context.Context) ([]Tool, Left, error) {
 	var r struct {
 		Tools []Tool `json:"tools"`
 	}
 	if err := c.call(ctx, "tools/list", map[string]any{}, &r); err != nil {
-		return nil, err
+		return nil, Left{}, err
 	}
 	var out []Tool
+	var left Left
 	for _, t := range r.Tools {
-		if !toolName.MatchString(t.Name) {
-			continue
+		switch {
+		case !toolName.MatchString(t.Name):
+			left.Misnamed++
+			if len(left.MisnamedNames) < maxLeftNames {
+				left.MisnamedNames = append(left.MisnamedNames, cutName(t.Name))
+			}
+		case len(out) == MaxTools:
+			left.Over++
+			if len(left.OverNames) < maxLeftNames {
+				left.OverNames = append(left.OverNames, t.Name)
+			}
+		default:
+			out = append(out, t)
 		}
-		if len(out) == maxTools {
-			break
-		}
-		out = append(out, t)
 	}
-	return out, nil
+	return out, left, nil
+}
+
+// cutName is a name at most maxLeftName bytes long, cut between characters.
+func cutName(s string) string {
+	if len(s) <= maxLeftName {
+		return s
+	}
+	n := maxLeftName
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // Call runs a tool, answering its text and whether the server says the call failed.

@@ -7,9 +7,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/mewkiz/flac"
-	flacframe "github.com/mewkiz/flac/frame"
-	"github.com/mewkiz/flac/meta"
+	flacpcm "github.com/tphakala/go-flac/pcm"
 
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 )
@@ -17,37 +15,38 @@ import (
 // encodeFLAC makes a FLAC stream of n frames per channel: a left and right ramp at the given rate and depth.
 func encodeFLAC(t *testing.T, rate uint32, bits uint8, channels, n int) []byte {
 	t.Helper()
-	var buf bytes.Buffer
-	info := &meta.StreamInfo{BlockSizeMin: 1024, BlockSizeMax: 1024, SampleRate: rate, NChannels: uint8(channels),
-		BitsPerSample: bits, NSamples: uint64(n)}
-	enc, err := flac.NewEncoder(&buf, info)
-	if err != nil {
-		t.Fatal(err)
-	}
-	layout := flacframe.ChannelsMono
-	if channels == 2 {
-		layout = flacframe.ChannelsLR
-	}
-	for off := 0; off < n; off += 1024 {
-		size := min(1024, n-off)
-		f := &flacframe.Frame{Header: flacframe.Header{HasFixedBlockSize: true, BlockSize: uint16(size), SampleRate: rate,
-			Channels: layout, BitsPerSample: bits}}
+	bytesPS := (int(bits) + 7) / 8
+	raw := make([]byte, n*channels*bytesPS)
+	shift := int(bits) - 16
+	off := 0
+	for i := range n {
 		for ch := range channels {
-			s := make([]int32, size)
-			for i := range s {
-				v := int32((off + i) % 100)
-				if ch == 1 {
-					v = -v
-				}
-				s[i] = v << (bits - 16)
+			v := int32(i % 100)
+			switch {
+			case ch == 1:
+				v = -v
+			case ch > 1:
+				v = 50
 			}
-			f.Subframes = append(f.Subframes, &flacframe.Subframe{SubHeader: flacframe.SubHeader{Pred: flacframe.PredVerbatim}, Samples: s, NSamples: size})
-		}
-		if err := enc.WriteFrame(f); err != nil {
-			t.Fatal(err)
+			s := v
+			if shift > 0 {
+				s <<= shift
+			} else if shift < 0 {
+				s >>= -shift
+			}
+			for b := range bytesPS {
+				raw[off+b] = byte(s >> (8 * b))
+			}
+			off += bytesPS
 		}
 	}
-	if err := enc.Close(); err != nil {
+	var buf bytes.Buffer
+	err := flacpcm.EncodeInterleaved(&buf, flacpcm.Config{
+		SampleRate: int(rate),
+		BitDepth:   int(bits),
+		Channels:   channels,
+	}, raw)
+	if err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
@@ -101,5 +100,76 @@ func TestAFLACStreamIsBroughtToTheSpeakersRate(t *testing.T) {
 	frames := len(pcm) / 4
 	if frames < speaker.Rate-200 || frames > speaker.Rate+200 {
 		t.Errorf("one second came out as %d frames, want about %d", frames, speaker.Rate)
+	}
+}
+
+// Multi-channel FLAC keeps the first two channels and survives small unaligned Reads.
+func TestAFLACStreamMultiChannelAndSmallReads(t *testing.T) {
+	data := encodeFLAC(t, uint32(speaker.Rate), 16, 4, 2048)
+	src, err := DecodeStream(bufio.NewReader(bytes.NewReader(data)), "audio/flac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pcm []byte
+	buf := make([]byte, 13) // deliberately not aligned to a 4-byte stereo frame
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			pcm = append(pcm, buf[:n]...)
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(pcm) != 2048*4 {
+		t.Fatalf("got %d bytes, want %d", len(pcm), 2048*4)
+	}
+	for _, i := range []int{1, 57, 2000} {
+		l := int16(binary.LittleEndian.Uint16(pcm[i*4:]))
+		r := int16(binary.LittleEndian.Uint16(pcm[i*4+2:]))
+		want := int16(i % 100)
+		if l != want || r != -want {
+			t.Errorf("frame %d = %d,%d, want %d,%d", i, l, r, want, -want)
+		}
+	}
+}
+
+// A song whose header claims more samples than come ends as one that says it right does, so what is queued
+// next plays; one cut off inside a frame is still an error.
+func TestAFLACShorterThanItsHeaderEnds(t *testing.T) {
+	song := encodeFLAC(t, 48000, 16, 2, 8192)
+	whole, err := newFLACSamples(bytes.NewReader(song))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := io.ReadAll(whole)
+	if err != nil || len(want) == 0 {
+		t.Fatalf("%d bytes, %v", len(want), err)
+	}
+
+	claims := bytes.Clone(song)
+	// STREAMINFO follows "fLaC" and its 4-byte block header; the low byte of its sample count is its 18th.
+	claims[4+4+17]++
+	longer, err := newFLACSamples(bytes.NewReader(claims))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(longer)
+	if err != nil {
+		t.Errorf("a song one sample short of its header: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("%d bytes came, want %d", len(got), len(want))
+	}
+
+	cut, err := newFLACSamples(bytes.NewReader(song[:len(song)-20]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(cut); err == nil {
+		t.Error("a song cut off inside a frame ended well")
 	}
 }

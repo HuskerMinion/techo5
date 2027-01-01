@@ -19,6 +19,12 @@ func init() { saves["realtime"] = saveRealtime }
 // realtimeSlots is how many wake word slots can be chosen for it.
 const realtimeSlots = 2
 
+// houseToolsMost is the most the house tools' field takes, in characters: as many names as there can be,
+// each as long as one can be, and the line's end after it. A list that can be kept is plain letters, so
+// full it is some 5,300 bytes as sent and fits the form (maxBody) with the other fields; a paste of
+// anything else that does not fit is told the form is too big, and was no list.
+const houseToolsMost = config.MaxHouseTools * (config.MaxHouseToolName + 1)
+
 var providerNames = map[string]string{"openai": "OpenAI", "xai": "xAI (Grok)", "gemini": "Google (Gemini)"}
 
 // realtimeSection is realtime voice (config.Realtime): which provider, its key and the rest, and which wake
@@ -54,6 +60,9 @@ func realtimeSection(w http.ResponseWriter, token string) {
 	 <input id="rtmin" name="minutes" type="number" min="1" max="%d" value="%d">
 	 <p class="note">%s</p>
 	 %s
+	 <p class="note">%s</p>
+	 <label for="rthouse">%s</label>
+	 <textarea id="rthouse" name="house" rows="%d" maxlength="%d" autocomplete="off" spellcheck="false" placeholder="script__movie_night">%s</textarea>
 	 <p class="note">%s</p>`,
 		secretField("rtkey", tr("web_realtime_key"), "key", rt.Key != "", "nokey"),
 		tr("web_realtime_relay"), html.EscapeString(rt.Endpoint), tr("web_realtime_relay_note"),
@@ -62,18 +71,24 @@ func realtimeSection(w http.ResponseWriter, token string) {
 		tr("web_realtime_minutes"), config.MaxDailyMinutes, rt.Daily(),
 		trf("web_realtime_used_today_d_d", usedMinutes(rt), rt.Daily()),
 		secretField("rtmcp", tr("web_realtime_mcp_token"), "mcp", rt.MCPToken != "", "nomcp"),
-		tr("web_realtime_mcp_note"))
+		tr("web_realtime_mcp_note"),
+		tr("web_realtime_house_tools"), max(3, min(len(rt.HouseTools)+1, 10)), houseToolsMost,
+		html.EscapeString(strings.Join(rt.HouseTools, "\n")), tr("web_realtime_house_tools_note"))
 	fmt.Fprintf(w, `<p>%s</p>`, tr("web_realtime_answer_with"))
 	for _, i := range realtimeChoices(c) {
-		on, name := false, trf("web_realtime_wake_word_d", i+1)
+		on, addons, name := false, false, trf("web_realtime_wake_word_d", i+1)
 		if i < len(c.Wake.Words) {
-			on = c.Wake.Words[i].Realtime
+			on, addons = c.Wake.Words[i].Realtime, c.Wake.Words[i].Talk != ""
 			if id := c.Wake.Words[i].ID; id != "" {
 				name = trf("web_realtime_wake_word_d_s", i+1, id)
 			}
 		}
-		fmt.Fprintf(w, `<label><input type="checkbox" name="slot%d" value="yes" style="width:auto"%s> %s</label><br>`,
-			i, checkedIf(on), html.EscapeString(name))
+		disabled, why := "", ""
+		if addons {
+			disabled, why = " disabled", ` <span class="note">`+tr("web_wakecall_addon")+`</span>`
+		}
+		fmt.Fprintf(w, `<label><input type="checkbox" name="slot%d" value="yes" style="width:auto"%s%s> %s</label>%s<br>`,
+			i, checkedIf(on), disabled, html.EscapeString(name), why)
 	}
 	fmt.Fprintf(w, `<p><button type="submit">%s</button></p></form>`, tr("web_save"))
 	sectionClose(w)
@@ -133,8 +148,21 @@ func saveRealtime(r *http.Request) string {
 	if strings.ContainsAny(v("model")+v("voice")+r.PostFormValue("key")+r.PostFormValue("mcp"), "\r\n") {
 		return tr("web_realtime_one_line_each")
 	}
+	// Read before anything is saved, so a list that is refused for what is in it changes nothing.
+	house, err := config.ParseHouseTools(r.PostFormValue("house"))
+	if err != nil {
+		return trf("web_realtime_house_tools_bad_d", config.MaxHouseTools)
+	}
 	if err := config.Set().Realtime().Set(provider, endpoint, v("model"), v("voice"), minutes); err != nil {
 		return trf("web_realtime_could_not_save_s", err.Error())
+	}
+	// The names are in the log when the list changes: it loosens the lockout, and this is where an owner
+	// can see afterwards which tools were let through, and since when.
+	if was := config.Get().Realtime.HouseTools; !slices.Equal(was, house) {
+		if err := config.Set().Realtime().SetHouseTools(house); err != nil {
+			return trf("web_realtime_could_not_save_s", err.Error())
+		}
+		slog.Info("setup page: realtime voice's house tools changed", "now", house, "were", was)
 	}
 	switch key := v("key"); {
 	case r.PostFormValue("nokey") == "yes":

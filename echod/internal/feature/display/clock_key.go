@@ -33,6 +33,7 @@ import (
 // Anything the key misses is caught by the frame loop drawing everything at least every artStep.
 func clockFrameKey(s scene) string {
 	if s.phase != "idle" || skyCovered(s) || skyBehind(s) || s.streaming || s.listening || s.notifyPulse > 0 ||
+		s.photoWordsShort > 0 || // the words over a photo are fading in (words_fade.go)
 		s.eq != nil || s.sunrise > 0 || s.redClock || s.nowPlaying || s.showVideo || s.showDeck || s.showVideoAsk ||
 		s.portal != nil || s.qrscan != nil || s.camtest != nil ||
 		// Pages of their own; frame() already asks only on the clock (clockUp), this keeps it so here too.
@@ -85,6 +86,7 @@ type clockKey struct {
 	callButton                           bool
 	slideshow                            uintptr // the picture behind, by identity: the art's version is beside it
 	slideshowTrouble, missed             string
+	slideshowCollageTitle                string
 	strip, musicAway, spoken             bool
 	libraryWord                          string
 	pin                                  pinView
@@ -152,7 +154,8 @@ func clockKeyOf(s scene, at time.Time) clockKey {
 		updateProgress: s.updateProgress, call: s.call, atDoor: s.atDoor, callBar: s.callBar,
 		timers: s.timers, radio: s.radio, weather: s.weather, modernMusic: s.modernMusic, nightDim: s.nightDim,
 		alerts: s.alerts, callButton: s.callButton, slideshowTrouble: s.slideshowTrouble, missed: s.missed,
-		strip: s.strip, musicAway: s.musicAway, spoken: s.spoken, libraryWord: s.libraryWord, pin: s.pin,
+		slideshowCollageTitle: s.slideshowCollageTitle,
+		strip:                 s.strip, musicAway: s.musicAway, spoken: s.spoken, libraryWord: s.libraryWord, pin: s.pin,
 		setupAsking: s.setupAsking, takes: s.takes, join: s.join, style: s.style, artFx: s.artFx, press: s.press,
 		bt: s.bt, showDash: s.showDash, showCast: s.showCast, dashAsked: s.dashAsked, showCamera: s.showCamera,
 		showWifi: s.showWifi, showSheet: s.showSheet, showWeather: s.showWeather, showRadar: s.showRadar,

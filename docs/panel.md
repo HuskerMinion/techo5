@@ -14,6 +14,8 @@ Tested on:
 |---|---|
 | Amazon Fire HD 8 (10th gen) | Fire OS 7 |
 | Samsung Galaxy Tab S6 Lite | Android 14 |
+| Samsung Galaxy Tab A7, reported in [techo5-panel#20](https://github.com/HuskerMinion/techo5-panel/issues/20) | Android 12 |
+| Samsung Galaxy Tab S4, reported in [techo5-panel#21](https://github.com/HuskerMinion/techo5-panel/issues/21) | Android 10 |
 | Meta Portal (2nd gen) | Android 10 |
 | Moderness MB1001 (Allwinner A133), reported in Discussion #837 | Android 13 Go |
 | Amazon Echo Show 5 (1st gen) on its own Fire OS, reported in #865 | Fire OS 6 (Android 7.1) |

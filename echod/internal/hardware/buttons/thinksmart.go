@@ -10,7 +10,7 @@ import "github.com/HuskerMinion/techo5/echod/internal/layout"
 const swMicrophoneInsert = 0x04
 
 func init() {
-	if layout.ThinkSmart() {
+	if layout.ThinkSmartKernel() {
 		switchTaps = map[uint16]Name{swMicrophoneInsert: Mute}
 	}
 }

@@ -2,6 +2,7 @@ package aec
 
 import (
 	"math"
+	"math/cmplx"
 	"math/rand"
 	"testing"
 )
@@ -184,4 +185,31 @@ func TestFreqStartsOverWhenItAddsEcho(t *testing.T) {
 		}
 	}
 	t.Errorf("still the bad filter after %d blocks of added echo (count %d)", freqScrewedUp, f.screwedUp)
+}
+
+// The transform is the plain sum's, and read backwards its inverse.
+func TestFreqTransform(t *testing.T) {
+	f, _ := NewFreq(256, 16000)
+	rng := rand.New(rand.NewSource(5))
+	in := make([]complex128, f.n)
+	for i := range in {
+		in[i] = complex(rng.NormFloat64(), rng.NormFloat64())
+	}
+	copy(f.T, in)
+	f.fft()
+	for k := range f.T {
+		var want complex128
+		for i, v := range in {
+			want += v * cmplx.Exp(complex(0, -2*math.Pi*float64(i*k%f.n)/float64(f.n)))
+		}
+		if cmplx.Abs(f.T[k]-want) > 1e-10 {
+			t.Fatalf("bin %d: %v, want %v", k, f.T[k], want)
+		}
+	}
+	f.fft()
+	for i := range in {
+		if got := f.T[(f.n-i)%f.n] / complex(float64(f.n), 0); cmplx.Abs(got-in[i]) > 1e-12 {
+			t.Fatalf("sample %d back: %v, want %v", i, got, in[i])
+		}
+	}
 }

@@ -29,6 +29,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/helperlog"
 )
 
 var (
@@ -195,7 +196,7 @@ func ensure() (*helper, error) {
 	child := os.NewFile(uintptr(fds[1]), "gpu")
 	cmd := exec.Command(helperPath)
 	cmd.ExtraFiles = []*os.File{child} // fd 3
-	cmd.Stderr = os.Stderr
+	helperlog.Attach(cmd)
 	// Mesa keeps compiled shaders in a cache, by default under ~/.cache, which the read-only root
 	// filesystem refuses: on the data partition they are compiled once, not at every start.
 	cmd.Env = append(os.Environ(), "MESA_SHADER_CACHE_DIR="+filepath.Join(layout.StateDir, "mesa-shader-cache"))
@@ -256,13 +257,29 @@ func ResetColor() error {
 // resetWait bounds ResetColor: a few DRM calls.
 const resetWait = 3 * time.Second
 
-// drop is called with mu held when a call failed in a way that leaves the helper unusable. Its process
-// is killed, which gives the panel back to the kernel's console framebuffer.
+// OnPurpose is a reason for letting the helper go that is no fault of its own or of the GPU's: the
+// screen closing as the daemon stops, a display that is done with, the panel handed to something else.
+// Release and Stop take one as they take a failure, and the helper is stopped the same way; what
+// differs is what the log is told (drop).
+type OnPurpose string
+
+func (o OnPurpose) Error() string { return string(o) }
+
+// drop is called with mu held when a call failed in a way that leaves the helper unusable, or when the
+// helper is let go on purpose (OnPurpose). Its process is killed, which gives the panel back to the
+// kernel's console framebuffer. Only a failure is a warning: a helper stopped on purpose is what was
+// asked for, and each stop of the daemon would otherwise leave "helper dropped ... err=screen: closed"
+// in the log as if the GPU had failed.
 func drop(err error) {
 	if running == nil {
 		return
 	}
-	slog.Warn("gpu: helper dropped, back to the cores", "err", err)
+	var asked OnPurpose
+	if errors.As(err, &asked) {
+		slog.Info("gpu: helper stopped", "why", string(asked))
+	} else {
+		slog.Warn("gpu: helper dropped, back to the cores", "err", err)
+	}
 	running.stop()
 	running = nil
 	if !yielded {
@@ -509,7 +526,7 @@ func (d *Display) Release(reason error) {
 
 // Close releases the panel and frees the display's buffers, the canvas too: nothing may draw on it after.
 func (d *Display) Close() {
-	d.Release(errors.New("gpu: display closed"))
+	d.Release(OnPurpose("gpu: display closed"))
 	for _, b := range []*buffer{d.canvas, d.staging, d.frame, d.mm, d.colorBuf} {
 		if b != nil {
 			b.close()

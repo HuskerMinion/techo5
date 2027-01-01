@@ -366,6 +366,74 @@ func TestPhotoCaptions(t *testing.T) {
 	}
 }
 
+// While a photo fades in over the last one there are no words on the screen: not the new photo's date over
+// the old photo (discussion 1351), nor its years ago, nor a collage's title. They come once it is up.
+func TestNoWordsWhileAPhotoFades(t *testing.T) {
+	m := &moreImmich{}
+	f := slideshowFeature(t, m, func(s *config.Slideshow) {
+		s.Caption, s.Mode = true, config.SlideshowScreensaver
+	}, tallA, tallC)
+	f.advanceSlideshow()
+	if got := f.SlideshowCaptions(); len(got) == 0 {
+		t.Fatal("no words on the first photo, which has nothing to fade from")
+	}
+	put := func(ago time.Duration, swiped bool) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.slideshow.at, f.slideshow.swiped = time.Now().Add(-ago), swiped
+		f.slideshow.captions = []PhotoCaption{{Place: "Omaha", YearsAgo: 8}}
+		f.slideshow.collageYears = []int{2018, 2015}
+	}
+	due(f)
+	f.advanceSlideshow()
+	for _, c := range []struct {
+		name   string
+		ago    time.Duration
+		swiped bool
+		words  bool
+	}{
+		{"as the fade starts", 0, false, false},
+		{"with a swipe's time gone", slideshowSwipeFade, false, false},
+		{"after the fade", slideshowFade, false, true},
+		{"as a swipe's fade starts", 0, true, false},
+		{"after a swipe's fade", slideshowSwipeFade, true, true},
+	} {
+		for _, caption := range []bool{true, false} { // off, the years ago are still written
+			f.SetSlideshowCaption(caption)
+			put(c.ago, c.swiped)
+			if got := len(f.SlideshowCaptions()) > 0; got != c.words {
+				t.Errorf("%s, captions %v: words %v, want %v", c.name, caption, got, c.words)
+			}
+			put(c.ago, c.swiped)
+			if got := f.SlideshowCollageTitle("en") != ""; got != c.words {
+				t.Errorf("%s: collage title %v, want %v", c.name, got, c.words)
+			}
+		}
+	}
+}
+
+// Once the photo is up its words come in a tenth at a time; a photo that did not fade in has them at once.
+func TestWordsFadeInAfterThePhoto(t *testing.T) {
+	f := &Feature{}
+	if short, next := f.SlideshowWords(); short != 0 || next != 0 {
+		t.Errorf("with no fade: %d short, next %v", short, next)
+	}
+	f.slideshow.prev = image.NewRGBA(image.Rect(0, 0, 1, 1))
+	for _, c := range []struct {
+		after time.Duration // since the photo is up
+		want  int
+	}{{0, 231}, {450 * time.Millisecond, 128}, {850 * time.Millisecond, 26}, {900 * time.Millisecond, 0}, {time.Hour, 0}} {
+		for _, swiped := range []bool{false, true} {
+			f.slideshow.swiped = swiped
+			f.slideshow.at = time.Now().Add(-f.slideshowFadeNow() - c.after)
+			short, next := f.SlideshowWords()
+			if short != c.want || (next > 0) != (short > 0) || next > wordsStep {
+				t.Errorf("%v after the photo, swiped %v: %d short, next %v, want %d", c.after, swiped, short, next, c.want)
+			}
+		}
+	}
+}
+
 // The days are kept only as days, and only in order; what was set stays when they are refused.
 func TestSetImmichDays(t *testing.T) {
 	config.Use(filepath.Join(t.TempDir(), "state.json"))

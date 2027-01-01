@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/keywords"
 )
 
 // otherModelWords is a staged /system from another Echo model: keyword folders only, with its own
@@ -42,7 +44,7 @@ func TestAdoptWordsFromAnotherModel(t *testing.T) {
 	if _, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: wordsInspector()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := RecordFoundWords(store, []string{"ECHO"}); err != nil {
+	if err := RecordFoundWords(store, keywords.Found{"ECHO": {"en-US"}}); err != nil {
 		t.Fatal(err)
 	}
 	other := otherModelWords(t)
@@ -52,7 +54,7 @@ func TestAdoptWordsFromAnotherModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.WordsOnly || !res.UpToDate || !slices.Equal(res.FoundWords, []string{"AMAZON", "COMPUTER"}) || len(res.Words) != 0 {
+	if !res.WordsOnly || !res.UpToDate || !slices.Equal(res.FoundWords.Words(), []string{"AMAZON", "COMPUTER"}) || len(res.Words) != 0 {
 		t.Fatalf("list pass: %+v", res)
 	}
 
@@ -75,7 +77,7 @@ func TestAdoptWordsFromAnotherModel(t *testing.T) {
 		storeFile(t, store, "system/local/models/keyword/en-US/COMPUTER/nemort/scorer.bin") != "other-computer-scorer" {
 		t.Fatal("words not copied as chosen")
 	}
-	if got, ok := OwnFoundWords(store); !ok || !slices.Equal(got, []string{"ECHO"}) {
+	if got, ok := OwnFoundWords(store); !ok || !slices.Equal(got.Words(), []string{"ECHO"}) {
 		t.Fatalf("own Fire OS word list lost: %v %v", got, ok)
 	}
 

@@ -27,11 +27,17 @@ jobs:
       - name: Build and vet
         working-directory: echod
         run: |
-          for tags in "" dot dot,donut dot,cannoli dot,cannoli,brownie dot,cannoli,brownie,laser dot,cannoli,churro spot panel; do
+          for tags in "" dot dot,donut dot,cannoli dot,cannoli,brownie dot,cannoli,brownie,laser dot,cannoli,churro dot,lidar dot,iris spot panel; do
             echo "== tags: ${tags:-show}"
             go build -tags "$tags" ./...
             go vet -tags "$tags" ./...
             GOOS=linux GOARCH=arm GOARM=7 go build -tags "$tags" ./...
+          done
+          # The 64-bit devices: the Echo Dot 4th gen on Linux 6.18, the Echo Pop and the Echo Plus 2nd gen.
+          for tags in dot,cannoli,brownie dot,cannoli,churro dot,lidar; do
+            echo "== tags: $tags (arm64)"
+            GOOS=linux GOARCH=arm64 go build -tags "$tags" ./...
+            GOOS=linux GOARCH=arm64 go vet -tags "$tags" ./...
           done
           # The owner signs on Windows (sign-catalog.ps1, release.ps1), so these two must build there.
           GOOS=windows GOARCH=amd64 go build ./cmd/mkcatalog ./cmd/mkmanifest
@@ -47,6 +53,13 @@ jobs:
 
       - name: Boot layer tests (bootctl, slotctl, under busybox in Docker)
         run: python3 tools/test_boot_layer.py
+
+      - name: Shutdown script (processes still running)
+        run: python3 tools/test_shutdown_left.py
+      - name: Boot script (the store mounted once)
+        run: python3 tools/test_store_mounted.py
+      - name: Wi-Fi country from the joined network
+        run: python3 tools/test_wifi_country.py
 
       - name: IPv6 address settings (stable secret, #1063)
         run: python3 tools/test_ipv6_private.py
@@ -73,3 +86,6 @@ jobs:
 
       - name: Lenovo Smart Clock store tools tests
         run: python3 tools/test_sparrow.py
+
+      - name: Lenovo Smart Display 7 store tools tests
+        run: python3 tools/test_ivy.py

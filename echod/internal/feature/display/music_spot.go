@@ -124,6 +124,17 @@ func (d *Display) showsNowPlaying() bool {
 	return time.Since(d.radioCue) < radioCueFor
 }
 
+// musicTap is musicTapAt for the face as last drawn.
+func (d *Display) musicTap(m home.PlayModes, x, y int) musicTap {
+	d.mu.Lock()
+	noStar := d.showingNoStar
+	d.mu.Unlock()
+	if t := musicTapAt(m, x, y); t != tapStar || !noStar {
+		return t
+	}
+	return tapPlay
+}
+
 // noteModes keeps the Shuffle and Repeat the frame's Now Playing face draws, for the taps on them.
 func (d *Display) noteModes(nowPlaying bool, m home.PlayModes) {
 	if !nowPlaying {
@@ -256,12 +267,14 @@ func (r *roundRenderer) nowPlayingFace(s roundScene) {
 	r.line(doneX-18, doneY, doneX+18, doneY, 2*doneR, done)
 	r.centered2(r.small, clip(r.small, r, musicEndWord(), 2*18+2*doneR-12), int(doneX), int(doneY)+6, colText)
 	// The star on the right saves what is playing to favorites, and fills in once it has.
-	r.discAt(starX, starY, starR, r.pressTinted(r.press.on && onStar(at.X, at.Y), button, colText))
-	starColor := color.RGBA{150, 158, 170, 255}
-	if s.faved {
-		starColor = colMusic
+	if !s.noStar {
+		r.discAt(starX, starY, starR, r.pressTinted(r.press.on && onStar(at.X, at.Y), button, colText))
+		starColor := color.RGBA{150, 158, 170, 255}
+		if s.faved {
+			starColor = colMusic
+		}
+		r.starMark(starX, starY, 14, starColor)
 	}
-	r.starMark(starX, starY, 14, starColor)
 	// The speaker beside the picture opens the ring for the volume (volume_spot.go).
 	r.discAt(speakerX, speakerY, speakerR, r.pressTinted(r.press.on && onSpeaker(at.X, at.Y), button, colText))
 	r.speakerMark(speakerX, speakerY, colText)

@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/presence"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/camera"
 )
 
@@ -33,16 +34,20 @@ func awayLabels() []string {
 
 func awayIndex() int { return slices.Index(awayChoices, config.Get().Presence.PresenceScreenOff()) }
 
-// withPresence adds the room's rows to the Display card, on a device with a camera: whether the camera
-// watches for somebody near, and how long an empty room leaves the screen on.
+// withPresence adds the room's rows to the Display card, on a device with a camera or a proximity
+// sensor: whether it watches for somebody near, and how long an empty room leaves the screen on.
 func withPresence(rows []settingRow) []settingRow {
-	if !camera.Available() {
+	if !presence.Available() {
 		return rows
+	}
+	desc := tr("presence_description")
+	if !camera.Available() {
+		desc = tr("presence_description_near")
 	}
 	p := config.Get().Presence
 	rows = append(rows,
 		settingRow{label: tr("presence_heading"), kind: ctlHeading},
-		settingRow{id: "presence", label: tr("presence_label"), sub: tr("presence_description"),
+		settingRow{id: "presence", label: tr("presence_label"), sub: desc,
 			kind: ctlToggle, on: p.On})
 	if p.On {
 		rows = append(rows, settingRow{id: "awayoff", label: tr("screen_off_when_nobody_is_near"),

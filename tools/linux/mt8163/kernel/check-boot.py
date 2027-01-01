@@ -31,7 +31,7 @@ Checks:
 - Ramdisk gzip + newc cpio integrity (exact ./ prefix stripping, duplicate detection),
   non-overlap with kernel/BL31 and ram_console/ramoops, no SSH keys or proprietary
   Wi-Fi/BT firmware, and expected bench entries for --bench.
-- --system (cronos, checkers and rook; crown never): a release image carries the real release init
+- --system (cronos, checkers, crown and rook): a release image carries the real release init
   (sysinit/init) instead of an empty ramdisk. Its ramdisk may hold only the known entries (init, bin/busybox, lib/sysinit-lib.sh,
   board = the board checked, SOURCES and empty mount-point directories), the cmdline rules of a release image
   still apply, and init and the library may not contain a debug shell, a serial login, a network
@@ -88,13 +88,15 @@ TRIAL_SOUND_FORBIDDEN_MODULES = ("snd-soc-max98396", "snd-soc-tas5805m", "snd-so
 # keys the speaker setup on; /sound keeps amzn,dac-codec and still has no amplifier switch line.
 SPEAKER_TRIAL_MARKER = "speaker-trial"
 SPEAKER_TRIAL_MODULE = "lib/speaker/snd-soc-max98396.ko"
-# checkers: bench mode only (never --system). The RT5616's modules, the probe that reads GPIO35 and the codec,
+# checkers and crown: bench mode only (never --system). The RT5616's modules, the probe that reads GPIO35 and the codec,
 # the check script and its tone, whose bytes are compared with make-tone.py's. /sound keeps the codec and the
 # amplifier line, which the sound driver starts high (off).
+RT5616_TRIAL_FILES = ("lib/speaker/snd-soc-rl6231.ko", "lib/speaker/snd-soc-rt5616.ko", "lib/speaker/techo5-spk-probe.ko",
+                      "lib/speaker/speaker-check", "lib/speaker/speaker-tone.raw", "lib/speaker/speaker-tone.sha256")
 SPEAKER_TRIAL_FILES = {
     "cronos": (SPEAKER_TRIAL_MODULE,),
-    "checkers": ("lib/speaker/snd-soc-rl6231.ko", "lib/speaker/snd-soc-rt5616.ko", "lib/speaker/techo5-spk-probe.ko",
-                 "lib/speaker/speaker-check", "lib/speaker/speaker-tone.raw", "lib/speaker/speaker-tone.sha256"),
+    "checkers": RT5616_TRIAL_FILES,
+    "crown": RT5616_TRIAL_FILES,
 }
 
 # Boot images must never embed SSH keys or proprietary Wi-Fi/BT firmware or NVRAM.
@@ -126,7 +128,7 @@ VPROC_MIN_UV, VPROC_MAX_UV = 1150000, 1300000
 VPROC_VSEL_GPIO = 34
 VPROC_PINMUX = struct.pack(">I", VPROC_VSEL_GPIO << 8)  # MT8163_PIN_34_KPROW1__FUNC_GPIO34
 # The boards whose trees must also put the pin in GPIO mode: a gpio-hog sets its level and direction only.
-VSEL_PIN_STATE_BOARDS = ("checkers", "rook")
+VSEL_PIN_STATE_BOARDS = ("checkers", "crown", "rook")
 
 # The speaker amplifier enable of the RT5616 Shows (amp_errors): GPIO 35, low is ON.
 AMP_BOARDS = ("checkers", "crown")
@@ -335,7 +337,7 @@ SHOW_BOARD_SPECS = {
 }
 
 
-# --system release ramdisk: the only entries it may hold (cronos, checkers, rook).
+# --system release ramdisk: the only entries it may hold (cronos, checkers, crown, rook).
 SYSTEM_RELEASE_ENTRIES = (
     "", "init", "board", "SOURCES", "bin", "bin/busybox", "lib", "lib/sysinit-lib.sh",
     "dev", "proc", "sys", "run", "tmp", "store", "data", "newroot",
@@ -499,20 +501,32 @@ def amp_errors(idx, fdt, hold):
     return errs
 
 
-def lineout_errors(idx, fdt):
-    """checkers wires the RT5616's line-out differentially to the amplifier (Amazon's hw_mode 1). The codec
-    node must say so, or the driver leaves the line-out single-ended and up to 6 dB hotter than 4.9."""
+# What the RT5616's node must say, and what it must not, as Amazon's 4.9 sets the line-out up on each Show:
+# checkers is wired differentially (hw_mode 1; without the property it is single-ended and up to 6 dB hotter than
+# 4.9), crown is single-ended and has the codec's GPIO1 high while the line-out plays (amp_control 1).
+LINEOUT_PROPS = {
+    "checkers": ("amzn,differential-lineout", "amzn,lineout-amp-gpio1"),
+    "crown": ("amzn,lineout-amp-gpio1", "amzn,differential-lineout"),
+}
+
+
+def lineout_errors(idx, fdt, board="checkers"):
+    """The RT5616's node has its board's line-out property and not the other board's (LINEOUT_PROPS)."""
+    has, has_not = LINEOUT_PROPS[board]
     nodes = [(p, v) for p, v in fdt.items() if b"realtek,rt5616" in v.get("compatible", b"").split(b"\0")]
     if len(nodes) != 1:
         return ["DTB[%d] speaker line-out: %d RT5616 codec nodes, expected 1" % (idx, len(nodes))]
     path, props = nodes[0]
-    if "amzn,differential-lineout" not in props:
-        return ["DTB[%d] speaker line-out: %s has no amzn,differential-lineout" % (idx, path)]
-    return []
+    errs = []
+    if has not in props:
+        errs.append("DTB[%d] speaker line-out: %s has no %s" % (idx, path, has))
+    if has_not in props:
+        errs.append("DTB[%d] speaker line-out: %s has %s, which is not for %s" % (idx, path, has_not, board))
+    return errs
 
 
 def speaker_tone_errors(ents):
-    """The checkers speaker trial plays exactly make-tone.py's tone, by the hash its script checks."""
+    """The checkers and crown speaker trial plays exactly make-tone.py's tone, by the hash its script checks."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench", "speaker", "make-tone.py")
     spec = importlib.util.spec_from_file_location("speaker_make_tone", path)
     mod = importlib.util.module_from_spec(spec)
@@ -547,8 +561,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
             errors.append(msg)
 
     want(not speaker_trial or (bench and board in SPEAKER_TRIAL_FILES),
-         "--speaker-trial is for a cronos or checkers bench image only")
-    want(not (speaker_trial and system and board == "checkers"), "the checkers speaker trial has no system mode")
+         "--speaker-trial is for a cronos, checkers or crown bench image only")
+    want(not (speaker_trial and system and board != "cronos"), "the %s speaker trial has no system mode" % board)
 
     if len(img) < pack.PAGE_SIZE:
         return ["shorter than one page"]
@@ -740,8 +754,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
         eff_board = "rook"
     show_trial = bench and eff_board in SHOW_BOARD_SPECS
     trial_sound = False
-    want(not system or eff_board in ("cronos", "checkers", "rook"),
-         "--system is for the cronos, checkers or rook board only (board: %s)" % eff_board)
+    want(not system or eff_board in ("cronos", "checkers", "crown", "rook"),
+         "--system is for a cronos, checkers, crown or rook image (board: %s)" % eff_board)
     # Show boards, release and trial alike: the MT7668 Bluetooth driver is a module that the
     # init (trial) or the rootfs (release) loads after Wi-Fi has its firmware running. Built
     # in, it sets the chip up first and stalls Wi-Fi TX (cronos trial 6).
@@ -829,8 +843,8 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
     def check_common_fdt(idx, fdt):
         """Checks every MT8163 DTB must pass, whatever the board."""
         errors.extend(vproc_errors(idx, fdt, eff_board))
-        if eff_board == "checkers":
-            errors.extend(lineout_errors(idx, fdt))
+        if eff_board in LINEOUT_PROPS:
+            errors.extend(lineout_errors(idx, fdt, eff_board))
         for path, props in fdt.items():
             if path.startswith("/cpus/cpu@"):
                 want(
@@ -1014,7 +1028,7 @@ def check(img, bench=False, kernel_of=None, baseline=None, board=None, cpufreq_t
             want(SPEAKER_TRIAL_MARKER in ents, "speaker trial ramdisk missing /%s" % SPEAKER_TRIAL_MARKER)
             for sname in SPEAKER_TRIAL_FILES.get(board, ()):
                 want(sname in ents, "speaker trial ramdisk missing /%s" % sname)
-            if board == "checkers":
+            if board in ("checkers", "crown"):
                 errors.extend(speaker_tone_errors(ents))
         for ename in ents:
             if trial_sound:
@@ -1095,7 +1109,7 @@ def main(argv):
         help="target MT8163 board",
     )
     ap.add_argument("--system", action="store_true",
-                    help="cronos, checkers or rook: release image with the release init; with --bench: a trial with system mode")
+                    help="cronos, checkers, crown or rook: release image with the release init; with --bench: a trial with system mode")
     ap.add_argument("--speaker-trial", action="store_true",
                     help="cronos or checkers bench image of the speaker trial (codec modules in /lib/speaker, /sound keeps the codec)")
     ap.add_argument("--baseline", default=None, help="hardening baseline JSON path")
@@ -1109,7 +1123,7 @@ def main(argv):
     ap.add_argument(
         "--cpufreq-full",
         action="store_true",
-        help="cronos or checkers cpufreq trial with Amazon's whole OPP table (pack.py --trial-cpu-full): up to 1.3 GHz, no higher",
+        help="cronos, checkers or crown cpufreq trial with Amazon's whole OPP table (pack.py --trial-cpu-full): up to 1.3 GHz, no higher",
     )
     ap.add_argument("image", help="boot image to check")
     args = ap.parse_args(argv[1:])
@@ -1123,8 +1137,8 @@ def main(argv):
 
     if args.cpufreq_trial and not args.bench:
         ap.error("--cpufreq-trial needs --bench")
-    if args.cpufreq_full and not (args.cpufreq_trial and args.board in ("cronos", "checkers")):
-        ap.error("--cpufreq-full needs --cpufreq-trial and --board cronos or checkers")
+    if args.cpufreq_full and not (args.cpufreq_trial and args.board in ("cronos", "checkers", "crown")):
+        ap.error("--cpufreq-full needs --cpufreq-trial and --board cronos, checkers or crown")
     errors = check(img, bench=args.bench, kernel_of=other, baseline=args.baseline, board=args.board,
                    cpufreq_trial=args.cpufreq_trial, cpufreq_full=args.cpufreq_full, system=args.system, speaker_trial=args.speaker_trial)
     for e in errors:

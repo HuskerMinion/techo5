@@ -65,7 +65,7 @@ func saveListening(r *http.Request) string {
 func brainSection(w http.ResponseWriter, token string) {
 	b := config.Get().Brain
 	sectionOpen(w, "brain", tr("web_brain_title"), brainSummary(b)...)
-	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
+	fmt.Fprint(w, `<form method="post" action="/setup/save?big=brain">`)
 	hidden(w, token, "brain")
 	fmt.Fprintf(w, `<label for="mode">%s</label>
 	 <select id="mode" name="mode">
@@ -95,10 +95,11 @@ func brainSection(w http.ResponseWriter, token string) {
 	 <input id="reader" name="reader" type="url" inputmode="url" value="%s" placeholder="http://192.168.1.20:8891" autocomplete="off">
 	 <p class="note">%s</p>
 	 <label for="news">%s</label>
-	 <textarea id="news" name="news" rows="3" maxlength="2000" placeholder="City Radio https://example.com/news.xml">%s</textarea>
+	 <textarea id="news" name="news" rows="3" maxlength="%d" placeholder="City Radio https://example.com/news.xml">%s</textarea>
 	 <p class="note">%s</p>
 	 <label for="prompt">%s</label>
-	 <textarea id="prompt" name="prompt" rows="3" maxlength="2000">%s</textarea>
+	 <textarea id="prompt" name="prompt" rows="3" maxlength="%d">%s</textarea>
+	 <p class="note">%s</p>
 	 <p><button type="submit">%s</button></p></form>`,
 		tr("web_brain_answered_by"),
 		selected(b.Mode == config.BrainHomeAssistant), tr("web_brain_by_home_assistant"),
@@ -110,8 +111,9 @@ func brainSection(w http.ResponseWriter, token string) {
 		secretField("key", tr("web_brain_key"), "key", b.Key != "", "nokey"),
 		tr("web_brain_search"), html.EscapeString(b.Search), tr("web_brain_search_note"),
 		tr("web_brain_reader"), html.EscapeString(b.Reader), tr("web_brain_reader_note"),
-		tr("web_brain_news"), html.EscapeString(b.News), tr("web_brain_news_note"),
-		tr("web_brain_prompt"), html.EscapeString(b.Prompt), tr("web_save"))
+		tr("web_brain_news"), brainNewsMost, html.EscapeString(b.News), tr("web_brain_news_note"),
+		tr("web_brain_prompt"), brainPromptMost, html.EscapeString(b.Prompt), trf("web_brain_prompt_note_d", brainPromptMost),
+		tr("web_save"))
 	sectionClose(w)
 }
 
@@ -135,6 +137,11 @@ func brainSummary(b config.Brain) []string {
 
 // saveBrain keeps the form, refusing what could not work rather than keeping it to fail at the next
 // wake word.
+//
+// The instructions' limit is the box's maxlength, which only a browser keeps to, so it is checked here
+// too: a longer text posted by anything else would be sent to the model with every conversation, and
+// the page would then show a box holding more than it lets anybody type. Counted as the box counts
+// (config.BoxLength), so nothing the box takes is refused and nothing it would not take is kept.
 func saveBrain(r *http.Request) string {
 	v := func(k string) string { return strings.TrimSpace(r.PostFormValue(k)) }
 	b := config.Brain{
@@ -187,6 +194,9 @@ func saveBrain(r *http.Request) string {
 	}
 	if strings.ContainsAny(b.Voice+b.Language+b.Model, "\r\n") {
 		return tr("web_brain_one_line_each")
+	}
+	if config.BoxLength(b.Prompt) > brainPromptMost {
+		return trf("web_brain_prompt_too_long_d", brainPromptMost)
 	}
 	if err := config.Set().Brain().Set(b); err != nil {
 		return trf("web_brain_save_failed_s", err.Error())

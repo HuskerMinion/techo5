@@ -88,3 +88,33 @@ func TestHotspotIface(t *testing.T) {
 		}
 	}
 }
+
+// Only a USB Ethernet adapter is a wired network: not the Wi-Fi, the hotspot, the USB cable to a computer,
+// a VPN or loopback.
+func TestWired(t *testing.T) {
+	fakeNetClass(t, map[string]string{
+		"rndis0": "gadget",
+		"usb0":   "gadget.0",
+		"eth0":   "1-1:1.0",
+		"usb2":   "1-1:1.0",
+		"wlan0":  "mmc1:0001:1",
+		"wlan1":  "1-1:1.0", // a USB Wi-Fi stick
+		"ap0":    "mmc1:0001:1",
+		"wg0":    "",
+		"lo":     "",
+	}, map[string][]string{"br0": {"usb0"}})
+	for _, radio := range []string{"wlan0", "wlan1"} {
+		if err := os.Mkdir(filepath.Join(netClass, radio, "phy80211"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]bool{
+		"eth0": true, "usb2": true,
+		"rndis0": false, "usb0": false, "usb3": false, "br0": false, "wlan0": false, "wlan1": false, "ap0": false,
+		"wg0": false, "lo": false, "missing0": false,
+	} {
+		if got := wired(name); got != want {
+			t.Errorf("wired(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

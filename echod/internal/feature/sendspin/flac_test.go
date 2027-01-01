@@ -2,6 +2,7 @@ package sendspin
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/mewkiz/flac"
@@ -297,5 +298,133 @@ func TestFLACSurvivesAMangledStream(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFLACRefusesOversizedHeader(t *testing.T) {
+	header := make([]byte, maxFLACBuffer+1)
+	copy(header, "fLaC")
+	_, err := newFLACDecoder(header)
+	if err == nil {
+		t.Fatal("accepted header larger than maxFLACBuffer")
+	}
+	if !strings.Contains(err.Error(), "exceeded") {
+		t.Errorf("unexpected error for oversized header: %v", err)
+	}
+}
+
+func TestFLACRefusesBadCRC(t *testing.T) {
+	encoded, _ := flacStream(t, 1)
+	// Flip the final byte (inside the frame's CRC-16 footer).
+	encoded[len(encoded)-1] ^= 0xFF
+
+	d, err := newFLACDecoder(encoded[:4])
+	if err != nil {
+		t.Fatalf("newFLACDecoder: %v", err)
+	}
+	defer d.close()
+
+	if _, err := d.decode(encoded[4:]); err == nil {
+		t.Error("frame with a bad CRC did not return an error")
+	}
+}
+
+func TestFLACHandlesRepeatedSyncChunks(t *testing.T) {
+	encoded, _ := flacStream(t, 1)
+	d, err := newFLACDecoder(encoded[:42])
+	if err != nil {
+		t.Fatalf("newFLACDecoder: %v", err)
+	}
+	defer d.close()
+
+	// Start with a real truncated frame prefix so repeated FF F8 chunks exercise candidate sync tracking.
+	if _, err := d.decode(encoded[42:64]); err != nil {
+		t.Fatalf("decoding truncated frame prefix: %v", err)
+	}
+	chunk := bytes.Repeat([]byte{0xFF, 0xF8}, 16)
+	for range 200 {
+		if _, err := d.decode(chunk); err != nil {
+			return
+		}
+	}
+	t.Error("repeated FF F8 chunks were never rejected")
+}
+
+// A few bytes can stand for a whole frame of silence, so what waits decoded has a limit of its own.
+func TestFLACBoundsWhatWaitsDecoded(t *testing.T) {
+	const size = 32768
+	var buf bytes.Buffer
+	info := &meta.StreamInfo{BlockSizeMin: size, BlockSizeMax: size, SampleRate: 48000, NChannels: 2, BitsPerSample: 16}
+	enc, err := flac.NewEncoder(&buf, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := buf.Len()
+	frames := maxFLACQueued/(2*size) + 8
+	for range frames {
+		f := &frame.Frame{Header: frame.Header{HasFixedBlockSize: true, BlockSize: size, SampleRate: 48000, Channels: frame.ChannelsLR, BitsPerSample: 16}}
+		for range 2 {
+			f.Subframes = append(f.Subframes, &frame.Subframe{SubHeader: frame.SubHeader{Pred: frame.PredConstant},
+				Samples: make([]int32, size), NSamples: size})
+		}
+		if err := enc.WriteFrame(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := buf.Bytes()
+	if len(all) > maxFLACBuffer/16 {
+		t.Fatalf("%d frames took %d bytes; this is to be a small chunk", frames, len(all))
+	}
+
+	d, err := newFLACDecoder(all[:header])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.decode(all[header:]); err == nil {
+		t.Errorf("%d bytes were taken for %d samples waiting", len(all)-header, frames*2*size)
+	}
+	if fd := d.(*flacDecoder); fd.queue != nil || fd.queued != 0 {
+		t.Errorf("%d samples still held after the stream failed", fd.queued)
+	}
+
+	// Handed over as they come, any number of them is fine.
+	if d, err = newFLACDecoder(all[:header]); err != nil {
+		t.Fatal(err)
+	}
+	got := 0
+	for i, rest := 0, all[header:]; i < frames; i++ {
+		n := min(len(all[header:])/frames, len(rest))
+		if i == frames-1 {
+			n = len(rest)
+		}
+		pcm, err := d.decode(rest[:n])
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, rest = got+len(pcm), rest[n:]
+	}
+	if got == 0 {
+		t.Error("nothing decoded from the frames one by one")
+	}
+}
+
+// A large frame in very small pieces is read again from its start for each, so that has a limit.
+func TestFLACBoundsAFrameInTooManyPieces(t *testing.T) {
+	encoded, _ := flacStream(t, 1)
+	d, err := newFLACDecoder(encoded[:42])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.close()
+	if _, err := d.decode(encoded[42:64]); err != nil {
+		t.Fatal(err)
+	}
+	fd := d.(*flacDecoder)
+	if fd.reread == 0 {
+		t.Fatal("reading a frame that is not whole was not counted")
+	}
+	fd.reread = maxFLACReread + 1
+	if _, err := d.decode(encoded[64:65]); err == nil {
+		t.Error("read on past the limit")
 	}
 }

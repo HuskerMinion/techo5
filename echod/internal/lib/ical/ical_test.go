@@ -328,6 +328,34 @@ func TestMovedAndCanceledOccurrences(t *testing.T) {
 	}
 }
 
+// A meeting set up elsewhere, by Outlook's name for that zone, comes at its own moment on the device's clock.
+func TestOutlookZonesElsewhere(t *testing.T) {
+	old := time.Local
+	time.Local = denver(t)
+	defer func() { time.Local = old }()
+	for tzid, want := range map[string]string{
+		"India Standard Time":            "10-11 22:30",
+		"China Standard Time":            "10-11 20:00",
+		"Tokyo Standard Time":            "10-11 19:00",
+		"AUS Eastern Standard Time":      "10-11 17:00",
+		"E. South America Standard Time": "10-12 07:00",
+		"Central European Standard Time": "10-12 02:00",
+		"UTC-11":                         "10-12 15:00",
+		"\"tzone://Microsoft/Utc\"":      "10-12 04:00",
+	} {
+		got := events(t, cal(ev("UID:m", "SUMMARY:Meeting", "DTSTART;TZID="+tzid+":20261012T100000")),
+			time.Date(2026, 10, 1, 0, 0, 0, 0, time.Local), time.Date(2026, 11, 1, 0, 0, 0, 0, time.Local))
+		if len(got) != 1 || got[0].Start.Format("01-02 15:04") != want {
+			t.Errorf("10:00 in %s: %+v, want %s", tzid, got, want)
+		}
+	}
+	for name, zone := range windowsZones {
+		if _, err := time.LoadLocation(zone); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // Outlook names zones its own way, long lines are folded, and alarms inside an event are not events.
 func TestOutlookZonesFoldingAndAlarms(t *testing.T) {
 	old := time.Local

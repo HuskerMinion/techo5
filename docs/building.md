@@ -138,6 +138,24 @@ go test -tags dot,cannoli,churro ./...
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags dot,cannoli,churro -o ../bin/echod-arm64-churro ./cmd/echod
 ```
 
+The Echo Plus 2nd gen (`lidar`, MT8516, arm64, Linux 7.3) is `-tags dot,lidar`, the Dot 2nd gen's build with
+its own board files on a 64-bit userspace (`echod-arm64-lidar`):
+
+```
+cd echod
+go test -tags dot,lidar ./...
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags dot,lidar -o ../bin/echod-arm64-lidar ./cmd/echod
+```
+
+The Lenovo Smart Clock Essential with Alexa (`iris`, Amlogic A113X) is `-tags dot,iris`, the Dot 2nd gen's
+build with its own board files. It is experimental, and no release carries it:
+
+```
+cd echod
+go test -tags dot,iris ./...
+GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -tags dot,iris -o ../bin/echod-arm-iris ./cmd/echod
+```
+
 What is read off the hardware and what is still open (which of the converter's channels is which
 microphone on the top, which of eTDM2's two slots the mono amplifier plays) is said at the top of
 `internal/hardware/mic/device_cannoli.go`, `internal/hardware/speaker/paths_cannoli.go` and
@@ -468,7 +486,7 @@ publishing its own releases needs its own key, a daemon built with its public ke
 `TECHO5_SIGN_KEY` never leaves the maintainer's machine — it is not a GitHub Actions secret, and the
 build itself does not need to happen locally to keep that true. Pushing a release tag runs
 [.github/workflows/build.yml](../.github/workflows/build.yml), which tests every device's build and
-builds `echod-arm`, `echod-arm-dot`, `echod-arm-donut`, `echod-arm-cannoli`, `echod-arm-brownie`, `echod-arm-laser`, `echod-arm64-brownie`, `echod-arm64-churro` and `echod-arm-spot`, the TECHO5 Deck agents and, on a Show tag, the Show 8 2nd gen's U-Boot (the boot
+builds `echod-arm`, `echod-arm-dot`, `echod-arm-donut`, `echod-arm-cannoli`, `echod-arm-brownie`, `echod-arm-laser`, `echod-arm64-brownie`, `echod-arm64-churro`, `echod-arm64-lidar` and `echod-arm-spot`, the TECHO5 Deck agents and, on a Show tag, the Show 8 2nd gen's U-Boot (the boot
 layer), on GitHub's own runners, attesting (via
 Sigstore, keyless) that they came from that exact commit and tag — so anyone, not just the maintainer,
 can check a release actually matches this repo's source instead of trusting that it does.
@@ -495,8 +513,9 @@ The Show release also carries the Show 8 2nd gen (athena) and Skylight files: `-
 `-AthenaImage`, `-AthenaBoot` and `-AthenaKernelSource` for the first, `-SkylightRootfs`,
 `-SkylightStore`, `-SkylightBoot`, `-SkylightInstaller` and `-SkylightKernelSource` for the second
 (`-NoSkylight` to leave them out). The ThinkSmart View's six files go in the same way (`-ThinkSmartRootfs` and the five
-`tools/linux/thinksmart/release-images.sh` prints with it), and athena's U-Boot from CI as `-AthenaUBoot`
-and `-AthenaUBootSource`. The param block in `tools/release.ps1` says what each one is.
+`tools/linux/thinksmart/release-images.sh` prints with it). Once
+[techo5-lenovo](https://github.com/HuskerMinion/techo5-lenovo) has published the same version, `-Lenovo` names the
+files of that release instead. athena's U-Boot goes in from CI as `-AthenaUBoot` and `-AthenaUBootSource`. The param block in `tools/release.ps1` says what each one is.
 
 The Show 5 2nd gen on Linux 6.18 (cronos) goes in the same release as `-Cronos618Rootfs`, `-Cronos618Boot`,
 `-Cronos618Source` and `-Cronos618WifiSource` (build.sh's `mt76x8_wlan-cronos-source.tar.xz`, the Wi-Fi module's complete source,
@@ -519,6 +538,10 @@ makes the root filesystem, `T5_BOARD=checkers618` with update key `arm-checkers6
 is optional: the build stops if a helper, a module or the wake word models are missing. Give the four files to
 `release.ps1` as `-Checkers618Rootfs`, `-Checkers618Boot`, `-Checkers618Source` and `-Checkers618WifiSource`. They get the
 same checks as the 2nd gen's and the same names, with `checkers618` for `cronos618`.
+
+The Show 8 1st gen on Linux 6.18 (crown) is the same again: `BOARD=crown`, `boot-crown.img`,
+`rootfs-modules-crown.tar.gz` and `tools/linux/crown618/build-rootfs.sh`, with update key `arm-crown618`. Its four files are
+`-Crown618Rootfs`, `-Crown618Boot`, `-Crown618Source` and `-Crown618WifiSource`.
 
 All three Shows share the tag `vX.Y.Z` and the one `echod-arm`: which board a unit is settles itself at
 run time from the panel name in its kernel command line. What is per-board is the boot image, and each

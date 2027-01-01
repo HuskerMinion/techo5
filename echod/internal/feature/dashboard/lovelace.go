@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -363,8 +364,12 @@ func (c *compiler) cardItself(card raw) node {
 		hours := hoursOf(card, 24)
 		_, high := gridOf(card)
 		cardColor := cardColorOf(card)
+		list, title := card["entities"], str(card, "title")
+		if kind == "custom:apexcharts-card" {
+			list, title = apexSeries(card)
+		}
 		var nodes []graphNode
-		for _, it := range c.items(card["entities"]) {
+		for _, it := range c.items(list) {
 			if it.entity == "" {
 				continue
 			}
@@ -380,6 +385,9 @@ func (c *compiler) cardItself(card raw) node {
 			c.need.graphs[e] = max(c.need.graphs[e], hours)
 			nodes = append(nodes, graphNode{entity: e, name: str(card, "name"), icon: str(card, "icon"), hours: hours, color: cardColor})
 		}
+		if len(nodes) == 0 {
+			return unknownCard(kind)
+		}
 		// Home Assistant draws every entity of a history graph in one chart whose total height is
 		// rows, so split rows across the graphs instead of growing each one by the full height.
 		each := high
@@ -391,7 +399,7 @@ func (c *compiler) cardItself(card raw) node {
 			n.high = each
 			g = append(g, n)
 		}
-		if title := str(card, "title"); title != "" && len(g) > 0 {
+		if title != "" {
 			return group{headingNode{text: c.render(title, "")}, g}
 		}
 		return g
@@ -434,20 +442,25 @@ func (c *compiler) cardItself(card raw) node {
 		if w.camera == "" && w.url == "" {
 			return nil
 		}
+		fades := uint64(0)
+		if on, _ := card["techo5_fade"].(bool); on && (w.still() || w.camera != "") { // TECHO5's own option, as techo5_weather is
+			fades = fadeCards.Add(1)
+			c.follow(w.camera) // whether it is a camera that may fade is in its state (pictureNode.mayFade)
+		}
 		if kind == "picture-elements" {
 			// Its picture is often the whole page, drawn as wide as the screen: kept that wide.
 			w.wide = true
 			// No band with its title across the foot, either: that is where its buttons may be.
 			c.need.pictures = append(c.need.pictures, w)
 			weather, _ := card["techo5_weather"].(bool) // TECHO5's own option: Home Assistant leaves it alone
-			return pictureNode{want: w, tap: pictureTap(card, e), elements: c.elements(card["elements"], nil), weather: weather}
+			return pictureNode{want: w, tap: pictureTap(card, e), elements: c.elements(card["elements"], nil), weather: weather, fade: fades}
 		}
 		c.need.pictures = append(c.need.pictures, w)
 		name := str(card, "title")
 		if name == "" {
 			name = str(card, "name")
 		}
-		return pictureNode{want: w, name: name, tap: pictureTap(card, e)}
+		return pictureNode{want: w, name: name, tap: pictureTap(card, e), fade: fades}
 
 	case entityCards[kind]:
 		e := str(card, "entity")
@@ -494,7 +507,29 @@ func (c *compiler) cardItself(card raw) node {
 	if kind == "" {
 		return nil
 	}
+	return unknownCard(kind)
+}
+
+// unknownCard is a card the device cannot draw: a tile that names it.
+func unknownCard(kind string) node {
 	return listNode{items: []tileItem{{name: cardName(kind), icon: "card-outline", value: "Shown when streamed", fixed: true}}}
+}
+
+// apexSeries is an apexcharts-card's series, which name their entities as another graph card's entities
+// do, and the title in its header. A series with an offset is left out: it is the entity at another
+// time, yesterday beside today, and the device has only the history up to now.
+func apexSeries(card raw) (series []any, title string) {
+	list, _ := card["series"].([]any)
+	for _, it := range list {
+		if s, ok := it.(raw); ok && str(s, "offset") == "" {
+			series = append(series, s)
+		}
+	}
+	// The card draws no header unless it is told to.
+	if header, _ := card["header"].(raw); header["show"] == true {
+		title = str(header, "title")
+	}
+	return series, title
 }
 
 // forecastSlots is how many days a forecast card shows when it does not say, as Home Assistant's.
@@ -665,7 +700,40 @@ func hoursOf(card raw, fallback int) int {
 	if d, ok := card["days_to_show"].(float64); ok && d > 0 {
 		return int(d * 24)
 	}
+	if h := spanHours(str(card, "graph_span")); h > 0 {
+		return int(math.Ceil(min(h, spanMost)))
+	}
 	return fallback
+}
+
+// spanMost is the most of an apexcharts-card's graph_span that is read, in hours. Home Assistant sends
+// every state of that time in one message, and a few sensors that report every few seconds make more of
+// a longer one than the connection takes.
+const spanMost = 48
+
+// spanPart is a number and its unit in a graph_span.
+var spanPart = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*([a-z]+)`)
+
+// spanUnits are the hours in each unit of a graph_span, without a plural's s.
+var spanUnits = map[string]float64{
+	"ms": 1.0 / 3600e3, "msec": 1.0 / 3600e3, "millisecond": 1.0 / 3600e3,
+	"s": 1.0 / 3600, "sec": 1.0 / 3600, "second": 1.0 / 3600, "m": 1.0 / 60, "min": 1.0 / 60, "minute": 1.0 / 60,
+	"h": 1, "hr": 1, "hour": 1, "d": 24, "day": 24, "w": 7 * 24, "wk": 7 * 24, "week": 7 * 24,
+	"mo": 365.25 * 2, "mth": 365.25 * 2, "month": 365.25 * 2, "y": 365.25 * 24, "yr": 365.25 * 24, "year": 365.25 * 24,
+}
+
+// spanHours is an apexcharts-card's graph_span in hours, "7d" or "1h30min"; 0 for one it cannot read.
+func spanHours(span string) float64 {
+	var h float64
+	for _, p := range spanPart.FindAllStringSubmatch(strings.ToLower(span), -1) {
+		n, _ := strconv.ParseFloat(p[1], 64)
+		unit, ok := spanUnits[p[2]]
+		if !ok {
+			unit = spanUnits[strings.TrimSuffix(p[2], "s")]
+		}
+		h += n * unit
+	}
+	return h
 }
 
 // actionOf is a card's tap as a tile's action: nil for the default, which is the tile's own.
@@ -875,7 +943,7 @@ func (n rowsNode) blocks(l look) []Block {
 // room it is under in front of it (withoutRoom); a name the card gives is shown as it is.
 func (it tileItem) tile(l look, room string) Tile {
 	if it.fixed {
-		t := Tile{Name: it.name, Icon: orIcon(it.icon, "gesture-tap"), Value: it.value, Tap: it.action}
+		t := Tile{Name: it.name, Icon: cmp.Or(it.icon, "gesture-tap"), Value: it.value, Tap: it.action}
 		if t.Tap != nil && t.Tap.Service == "" && t.Tap.View == "" {
 			t.Tap = nil // tap_action none, or one that asks first: nothing to do on a tap
 		}
@@ -914,13 +982,6 @@ func (it tileItem) tile(l look, room string) Tile {
 	return t
 }
 
-func orIcon(icon, fallback string) string {
-	if icon == "" {
-		return fallback
-	}
-	return icon
-}
-
 // templatedColor registers a template card's color for Home Assistant to render when it is a
 // template, from color or, as Mushroom's older cards write it, icon_color (#788). A fixed color is
 // left to cardColorOf, and gives no template.
@@ -940,7 +1001,7 @@ type templateNode struct {
 }
 
 func (t templateNode) blocks(l look) []Block {
-	tile := Tile{Name: t.primary.get(l.rendered), Value: t.secondary.get(l.rendered), Icon: orIcon(t.icon.get(l.rendered), "card-text-outline")}
+	tile := Tile{Name: t.primary.get(l.rendered), Value: t.secondary.get(l.rendered), Icon: cmp.Or(t.icon.get(l.rendered), "card-text-outline")}
 	if t.item.entity != "" {
 		base := t.item.tile(l, l.room)
 		tile.On, tile.Tap = base.On, base.Tap
@@ -984,7 +1045,7 @@ func (g graphNode) blocks(l look) []Block {
 		name, _ = e.Attrs["friendly_name"].(string)
 	}
 	t := describeIn(e, name, l.precision, l.ha)
-	return []Block{{Graph: &Graph{Name: name, Icon: orIcon(g.icon, t.Icon), Value: t.Value, Points: buckets(l.history[g.entity], g.hours, graphPoints), Color: g.color, High: g.high}}}
+	return []Block{{Graph: &Graph{Name: name, Icon: cmp.Or(g.icon, t.Icon), Value: t.Value, Points: buckets(l.history[g.entity], g.hours, graphPoints), Color: g.color, High: g.high}}}
 }
 
 // gaugeNode is a reading on an arc.
@@ -1035,11 +1096,18 @@ type pictureNode struct {
 	tap      *Action
 	elements []element // a picture-elements card's
 	weather  bool      // and its asking for the weather over the picture
+	fade     uint64    // Picture.Fade
 }
+
+// fadeCards numbers the cards that ask for a fade (Picture.Fade), each time a dashboard is read.
+var fadeCards atomic.Uint64
 
 func (p pictureNode) picture(l look) Picture {
 	sh := l.pictures[p.want.key()]
-	pic := Picture{Name: p.name, Image: sh.img, TooLarge: sh.tooLarge, Failed: sh.failed, Tap: p.tap, Weather: p.weather}
+	pic := Picture{Name: p.name, Image: sh.img, TooLarge: sh.tooLarge, Failed: sh.failed, Tap: p.tap, Weather: p.weather, Fade: p.fade}
+	if !p.mayFade(l) {
+		pic.Fade = 0
+	}
 	if sh.img == nil {
 		pic.Shape = sh.size
 	}
@@ -1049,6 +1117,17 @@ func (p pictureNode) picture(l look) Picture {
 		}
 	}
 	return pic
+}
+
+// mayFade is whether the picture is one that changes now and then: any but a camera's, and of the
+// cameras only Home Assistant's local_file, which shows a file and names it in its state. The others are
+// a new picture every few seconds, and always in the middle of a fade.
+func (p pictureNode) mayFade(l look) bool {
+	if p.want.camera == "" {
+		return true
+	}
+	file, _ := l.states[p.want.camera].Attrs["file_path"].(string)
+	return file != ""
 }
 
 func (p pictureNode) blocks(l look) []Block {

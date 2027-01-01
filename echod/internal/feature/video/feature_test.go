@@ -433,6 +433,24 @@ func TestTheDecoderIsBounded(t *testing.T) {
 	}
 }
 
+// A kernel that refuses the decoder's user its own out-of-memory score (the Lenovo Smart Clock's) does not
+// stop the decoder, leaves nothing on its standard error, and the score is set from outside.
+func TestTheDecoderStartsWithoutItsOwnOOMScore(t *testing.T) {
+	savedPath, savedCred, savedOOM := ffmpegPath, decoderCred, oomSelf
+	t.Cleanup(func() { ffmpegPath, decoderCred, oomSelf = savedPath, savedCred, savedOOM })
+	ffmpegPath, oomSelf = "/bin/sh", t.TempDir()+"/missing/oom_score_adj"
+	decoderCred = func() (*syscall.Credential, error) { return nil, nil }
+	script := "i=0; while [ $i -lt 50 ] && [ $(cat /proc/self/oom_score_adj) != 1000 ]; do sleep 0.1; i=$((i+1)); done; cat /proc/self/oom_score_adj >&2"
+	d, err := start(context.Background(), []string{"-c", script}, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-d.done
+	if out := strings.TrimSpace(d.stderr.all()); d.err != nil || out != "1000" {
+		t.Errorf("decoder ended with %v and wrote %q, want 1000", d.err, out)
+	}
+}
+
 // The address reaches the shell as an argument, never as its script.
 func TestTheWrapperTakesNothingAsACommand(t *testing.T) {
 	name, argv := wrap("/usr/local/bin/techo5-ffmpeg", []string{"-i", "http://x/$(reboot);`id`"})

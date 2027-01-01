@@ -212,6 +212,10 @@ func describeIn(e hass.LiveEntity, name string, precision map[string]int, ha *ha
 	case "lock":
 		t.Value = stateWord(e, domain, class, ha)
 		t.On = e.State != "locked"
+	case "vacuum":
+		// A tap opens the vacuum sheet rather than starting or docking the robot directly.
+		t.Value = stateWord(e, domain, class, ha)
+		t.On = e.State == "cleaning"
 	case "binary_sensor":
 		// Home Assistant's words for the class or the integration's key ("Not charging", "OK"), then the
 		// device's own for the classes it knows.
@@ -247,11 +251,9 @@ func describeIn(e hass.LiveEntity, name string, precision map[string]int, ha *ha
 			// The owner's precision, or the integration's, as Home Assistant's own cards show it:
 			// a price to the tenth of a cent is no use rounded to the dime.
 			t.Value = fixed(f, dp)
-		} else if n := number(e.State); n != "" && strings.Contains(e.State, ".") {
+		} else if err == nil && strings.Contains(e.State, ".") {
 			// With no precision set, two places are more than a glance wants; one is kept where the
 			// number is small.
-			var f float64
-			fmt.Sscanf(e.State, "%g", &f)
 			t.Value = trimNumber(f)
 		}
 		if unit, _ := e.Attrs["unit_of_measurement"].(string); unit != "" {
@@ -386,7 +388,7 @@ func title(s string) string {
 
 // climateValue is a thermostat's tile in words: the temperature where it is, then what it does, as
 // "21° · Heat to 22°". A preset it is on takes the mode's place, as it is what sets the target then:
-// a Wiser room boosted reads "21° · Boost 42m to 23°", an eco one "21° · Eco to 18°". ha gives Home
+// a Wiser room boosted reads "21° · Boost 42m to 22.5°", an eco one "21° · Eco to 18°". ha gives Home
 // Assistant's own words for the preset where it has them; nil for the preset as it is named.
 func climateValue(e hass.LiveEntity, ha *haLook) string {
 	unit := "°"
@@ -407,7 +409,7 @@ func climateValue(e hass.LiveEntity, ha *haLook) string {
 	case e.State == "off":
 		parts = append(parts, climateWord(e, "off", ha))
 	case hasTarget:
-		parts = append(parts, fmt.Sprintf(say("tile_mode_to"), what, fmt.Sprintf("%.0f%s", target, unit)))
+		parts = append(parts, fmt.Sprintf(say("tile_mode_to"), what, trimNumber(target)+unit))
 	default:
 		parts = append(parts, what)
 	}
@@ -426,9 +428,11 @@ func climateOf(temp, humidity hass.LiveEntity) string {
 	return strings.Join(parts, "  ")
 }
 
+// number is s as a whole number, or nothing when s is not a number from end to end: "192.168.1.20" and
+// "2026.12.4" are text.
 func number(s string) string {
-	var f float64
-	if _, err := fmt.Sscanf(s, "%g", &f); err != nil {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
 		return ""
 	}
 	return fmt.Sprintf("%.0f", f)

@@ -145,6 +145,8 @@ type roundScene struct {
 	radarOn    bool
 	// faved is whether the music face's star is filled (display_spot_strip.go).
 	faved bool
+	// noStar leaves the star off Now Playing (starless).
+	noStar bool
 
 	camera     home.CameraView
 	showCamera bool
@@ -205,6 +207,9 @@ type roundScene struct {
 	slideshowCaptions []home.PhotoCaption
 	// slideshowCollageTitle is the "On this day · 2018 · 2015" line for a memories collage.
 	slideshowCollageTitle string
+	// photoWordsShort is how far short of there slideshowCaptions and slideshowCollageTitle are, in 256ths,
+	// while they fade in (words_fade.go); 0 when they are there.
+	photoWordsShort int
 	// photoHide is the long-press hide sheet over a slideshow photo (photo_hide_spot.go).
 	photoHide *photoHideView
 	// saverWeather puts the weather with the screensaver's clock (#502).
@@ -420,6 +425,7 @@ func (r *roundRenderer) draw(s roundScene) {
 	}
 	r.videoOver = image.Rectangle{}
 	r.setCaptionsAt(image.Rectangle{}) // until a frame draws them (render_cue_spot.go)
+	r.wordsFade.begin()
 	r.picSky.begin(s.picFx, s.now)
 	defer r.picturesEnd()
 	// Where an add-on's page, face or card was is nothing to tap once something else is drawn there.
@@ -587,9 +593,13 @@ func (r *roundRenderer) draw(s roundScene) {
 			break
 		}
 		if s.slideshow != nil {
-			r.slideshowBackground(s.slideshow)
-			r.artWeather(s)
-			r.collageTitleSpot(s)
+			r.fadeWords(s.photoWordsShort, s.slideshow, s.now.Unix(), func(words bool) {
+				r.slideshowBackground(s.slideshow)
+				r.artWeather(s)
+				if words {
+					r.collageTitleSpot(s)
+				}
+			})
 		}
 		// The face wanders a few pixels against image retention (clock_drift_spot.go); the Call button,
 		// drawn after it, stays put.

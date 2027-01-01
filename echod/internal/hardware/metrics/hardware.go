@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/nl80211"
 )
 
 // Paths are relative to a root so a test can point them at a directory of fixtures rather than at the
@@ -263,39 +264,26 @@ func (r Reader) Memory() (available, total Reading) {
 
 // Wifi is what the radio reports: the signal in dBm, and the bytes carried since boot.
 //
-// The kernel keeps the signal as an unsigned byte, so anything above 127 is a negative dBm.
-//
-// A kernel built without the wireless extensions' proc file, as the Show 8 2nd gen's is (#642), has
-// no /proc/net/wireless at all. There the signal is what iw reports for the link instead, or what
-// wpa_supplicant says where the image has no iw, as the Echo Dot 4th gen's on Linux 6.18. Every other
-// board keeps reading the proc file as before.
+// The signal is asked of nl80211 (lib/nl80211), as iw's link reads it: the station of the network the
+// radio is joined to. A current kernel answers the first read of the wireless extensions' file,
+// /proc/net/wireless, for a cfg80211 radio with a warning in its log, in the daemon's name ("uses
+// wireless extensions which will stop working for Wi-Fi 7 hardware; use nl80211"), and one built without
+// it, as the Show 8 2nd gen's is (#642), has no such file at all. So the file is read only where nl80211
+// gives no answer, whatever the reason: a radio whose driver is not cfg80211's, one that gives no signal, a
+// question the kernel refuses, a scan list that has lost the network in use. Where the file is missing
+// too, wpa_supplicant is asked. Only a radio that nl80211 and the interface's own state both say is not
+// joined has no signal without anything else being asked.
 func (r Reader) Wifi() (signal, rx, tx Reading) {
-	body, err := os.ReadFile(r.path("proc/net/wireless"))
-	if errors.Is(err, fs.ErrNotExist) {
-		if out, err := iwLink(r.wifiInterface()); err == nil {
-			signal = linkSignal(out)
-		} else if out, err := wpaSignal(r.wifiInterface()); err == nil {
-			signal = pollSignal(out)
-		}
-	}
-	if err == nil {
-		for line := range strings.SplitSeq(string(body), "\n") {
-			name, rest, ok := strings.Cut(line, ":")
-			if !ok || strings.TrimSpace(name) != r.wifiInterface() {
-				continue
-			}
-			if fields := strings.Fields(rest); len(fields) >= 3 {
-				if level := parse(strings.TrimSuffix(fields[2], ".")); level.Known {
-					if level.Value > 127 {
-						level.Value -= 256
-					}
-					signal = level
-				}
-			}
-		}
+	dbm, err := r.link()
+	switch {
+	case err == nil:
+		signal = known(float64(dbm))
+	case errors.Is(err, nl80211.ErrNotJoined) && r.linkDown():
+	default:
+		signal = r.signalElsewhere()
 	}
 
-	body, err = os.ReadFile(r.path("proc/net/dev"))
+	body, err := os.ReadFile(r.path("proc/net/dev"))
 	if err != nil {
 		return signal, Reading{}, Reading{}
 	}
@@ -312,22 +300,67 @@ func (r Reader) Wifi() (signal, rx, tx Reading) {
 	return signal, rx, tx
 }
 
-// iwLink runs "iw dev <interface> link", which asks nl80211 about the station the radio is joined to.
-// It is a variable so a test can say what iw would have printed. It gives up after a few seconds, so a
-// stuck iw never holds up the readings.
-var iwLink = func(iface string) ([]byte, error) {
-	path, err := toolPath("iw")
-	if err != nil {
-		return nil, err
+// link is nl80211's answer for the interface's link, in dBm. A Reader with a Root of fixtures has
+// only its files, and never asks the machine the test runs on.
+func (r Reader) link() (int, error) {
+	switch {
+	case linkSignal != nil:
+		return linkSignal(r.wifiInterface())
+	case r.Root != "":
+		return 0, nl80211.ErrNotWireless
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return exec.CommandContext(ctx, path, "dev", iface, "link").Output()
+	return nl80211.Signal(r.wifiInterface())
+}
+
+// linkSignal, where a test sets it, answers in nl80211's place.
+var linkSignal func(iface string) (int, error)
+
+// linkDown is whether the kernel says the interface has no link. A driver that keeps no such state
+// ("unknown"), or a state that cannot be read, is not taken for one.
+func (r Reader) linkDown() bool {
+	state, err := os.ReadFile(r.path("sys/class/net/" + r.wifiInterface() + "/operstate"))
+	if err != nil {
+		return false
+	}
+	switch strings.TrimSpace(string(state)) {
+	case "down", "dormant", "lowerlayerdown":
+		return true
+	}
+	return false
+}
+
+// signalElsewhere is the signal /proc/net/wireless has for the interface, or wpa_supplicant's where
+// there is no such file. The file keeps it as an unsigned byte, so anything above 127 is a negative dBm.
+func (r Reader) signalElsewhere() (signal Reading) {
+	body, err := os.ReadFile(r.path("proc/net/wireless"))
+	if errors.Is(err, fs.ErrNotExist) {
+		if out, err := wpaSignal(r.wifiInterface()); err == nil {
+			return pollSignal(out)
+		}
+	}
+	if err != nil {
+		return Reading{}
+	}
+	for line := range strings.SplitSeq(string(body), "\n") {
+		name, rest, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(name) != r.wifiInterface() {
+			continue
+		}
+		if fields := strings.Fields(rest); len(fields) >= 3 {
+			if level := parse(strings.TrimSuffix(fields[2], ".")); level.Known {
+				if level.Value > 127 {
+					level.Value -= 256
+				}
+				signal = level
+			}
+		}
+	}
+	return signal
 }
 
 // wpaSignal runs "wpa_cli signal_poll", which asks the supplicant about the access point the radio is
-// joined to. The control socket is where the boot scripts open it. Like iwLink, a variable for tests and
-// never waited for longer than a few seconds.
+// joined to. The control socket is where the boot scripts open it. A variable for tests, and never waited
+// for longer than a few seconds.
 var wpaSignal = func(iface string) ([]byte, error) {
 	path, err := toolPath("wpa_cli")
 	if err != nil {
@@ -352,8 +385,8 @@ func pollSignal(out []byte) Reading {
 	return Reading{}
 }
 
-// toolPath finds a program where the images keep it, iw in /usr/sbin on the Show 8 2nd gen and wpa_cli in
-// /sbin on the Dots, and otherwise on the PATH.
+// toolPath finds a program where the images keep it, wpa_cli in /sbin on the Dots, and
+// otherwise on the PATH.
 func toolPath(name string) (string, error) {
 	for _, dir := range []string{"/usr/sbin/", "/sbin/", "/usr/bin/"} {
 		if _, err := os.Stat(dir + name); err == nil {
@@ -361,21 +394,6 @@ func toolPath(name string) (string, error) {
 		}
 	}
 	return exec.LookPath(name)
-}
-
-// linkSignal is the "signal: -43 dBm" line of iw's link report, in dBm. A radio that is not joined
-// prints "Not connected." and no signal line, so the signal is unknown.
-func linkSignal(out []byte) Reading {
-	for line := range strings.SplitSeq(string(out), "\n") {
-		_, rest, ok := strings.Cut(strings.TrimSpace(line), "signal:")
-		if !ok {
-			continue
-		}
-		if fields := strings.Fields(rest); len(fields) > 0 {
-			return parse(fields[0])
-		}
-	}
-	return Reading{}
 }
 
 // wifiInterface is the only one on this board: wlan0 on every Echo, mlan0 on the Surface RT

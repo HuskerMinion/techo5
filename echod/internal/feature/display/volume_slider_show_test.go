@@ -172,7 +172,7 @@ func TestTheVolumeSliderIsThisDevicesOtherwise(t *testing.T) {
 	st := &sliderTargets{step: 9, muted: true}
 	d := sliderDisplay(t, st)
 	d.showingPlaying, d.showingStrip = false, true
-	b := d.r.stripVolume(false)
+	b := d.r.stripVolume()
 	d.gesture(touch.Gesture{Kind: touch.Tap, X: b.Min.X + b.Dx()/2, Y: b.Min.Y + b.Dy()/2})
 	if !d.vslider.open {
 		t.Fatal("a tap on the strip's speaker did not open the slider")
@@ -220,8 +220,8 @@ func TestTheVolumeButtonFits(t *testing.T) {
 		if vol := r.volumeButton(true, ""); vol.Max.X > details.Max.X {
 			t.Errorf("%v: the modern page's speaker %v is outside its column %v", sz, vol, details)
 		}
-		_, _, _, x := r.stripButtons()
-		if vol := r.stripVolume(true); vol.Overlaps(x) || !vol.In(r.stripRect()) {
+		_, _, _, x := r.stripButtons(false)
+		if vol := r.stripVolume(); vol.Overlaps(x) || !vol.In(r.stripRect()) {
 			t.Errorf("%v: the strip's speaker %v meets its X %v", sz, vol, x)
 		}
 	}

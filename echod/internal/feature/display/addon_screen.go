@@ -63,6 +63,7 @@ func (r *renderer) addonPage(s scene) {
 		if chips != nil {
 			r.drawScene(chips, nil, image.Point{}, pal, nil, nil)
 		}
+		r.addonBarClock(s.now, v.name, chips, bar, closeAt, pill, pal)
 	}
 	r.zmu.Lock()
 	r.addon.pageAt.id, r.addon.pageAt.lay, r.addon.pageAt.scrolls = v.id, lay, v.scrolls
@@ -326,7 +327,7 @@ func (d *Display) addonFaceScene(s *scene, boring bool, now time.Time) {
 	}
 	fullCover := !boring || s.nowPlaying || s.redClock || s.sunrise > 0 || s.slideshowScreensaver != nil ||
 		s.pin.open || s.setupAsking || s.showVideoAsk || s.portal != nil || s.qrscan != nil || s.camtest != nil ||
-		(timerStyle() == timerBig && len(runningTimers(*s)) > 0)
+		(timerStyle() == timerBig && len(runningTimers(*s)) > 0 && !addonFaceOwnTimers(chosen))
 	if fullCover {
 		d.addonFaceClearDue()
 		d.addonFaceReason(addonapi.FaceReasonPreempted)
@@ -493,3 +494,9 @@ func (d *Display) panelBoardBusy(ringing, update bool) bool {
 // addonBackEdge is how near the left edge a swipe right starts to be the back gesture: where a swipe in
 // opens the dashboard from the clock.
 func (d *Display) addonBackEdge() int { return d.r.drawerEdge() }
+
+// addonFaceOwnTimers reports whether face add-on id draws the running timers itself.
+func addonFaceOwnTimers(id string) bool {
+	t := addonFacesNow.Load()
+	return t != nil && t.ownTimers[id]
+}

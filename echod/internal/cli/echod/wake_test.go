@@ -257,6 +257,13 @@ func TestWakeCutoff(t *testing.T) {
 			t.Errorf("%q: cutoff %v, want the default", id, cutoff)
 		}
 	}
+	// "Home Assistant" has a default of its own, in a slot nobody changed as in none.
+	untouched := config.Wake{Words: []config.WakeWord{{ID: "home_assistant", Threshold: config.DefaultThreshold}}}
+	for _, saved := range []config.Wake{untouched, empty} {
+		if cutoff, _ := wakeCutoff(saved, "home_assistant"); cutoff != config.HomeAssistantDefaultThreshold {
+			t.Errorf("home_assistant: cutoff %v, want its own default", cutoff)
+		}
+	}
 }
 
 func TestCrossingsCountAWordOnce(t *testing.T) {

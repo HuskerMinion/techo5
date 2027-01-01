@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -470,6 +471,71 @@ func TestStageEndToEndFromContainers(t *testing.T) {
 			t.Fatalf("expected 5 staged files, got %v", got)
 		}
 	})
+}
+
+func TestStageTakesLibraryFromVendorLib(t *testing.T) {
+	fsys := makeValidStageMemFS()
+	fsys.addFile("lib/libm.so", stageTestBuildARM32ELF([]string{"libvendor.so"}, 0))
+	fsys.addFile("vendor/lib/libvendor.so", stageTestBuildARM32ELF([]string{"libc.so"}, 64))
+	fsys.addFile("vendor/lib/libc.so", []byte("lib/ has this one, so it is not read"))
+	dst := t.TempDir()
+
+	if _, err := Stage(fsys, dst, nil, DefaultStageLimits()); err != nil {
+		t.Fatalf("Stage failed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dst, "lib", "libvendor.so"))
+	if err != nil {
+		t.Fatalf("library from vendor/lib was not staged in lib/: %v", err)
+	}
+	if !bytes.Equal(got, stageTestBuildARM32ELF([]string{"libc.so"}, 64)) {
+		t.Error("staged libvendor.so differs from the one in vendor/lib")
+	}
+	if _, err := os.Stat(filepath.Join(dst, "vendor")); !os.IsNotExist(err) {
+		t.Errorf("vendor/ was created in the staging directory (err %v)", err)
+	}
+}
+
+func TestStageReportsAnUnreadableVendorLib(t *testing.T) {
+	fsys := makeValidStageMemFS()
+	fsys.addFile("lib/libm.so", stageTestBuildARM32ELF([]string{"libvendor.so"}, 0))
+	fsys.addSymlink("vendor/lib/libvendor.so", "libvendor_a.so")
+	fsys.addSymlink("vendor/lib/libvendor_a.so", "libvendor.so")
+
+	if _, err := Stage(fsys, t.TempDir(), nil, DefaultStageLimits()); !errors.Is(err, ErrLimit) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("symlink loop in vendor/lib: err = %v, want ErrLimit", err)
+	}
+}
+
+func TestStageBlockOTATakesLibraryFromVendorLib(t *testing.T) {
+	vendorLib := stageTestBuildARM32ELF([]string{"libdeep.so"}, 128)
+	raw := stageTestBuildExt4Image(t, []stageTestExt4File{
+		{path: "build.prop", data: []byte("ro.product.device=laser\nro.build.version.incremental=7654\nro.build.display.id=PS7654/100\n")},
+		{path: "bin/linker", data: stageTestBuildARM32ELF(nil, 256)},
+		{path: "lib/libpryon.so", data: stageTestBuildARM32ELF([]string{"libvendor.so"}, 128)},
+		{path: "lib/libdeep.so", data: stageTestBuildARM32ELF(nil, 128)},
+		{path: "vendor/lib/libvendor.so", data: vendorLib},
+		{path: "local/models/keyword/en-US/ALEXA/pryon.manifest", data: []byte("en-US manifest")},
+	})
+	zdata := stageTestBuildAscendingBlockOTAZip(t, raw)
+	fsys, info, err := OpenSystem(bytes.NewReader(zdata), int64(len(zdata)), DefaultLimits(), nil)
+	if err != nil {
+		t.Fatalf("OpenSystem: %v", err)
+	}
+	if info.Kind != SourceBlockOTA {
+		t.Fatalf("info.Kind = %q, want %q", info.Kind, SourceBlockOTA)
+	}
+	dst := t.TempDir()
+	staged, err := Stage(fsys, dst, nil, DefaultStageLimits())
+	if err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+	if staged.Libs != 3 {
+		t.Errorf("staged.Libs = %d, want 3", staged.Libs)
+	}
+	got, err := os.ReadFile(filepath.Join(dst, "lib", "libvendor.so"))
+	if err != nil || !bytes.Equal(got, vendorLib) {
+		t.Errorf("lib/libvendor.so is not the one from vendor/lib (err %v)", err)
+	}
 }
 
 func TestStageMissingDependencyAndRequiredFiles(t *testing.T) {
@@ -1292,4 +1358,138 @@ func TestStageLocaleLinkedToSharedWorldModel(t *testing.T) {
 			assertDirEmpty(t, dst)
 		})
 	}
+}
+
+// The libraries a model set has the engine open are copied, though no DT_NEEDED names them, and are no
+// engine by themselves (techo5-dot#127).
+func TestStageTakesModelLibraries(t *testing.T) {
+	const lib = "lib/libtvm_modelops_ww_v5_cnet.so"
+	tvm := stageTestBuildARM32ELF([]string{"libm.so"}, 64)
+	fsys := makeValidStageMemFS()
+	fsys.addFile(lib, tvm)
+	dst := t.TempDir()
+	if _, err := Stage(fsys, dst, nil, DefaultStageLimits()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dst, lib)); err != nil || !bytes.Equal(got, tvm) {
+		t.Errorf("%s was not copied (err %v)", lib, err)
+	}
+
+	raw := stageTestBuildExt4Image(t, []stageTestExt4File{
+		{path: "build.prop", data: []byte("ro.product.device=laser\nro.build.version.incremental=7654\nro.build.display.id=PS7654/100\n")},
+		{path: "bin/linker", data: stageTestBuildARM32ELF(nil, 256)},
+		{path: "lib/libm.so", data: stageTestBuildARM32ELF(nil, 128)},
+		{path: "lib/libpryon.so", data: stageTestBuildARM32ELF([]string{"libm.so"}, 128)},
+		{path: lib, data: tvm},
+		{path: "local/models/keyword/en-US/ALEXA/pryon.manifest", data: []byte("en-US manifest")},
+	})
+	zdata := stageTestBuildAscendingBlockOTAZip(t, raw)
+	ota, _, err := OpenSystem(bytes.NewReader(zdata), int64(len(zdata)), DefaultLimits(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst = t.TempDir()
+	if _, err := Stage(ota, dst, nil, DefaultStageLimits()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dst, lib)); err != nil || !bytes.Equal(got, tvm) {
+		t.Errorf("%s was not copied from an update file (err %v)", lib, err)
+	}
+
+	none := newStageMemFS()
+	none.addFile("build.prop", []byte("ro.product.device=athena\n"))
+	none.addFile("bin/linker", stageTestBuildARM32ELF(nil, 0))
+	none.addFile(lib, tvm)
+	if _, err := Stage(none, t.TempDir(), nil, DefaultStageLimits()); !errors.Is(err, ErrNotFound) {
+		t.Errorf("no engine: %v, want ErrNotFound", err)
+	}
+}
+
+// stageTestBuild64 is a library for another machine.
+func stageTestBuild64() []byte {
+	b := stageTestBuildARM32ELF(nil, 0)
+	binary.LittleEndian.PutUint16(b[18:], uint16(elf.EM_386))
+	return b
+}
+
+// A library a model set may open that is damaged, or needs what isn't there, is left out, and so is what only
+// it needs; the copy goes on.
+func TestStageLeavesOutABadModelLibrary(t *testing.T) {
+	files := map[string][]byte{
+		"libtvm_modelops_bad.so":   []byte("not a library"),
+		"libtvm_modelops_64bit.so": stageTestBuild64(),
+		"libtvm_modelops_gone.so":  stageTestBuildARM32ELF([]string{"libonly.so", "libgone.so"}, 0),
+		"libtvm_modelops_good.so":  stageTestBuildARM32ELF([]string{"libextra.so"}, 0),
+		"libonly.so":               stageTestBuildARM32ELF(nil, 0),
+		"libextra.so":              stageTestBuildARM32ELF([]string{"libc.so"}, 0),
+	}
+	check := func(t *testing.T, fsys FS, lim StageLimits, want ...string) {
+		t.Helper()
+		dst := t.TempDir()
+		staged, err := Stage(fsys, dst, nil, lim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range assertStageTreeCleanModes(t, dst) {
+			if lib, ok := strings.CutPrefix(f, "lib/"); ok {
+				got = append(got, lib)
+			}
+		}
+		if !slices.Equal(got, want) || staged.Libs != len(want) {
+			t.Errorf("libraries %v (%d counted), want %v", got, staged.Libs, want)
+		}
+	}
+	engine := []string{"libc.so", "libdl.so", "libm.so", "libpryon.so"}
+
+	fsys := makeValidStageMemFS()
+	for n, b := range files {
+		fsys.addFile("lib/"+n, b)
+	}
+	fsys.addSymlink("lib/libtvm_modelops_link.so", "nowhere.so")
+	fsys.addSymlink("lib/libtvm_modelops_loop.so", "libtvm_modelops_loop.so")
+	check(t, fsys, DefaultStageLimits(), "libc.so", "libdl.so", "libextra.so", "libm.so", "libpryon.so", "libtvm_modelops_good.so")
+
+	few := DefaultStageLimits()
+	few.MaxLibs = len(engine) + 1 // room for the good one, not for what it needs
+	check(t, fsys, few, engine...)
+
+	// More of them than are held at once are not read, whatever their number; the copy goes on.
+	many := makeValidStageMemFS()
+	big := stageTestBuildARM32ELF(nil, 3<<20)
+	for i := range 40 {
+		many.addFile(fmt.Sprintf("lib/libtvm_modelops_%02d.so", i), big)
+	}
+	entries, err := many.ReadDir("lib")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModelLibs(many, DefaultStageLimits(), entries)
+	if n := len(m.unread()); n != maxModelLibs/len(big) || m.bytes > maxModelLibs {
+		t.Errorf("%d of them, %d bytes, would be read", n, m.bytes)
+	}
+	check(t, many, DefaultStageLimits(), "libc.so", "libdl.so", "libm.so", "libpryon.so",
+		"libtvm_modelops_00.so", "libtvm_modelops_01.so", "libtvm_modelops_02.so", "libtvm_modelops_03.so", "libtvm_modelops_04.so")
+	small := DefaultStageLimits()
+	small.MaxLibs = 6
+	if m := newModelLibs(many, small, entries); len(m.found) != small.MaxLibs {
+		t.Errorf("%d of them looked at, the limit is %d", len(m.found), small.MaxLibs)
+	}
+
+	ext := []stageTestExt4File{
+		{path: "build.prop", data: []byte("ro.product.device=laser\nro.build.version.incremental=7654\nro.build.display.id=PS7654/100\n")},
+		{path: "bin/linker", data: stageTestBuildARM32ELF(nil, 256)},
+		{path: "lib/libc.so", data: stageTestBuildARM32ELF(nil, 128)},
+		{path: "lib/libpryon.so", data: stageTestBuildARM32ELF([]string{"libc.so"}, 128)},
+		{path: "local/models/keyword/en-US/ALEXA/pryon.manifest", data: []byte("en-US manifest")},
+	}
+	for _, n := range slices.Sorted(maps.Keys(files)) {
+		ext = append(ext, stageTestExt4File{path: "lib/" + n, data: files[n]})
+	}
+	zdata := stageTestBuildAscendingBlockOTAZip(t, stageTestBuildExt4Image(t, ext))
+	ota, _, err := OpenSystem(bytes.NewReader(zdata), int64(len(zdata)), DefaultLimits(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, ota, DefaultStageLimits(), "libc.so", "libextra.so", "libpryon.so", "libtvm_modelops_good.so")
 }

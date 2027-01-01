@@ -25,10 +25,16 @@ var checkersMainline = Board == boardCheckers && mainlineRelease(kernelRelease()
 // CheckersMainline is whether this is the 1st gen Show 5 on a mainline kernel.
 func CheckersMainline() bool { return checkersMainline }
 
-// ShowMainline is whether this is either Show 5 on a mainline kernel: what follows from TECHO5's 6.18
-// kernel on MT8163, not from either board's parts. A difference in parts (the 2nd gen's MAX98396, the
-// 1st gen's RT5616) asks CronosMainline or CheckersMainline by name.
-func ShowMainline() bool { return cronosMainline || checkersMainline }
+// crownMainline is the same question for the 1st gen Show 8, also on LineageOS's 4.9.
+var crownMainline = Board == boardCrown && mainlineRelease(kernelRelease())
+
+// CrownMainline is whether this is the 1st gen Show 8 on a mainline kernel.
+func CrownMainline() bool { return crownMainline }
+
+// ShowMainline is whether this is a Show 5 or the 1st gen Show 8 on a mainline kernel: what follows from TECHO5's 6.18
+// kernel on MT8163, not from any board's parts. A difference in parts (the 2nd gen's MAX98396, the
+// 1st gen's RT5616) asks CronosMainline, CheckersMainline or CrownMainline by name.
+func ShowMainline() bool { return cronosMainline || checkersMainline || crownMainline }
 
 // boardIdme, where a board of this build sets it, answers for idme on a board that has none of its
 // own, in place of everything below: its stand-in for a field, or false. Nil on every board here.
@@ -46,7 +52,7 @@ func idmeFallback(name string) (string, bool) {
 		}
 		return "", false
 	}
-	if !athenaMainline && !cronosMainline && !checkersMainline {
+	if !athenaMainline && !cronosMainline && !checkersMainline && !crownMainline {
 		return "", false
 	}
 	b, err := os.ReadFile(idmeBootArea)

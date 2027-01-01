@@ -20,6 +20,7 @@ func TestOnlyTheCrumpetUpdatesInPlace(t *testing.T) {
 	set(t, &markedBoard, markedBoard)
 	set(t, &memFloor, memFloor)
 	set(t, &fsRatio, fsRatio)
+	set(t, &creditShare, creditShare)
 	set(t, &memAvailable, func() int64 { return 160 << 20 })
 	set(t, &storeDir, t.TempDir())
 	root := filepath.Join(storeDir, "techo5")
@@ -69,6 +70,7 @@ func TestTheCrumpetsSecondUpdateFits(t *testing.T) {
 		}
 		return 1
 	})
+	set(t, &creditShare, creditShare)
 	set(t, &flashEstimate, func(string) int64 { return 18_291_148 })
 
 	const free = 35_278_848
@@ -84,5 +86,43 @@ func TestTheCrumpetsSecondUpdateFits(t *testing.T) {
 	}
 	if r := fsRatio("/ext4"); r != 1 {
 		t.Errorf("a store that does not compress counts %v, want 1", r)
+	}
+}
+
+// The update of techo5-dot#189, with the sizes from its log: both slots full, refused for 1.4 MB, and in with
+// 21 MB to spare once the other slot was removed by hand. What the slot is counted on for stays under what it
+// gave back.
+func TestTheCrumpetsRefusedUpdateFits(t *testing.T) {
+	set(t, &inPlaceBoard, inPlaceBoard)
+	set(t, &inPlaceSuffix, inPlaceSuffix)
+	set(t, &deltaBoard, deltaBoard)
+	set(t, &markedBoard, markedBoard)
+	set(t, &memFloor, memFloor)
+	set(t, &creditShare, creditShare)
+	set(t, &fsRatio, func(string) float64 { return ubifsRatio })
+	const (
+		free     = 20_418_560
+		needed   = 48_203_061
+		worked   = 26_362_604 * 5 / 4 // the slot's files, which the log had at four fifths
+		gaveBack = 30_500 << 10       // 19.5 to 50.0 MiB free
+	)
+	set(t, &flashEstimate, func(string) int64 { return creditOf(worked) })
+	sp := spareSlot{root: "/ubifs", name: "a", dir: "/ubifs/slots/a", size: 57_000_000}
+
+	inPlaceForCrumpet(true)
+	plan := &delta.Plan{}
+	plan.WriteBytes = int64((needed - deltaNeed("/ubifs/slots", plan, 0)) * 10 / 6)
+	if n := deltaNeed("/ubifs/slots", plan, 0); n < needed-1 || n > needed+1 {
+		t.Fatalf("the plan needs %d, want %d", n, needed)
+	}
+	if emptyFirst, err := deltaWhere(free, "/ubifs/slots", plan, 0, sp); err != nil || !emptyFirst {
+		t.Errorf("emptyFirst %v, err %v; want it to fit once slot a is emptied", emptyFirst, err)
+	}
+	if c := spareFreed(sp); c > gaveBack {
+		t.Errorf("counted on %d from a slot that gave back %d", c, gaveBack)
+	}
+	creditShare = creditMost
+	if _, err := deltaWhere(free, "/ubifs/slots", plan, 0, sp); err == nil {
+		t.Error("it fits at the other boards' share: crumpetCredit is not needed")
 	}
 }

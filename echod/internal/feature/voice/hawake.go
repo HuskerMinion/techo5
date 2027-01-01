@@ -176,6 +176,10 @@ type watching struct {
 	faint bool
 	from  time.Time
 
+	// ended is when a faint wake's word ended, zero when the engine does not say. It is taken as the
+	// question goes: the word said again before the answer has an end of its own (#1444).
+	ended time.Time
+
 	// heard is when a wake under the threshold was first heard, its early claim's time, which its claim
 	// against the other devices is dated from (#802): the question goes once the score has fallen
 	// away, up to detect's CandidateFor later, and a claim dated then looks back too short a way for
@@ -335,6 +339,15 @@ type deciding struct {
 	at        time.Time
 	gen       uint64
 	continued bool
+
+	// afterWord is not the devices' decision but whether the request ran straight on from a word heard in
+	// a streaming run (afterword.go). w's audio goes on meanwhile.
+	afterWord bool
+
+	// passed is whether Home Assistant's own check of the word (D912), if it has one, let the run go on to
+	// speech-to-text. ranOn is a request that ran straight on, waiting for that, and reach how far back it goes.
+	passed, ranOn bool
+	reach         time.Duration
 }
 
 // Confirmed is told of every wake Home Assistant confirmed, as the turn opens.
@@ -359,6 +372,15 @@ func (c *conversation) startWatch(phrase string) error {
 // watchEvent handles what belongs to a run at the wake word stage, and reports whether it did. The rest
 // goes to the turn.
 func (c *conversation) watchEvent(e event) bool {
+	if d := c.deciding; d != nil && d.afterWord && (e.kind == evError || ofRun(e.kind) && e.kind != evSTTStart && e.kind != evRunEnd) {
+		// The run has moved on before it was known whether the request ran straight on: what it says is a
+		// turn's, which opens on it now. One that could not open has said so itself.
+		c.afterWord(false, 0)
+		if c.phase == phaseIdle {
+			e.dropped()
+			return true
+		}
+	}
 	switch e.kind {
 	case evWatch:
 		// Kept whether or not anything reads it yet: Home Assistant can ask for wake word audio a moment
@@ -404,10 +426,32 @@ func (c *conversation) watchEvent(e event) bool {
 		c.contested(e)
 		return true
 
+	case evAfterWord:
+		if d := c.deciding; d != nil && d.afterWord && d.gen == e.gen {
+			if e.answer && !d.passed && c.wakeWordAudio.Load() {
+				// Stopping the run now would stop Home Assistant's check of the word with it, and a run of
+				// the request's own is not checked: it waits for the answer.
+				d.ranOn, d.reach = true, e.reach
+				return true
+			}
+			c.afterWord(e.answer, e.reach)
+		}
+		return true
+
+	case evSTTStart:
+		if d := c.deciding; d != nil && d.afterWord {
+			d.passed = true
+			if d.ranOn {
+				c.afterWord(true, d.reach)
+			}
+			return true
+		}
+		return false
+
 	case evCancel:
 		// Given up on while the devices decide: no turn opens for that wake, and its run is stopped.
 		if d := c.deciding; d != nil {
-			c.deciding = nil
+			c.undecide()
 			if d.continued {
 				c.closeRun()
 			}
@@ -419,10 +463,18 @@ func (c *conversation) watchEvent(e event) bool {
 		// waiting on the devices' decision leaves the phase idle, where the turn's handling has nothing
 		// to end. The run it rejected is stopped as a cancel stops it, and a decision now opens nothing.
 		if d := c.deciding; d != nil && d.continued {
-			c.deciding = nil
+			c.undecide()
 			slog.Info("Home Assistant's wake word check said no while the devices decided; not answering",
 				"slot", d.w.slot+1)
 			c.closeRun()
+			return true
+		}
+		// The same for one that comes while a request run straight on waits for that run to close.
+		if p := c.pending; c.phase == phaseIdle && p != nil && p.ranOn {
+			slog.Info("Home Assistant's wake word check said no to a request about to open; not answering", "slot", p.slot+1)
+			c.clearPending()
+			c.draining = true
+			c.grace = time.NewTimer(drainFor)
 			return true
 		}
 		// One while the question is still open is its answer, a no: the question closes now rather than
@@ -483,7 +535,7 @@ func (c *conversation) watchEvent(e event) bool {
 		if c.deciding != nil && c.deciding.continued {
 			// The confirmed wake's run ended before the devices decided: a decision now opens nothing.
 			slog.Info("the confirmed wake's run ended before the devices decided")
-			c.deciding = nil
+			c.undecide()
 		}
 		w := c.watch
 		if w == nil {
@@ -518,10 +570,16 @@ func (c *conversation) watchEvent(e event) bool {
 			// The confirmed wake's run failed while the devices decided: no turn is open to fail with it,
 			// and Home Assistant ends the run itself. A decision now opens nothing.
 			slog.Info("the confirmed wake's run ended while the devices decided", "code", e.code)
-			c.deciding = nil
+			c.undecide()
 			return true
 		}
 		w := c.watch
+		if w == nil && c.phase == phaseIdle && c.draining && !localErrors[e.code] {
+			// A run told to stop: whatever it ends with is how it took that, and a turn waiting on it still
+			// opens.
+			slog.Debug("a stopped run ended", "code", e.code)
+			return true
+		}
 		if w == nil {
 			// The end of a run at the wake word stage that was let go of before it closed: nothing failed,
 			// and a turn opened since must not end for it. A run a turn opens never reaches the wake word
@@ -569,6 +627,11 @@ func (c *conversation) watchEvent(e event) bool {
 			c.dropWatch()
 			c.runOpen = false
 			c.staleRun = true
+		} else if w == nil && c.draining && c.runOpen {
+			// The same for one closeRun stopped, which a turn has been waiting on.
+			c.runOpen = false
+			c.staleRun = true
+			c.runTail = c.runTail || c.pending != nil // nor is what it heard that turn's
 		}
 		return false
 	}
@@ -602,6 +665,12 @@ func (c *conversation) failed(why string, missing bool) {
 func (c *conversation) heardOnHA() {
 	w := c.watch
 	if w == nil || w.closing {
+		return
+	}
+	if w.mode == watchStream && waitsForWord(w.slot) && !c.micBusy() {
+		slog.Info("home assistant heard the wake word", "slot", w.slot+1, "mode", w.mode, "local_peak", w.peak)
+		c.watch = nil
+		c.listenAfterWord(w)
 		return
 	}
 	// Heard: the claim the devices' decision makes stands in for the unsure one, unless nothing is
@@ -727,7 +796,7 @@ func (c *conversation) contested(e event) {
 		slog.Debug("a late nearest-device decision on a confirmed wake, ignored", "answer", e.answer)
 		return
 	}
-	c.deciding = nil
+	c.undecide()
 	d.w.weighed = e.claimed
 	d.w.overTurn = e.overTurn
 	if !e.answer {
@@ -761,6 +830,7 @@ func (c *conversation) answerHeard(w *watching, continued bool) {
 		// The request went on from the word while Home Assistant was asked: the turn reaches back to
 		// when the device scored it (historyFor, #477, #832).
 		n.at, n.confirmed, n.candidate, n.peak = w.from, true, !w.faint, w.peak
+		n.wordEnded = w.ended
 	}
 	if w.weighed {
 		n.clarity = wakeClarity{dB: w.clarity, measured: true}
@@ -888,7 +958,7 @@ func (c *conversation) confirmFaint(slot int, at time.Time, heard wakeClarity) b
 	}
 	// The spacing between questions is the ordinary candidates' own: a faint ask leaves it as it was.
 	c.openWatch(watchConfirm, slot, 0)
-	c.watch.faint, c.watch.from = true, at
+	c.watch.faint, c.watch.from, c.watch.ended = true, at, c.wordEndedAt(slot, at)
 	// Measured as the wake was claimed: the turn Home Assistant opens on reports it.
 	c.watch.clarity, c.watch.weighed = heard.dB, heard.measured
 	return true
@@ -915,7 +985,7 @@ func (c *conversation) consider() {
 			// way gives that run up rather than hold the device for good.
 			if c.now().Sub(d.at) > decideMost {
 				slog.Warn("no nearest-device decision on the confirmed wake, giving it up", "slot", d.w.slot+1)
-				c.deciding = nil
+				c.undecide()
 				if d.continued {
 					c.closeRun()
 				}
@@ -968,7 +1038,7 @@ func (c *conversation) mayStream() bool {
 }
 
 // haAnswers is whether a slot's wake word is answered by Home Assistant's pipeline: not when the direct
-// brain answers, nor for a word chosen for realtime voice (backendFor) or to call a contact
+// brain answers, nor for a word chosen for realtime voice or an add-on (backendFor) or to call a contact
 // (wakecall.go). Home Assistant hearing a word is a turn on its pipeline, so it is never asked to listen
 // for one of those.
 func haAnswers(slot int) bool {
@@ -976,7 +1046,7 @@ func haAnswers(slot int) bool {
 		return false
 	}
 	w := config.Get().Wake.Words
-	return !(slot >= 0 && slot < len(w) && (w[slot].Realtime || w[slot].CallContact != ""))
+	return !(slot >= 0 && slot < len(w) && (w[slot].Realtime || w[slot].Talk != "" || w[slot].CallContact != ""))
 }
 
 // micBusy is the microphones being cut or somebody else's: a call, a talk through a camera, or takes

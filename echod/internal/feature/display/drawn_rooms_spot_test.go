@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
 )
 
@@ -591,5 +592,35 @@ func TestALongRoomNameStaysInsideTheDial(t *testing.T) {
 				t.Errorf("%q with %d rooms: %d pixels over the dial", name, rooms, over)
 			}
 		}
+	}
+}
+
+// With the menu button off, the foot of the page is empty to the eye and the finger; the list of rooms
+// keeps the button that closes it (#1286).
+func TestTheRoomsMenuButtonCanBeOff(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	t.Cleanup(func() { config.Use(filepath.Join(t.TempDir(), "state.json")) })
+	d, v := roomsRig(t)
+	pill := zonesOf(d.r.roomsDrawn(), roomPill)[0].r
+	at := middle(pill)
+	if err := config.Set().Dashboard().HideRoomsMenu(true); err != nil {
+		t.Fatal(err)
+	}
+	redraw(d, v)
+	keepPNG(t, d.r.dst, "nomenu")
+	if n := len(zonesOf(d.r.roomsDrawn(), roomPill)); n != 0 {
+		t.Fatalf("%d pills to tap with the menu button off", n)
+	}
+	name := middle(zonesOf(d.r.roomsDrawn(), roomTitle)[0].r)
+	d.roomTap(name.X, name.Y)
+	redraw(d, v)
+	if n := len(zonesOf(d.r.roomsDrawn(), roomPill)); n != 1 {
+		t.Fatalf("%d close buttons on the list of rooms, want 1", n)
+	}
+	d.roomTap(at.X, at.Y)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.rooms.list {
+		t.Error("the close button left the list up")
 	}
 }

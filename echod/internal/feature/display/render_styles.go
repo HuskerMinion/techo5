@@ -148,6 +148,11 @@ func (r *renderer) styledClock(s scene, style string) {
 		r.worldStyle(s, box)
 	case styleAgenda:
 		r.agendaStyle(s, box)
+	case styleMusic:
+		r.musicStyle(s, box)
+		corner = false // the page wears its own corner, as the player does
+	case styleShopping:
+		r.shoppingStyle(s, box)
 	case styleGlow:
 		r.glowStyle(s, box)
 	case styleNixie:
@@ -783,10 +788,11 @@ func dashWhen(e hass.Event, now time.Time) (day, hhm string) {
 }
 
 // cornerStyle is whether a style has a small version for a corner at the foot (Clock position). The
-// Dashboard, the Agenda and World are pages of their own rather than a clock, and keep the whole
-// screen.
+// Dashboard, the Agenda, World, the music and the shopping list are pages of their own rather than a
+// clock, and keep the whole screen.
 func cornerStyle(style string) bool {
-	return style != styleDashboard && style != styleAgenda && style != styleWorld && style != styleWeather && !isAddonFace(style)
+	return style != styleDashboard && style != styleAgenda && style != styleWorld && style != styleWeather &&
+		style != styleMusic && style != styleShopping && !isAddonFace(style)
 }
 
 // cornerPct is the share of the width a style gets in a corner, the most of it the date may take.

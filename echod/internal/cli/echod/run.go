@@ -1,6 +1,7 @@
 package echod
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -18,6 +19,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/panelctl"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/profile"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
 
 func newRunCmd() *cobra.Command {
@@ -75,7 +77,11 @@ func newRunCmd() *cobra.Command {
 			safe.Go("profile", func() { profile.Watch(ctx) })
 			// This process holds the mute; the CLI's tools that open the capture do not.
 			privacy.HoldTheMute()
+			// Amazon's wake files an update has in memory go back to the store before the daemon ends: begun as
+			// it is told to, and waited for below.
+			context.AfterFunc(ctx, update.FinishWakeAside)
 			err := boot.Run(ctx)
+			update.FinishWakeAside()
 			// A stepper held on the screen as the daemon stops keeps its steps (config.HoldWrites).
 			config.Flush()
 			return err
@@ -86,10 +92,12 @@ func newRunCmd() *cobra.Command {
 }
 
 // hwdogBoard is whether the daemon feeds board's hardware watchdog: the MT8163 screen boards, whose
-// vendor kernel lets the watchdog go on a magic close (nowayout off). Others keep the kernel feeding.
+// vendor kernel lets the watchdog go on a magic close (nowayout off), amber, whose kernel has the
+// msm8953 APSS watchdog (qcom_wdt, 31 s at most, nowayout off), and lidar on mainline (mtk_wdt, 31 s,
+// nowayout off). Others keep the kernel feeding.
 func hwdogBoard(board string) bool {
 	switch board {
-	case "cronos", "checkers", "crown", "rook":
+	case "cronos", "checkers", "crown", "rook", "amber", "lidar":
 		return true
 	}
 	return false

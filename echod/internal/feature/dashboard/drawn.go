@@ -221,6 +221,10 @@ type Picture struct {
 	Elements []Element
 	// Weather is the card asking for the weather's rain or snow over its picture (techo5_weather).
 	Weather bool
+	// Fade is the card asking for a changed picture to fade in over the last one (techo5_fade), 0 when
+	// it does not: the card's own number, new each time the dashboard is read, so that the screen knows
+	// the card it drew last from another page's with the same picture. Never set on a camera.
+	Fade uint64
 }
 
 // Weather is whether a picture on the page asks for the weather over it.
@@ -1075,13 +1079,7 @@ func (s *session) once() error {
 	lctx, lcancel := context.WithTimeout(ctx, 30*time.Second)
 	need, err := s.src.load(lctx, live)
 	theme := loadTheme(lctx, live)
-	longest := 0
-	var graphed []string
-	for id, h := range need.graphs {
-		graphed = append(graphed, id)
-		longest = max(longest, h)
-	}
-	history := loadHistory(lctx, live, graphed, longest)
+	history := loadHistory(lctx, live.Call, need.graphs)
 	precision, listing := need.precision, need.listing
 	if err == nil && precision == nil {
 		// Without it a number is shown as trimNumber has it, which is how it was before the registry

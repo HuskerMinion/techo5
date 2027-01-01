@@ -1612,3 +1612,25 @@ func TestSpotifyPlayingCountsAsAStart(t *testing.T) {
 		t.Error("the event program does not pass playing and started on")
 	}
 }
+
+// A track paused only here is told as the sender starts to play: a session beginning, or going on after a
+// pause of its own. Going on after a skip (prsm with no pause before it) is not that.
+func TestASessionTellsOfTheSenderStarting(t *testing.T) {
+	begun := 0
+	s := &airplaySession{remote: &dacpRemote{}, starts: &startCount{}, paused: func(bool) {}, gone: func() {},
+		begun: func() { begun++ }}
+	for _, step := range []struct {
+		typ, code string
+		data      []byte
+		want      int
+	}{
+		{"ssnc", "pbeg", nil, 1},
+		{"ssnc", "prsm", nil, 1},
+		{"core", "caps", []byte{2}, 1},
+		{"core", "caps", []byte{1}, 2},
+	} {
+		if s.heard(step.typ, step.code, step.data); begun != step.want {
+			t.Fatalf("after %s %v the sender had started %d times, want %d", step.code, step.data, begun, step.want)
+		}
+	}
+}

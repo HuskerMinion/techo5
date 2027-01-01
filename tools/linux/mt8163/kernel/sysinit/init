@@ -1,8 +1,8 @@
 #!/bin/busybox sh
 # SPDX-License-Identifier: MIT
 #
-# TECHO5 release init for the Echo Show 5 2nd gen (cronos), the Echo Show 5 1st gen (checkers) and the
-# Echo Spot 1st gen (rook) on Linux 6.18 (MT8163). The ramdisk's /board says which (build.sh writes it), and the device tree must agree.
+# TECHO5 release init for the Echo Show 5 2nd gen (cronos), the Echo Show 5 1st gen (checkers), the
+# Echo Show 8 1st gen (crown) and the Echo Spot 1st gen (rook) on Linux 6.18 (MT8163). The ramdisk's /board says which (build.sh writes it), and the device tree must agree.
 #
 # PID 1 from the initramfs in the boot partition. It boots the full TECHO5 system from the 6.18 rootfs pair on
 # the store, /store/slots/618 and 618b (/store/active618 names the one to boot), and nothing else:
@@ -16,7 +16,7 @@
 #      has them as modules) are loaded from the slot's tree; on the Spot, whose Wi-Fi and Bluetooth are
 #      built in and probe before that view exists, the radios get their nudge (sl_rook_radios);
 #   5. mounts are moved into the slot, the watchdog is handed to busybox's daemon, switch_root.
-# On cronos and checkers, Wi-Fi (mt76x8_wlan.ko first) and Bluetooth (btmtk.ko then btmtksdio.ko, after wlan0) are loaded
+# On cronos, checkers and crown, Wi-Fi (mt76x8_wlan.ko first) and Bluetooth (btmtk.ko then btmtksdio.ko, after wlan0) are loaded
 # by the rootfs's boot.sh from the slot's module tree (techo5-lib.sh t5_wifi_up, t5_bt_up). The Spot's kernel
 # has no modules.
 #
@@ -107,8 +107,8 @@ fail() {
 # Board check: the image says what it is built for; the device tree must agree.
 BAKED_BOARD=$(head -n 1 /board 2>/dev/null | tr -d '\r \t')
 case "$BAKED_BOARD" in
-cronos|checkers|rook) ;;
-*) fail "this init is for cronos, checkers or rook (image says: ${BAKED_BOARD:-nothing})" ;;
+cronos|checkers|crown|rook) ;;
+*) fail "this init is for cronos, checkers, crown or rook (image says: ${BAKED_BOARD:-nothing})" ;;
 esac
 grep -aq "amazon,$BAKED_BOARD" /proc/device-tree/compatible 2>/dev/null ||
 	fail "the device tree is not a $BAKED_BOARD: $(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)"

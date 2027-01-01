@@ -172,6 +172,8 @@ var registered = []string{
 	"phone_ring_sound",
 	"purge_cache",
 	"quiet_hours",
+	"quiet_hours_end",
+	"quiet_hours_start",
 	"radar_source",
 	"radio_artist",
 	"radio_station",
@@ -381,6 +383,13 @@ var registered = []string{
 	"calendar_next_up_within",
 	"calendar_weather",
 	"calendar_week_starts_monday",
+}
+
+// Bass and Treble are left out where the board has nothing to play them with (speaker.ToneAvailable).
+func init() {
+	if !speaker.ToneAvailable() {
+		notOnThisDevice = append(notOnThisDevice, "bass", "treble")
+	}
 }
 
 func TestEveryComponentStillRegisters(t *testing.T) {

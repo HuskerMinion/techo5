@@ -5,6 +5,7 @@
 package sendspin
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"math"
@@ -79,12 +80,11 @@ type out struct {
 	level float32
 
 	// pcm holds frames from base onward. played is where the card has got to, which is what decides
-	// whether a chunk is late — base only says what we happen to be holding. Frames leave from the
-	// front by slicing, never by moving the rest down: with seconds queued that is megabytes every
-	// period, under mu, on the audio thread (#801). An append past the end copies only what is left.
+	// whether a chunk is late — base only says what we happen to be holding. Nothing here moves what is
+	// queued: with seconds of it that is megabytes, under mu, which the audio thread waits for (#801, #1362).
 	base   uint64
 	played uint64
-	pcm    []int16
+	pcm    queue
 
 	// The frame that carries server time at. Fixed once per stream: recomputing it per chunk would
 	// feed the sampling jitter of "what is playing now" straight back into where audio lands. Drift
@@ -105,8 +105,10 @@ type out struct {
 	drift     float64
 	corrected int64
 
-	// nextReport is the frame the next correction line is due at, one a second.
+	// nextReport is the frame the next correction line is due at, one a second. told is whether this
+	// anchor has had its line at info.
 	nextReport uint64
+	told       bool
 
 	// now stands in for the clock, so a test can hold the server's time still.
 	now func() int64
@@ -211,10 +213,23 @@ func (o *out) close() {
 	// the next stream would join already held, silent for as long as it played.
 	o.held = false
 	o.reset()
+	o.pcm.free()
 }
 
 // write places a decoded chunk at the frame its timestamp asks for.
 func (o *out) write(at int64, samples []int16) {
+	// The memory for it is made before the lock that places it is taken: Render waits for that one.
+	o.mu.Lock()
+	wants := 0
+	if o.ready {
+		wants = o.pcm.wants(len(samples))
+	}
+	o.mu.Unlock()
+	made := make([][]int16, wants)
+	for i := range made {
+		made[i] = make([]int16, blockLen)
+	}
+
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
@@ -222,6 +237,8 @@ func (o *out) write(at int64, samples []int16) {
 		o.dropped.Add(1)
 		return
 	}
+	o.pcm.give(made)
+	defer o.pcm.trim()
 
 	frame := o.frameFor(at) + uint64(o.delay)
 	if frame > o.played && frame-o.played > holdMax {
@@ -242,19 +259,14 @@ func (o *out) write(at int64, samples []int16) {
 		frame = o.played
 	}
 
-	if len(o.pcm) == 0 {
+	if o.pcm.len() == 0 {
 		o.base = frame
 	}
 	if frame < o.base {
-		o.pcm = append(make([]int16, (o.base-frame)*speaker.Channels), o.pcm...)
+		o.pcm.silence(int(o.base-frame) * speaker.Channels)
 		o.base = frame
 	}
-
-	off := int(frame-o.base) * speaker.Channels
-	if need := off + len(samples); need > len(o.pcm) {
-		o.pcm = append(o.pcm, make([]int16, need-len(o.pcm))...)
-	}
-	copy(o.pcm[off:], samples)
+	o.pcm.write(int(frame-o.base)*speaker.Channels, samples)
 }
 
 // frameFor converts a server timestamp to an output frame. Wants mu.
@@ -274,6 +286,7 @@ func (o *out) frameFor(at int64) uint64 {
 	o.frame = written + uint64(max(0, ahead.Seconds()*speaker.Rate))
 	o.at = at
 	o.anchored = true
+	o.told = false
 	o.played = o.frame
 
 	// Both conversions of the same timestamp: ahead_ms goes through local time, lead_ms stays in the
@@ -296,14 +309,8 @@ func (o *out) Render(from uint64, buf []int16) {
 
 	// The card has passed these, and an underrun can ask for the same frames twice, so dropping has to
 	// be idempotent rather than a consume.
-	if from > o.base && len(o.pcm) > 0 {
-		if gone := int((from - o.base) * speaker.Channels); gone >= len(o.pcm) {
-			o.pcm = o.pcm[:0]
-		} else {
-			o.pcm = o.pcm[gone:]
-		}
-	}
 	if from > o.base {
+		o.pcm.drop(int(min(from-o.base, uint64(o.pcm.len()))) * speaker.Channels)
 		o.base = from
 	}
 
@@ -311,17 +318,22 @@ func (o *out) Render(from uint64, buf []int16) {
 		return
 	}
 	o.correct(from)
-	n := min(len(buf), len(o.pcm))
+	n := min(len(buf), o.pcm.len())
+	n -= n % speaker.Channels
+	i := 0
+	o.pcm.span(0, n, func(b []int16) { i += copy(buf[i:], b) })
+	buf = buf[:n]
 	if o.gain == o.target {
-		gain := o.gain * o.level
-		for i := range n {
-			buf[i] = scale(o.pcm[i], gain)
+		if gain := o.gain * o.level; gain != 1 {
+			for i, v := range buf {
+				buf[i] = scale(v, gain)
+			}
 		}
 		return
 	}
 	// A duck or its release under way: a step toward the target each frame, both channels alike.
 	const step = 1.0 / duckFrames
-	for f := 0; f+speaker.Channels <= n; f += speaker.Channels {
+	for f := 0; f < n; f += speaker.Channels {
 		if o.gain < o.target {
 			o.gain = min(o.gain+step, o.target)
 		} else {
@@ -329,14 +341,14 @@ func (o *out) Render(from uint64, buf []int16) {
 		}
 		gain := o.gain * o.level
 		for c := range speaker.Channels {
-			buf[f+c] = scale(o.pcm[f+c], gain)
+			buf[f+c] = scale(buf[f+c], gain)
 		}
 	}
 }
 
 // correct holds the room to the server clock. Wants mu, and pcm's head at from.
 func (o *out) correct(from uint64) {
-	if !o.anchored || len(o.pcm) < 2*speaker.Channels {
+	if !o.anchored || o.pcm.len() < 2*speaker.Channels {
 		return
 	}
 	now := o.now
@@ -368,12 +380,19 @@ func (o *out) correct(from uint64) {
 
 	// What the correction is actually looking at, once a second: off should sit near zero and stay
 	// there. Where it does not, these say whether the room, the anchor or the server clock is moving.
+	// At info once for each anchor and while off is past snapBand; the rest, most of a playing
+	// device's log, at debug.
 	if from >= o.nextReport {
 		o.nextReport = from + speaker.Rate
-		slog.Info("sendspin correction", "off_ms", int64(off)*1000/speaker.Rate,
+		level := slog.LevelDebug
+		if !o.told || off > snapBand || off < -snapBand {
+			level = slog.LevelInfo
+		}
+		o.told = true
+		slog.Log(context.Background(), level, "sendspin correction", "off_ms", int64(off)*1000/speaker.Rate,
 			"drift_ms", int64(o.drift)*1000/speaker.Rate, "from", from, "want", want,
 			"anchor_frame", o.frame, "corrected", o.corrected, "tail_ms", tail*1000/speaker.Rate,
-			"queued_ms", len(o.pcm)/speaker.Channels*1000/speaker.Rate)
+			"queued_ms", o.pcm.len()/speaker.Channels*1000/speaker.Rate)
 	}
 
 	// Re-anchor rather than snap: the next chunk lays one against the clock the server is using now.
@@ -387,14 +406,14 @@ func (o *out) correct(from uint64) {
 	switch {
 	case o.drift > snapBand:
 		n := int(o.drift)
-		o.pcm = append(make([]int16, n*speaker.Channels), o.pcm...)
+		o.pcm.silence(n * speaker.Channels)
 		o.frame += uint64(n)
 		o.corrected += int64(n)
 		o.drift = 0
 		slog.Info("sendspin snapped later", "ms", n*1000/speaker.Rate)
 	case o.drift < -snapBand:
-		n := min(int(-o.drift), len(o.pcm)/speaker.Channels-1)
-		o.pcm = o.pcm[n*speaker.Channels:]
+		n := min(int(-o.drift), o.pcm.len()/speaker.Channels-1)
+		o.pcm.drop(n * speaker.Channels)
 		o.frame -= uint64(n)
 		o.corrected -= int64(n)
 		o.drift = 0
@@ -402,14 +421,13 @@ func (o *out) correct(from uint64) {
 	case o.drift > driftBand:
 		// Early: say the first frame twice, and move the anchor with it so what arrives next lands in
 		// step with what is already queued.
-		o.pcm = append(o.pcm, o.pcm[:speaker.Channels]...)
-		copy(o.pcm[speaker.Channels:], o.pcm[:len(o.pcm)-speaker.Channels])
+		o.pcm.repeat()
 		o.frame++
 		o.drift--
 		o.corrected++
 	case o.drift < -driftBand:
 		// Late: skip the first frame.
-		o.pcm = o.pcm[speaker.Channels:]
+		o.pcm.drop(speaker.Channels)
 		o.frame--
 		o.drift++
 		o.corrected--
@@ -426,15 +444,14 @@ func (o *out) setDelay(ms int) {
 	defer o.mu.Unlock()
 	d := n - o.delay
 	o.delay = n
-	if d == 0 || len(o.pcm) == 0 {
+	if d == 0 || o.pcm.len() == 0 {
 		return
 	}
 	if d > 0 {
-		o.pcm = append(make([]int16, int(d)*speaker.Channels), o.pcm...)
+		o.pcm.silence(int(d) * speaker.Channels)
 		return
 	}
-	drop := min(int(-d), len(o.pcm)/speaker.Channels)
-	o.pcm = o.pcm[drop*speaker.Channels:]
+	o.pcm.drop(int(-d) * speaker.Channels)
 }
 
 // position is the next frame to go to the card and how long until it is heard: the card's word for
@@ -470,7 +487,7 @@ func (o *out) flush() {
 
 // reset wants mu.
 func (o *out) reset() {
-	o.pcm = o.pcm[:0]
+	o.pcm.clear()
 	o.base = 0
 	o.anchored = false
 	o.drift = 0
@@ -481,7 +498,7 @@ func (o *out) misses() (late, dropped int64) { return o.late.Load(), o.dropped.L
 func (o *out) queuedMs() int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return len(o.pcm) / speaker.Channels * 1000 / speaker.Rate
+	return o.pcm.len() / speaker.Channels * 1000 / speaker.Rate
 }
 
 // setVolume and setMuted go through the device's own player rather than the speaker underneath it: it

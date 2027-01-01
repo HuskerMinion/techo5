@@ -64,8 +64,8 @@ The setup page (`echod/internal/feature/setup/`) should be the one place where e
 
 | Setting | Where it lives today | Setup page tab | Status |
 | --- | --- | --- | --- |
-| Bass and treble | Screen (Sound & Voice -> Bass, Treble); Home Assistant (`bass`, `treble`) | Sound | To do |
-| Speaker EQ | Home Assistant (`speaker_eq`) | Sound | To do |
+| Bass and treble | Screen (Sound & Voice -> Bass, Treble); Home Assistant (`bass`, `treble`) | Sound | Done |
+| Speaker EQ | Home Assistant (`speaker_eq`) | Sound | Done |
 | Home Assistant sounds | Screen (Sound & Voice -> Home Assistant sounds); Home Assistant (`home_assistant_sounds`) | Sound | To do |
 | Clearer speech | Home Assistant (`clearer_speech`) | Sound | To do |
 | Media duck level and duck on near miss | Home Assistant (`media_duck_level`, `duck_on_near_miss`) | Sound | To do |
@@ -77,7 +77,7 @@ The setup page (`echod/internal/feature/setup/`) should be the one place where e
 
 | Setting | Where it lives today | Setup page tab | Status |
 | --- | --- | --- | --- |
-| Microphone mute and mute LED brightness | Screen (Sound & Voice -> Microphone); Home Assistant (microphone mute switch, `mute_led_brightness`) | Voice | To do |
+| Microphone mute and mute LED brightness | Screen (Sound & Voice -> Microphone); Home Assistant (microphone mute switch; `mute_led_brightness`, on the Echo Dot and the Echo 2nd gen) | Voice | To do |
 | Second wake word slot and its follow-up/reply settings | Home Assistant (`wake_word_2`, `wake_threshold_2`, `follow_up_2`, `follow_ups_2`, `follow_up_tone_2`, `wake_tone_2`, `wake_effect_2`, `thinking_effect_2`, `replying_effect_2`, `reply_delivery_2`, `reply_buffer_2`, `max_think_2`, `max_listen_2`) | Voice | To do |
 | First wake word thresholds, tones, effects, and reply delivery tuning | Screen (Sound & Voice -> Wake word threshold, Wake word threshold while playing, Wake sound); Home Assistant (`wake_threshold_1`, `confirm_threshold`, `wake_tone_1`, `follow_up_tone_1`, `wake_effect_1`, `thinking_effect_1`, `replying_effect_1`, `reply_delivery_1`, `reply_buffer_1`, `max_think_1`, `max_listen_1`) | Voice | To do |
 | Speaking voice (Assist pipeline voice) | Screen (Sound & Voice -> Speaking voice); Home Assistant (Assist pipeline) | Voice | To do |

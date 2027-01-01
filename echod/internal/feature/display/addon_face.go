@@ -94,9 +94,10 @@ var addonFaceHost = func() faceHost {
 // whether each face asks for the device's small time overlay. Rebuilt whenever installed add-ons
 // change, and read lock-free on the draw path.
 type addonFaceTable struct {
-	all      []clockStyleChoice
-	showTime map[string]bool
-	names    map[string]string
+	all       []clockStyleChoice
+	showTime  map[string]bool
+	ownTimers map[string]bool
+	names     map[string]string
 }
 
 // addonFacesNow is the table in force; nil until refreshed with at least one add-on face.
@@ -145,9 +146,10 @@ func refreshAddonFaces() {
 	defer faceRefreshMu.Unlock()
 	list := h.FaceAddons()
 	t := &addonFaceTable{
-		all:      append(make([]clockStyleChoice, 0, len(clockStyles)+len(list)), clockStyles...),
-		showTime: map[string]bool{},
-		names:    map[string]string{},
+		all:       append(make([]clockStyleChoice, 0, len(clockStyles)+len(list)), clockStyles...),
+		showTime:  map[string]bool{},
+		ownTimers: map[string]bool{},
+		names:     map[string]string{},
 	}
 	taken := make(map[string]bool, len(t.all)+len(list))
 	for _, c := range t.all {
@@ -167,6 +169,7 @@ func refreshAddonFaces() {
 		taken[c.label] = true
 		t.all = append(t.all, c)
 		t.showTime[a.ID] = a.ShowTime
+		t.ownTimers[a.ID] = a.OwnTimers
 		t.names[a.ID] = a.Name
 	}
 	reset := false

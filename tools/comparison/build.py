@@ -32,6 +32,11 @@ def text(s):
     return s.replace("|", "\\|")
 
 
+def linked(p):
+    """A project's name, linked to its main GitHub repo: the first one in its list."""
+    return f"[{p['name']}]({p['repos'][0][1]})"
+
+
 def checked_words(iso):
     import datetime
     d = datetime.date.fromisoformat(iso)
@@ -75,7 +80,7 @@ Projects are in alphabetical order.
 """)
     o.append("## The projects\n")
     for p in P:
-        o.append(f"**{p['name']}**\n")
+        o.append(f"**{linked(p)}**\n")
         for r in facts:
             a, n, u = C[p["key"]][r["id"]]
             t = a + (f" ({n})" if n else "")
@@ -85,10 +90,15 @@ Projects are in alphabetical order.
     o.append("✅ supported &nbsp; 🔧 after putting another OS on it first &nbsp; 🚧 in progress &nbsp; "
              "❌ the project says it isn't &nbsp; ❔ not found &nbsp; † see the notes. Each symbol links to its source.\n")
     DV, DC = d["devices"]["list"], d["devices"]["cells"]
-    o.append("| Device | " + " | ".join(p["name"] for p in P) + " |")
+    o.append("| Device | " + " | ".join(linked(p) for p in P) + " |")
     o.append("|---" + "|:---:" * len(P) + "|")
     dnotes = []
+    group = None
+    names = {g["id"]: g["name"] for g in d["devices"]["groups"]}
     for dv in DV:
+        if dv["group"] != group:
+            group = dv["group"]
+            o.append(f"| **{names[group]}** |" + "  |" * len(P))
         row = []
         for p in P:
             st_, n, u = DC[p["key"]].get(dv["id"], ["unknown", "", ""])
@@ -109,7 +119,7 @@ Projects are in alphabetical order.
     o.append("✅ yes &nbsp; 🟡 partly &nbsp; ❌ no (the project says so) &nbsp; ❔ not found &nbsp; "
              "🚧 in progress (not in a release yet) &nbsp; — doesn't apply &nbsp; † see the notes after the table. "
              "Each symbol links to its source.\n")
-    o.append(f"| **{first}** | " + " | ".join(p["name"] for p in P) + " |")
+    o.append(f"| **{first}** | " + " | ".join(linked(p) for p in P) + " |")
     o.append("|---" + "|:---:" * len(P) + "|")
     notes = []
     for s in d["sections"]:

@@ -106,8 +106,10 @@ func hwCodec(name string) int {
 var hwStartWithin = 20 * time.Second
 
 // stuckGrace is how long a stopped session's decoder may keep a call of the helper busy before the helper
-// is killed.
-var stuckGrace = 2 * time.Second
+// is killed, as a time.Duration. Atomic for the tests: a watch can outlive the test that set it.
+var stuckGrace atomic.Int64
+
+func init() { stuckGrace.Store(int64(2 * time.Second)) }
 
 // hwRun is one stream on the hardware decoder.
 type hwRun struct {
@@ -464,7 +466,7 @@ func (r *hwRun) watchStuck(finished <-chan struct{}) {
 	}
 	select {
 	case <-finished:
-	case <-time.After(stuckGrace):
+	case <-time.After(time.Duration(stuckGrace.Load())):
 		if a, ok := r.getST().(interface{ Abort(error) }); ok {
 			a.Abort(errors.New("the video was stopped with the decoder stuck"))
 		}

@@ -14,47 +14,12 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/input"
 )
 
-// On the 2nd gen the button has always acted by the time the press is heard; on the 1st gen only a
-// press that releases the latch has, and one with the microphones live is the daemon's to act on.
-func TestHardwareActs(t *testing.T) {
-	was := layout.Board
-	t.Cleanup(func() { layout.Board = was })
-
-	layout.Board = "cronos"
-	if !(platform{}).HardwareActs(false) || !(platform{}).HardwareActs(true) {
-		t.Error("2nd gen: the button toggles the latch itself, both ways")
-	}
-	layout.Board = "checkers"
-	if (platform{}).HardwareActs(false) {
-		t.Error("1st gen, microphones live: the press must be acted on, or it never mutes")
-	}
-	if !(platform{}).HardwareActs(true) {
-		t.Error("1st gen, muted: the button has released the latch; acting would mute again")
-	}
-}
-
 // onBoard has the test run as board, and puts the board back afterwards.
 func onBoard(t *testing.T, board string) {
 	t.Helper()
 	was := layout.Board
 	t.Cleanup(func() { layout.Board = was })
 	layout.Board = board
-}
-
-// Seeding does nothing where the hardware alone holds the microphones (the 1st gen Show 5, the Show 8).
-// It matters that this stays a no-op: unmuting there writes the latch and never touches this flag, so a
-// Show that seeded it true would keep handing on silence after the owner unmuted, with the hardware
-// saying the microphones are live.
-func TestSeedingDoesNothingOnABoardWhoseHardwareCuts(t *testing.T) {
-	defer func(cut bool) { softwareCut.Store(cut) }(softwareCut.Load())
-	for _, board := range []string{"checkers", "crown"} {
-		onBoard(t, board)
-		softwareCut.Store(false)
-		Seed(true)
-		if SoftwareCut() {
-			t.Errorf("%s seeded the software cut, which nothing there ever clears", board)
-		}
-	}
 }
 
 // fakeMute is a board's mute of its own.
@@ -83,18 +48,6 @@ func TestABoardMuteComesFirst(t *testing.T) {
 	seedSoftwareCut(true)
 	if !softwareCut.Load() {
 		t.Error("the software mute was not seeded with the saved state")
-	}
-}
-
-// With no board mute nothing is seeded on a Show whose hardware alone holds the microphones.
-func TestNoBoardMuteSeedsNothing(t *testing.T) {
-	defer func(m Mute, cut bool) { boardMute = m; softwareCut.Store(cut) }(boardMute, softwareCut.Load())
-	onBoard(t, "checkers")
-	boardMute = nil
-	softwareCut.Store(false)
-	seedSoftwareCut(true)
-	if softwareCut.Load() {
-		t.Error("a Show's software cut was seeded")
 	}
 }
 
@@ -241,8 +194,8 @@ func TestCronosSoftLatchShape(t *testing.T) {
 	}
 }
 
-// platformMute gives the 2nd gen Show 5 the software mute over its latch, whichever kernel it runs, and
-// leaves the 1st gen Show 5 and the 1st gen Show 8 on the latch alone.
+// platformMute gives the 2nd gen Show 5 the software mute over its latch, whichever kernel it runs, the
+// 1st gen Show 5 and Show 8 theirs, and leaves the 2nd gen Show 8 on Amazon's kernel on the latch alone.
 func TestPlatformMuteByBoard(t *testing.T) {
 	defer func(m Mute, s string) { boardMute, state = m, s }(boardMute, state)
 	boardMute = nil
@@ -256,9 +209,13 @@ func TestPlatformMuteByBoard(t *testing.T) {
 	}
 	for _, board := range []string{"checkers", "crown"} {
 		onBoard(t, board)
-		if m, err := platformMute(); err != nil || m != (platform{}) {
-			t.Errorf("%s: platformMute() = %#v, %v; want the latch alone", board, m, err)
+		if m, err := platformMute(); err != nil || m != (gatingMute{}) {
+			t.Errorf("%s: platformMute() = %#v, %v; want the software mute beside the latch", board, m, err)
 		}
+	}
+	onBoard(t, "athena")
+	if m, err := platformMute(); err != nil || m != (platform{}) {
+		t.Errorf("athena with gpio-privacy: platformMute() = %#v, %v; want the latch alone", m, err)
 	}
 	onBoard(t, "cronos")
 	state = filepath.Join(t.TempDir(), "missing")

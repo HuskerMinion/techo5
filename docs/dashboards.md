@@ -18,6 +18,9 @@ knows. For drawn mode, build a dashboard for the screen out of those cards. Don'
 like a dashboard built for a browser. If you want your dashboard exactly as you made it, use
 Streamed.
 
+This isn't the DashCast integration in Home Assistant's Marketplace. That one is for Chromecast and
+Nest Hub. TECHO5's dashcast is its own program, and it streams dashboards to your Echo's screen.
+
 ## Quick start
 
 Three ways, each a few steps. If you're not sure, start with the first: it needs nothing installed.
@@ -197,10 +200,13 @@ Each device has its own settings, so the kitchen and a bedroom can show differen
     at a time, the last chip **More**), and **Done**. A preset is named in Home Assistant's words,
     and the one it is on is lit, or said after its mode on the line under its name when it is none
     of them, as a Wiser room's "Boost 42m" is. The tile says it too, in the mode's place: "21° ·
-    Boost 42m to 23°".
+    Boost 42m to 22.5°".
   - on the Spot, which has no room for a sheet, a tap on the left third of its tile sets it a step
     cooler, and on the right third a step warmer; the middle does nothing. A thermostat that is off
     or keeps a range has no one temperature to step.
+- **Tap a vacuum** whose card sets no tap of its own: on the Show (a long press too), for a sheet
+  with start or pause, return to dock, spot clean, locate, and its suction speeds when it has them. A
+  vacuum tile whose card sets a tap of its own keeps it and opens no sheet.
 - **Long press** (Show only; on the Spot a long press is the ring menu):
   - on a light that has whites or colors, for a sheet of them. The light follows your finger.
   - on a fan, for a sheet with an on/off switch, its speed (a slider, in the steps the fan takes), its
@@ -325,8 +331,9 @@ grayed out, and a line at the top says so.
 - While Music Assistant music plays on the device, the star on Now Playing and the music strip (and
   on the Echo Spot's music face) shows whether the track is one of Music Assistant's favorites, for
   the user the device's token belongs to, and is filled when it is. Tap an empty star to add the track
-  to the favorites, and a filled one to take it out. For other music, and for a player followed from
-  another room, the star saves what plays as before and fills in once saved.
+  to the favorites, and a filled one to take it out. For a station or stream this device plays, and
+  for a player followed from another room, the star saves what plays as before and fills in once
+  saved. Music another sender plays to the device has no star ([The star](radio.md#the-star)).
 
 **What it needs**
 
@@ -344,7 +351,7 @@ else. The music plays through Home Assistant, as the media sheet's favorites do.
 | Heading, Mushroom title | A heading |
 | Markdown | A card of text (formatting reduced to plain words) |
 | Mushroom template | A tile, with its templates rendered by Home Assistant |
-| Sensor, history graph, statistics graph, mini-graph-card, apexcharts-card | A graph of the recent history |
+| Sensor, history graph, statistics graph, mini-graph-card, apexcharts-card | A graph of the recent history. An apexcharts-card has one for each of its `series`, over its `graph_span` up to 48 hours, a series with an `offset` left out |
 | Gauge | A gauge, with its severity colors |
 | Picture entity (a camera), picture glance, picture | The picture; a camera updates every few seconds. A tap does what its `tap_action` says, such as opening a room's view. The only card of a view fills the screen, the whole picture shown, kept as sharp as the screen. A picture that won't load says so on its card and is tried again in 30 seconds, then less often; an image picked in Home Assistant's media browser (`media-source://`) is fetched through Home Assistant. An image follows its server's caching headers: `Cache-Control: no-store` or `no-cache` has it fetched again when the page next changes (every 2 seconds at most), `max-age` keeps it that long (up to 10 minutes), an `ETag` or `Last-Modified` is checked rather than fetched whole, and with none it is fetched every 10 minutes |
 | Picture elements | Its picture (`image` or `camera_image`) drawn whole, at its own shape; as the only card of a view it fills the screen. Each element is a tap where its `style` puts it, with `left` and `top` in % as the element's center, the way Home Assistant places it, and `width` and `height` in % when given. A `transform` replaces that centering, as in Home Assistant: `translate(x, y)`, `translateX(x)` and `translateY(y)` in % move it on their own axes, and a move in pixels counts as none. A tap does what the element's `tap_action` says; a service button runs its own `action` (or `service`) with its `data` and `target`. An icon shows its icon, in the style's `color` when it gives one; a state icon and a state label show their entity, the label's words on a see-through pill so they read on any picture; a service button shows its title. An image and a state badge are only their tap, the picture being what shows them. An element whose style makes it invisible (`opacity: 0`, a transparent `color` such as `transparent`, `#00000000` or `rgba(0, 0, 0, 0)`) is drawn as nothing and is still a tap; one with `display: none` or `visibility: hidden` is neither drawn nor a tap, as in Home Assistant. Conditional elements follow their conditions; custom elements, and ones placed in pixels or with `right` or `bottom` rather than `left` and `top`, are left out. A picture up to 4096 by 4096 is shown (a 16-bit PNG up to about 2900 by 2900); one larger, or one that won't load, says so, and its elements are still placed and tapped. It can have the [weather over its picture](#weather-over-a-picture) |
@@ -396,6 +403,26 @@ elements: []
 It shows the weather the device shows, from the same source. **Weather animation** turns it off with the
 rest. A storm is rain without lightning, and a clear or cloudy sky leaves the picture as it is. The weather
 stands still while something is over the picture, such as a light's card or the volume.
+
+### Fade to a new picture
+
+A picture card can fade from the old picture to the new one when its picture changes, as the photo slideshow
+does. Add `techo5_fade: true` to the card in its YAML:
+
+```yaml
+type: picture
+image: /local/photo-of-the-day.jpg
+techo5_fade: true
+```
+
+It works on Picture, Picture entity, Picture glance and Picture elements cards, and on pictures in a grid. The
+fade takes just under a second. It is off unless you add it.
+
+Live cameras never fade. A **Local File** camera does, since it shows a photo from Home Assistant's disk. The
+first picture on a page doesn't fade, nor one that is fetched again and is the same.
+
+The device looks at a camera every 5 seconds. It looks for any other new picture when the image's server says
+to, or every ten minutes when it says nothing.
 
 ### Card colors
 
@@ -469,8 +496,9 @@ turns the scene on, as in Home Assistant.
 
 The page opens on the room whose heading is the name of the device's own area in Home Assistant
 (ignoring case, spaces and punctuation), or on the first room. When the dashboard is put away, it
-opens there again next time. The pill at the foot opens the ring menu, as a long press does. A
-dashboard without any section with a heading is drawn as cards.
+opens there again next time. The pill at the foot opens the ring menu, as a long press does. To hide it, turn off
+**Show menu button on the Rooms page**, on the device's **Configuration** card or the setup page's
+**Screen** tab. A dashboard without any section with a heading is drawn as cards.
 
 ```yaml
 type: sections

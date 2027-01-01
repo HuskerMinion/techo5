@@ -21,21 +21,18 @@ import (
 	"github.com/zserge/microwakeword/model"
 )
 
-// plan is the operator's cached plan, built on its first run, keyed by subgraph and operator: an init
-// subgraph's operators (opCallOnce) count from zero as the main graph's do.
+// plan is the operator's cached plan, built on its first run, indexed by subgraph and operator: an
+// init subgraph's operators (opCallOnce) count from zero as the main graph's do. build must return
+// a non-nil value; untyped nil is treated as a cache miss.
 func (interp *Interpreter) plan(build func() (any, error)) (any, error) {
-	key := interp.sgIdx<<16 | interp.opIdx
-	if p, ok := interp.plans[key]; ok {
+	if p := interp.plans[interp.sgIdx][interp.opIdx]; p != nil {
 		return p, nil
 	}
 	p, err := build()
 	if err != nil {
 		return nil, err
 	}
-	if interp.plans == nil {
-		interp.plans = make(map[int]any)
-	}
-	interp.plans[key] = p
+	interp.plans[interp.sgIdx][interp.opIdx] = p
 	return p, nil
 }
 
@@ -44,23 +41,6 @@ func optInt(op model.Operator, name string, def int) int {
 		return v.(int)
 	}
 	return def
-}
-
-// dot is the sum of x[i]*w[i]; w is at least as long as x.
-func dot(x, w []int32) int32 {
-	w = w[:len(x)]
-	var a0, a1, a2, a3 int32
-	i := 0
-	for ; i+4 <= len(x); i += 4 {
-		a0 += x[i] * w[i]
-		a1 += x[i+1] * w[i+1]
-		a2 += x[i+2] * w[i+2]
-		a3 += x[i+3] * w[i+3]
-	}
-	for ; i < len(x); i++ {
-		a0 += x[i] * w[i]
-	}
-	return a0 + a1 + a2 + a3
 }
 
 type convGeom struct {

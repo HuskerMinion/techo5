@@ -123,7 +123,9 @@ var (
 // a readable alscal.
 func jsa1214Calibration() (jsa1214Cal, bool) {
 	jsa1214Once.Do(func() {
-		if !layout.ShowMainline() {
+		// Not on crown: which of Amazon's calibrations (one point or two) each of its revisions uses is
+		// not known yet, so its sensor is read on the kernel's own scale.
+		if !layout.ShowMainline() || layout.CrownMainline() {
 			return
 		}
 		jsa1214Unit, jsa1214OK = parseJSA1214Cal(layout.Idme("alscal"), layout.Idme("productid2"))

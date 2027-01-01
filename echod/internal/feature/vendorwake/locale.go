@@ -4,6 +4,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/keywords"
 )
 
 // languageRegions maps bare ISO 639-1 language codes to Pryon keyword model locales in preference
@@ -112,12 +114,10 @@ func CandidateLocales(lang, region string) []string {
 //  2. The device's own region paired with lang's primary language, if present in available.
 //  3. The language's default and other known regional variants, in order, if present in available.
 //  4. Any other locale in available with the same primary language, in sorted order.
-//  5. Locale (en-US) when the unit carries no model for that language.
+//  5. Locale (en-US) when the unit carries no model for that language; on a unit that has models but not
+//     that one (a UK Echo Dot 4), another English one, else the first it has.
 func SelectLocale(lang, region string, available []string) string {
 	primary, explicitRegion, ok := parseLang(lang)
-	if !ok {
-		return Locale
-	}
 
 	availSet := make(map[string]bool, len(available))
 	var sortedAvail []string
@@ -130,6 +130,9 @@ func SelectLocale(lang, region string, available []string) string {
 		sortedAvail = append(sortedAvail, loc)
 	}
 	sort.Strings(sortedAvail)
+	if !ok {
+		return fallbackLocale(sortedAvail)
+	}
 
 	if explicitRegion != "" {
 		if cand := primary + "-" + explicitRegion; availSet[cand] {
@@ -151,7 +154,19 @@ func SelectLocale(lang, region string, available []string) string {
 			return cand
 		}
 	}
-	return Locale
+	return fallbackLocale(sortedAvail)
+}
+
+// fallbackLocale is the locale to run when none of available (sorted) is in the device's language: en-US
+// where it is there or nothing is known, else another English one, else the first.
+func fallbackLocale(available []string) string {
+	if len(available) == 0 {
+		return Locale
+	}
+	if l := keywords.English(available, func(l string) bool { return slices.Contains(available, l) }); l != "" {
+		return l
+	}
+	return available[0]
 }
 
 // PreferredLocale picks the best Pryon locale for lang and an optional two-letter device region,

@@ -6,7 +6,8 @@ later, and most of it is optional.
 
 Photos, weather, cameras, the screen and the settings lock are for devices with a screen: the Show
 and the Spot. On a Dot, steps 1, 5, 7, 10, 11 and 13 apply, and so does **Wi-Fi quiet hours**, under [Night](#night).
-An Echo Dot 4th gen with clock also has [its clock display](#the-clock-on-an-echo-dot-4th-gen-with-clock).
+The Echo Dots with a clock also have their clock display ([4th gen](#the-clock-on-an-echo-dot-4th-gen-with-clock),
+[5th gen](#the-clock-on-an-echo-dot-5th-gen-with-clock)).
 
 In the examples the device is named `office`. Use your own device's name: the actions are
 `esphome.<node>_...` and the entities `switch.<node>_...` and so on.
@@ -377,6 +378,10 @@ new list is ready. Otherwise the device reads the list again every hour. Larger 
 20,000 photos) are sampled uniformly across all configured sources so every part of the library
 shows up.
 
+For **The whole library** on an Immich server with more than 20,000 photos, Immich picks the photos at
+random, a new pick every hour. An album that large shows its newest 20,000. **On this day** asks Immich
+for these days in every earlier year, so it finds them all in both.
+
 ## 3. Weather
 
 With access set up (step 1), the clock shows Home Assistant's own forecast for your home with no
@@ -554,10 +559,12 @@ does not ring it.
 The Doorbell section then says whether the device is listening, and when the button was last
 pressed. **Play the chime** plays it once, to hear it without going to the door. The chime is a
 mechanical door chime's three tones, played twice, at the alarm volume or the volume the device is
-at, whichever is louder. During a call there is no chime and no camera: the call's page says
-"Someone's at the door" instead (a Dot stays silent). Each press also puts an
-`esphome.techo5_doorbell` event on Home Assistant's bus, with `camera` and `device`, for an
-automation that wants to know too.
+at, whichever is louder. To ring with a recording instead, upload one as **Doorbell** under
+[Sounds of your own](#sounds-of-your-own). A quiet recording is raised, up to three times, but one
+recorded near full level rings loudest; a few seconds is long enough, since quick presses overlap.
+During a call there is no chime and no camera: the call's page says "Someone's at the door" instead (a
+Dot stays silent). Each press also puts an `esphome.techo5_doorbell` event on Home Assistant's bus, with
+`camera` and `device`, for an automation that wants to know too.
 
 > **Good to know**
 >
@@ -599,12 +606,13 @@ for 15 minutes, so a guesser who keeps changing addresses is stopped too. A reco
 the last day is not kept out by that, only by wrong logins from its own address; one that shares an
 address with a guesser (behind the same router, say) is refused with it.
 
-The device has no video encoder, so the stream is a series of JPEGs (RTP/JPEG, over TCP only), not
-H.264. On a 2nd gen Show 8 whose kernel has the MT8183's JPEG encoder, that encoder makes them rather
-than the cores: the same 1056x784 pictures at up to 15 a second instead of 10, for about the CPU the
-cores took for fewer, and about 5 Mbit/s in a lit room (15 in a dark one). ffmpeg, and Frigate and
-go2rtc with it, read it; a recorder that wants H.264 has to re-encode it, which in Frigate is an
-ffmpeg output argument:
+The device has no video encoder, so the stream is a series of JPEGs (RTP/JPEG, over TCP only), not H.264.
+On a 2nd gen Show 8 whose kernel has the MT8183's JPEG encoder, that encoder makes them rather than the
+cores: the same 1056x784 pictures at up to 15 a second instead of 10, for about the CPU the cores took for
+fewer, and about 5 Mbit/s in a lit room (15 in a dark one). On a 1st gen Show 5 on Linux 6.18 the MT8163's
+encoder makes the stream's pictures, the camera pages' and Home Assistant's, at the sizes the cores made
+them, for less of the CPU. ffmpeg, and Frigate and go2rtc with it, read the stream; a recorder that wants
+H.264 has to re-encode it, which in Frigate is an ffmpeg output argument:
 
 ```yaml
 cameras:
@@ -650,7 +658,8 @@ HTTP.
 ## 5. Music
 
 - **Music Assistant.** Each device is a Sendspin player, on from the first boot. Music Assistant
-  finds it on the network with nothing to set up. Several devices can play in sync as a group.
+  finds it on the network with nothing to set up. To play music by voice through Home
+  Assistant, follow [the Music Assistant guide](music-assistant.md). Several devices can play in sync as a group.
   Read [what this trusts](getting-started.md#after-installing-every-device) first if your Wi-Fi has
   guests on it. **Music Assistant player** under Settings → Sound turns it off.
   **Playback delay** (Settings → Sound, Home Assistant's **Sendspin delay**, and the setup page's
@@ -698,9 +707,11 @@ HTTP.
   and the song stays on the screen while it is paused, until half an hour after the iPhone lets go of
   the device (it does a few seconds after a pause); a pause or a play on the phone shows on the device
   too, and Stop pauses the phone as well. AirPlay 2 gives the device no way back to the phone: next and
-  previous on the device do nothing, and a pause on the device stops the stream there while the phone
-  keeps playing until it is paused too. The phone's volume still reaches the device. The same goes for
-  Spotify Connect, and for an AirPlay app that gives the device no way back to it. Anyone on the
+  previous on the device do nothing, and a pause on the device pauses only that device. The phone and the
+  other speakers play on, and play on the device joins them again where they are. Pausing and playing on
+  the phone brings it back too. The phone's volume still reaches the device. An AirPlay app that gives the
+  device no way back to it works the same way. With Spotify Connect, a pause on the device stops the
+  stream there while the phone keeps playing until it is paused too. Anyone on the
   same network can play to the device while one is on, as with any AirPlay or Spotify speaker, and
   Spotify Connect keeps the login a phone hands it until it is turned off.
 
@@ -827,6 +838,11 @@ HTTP.
   `duration` stays the stream's own length (here the 44 minutes left of a 1:37:00 film), as do the
   positions the renderer reports; `start` is `H:MM:SS`, and a seek the screen asks for is in the
   whole film's time (`seek:3300:8` for 0:55:00).
+- **Pair a phone with an Echo Pop.** Hold **Mute + Volume Up** together for three seconds.
+  Release when the light pulses blue and select the Pop in your phone’s Bluetooth settings.
+  This works without Wi-Fi or Home Assistant. Nearby phones can pair for two minutes.
+  Repeat the hold to close pairing early. With Wi-Fi, you can also use **Sound → Bluetooth →
+  Pair a phone** on the setup page. Holding Mute alone for five seconds still starts Improv Wi-Fi setup.
 - **A phone over Bluetooth.** On the Show, the Spot and the Dot, the **Bluetooth phone**
   switch, in Home Assistant, lets a phone play to the device as to any Bluetooth speaker. For two
   minutes the device can be found and paired with, with no scan for speakers, and a phone connects
@@ -842,7 +858,7 @@ HTTP.
   the Dot is connected to a Bluetooth speaker. Tried on a Dot, a Show and a Spot.
   **Turn the Bluetooth proxy off** on a device a phone plays to: the proxy keeps scanning on the same
   radio, and the phone's sound stutters or drops while it does (#105).
-- **Bluetooth proxy connections.** On the Show, the Spot and the Echo Dot 5th gen, the **Bluetooth proxy connections**
+- **Bluetooth proxy connections.** On the Show, the Spot, the Echo Dot 2nd and 5th gen and the Echo 2nd gen, the **Bluetooth proxy connections**
   switch in Home Assistant, off by default, lets Home Assistant connect to BLE devices through the
   device, up to three at a time, the way an ESP32 proxy does: an integration that controls a device (a
   humidifier, a lock, a light) can reach it, not only read what it advertises. It works only while the
@@ -858,8 +874,9 @@ HTTP.
   Scanning pauses for the second or two a connection takes. Devices that authenticate in their own protocol work. Tried on
   a Spot with a Boneco H400 through the Boneco integration; the Show has not made an LE connection yet.
   Tried on an Echo Dot 5th gen with a Xiaomi Flower Care plant sensor, whose battery Home Assistant
-  reads over a connection; the scan goes on during and after it, and Wi-Fi was unaffected. The older
-  Dots scan only, with no switch. Pairing through the Dot 5th gen was tried with a Philips Hue
+  reads over a connection; the scan goes on during and after it, and Wi-Fi was unaffected. The Echo Dot
+  3rd gen scans only, with no switch. The Echo 2nd gen and the Echo Dot 2nd gen make connections but do not offer pairing.
+  Tried on an Echo Dot 2nd gen with an Oclean X toothbrush. Pairing through the Dot 5th gen was tried with a Philips Hue
   Bluetooth bulb through the Philips Hue BLE integration.
 - **Bluetooth, the rest of it.** A phone playing to the device has one volume, the device's: its
   volume slider moves the device's volume, and the device's buttons and Home Assistant move the
@@ -908,7 +925,8 @@ HTTP.
   classic Bluetooth only, so none of them uses LE pairing. The Bluetooth proxy's pairing of other
   devices at Home Assistant's request is separate and not affected. Changing it turns Bluetooth off and on again: whatever is connected drops for a moment and
   may need connecting again. It is this device's own, never shared with the other devices or carried
-  by a settings file. The 2nd gen Show 8 on TECHO5's own kernel has it off already, and no switch.
+  by a settings file. The 2nd gen Show 8 on TECHO5's own kernel and the Lenovo Smart Clock
+  have it off already, and no switch.
 - **Radio.** The Radio drawer and its favorites are set with
   [the radio actions](actions.md#wire-up-the-radio-page). While a station plays, the **Radio station**,
   **Radio artist** and **Radio title** sensors say what's on (the artist and title when the station's
@@ -940,7 +958,9 @@ HTTP.
   and logbook like any sensor's.
 - **Now playing follows** (also the **Now Playing follows** select in Home Assistant): other Home
   Assistant media players, a Sonos in the same room for example. Tick as many as you like on the
-  screen; the select in Home Assistant picks one and shows the first one ticked. While this device
+  screen; the select in Home Assistant picks one and shows the first one ticked. A player added to
+  Home Assistant is on the screen's list within the hour, and in the select once the device next
+  connects to Home Assistant. While this device
   plays nothing of its own, Now Playing shows a followed player's song and cover, and its buttons
   control it. With several playing, it shows the one that started last, and when that one stops,
   another that is still playing. **Done** puts it away until the next song without stopping it (over
@@ -979,11 +999,16 @@ HTTP.
   **Speaker gain** for louder replies without the bass distorting.
 - **Bass and treble** (Settings → Sound, or **Bass** and **Treble** in Home Assistant): -6 to +6 dB
   each. They change the speaker's own tuning, so they need **Speaker EQ** on, a switch in Home
-  Assistant that is on unless you turn it off.
+  Assistant that is on unless you turn it off. The Lenovo Smart Clock, Smart Clock Essential and Smart
+  Display 7 have no such tuning: there the two work by themselves, whatever **Speaker EQ** says, and a boost
+  is held under the loudest the speaker plays without one. The Smart Clock Essential doesn't show
+  **Speaker EQ** or **Clearer speech**, as its own EQ is always on. The Echo Pop, the Echo Input, the ThinkSmart View, the Skylight
+  and the Panel don't have them yet, and don't show them.
 - **LED ring** (Echo Dot 2nd, 3rd and 5th generation and Echo 2nd generation): a light in Home Assistant,
   under the device's configuration. Assist leaves it alone unless you expose it (**Settings → Voice
   assistants → Expose**), so "lights on" in its room doesn't light the ring too. A Home Assistant that
-  already had it exposed keeps it that way until you change it there.
+  already had it exposed keeps it that way until you change it there. Its brightness also turns down the
+  effects that have colors of their own, such as **Rainbow** and **Fireplace**.
 - **Timer countdown color** and **Ringing color** (every device with a light ring, in Home Assistant): the
   color and brightness of a running timer, and of anything that rings: timers, alarms and critical
   notifications. **Ringing color** also has the effect, **Pulse** unless you choose another. The ring shows a
@@ -1308,7 +1333,7 @@ other Shows don't have the switches.
   [Video](video.md).
 - **Screen language** (Settings → General): the language of the screen. German, Catalan, Dutch, French, Galician,
   Italian, Japanese, Polish, Romanian, Spanish, Turkish and Valencian translate the whole screen, settings included (Dutch
-  almost all of it). Portuguese and Russian write the clock's day and date, the forecast's days, the weather's
+  almost all of it). Portuguese, Russian and Lithuanian write the clock's day and date, the forecast's days, the weather's
   words and the alarm after the date; the rest stays in English, as with *Match all* or *English*.
   Untranslated messages fall back to English ([how far each language is](translating.md)). The setup
   page follows it too. It also picks which words the screen listens for. It
@@ -1366,8 +1391,8 @@ other Shows don't have the switches.
   microphones are muted, a red **Microphone off** pill sits at the top of a Show's screen and
   **MICROPHONE OFF** sits over the Spot's clock. Turn the switch off to leave that to the red light on a
   Show's mute button or to the Spot's red mute ring, which says it already; a lost Wi-Fi or Home
-  Assistant is still shown. The night clock never shows the pill either way. On the 2nd gen Show 5 and
-  on the 2nd gen Show 8 on TECHO5's kernel, a mute from Home Assistant or the screen doesn't light the
+  Assistant is still shown. The night clock never shows the pill either way. On the Show 5, the
+  1st gen Show 8 and the 2nd gen Show 8 on TECHO5's kernel, a mute from Home Assistant or the screen doesn't light the
   red light, so the pill always shows for it ([The microphone mute](install.md#the-microphone-mute)).
   The Panel app has no mute light, so it always shows it and doesn't have the switch.
 - **Camera dot** (Spot, in Home Assistant): **Whenever the camera runs** (the default) lights the green
@@ -1656,6 +1681,10 @@ Under Settings → **Sound**, or on the device's Assist satellite in Home Assist
   Assistant) run on openWakeWord, which takes about seven times the processor time: around three
   quarters of a core on an Echo Dot, Echo 2nd gen or Spot, against about a tenth. They work, with less
   headroom for everything else, so on those devices pick one of the first four if any of them suits.
+  Does **Hey Jarvis** miss a high voice? See
+  [Hey Jarvis and high voices](#hey-jarvis-and-high-voices).
+  Small children the device rarely hears? Try [Alexa with Amazon's own engine](#alexa-with-amazons-own-engine).
+  It fixed that for one family's 5-year-old ([#1471](https://github.com/HuskerMinion/techo5/issues/1471)).
 - **Wake word threshold** (0.5 to 0.99): the score the wake word has to reach. Higher wakes by
   mistake less often; lower hears you more easily. If it wakes by mistake, raise it a step at a time
   (0.90, 0.93, 0.95) and watch **Last wake score** on the device in Home Assistant: a false wake that
@@ -1679,7 +1708,10 @@ Under Settings → **Sound**, or on the device's Assist satellite in Home Assist
   Assistant, on the Dot: what the ring shows while the device listens, waits on an answer and
   replies. An automation can show another for the step a request is in, without changing these, with
   [`voice_effect`](actions.md#show-an-effect-on-the-ring-during-a-request).
-- **Quiet hours** and **Do not disturb**.
+- **Quiet hours** and **Do not disturb**. Pick one of the listed quiet hours, or **Custom** for your own start
+  and end: on the screen, on the setup page (Sound), or with **Quiet hours start** and **Quiet hours end** in
+  Home Assistant, to the quarter hour. On a Dot, use the setup page or Home Assistant. Setting a start or an
+  end turns quiet hours on; **Off** turns them off.
 
 **End of speech pause** (0.6 to 2 seconds, 0.6 by default; the device's microphone settings in Home
 Assistant, beside **End of speech on the device**) is how long you have to stay quiet before the
@@ -1712,6 +1744,7 @@ timers keep their own **Ring volume**. The Spotify app's volume slider moves dow
 night volume turns it down, and during quiet hours it cannot turn the device up past the night volume.
 The Music Assistant volume slider cannot turn the device up past the night volume during quiet hours
 either, but it does not move when night volume turns the device down.
+A DLNA app cannot turn the device up past the night volume during quiet hours either.
 
 ### Voice volume and call volume
 
@@ -1745,7 +1778,8 @@ result, so a change here changes all of them.
   microphones' converters. Turning it up makes everything louder, the room as much as you, so it buys
   level, not a cleaner signal, and it leaves less room before a loud voice up close clips. Leveling
   (below) already brings speech up, so raise the gain only if the device misses you from across the
-  room with leveling on.
+  room with leveling on. The Smart Clock Essential's converter has no gain to set: there it is done in
+  software, with the same effect.
 - **Microphone mixing**: how the microphones are combined into the one channel everything hears. **Center mic** and **All
   microphones** are always offered. **Delay and sum** is too on the Show 8s, the Spot, the Echo Dot 2nd and 3rd
   gen, the Echo 2nd gen and the Echo Input, but not on the Show 5, which has two microphones; the Echo Dot 4th
@@ -1844,6 +1878,10 @@ To retry manually, change **Microphone ASP selected** to Built-in, then back to 
 
 See [External microphone ASP](external-asp.md) for the helper interface, requirements and limitations.
 
+On a device whose audio DSP does this work, the helper takes over the microphones instead, and there is a
+gap of a few seconds when it starts or stops. See
+[Capture providers](external-asp.md#capture-providers).
+
 ### The Echo Dot 5th gen's microphones
 
 The Echo Dot 5th gen has three microphones in an L, 22.5 mm a side, under the top. Their places were
@@ -1860,11 +1898,25 @@ own music at 0 to 65% volume, it caught 79, against 60 for Center mic. A meter a
 about the same, with or without music. It costs about a fifth of one core more than Center mic. If
 the wake word is harder to catch with it in your room, choose **Center mic**.
 
+On the Echo Dot 5th gen the beam is for the wake word. What you say after it comes from the center
+microphone, which makes a request over music easier to understand. In 24 requests on one Dot, with music
+playing, 15% of the words came out wrong, against 28% from the beam. It uses a little more of the
+processor while something plays. To use one microphone for both, choose **Center mic**. The Echo Dot 4th
+gen uses the beam for both.
+
 **Toward Talker** is a ring effect: a blue ring with a cyan arc pointing at whoever is talking, which
 eases round as they move. Choose it as a **Wake word effect** (or Thinking or Replying effect) in Home
 Assistant, as with any other effect. It points over music too, since the direction is found with the
-device's own speaker taken out. Where the device cannot tell, it glows evenly. On a ring set to another
+device's own speaker taken out. Where the device cannot tell, it glows evenly. The Echo Pop never can, so
+there it always does. On a ring set to another
 color, the ring and the arc follow that color.
+
+**Reactor** plays a whole request as one light. A spark runs from the front round both sides and closes
+at the back, the ring breathes while it listens and brightens as you talk, two arcs turn against each
+other while it thinks, the words of the reply roll round from the front as they are heard, and at the end
+the ring goes out one light after another. Choose it as the **Wake word effect** and leave Thinking and
+Replying on **Default**; chosen as one of those, it plays that part. It follows the reply itself, not the
+volume, and takes the ring's color. On a Bluetooth speaker it can run a little ahead of the sound.
 
 **Send wake word direction** (a switch under the device's microphone settings in Home Assistant, off
 by default) fills **Wake word direction**: where the wake word that opened the last request came from,
@@ -1887,7 +1939,10 @@ for a local assistant and the other for a cloud one, or one for each person in t
 
 On the device's page in Home Assistant, the Assist satellite has an **Assistant** and a **Wake word**
 for each of the two. Pick the first pair, then the second. A wake word left empty is off. The screen
-and the setup page choose the first wake word; the second is chosen in Home Assistant.
+and the setup page choose the first wake word; the second is chosen in Home Assistant. If you choose
+the second one's word on the screen or the setup page, the two words change places; the settings
+below stay with the place. If the second calls a contact, or is
+answered by realtime voice or an add-on, the first word is dropped instead.
 
 Each wake word's own settings are on a sub-device of its own in Home Assistant, **<name> assistant
 1** and **<name> assistant 2**:
@@ -2006,7 +2061,19 @@ address, since your voice goes through it. A settings file never chooses a wake 
 voice, and one that moves it to another provider or relay leaves every wake word off it. A file saved
 before realtime voice existed leaves the device's realtime voice as it is.
 
-Each wake word turn opens a session of its own, so the model does not remember an earlier turn. With
+Each wake word turn opens a session of its own. For five minutes after an answer, the next one is told
+the last few exchanges first, so "switch it off again" finds a model that knows what "it" is: what the
+provider wrote down as heard, which tools the model called and with what, and what it answered, never
+what a tool answered, only whether it failed or was still running. Of a turn that looked something up
+outside the house (the web, a calendar, a to-do list, a script, an add-on) only your words and the calls
+up to the lookup are told, not the answer, and nothing of a follow-up after it, so nothing read there
+reaches a later turn. This is stricter than the assistant, which keeps such an answer: "and the day
+after?" with a new wake word after a weather report finds a model that knows your question but not the
+report. It is kept in the device's memory only, and telling it logs only how many exchanges, not their
+words. The stop word lets go of it, also when nothing is playing, and so do the action button when it
+stops something (with nothing to stop it asks a question, which is told them) and a restart; after a
+change of provider, key, relay, model, voice, Home Assistant token or house tools it is not told again.
+It goes to the provider as a few lines of text, billed as input. With
 **Follow-up time** set for the wake word (see **Listening after an answer**), the device listens again
 after a realtime answer, with the follow-up tone, and keeps the same session open through the
 follow-up, so the model has the conversation; **Follow-ups in a row** limits how many. At 0 seconds it
@@ -2024,6 +2091,11 @@ Puck. If the provider refuses the model you named, because it has been retired o
 own model answers instead, which may cost more; the log says which one was refused and which one answered.
 The next turn tries yours again.
 
+What is in **Anything the assistant should know**, under **Voice assistant**, is added to the device's
+own instructions and sent at the start of every session, whichever way **Answered by** is set, so its
+length is billed with each one: see [Voice without Home Assistant](#voice-without-home-assistant),
+step 6.
+
 To do things in the house, add Home Assistant's **Model Context Protocol Server** integration, make a
 Home Assistant user of its own for it with no administrator rights, and give a long-lived token of that
 user in **Home Assistant token for its MCP server**: the model then has the tools Assist has, for the
@@ -2032,6 +2104,41 @@ another Home Assistant's address, the token is cleared. Leaving Home Assistant c
 the volume). Either way the same rule as for the device's own assistant holds: once a turn has read
 the web, a calendar or anything else from outside, nothing that changes anything runs in it, and none
 of the provider's own tools (its web search, code, files) are ever turned on.
+
+Of a tool's description in Home Assistant, the first 1,024 bytes go to the model and the rest is cut, so
+the model never sees it: put first what the tool does and when to use it. A character with an accent or
+an umlaut is two bytes or more, so in most languages that is fewer than 1,024 characters. A tool is
+left out altogether when Home Assistant lists more than 128 (the first 128 are taken), when its name is
+not a tool's name (letters without accents, digits, `_`, `.` and `-`, at most 64), when its parameters
+are more than 4,096 bytes as JSON, or when it has the name of one of the device's own. The log says so.
+A warning names each tool whose description is cut, with how many bytes it has, and the tools left out
+for their number or their names, when the tools are first listed and again whenever Home Assistant's
+list has changed, not at every wake word; a tool left out for its parameters or for a name that is
+taken is named at each wake word. Nothing of a description's words is logged.
+
+Of Home Assistant's tools, only its own intents (turning a light on, setting the volume), the two
+that read the house's state and the time, and the one that has a voice assistant announce something
+count as not reading from outside. Every other tool counts as if it had: a script, a sentence of your
+own, another integration's tool. After one of them nothing else that changes anything runs until the
+next wake word, follow-ups included, so a house whose Assist tools are scripts can do one thing per
+wake word. **House tools** changes that for the tools you name, one a line, as Home Assistant's MCP
+server lists them (`script__movie_night` for the script `script.movie_night` from Home Assistant
+2026.12 on; the log names each tool as it is called): a tool on the list counts as acting in the
+house only, so several can run in one turn and in its follow-ups.
+**List a tool only if nothing it answers with was written by someone outside your home.** What a tool
+answers goes to the model, and words from mail, a feed, a calendar, a media title, a shopping list
+someone else can write to or the web can carry instructions aimed at it; with the tool on the list,
+the model could then go on to act in your house. A script that starts a scene and answers nothing is
+the kind to list. The list is for tools that do something: after one of them the model's answer is
+taken as an action's, so a sentence that only says again how it began before the call is left out,
+which a listed tool that looks something up may lose a short answer to.
+A name with `calendar`, `todo`, `search`, `web`, `news`, `feed`, `mail`, `message` or `weather` in it
+counts as reading from outside whatever is listed, and a tool that is not listed is treated as before.
+The list is empty to start with, and it is this device's own: a settings file neither carries it nor
+changes it. It names that Home Assistant's tools, so it is cleared for you when the device leaves
+Home Assistant, is given another Home Assistant's address or is signed in with another one, which is
+also when the token above is cleared. Removing or replacing the token on this page leaves the list as
+it is. The log names the tools whenever the list changes.
 
 An entity whose state is free text written by someone outside your home can carry instructions aimed
 at the model: a media player's title (an internet radio station names its songs), the companion app's
@@ -2044,7 +2151,9 @@ treat as outside words. Do not expose such entities to Assist.
 By default the assistant's replies come out of this device. Under **Replies play on** (the setup page,
 **Voice**) you can type a Home Assistant media player instead, like `media_player.kitchen_dot`, for a room
 with a better speaker. Each reply is then sent to that player as an announcement, so music there is
-turned down while it speaks and carries on afterwards. The device uses its own Home Assistant access
+turned down while it speaks and carries on afterwards. On another TECHO5 speaker, picked by its own media
+player and not its Music Assistant one, it plays like that speaker's own replies, with its **Louder
+speech**. The device uses its own Home Assistant access
 for this. Leave the box empty to go back to this device. Anything that is not a `media_player.` id is
 refused.
 
@@ -2123,7 +2232,15 @@ To set it up, open the setup page, **Voice**, **Voice assistant**:
    News Now are built in. Add others one a line, a name and then the podcast's feed address, like
    `City Radio https://example.com/news.xml`. The first one you add is the one played when no
    source is named; with none added, the assistant asks which.
-6. **Anything the assistant should know**: a name, a tone, or what the house wants it to know.
+6. **Anything the assistant should know**: a name, a tone, or what the house wants it to know, at
+   most 6,000 characters. It is added to the device's own instructions and sent to the model with
+   every conversation, so with realtime voice a longer text is billed again at the start of every
+   session. Short, specific rules that don't contradict each other are followed better than long
+   descriptions, as OpenAI's prompting guide for its realtime models recommends. The provider also
+   limits how long the instructions and the house's tools may be together (OpenAI's gpt-realtime:
+   16,384 tokens for the two, by its
+   [developer notes on the Realtime API](https://developers.openai.com/blog/realtime-api)), so with
+   many Home Assistant tools exposed, keep it shorter.
 7. **Save**. All three servers are needed, or the page says so and keeps what you had.
 
 Every wake word is answered this way then, except one set for [realtime voice](#realtime-voice).
@@ -2213,8 +2330,11 @@ It runs Amazon's own wake word engine on the device instead of microWakeWord, lo
 TECHO5 doesn't ship or download any of Amazon's files. The engine comes from your own device's Fire OS,
 so you bring the file.
 
-**Echo Dots** that still have Fire OS on them copy the engine by themselves when you pick it
-([#866](https://github.com/HuskerMinion/techo5/issues/866)). Nothing else to do.
+**Echo Dots and the Echo Plus 2nd gen** that still have Fire OS on them copy the engine by themselves when
+you pick it ([#866](https://github.com/HuskerMinion/techo5/issues/866)). Nothing else to do.
+
+**The Echo Pop** does the same when its Fire OS has the engine. Some older ones don't. Then it needs a file
+from you, as the Shows do.
 
 **Echo Shows and the Echo Spot** (Show 5 1st and 2nd gen, Show 8 1st and 2nd gen) need a file from you.
 So does a Dot that no longer has Fire OS. Until the engine is on the device, the choice reads
@@ -2264,6 +2384,10 @@ Have words on one Echo that another doesn't? Use **Save these wake words to this
 one. That saves a small word file (no engine in it). Then choose that file on the other Echo, once it has
 Amazon's engine, to add the words there.
 
+Used echo-dot-assist before? The `.tar` its **Save all** button made works here too. Once this Echo has
+Amazon's engine, choose the file as it is and tick the words you want. Only the Amazon wake words are
+read. Not every set has been tried on every Echo: if a word never wakes, pick Alexa again and tell us.
+
 #### When the file is refused
 
 | What the page says | What it means |
@@ -2285,7 +2409,7 @@ Use Amazon's full update file for the same model, with a newer Fire OS. 6574.1 w
 #### What ends up on the device
 
 Only the engine and the models you need: the "Alexa" models for US English and the device's language,
-plus any words you ticked. That's about 30 to 65 MB with Alexa alone. It lives in
+plus any words you ticked. Without US English on the device, you get another language it has. That's about 30 to 65 MB with Alexa alone. It lives in
 `/store/techo5/vendor-wake` on the Dots and `/data/misc/techo5/vendor-wake` on the Shows and the Spot.
 
 The file is read by a locked-down helper that can't write files or reach the network. Everything it picks
@@ -2665,10 +2789,11 @@ Voice assistants). Home Assistant listens for one wake word per voice assistant.
   Assistant all the time, and Home Assistant's engine listens for the wake word too. It uses the first
   voice assistant's wake word. When Home Assistant hears it, the device chimes and the request goes on
   as usual, with no extra delay. You can speak right after the wake word, without waiting for the
-  chime, as with the device's own wake word. The device's own wake words still work alongside: a wake
-  the device hears itself first closes
-  the stream, which can add up to about a second before the chime, and a word both hear opens one
-  request. After a request, an announcement or a question from Home Assistant, the stream starts again
+  chime, as with the device's own wake word. With the wake sound off, the device listens for a moment
+  (up to about 0.2 seconds) to hear if you went straight on. If you did, it starts a new request so
+  the first word isn't lost, and Home Assistant shows a short, empty one before it. The device's own
+  wake words still work alongside: a wake the device hears itself first closes the stream, which can
+  add up to about a second before the chime, and a word both hear opens one request. After a request, an announcement or a question from Home Assistant, the stream starts again
   on its own.
 - **Confirm wake with Home Assistant**: the device keeps listening, and only asks Home Assistant
   about a wake of the first wake word that it wasn't sure of. A wake that scores at least **Confirm
@@ -2697,7 +2822,8 @@ Voice assistants). Home Assistant listens for one wake word per voice assistant.
   setting only drops a wake Home Assistant's engine didn't hear. With no other TECHO5 device in the
   house to compare with, there's no score and nothing changes. With a slow Home Assistant (over a
   second to answer), the first moment of a request said straight after the wake word can be cut off.
-  It needs Confirm wake with Home Assistant on, and it checks the first wake word only.
+  From v1.6.94 the scores are higher in a quiet room, so look at yours in the log again and raise the
+  number if a TV gets past it. It needs Confirm wake with Home Assistant on, and it checks the first wake word only.
 
 What to know before turning them on:
 
@@ -2719,6 +2845,23 @@ What to know before turning them on:
   longer lists, such as `hey_jarvis_v0.1` where it now lists `hey_jarvis`. Home Assistant shows no
   error for it and answers no to every check. Pick the wake word again from the list. After 10 checks
   in a row that Home Assistant didn't hear, the device's log says so.
+
+#### Hey Jarvis and high voices
+
+The **Hey Jarvis** that comes with TECHO5 misses high voices more than low ones
+([#1325](https://github.com/HuskerMinion/techo5/issues/1325)). openWakeWord has a Hey Jarvis of its own that
+hears them much better: about 97% of women's voices in our test on a computer, against 68%. It isn't part
+of TECHO5, and the setup page can't add it, but Home Assistant can listen with it:
+
+1. Add the openWakeWord add-on to Home Assistant.
+2. Go to **Settings → Voice assistants**, open the assistant your device uses, and pick openWakeWord and
+   **Hey Jarvis** as its wake word.
+3. On the device's page in Home Assistant, turn on **Wake word on Home Assistant**.
+
+While it's idle, the device then sends its microphone sound to your Home Assistant all the time. If you don't
+want that, **Okay Nabu** hears high voices better than the Hey Jarvis on the device. openWakeWord's models are
+free for personal use, not for commercial use
+([license](https://github.com/dscripka/openWakeWord#license)).
 
 ### The nearest device answers
 
@@ -2898,6 +3041,7 @@ Or copy a WAVE file named for the sound into the device's sounds folder over SSH
 | `drop_in.wav` | the chime before a Drop In opens a room's microphones |
 | `announcement.wav` | the chime before an announcement, spoken or recorded |
 | `intercom_ring.wav` | the ring of every incoming call, intercom or phone, where **Call ring** is **Your own** |
+| `doorbell.wav` | the chime when somebody presses the [doorbell](#a-doorbell) |
 
 The timer and mute files play where **Home Assistant sounds** is on, and an alarm set to the
 Home Assistant sound plays `timer_finished.wav` either way. A file has to be 16-bit, at
@@ -3339,6 +3483,33 @@ readout itself, with SSH on, `echod tools clock show 12:34` writes it (`--timer`
 the dots), `echod tools clock walk` lights one LED at a time, and `echod tools clock off` darkens it.
 The daemon writes over it at its next change, within a minute while **Clock display** is on.
 
+### The clock on an Echo Dot 5th gen with clock
+
+This Dot has a dot display, so it shows more than the Dot 4's clock. Everything above works here too: the time,
+timer countdowns, the temperature after a weather question, dimming, and the same four settings. These are extra:
+
+| What | How it works |
+| --- | --- |
+| Volume | Change the volume and the display shows it for a couple of seconds, such as `50%`. |
+| Your own words | Send text from Home Assistant with [`display_text`](actions.md#show-words-on-the-clock-display). Long text scrolls. |
+| Alarm dot | The lower dot lights when an alarm is due in the next 24 hours. Turn it off with **Clock alarm dot**. |
+
+**Clock display** off keeps all of it dark, even while an alarm rings.
+
+Of the SSH commands above, `echod tools clock show` and `off` work on this display, and `walk` doesn't.
+
+### The clock on a Lenovo Smart Clock Essential
+
+This clock (the one with Alexa) works as the Echo Dot 4th gen's does, with the same four settings, and
+shows more beside the time: the weekday, AM or PM in 12-hour format, and the temperature, humidity and
+weather of the device's **Weather source**. A dot is lit while an alarm is set. There is none for a timer.
+
+- **Temperature unit** (*Celsius* or *Fahrenheit*): the unit the clock shows the temperature in. Until
+  you choose one, it is the weather source's own.
+
+The alarm button snoozes a ringing alarm with the first press. Holding the action button and volume down
+together does not reset this clock for someone else, as it does a Dot.
+
 ### Another Wi-Fi on an Echo Dot
 
 An Echo Dot or an Echo 2nd gen has no screen to pick a network on, so it takes one over Bluetooth
@@ -3559,8 +3730,15 @@ here.
   counts as the latest change on the device it lands on, so where that setting is linked there, it is
   passed on to the rest of the link as a change made there would be.
 
-Only everyday settings can be shared: the speaker's sound, how an answer is shown and spoken, alarms'
-sound and snooze, the screen, night, photos' timing and look, calendar pop-up timing and the calendar's look, the
+**Anything the assistant should know** can be shared too, under **Voice assistant** in the list. Only
+that text goes, never a key or a server's address, and it stays out of the log. When you link it, a
+device with no text takes the other's. If both have one, one of them replaces the other, so save a copy
+of anything you want to keep first. **Copy once** always replaces the text on the other device. The text
+crosses your own network unencrypted, like the other shared settings, so leave out what nobody else on it
+should read.
+
+Only everyday settings can be shared: the speaker's sound, how an answer is shown and spoken, what the
+assistant should know, alarms' sound and snooze, the screen, night, photos' timing and look, calendar pop-up timing and the calendar's look, the
 dashboard's behavior, and how a call rings and whether a camera's own sound plays. Never what opens the device to the network or has it listen or
 watch (the same list a restore leaves alone, above), and never a password, a key, a server's address
 or the device's name. Also never anything about the microphones: what they hear, how readily and how
@@ -3982,6 +4160,13 @@ shows the add-on's name and the time left. Say "stop" or tap that sign to end it
 direct voice it goes on for as long as you keep asking. Realtime voice needs the wake word again after 5
 minutes, and counts its minutes while it waits. Nothing is sent until somebody speaks, but then anybody
 talking near the device is heard, not only you. It doesn't work with Home Assistant's own voice assistant.
+
+Some add-ons can answer a wake word themselves, with a voice service of their own. Tick the wake word under
+**Wake words it answers** on the add-on's card. Everything said near the device then goes to the add-on, from
+the wake word until the conversation ends. The consent screen says where it sends the sound. You can talk
+over its answers. Say "stop" to end it, or press the action button on a Dot. A conversation lasts 5 minutes at most and
+counts toward the minutes a day under [Realtime voice](#realtime-voice), 30 unless you changed them. To give
+the wake word back to your assistant, untick it. Removing the add-on does that too.
 
 An add-on is a program on the device, so TECHO5 trusts it as it trusts itself: a video it sends to the
 device's own DLNA renderer plays without the question on the screen, for example. That is what "access

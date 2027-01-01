@@ -3,7 +3,6 @@
 package speaker
 
 import (
-	"math"
 	"os"
 	"slices"
 	"strings"
@@ -114,7 +113,10 @@ func boardInit() []kctl {
 	if layout.Sparrow() {
 		return sparrowOpen
 	}
-	if layout.ThinkSmart() {
+	if layout.Amber() {
+		return amberInit
+	}
+	if layout.ThinkSmartKernel() {
 		return thinkSmartInit
 	}
 	if layout.Skylight() {
@@ -249,7 +251,7 @@ var softRef = softRefHere()
 
 func softRefHere() bool {
 	return layout.AthenaMainline() || layout.Show5() || layout.Crown() || layout.ThinkSmart() || layout.Sparrow() ||
-		layout.Ivy()
+		layout.Ivy() || layout.Amber()
 }
 
 // onMainline picks the value for athena on TECHO5's mainline kernel over any other.
@@ -449,24 +451,6 @@ var firstCurves = map[string][VolumeSteps + 1]float64{
 // (vendor_volume.go).
 var builtinMusicRows = map[string][VolumeSteps + 1]int{}
 
-// mute is the attenuation the curves use for step 0.
-const mute = -90
-
-// gainForStep converts a volume step to a linear gain using the output's curve.
-func gainForStep(out Output, step int) float32 {
-	curve, ok := volumeCurves[out]
-	if !ok {
-		curve = volumeCurves[OutputSpeaker]
-	}
-	step = max(0, min(step, VolumeSteps))
-
-	db := curve[step]
-	if db <= mute {
-		return 0
-	}
-	return float32(math.Pow(10, db/20))
-}
-
 // MediaService is the init service that owns Android's audio HAL on LineageOS.
 const MediaService = "vendor.audio-hal"
 
@@ -520,8 +504,9 @@ const OutputBoost = 1.0
 // unit's own vendor partition. Both generations of Show 5 declare the same four filters and the same
 // compressor in their AFE.cfg ("Cronos" and "Checkers"), which lib/asp knows as asp.Show; a unit
 // whose files are missing or are a set we do not know says so and plays untuned. A variable: a board of
-// this build with no vendor partition at all turns it off, and plays untuned without the error.
-var DriverTuning = true
+// this build with no vendor partition at all turns it off, and plays untuned without the error, as the
+// Skylight does here: it was never an Echo, and has no such files.
+var DriverTuning = !layout.Skylight()
 
 // tuningSet is the tuning to load by name, where the files cannot tell it: nil, the Shows' can.
 var tuningSet *asp.Set

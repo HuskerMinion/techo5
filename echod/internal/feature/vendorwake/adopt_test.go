@@ -109,6 +109,62 @@ func TestAdoptClosureAndArch(t *testing.T) {
 			wantLibs: []string{"liba.so", "libb.so", "libpryon.so"},
 		},
 		{
+			name: "dependency kept in vendor/lib",
+			setup: func(t *testing.T, sys string) ELFInspector {
+				writeFile(t, filepath.Join(sys, "vendor", "lib", "liba.so"), "a")
+				return fakeInspector{byName: map[string]ELFInfo{
+					"linker":      arm32(),
+					"libpryon.so": arm32("liba.so"),
+					"liba.so":     arm32("libc.so"),
+					"libc.so":     arm32(),
+				}}
+			},
+			wantLibs: []string{"liba.so", "libc.so", "libpryon.so"},
+		},
+		{
+			name: "libraries a model set has the engine open",
+			setup: func(t *testing.T, sys string) ELFInspector {
+				writeFile(t, filepath.Join(sys, "lib", "libtvm_modelops.so"), "t")
+				writeFile(t, filepath.Join(sys, "lib", "libtvm_modelops_ww_v5_cnet.so"), "v5")
+				return fakeInspector{byName: map[string]ELFInfo{
+					"linker":                        arm32(),
+					"libpryon.so":                   arm32("libc.so"),
+					"libtvm_modelops.so":            arm32("libc.so"),
+					"libtvm_modelops_ww_v5_cnet.so": arm32("libm.so"),
+					"libc.so":                       arm32(),
+					"libm.so":                       arm32(),
+				}}
+			},
+			wantLibs: []string{"libc.so", "libm.so", "libpryon.so", "libtvm_modelops.so", "libtvm_modelops_ww_v5_cnet.so"},
+		},
+		{
+			name: "a library a model set may open never stops the copy",
+			setup: func(t *testing.T, sys string) ELFInspector {
+				for _, n := range []string{"64bit", "gone", "good", "odd"} {
+					writeFile(t, filepath.Join(sys, "lib", "libtvm_modelops_"+n+".so"), n)
+				}
+				writeFile(t, filepath.Join(sys, "lib", "libonly.so"), "needed by one left out")
+				if err := os.Symlink("nowhere.so", filepath.Join(sys, "lib", "libtvm_modelops_link.so")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(filepath.Join(sys, "lib", "libtvm_modelops_dir.so"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				return fakeInspector{byName: map[string]ELFInfo{
+					"linker":                   arm32(),
+					"libpryon.so":              arm32("libc.so"),
+					"libc.so":                  arm32(),
+					"libm.so":                  arm32(),
+					"libonly.so":               arm32(),
+					"libtvm_modelops_64bit.so": {Class: elf.ELFCLASS64, Machine: elf.EM_AARCH64},
+					"libtvm_modelops_gone.so":  arm32("libonly.so", "libgone.so"),
+					"libtvm_modelops_good.so":  arm32("libc.so", "libm.so"),
+					"libtvm_modelops_odd.so":   arm32("../libc.so"),
+				}}
+			},
+			wantLibs: []string{"libc.so", "libm.so", "libpryon.so", "libtvm_modelops_good.so"},
+		},
+		{
 			name: "direct missing dependency",
 			setup: func(t *testing.T, sys string) ELFInspector {
 				return fakeInspector{byName: map[string]ELFInfo{
@@ -554,6 +610,55 @@ func TestAdoptNoPryon(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(store, DirName)); !os.IsNotExist(err) {
 		t.Errorf("destination should not be created when Pryon is absent")
+	}
+}
+
+func TestAdoptReportsAnUnreadableVendorLib(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	outside := filepath.Join(t.TempDir(), "liba.so")
+	writeFile(t, outside, "a")
+	if err := os.MkdirAll(filepath.Join(sys, "vendor", "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(sys, "vendor", "lib", "liba.so")); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := Adopt(Options{
+		SystemDir: sys,
+		StoreDir:  t.TempDir(),
+		Inspector: fakeInspector{byName: map[string]ELFInfo{
+			"linker":      arm32(),
+			"libpryon.so": arm32("liba.so"),
+		}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "resolves outside") {
+		t.Fatalf("err = %v, want the reason vendor/lib/liba.so was refused", err)
+	}
+}
+
+func TestAdoptPrefersLibOverVendorLib(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	writeFile(t, filepath.Join(sys, "vendor", "lib", "libc.so"), "vendor-libc")
+
+	if _, err := Adopt(Options{
+		SystemDir: sys,
+		StoreDir:  store,
+		Inspector: fakeInspector{byName: map[string]ELFInfo{
+			"linker":      arm32(),
+			"libpryon.so": arm32("libc.so"),
+			"libc.so":     arm32(),
+		}},
+	}); err != nil {
+		t.Fatalf("Adopt failed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(store, DirName, "system", "lib", "libc.so"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "fake-libc" {
+		t.Errorf("libc.so = %q, want the one from lib/", got)
 	}
 }
 

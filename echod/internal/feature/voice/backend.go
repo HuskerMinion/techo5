@@ -104,6 +104,15 @@ func (c *conversation) backendFor(slot int) backend {
 	if w := config.Get().Wake.Words; slot >= 0 && slot < len(w) && w[slot].Realtime {
 		return c.realtime
 	}
+	// One an add-on answers alike (live.go).
+	if addon := talkAddon(slot); addon != "" {
+		return c.liveBackendFor(slot, addon)
+	}
+	return c.usualBackend()
+}
+
+// usualBackend is the device's assistant, whatever a slot is chosen for.
+func (c *conversation) usualBackend() backend {
 	if config.Get().Brain.Direct() {
 		return c.direct
 	}
@@ -120,7 +129,7 @@ func (c *conversation) onHA() bool {
 // it: the device's own, not Home Assistant's run.
 func (c *conversation) stopsAtOnce() bool {
 	switch c.be.(type) {
-	case *direct, *rtBackend:
+	case *direct, *rtBackend, *liveBackend:
 		return true
 	}
 	return false

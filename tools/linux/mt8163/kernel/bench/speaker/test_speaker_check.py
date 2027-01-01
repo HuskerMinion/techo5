@@ -31,6 +31,7 @@ class Unit:
     def __init__(self, d):
         self.d = Path(d)
         self.fault = os.environ.get("FAULT", "")
+        self.crown = os.environ.get("BOARD") == "crown"
 
     def ctl(self, name, default="0"):
         p = self.d / "ctl" / name
@@ -53,9 +54,16 @@ class Unit:
                               | (0 if run and self.on("LOUT MIX OUTVOL L Switch") else 0x80))
         hp = run and jack and self.on("HPO MIX HPVOL Switch")
         reg["02"] = 0x0101 * (vol("HP Playback Volume") | (0 if self.on("HPVOL Playback Switch") else 0x40) | (0 if hp else 0x80))
-        reg["05"] = 0 if self.fault == "single-ended" else 0x8000
+        # single-ended is crown's own way (Amazon's hw_mode 0), and there GPIO1 follows the line-out (amp_control 1)
+        reg["05"] = 0 if self.crown != (self.fault == "single-ended") else 0x8000
+        reg["c1"] = 6 if self.crown and not reg["03"] & 0x8080 and self.fault != "gpio1-low" else 4
+        reg["c1"] = {"gpio1-high": 6, "gpio1-inverted": reg["c1"] | 1, "gpio1-jack": 6 if hp else 4}.get(self.fault, reg["c1"])
         reg["19"] = 0x0101 * dac
         reg["2a"] = 0x1010 if hp else 0x3131 if self.on("Stereo DAC MIXL DAC L1 Switch") else 0x7373
+        if self.crown:
+            reg["2a"] &= ~0x2121
+            if self.fault == "gain-later" and (self.d / "ctl/line").exists() and out == "0":
+                reg["2a"] |= 0x2020
         reg["45"] = 0x4000 if self.on("HPO MIX HPVOL Switch") else 0x6000
         reg["53"] = 0xC000 if self.on("LOUT MIX OUTVOL L Switch") else 0xF000
         reg["ff"] = 0x6281
@@ -127,6 +135,7 @@ def as_unit(cmd, args):
         stop()
     if cmd == "arecord":
         secs = int(args[args.index("-d") + 1])
+        assert args[args.index("-c") + 1] == ("6" if u.crown else "4"), args
         t0 = now()
         (u.d / "rec").write_text("state: RUNNING\n")
         while now() < t0 + secs:
@@ -140,7 +149,8 @@ def as_unit(cmd, args):
         for i in range(secs * 16000):
             t = t0 + i / 16000 - start
             s = math.sin(2 * math.pi * i / 16) if 2.0 <= t < 3.0 else 0
-            for lvl in (3000 if loud else 0, 3000 if loud else 0, 300000, 300000):
+            mic = 3000 if loud else 0
+            for lvl in (mic, mic, *((0, 0) if u.crown else ()), 300000, 300000):
                 out += struct.pack("<i", int(lvl * s) + rnd.randint(-900, 900))[:3]
         Path(args[-1]).write_bytes(out)
         (u.d / "rec").write_text("closed\n")
@@ -152,6 +162,7 @@ def as_unit(cmd, args):
 # Stands in for "sleep": the codec stops answering for the wait after the last tone, for good or for a moment.
 SLEEP = """#!/bin/sh
 if [ "$1" = 6 ]; then
+	[ "$FAULT" != gpio1-after ] || sed -i 's/ rc1=0x0004/ rc1=0x0006/' "$UNIT/probe"
 	case "$FAULT" in blind-after | glitch-after)
 		: > "$UNIT/blind"; amixer -q -c 0 cset name=Ext_Speaker_Amp_Switch On; /bin/sleep 1
 		[ "$FAULT" = blind-after ] || { rm "$UNIT/blind"; amixer -q -c 0 cset name=Ext_Speaker_Amp_Switch On; } ;;
@@ -162,7 +173,7 @@ exec /bin/sleep "$@"
 
 
 def run(mode, fault="", steps=None, hear_at=21, muted=0, uptime=250, state="ok", kill_after=None, jack=None,
-        late=None, no_guard_ok=False):
+        late=None, no_guard_ok=False, board="checkers"):
     with tempfile.TemporaryDirectory(prefix="techo5-spkchk-") as td:
         d = Path(td)
         (d / "ctl").mkdir()
@@ -173,7 +184,7 @@ def run(mode, fault="", steps=None, hear_at=21, muted=0, uptime=250, state="ok",
         (d / "bin" / "sleep").write_text(SLEEP)
         (d / "bin" / "sleep").chmod(0o755)
         (d / "uptime").write_text(str(uptime))
-        for f, v in (("play", "closed\n"), ("rec", "closed\n"), ("cards", " 0 [mt8163checkers ]\n"), ("events", ""),
+        for f, v in (("play", "closed\n"), ("rec", "closed\n"), ("cards", " 0 [mt8163%s ]\n" % board), ("events", ""),
                      ("gating", "%d\n" % muted), ("speaker-state", state + "\n"), ("ctl/jack", "0"), ("ctl/DAC1 Playback Volume", "175,175")):
             (d / f).write_text(v)
         subprocess.run([sys.executable, str(HERE / "make-tone.py"), str(d / "speaker-tone.raw")], check=True)
@@ -194,8 +205,9 @@ def run(mode, fault="", steps=None, hear_at=21, muted=0, uptime=250, state="ok",
             t, n = re.subn(r"^guard_ok\(\) \{.*$", "guard_ok() { return 0; }", t, flags=re.M)
             assert n == 1
         (d / "speaker-check").write_text(t)
-        env = dict(os.environ, PATH=f"{d}/bin:" + os.environ["PATH"], UNIT=str(d), FAULT=fault, HEAR_AT=str(hear_at), LATE=str(late or ""))
+        env = dict(os.environ, PATH=f"{d}/bin:" + os.environ["PATH"], UNIT=str(d), FAULT=fault, HEAR_AT=str(hear_at), LATE=str(late or ""), BOARD=board)
         u = Unit(d)
+        u.fault, u.crown = fault, board == "crown"
         u.refresh()
         with open(d / "log", "w") as log:
             p = subprocess.Popen(["sh", str(d / "speaker-check"), mode], env=env, stdout=log, stderr=log)
@@ -250,6 +262,35 @@ def test_tone_heard():
     for on, after, until in spans:
         assert on <= 3.5 and 0 < after < 1.9 and 3.0 < until < 3.7, spans
     assert "-124.2 dB in all" in log and "-132.1 dB in all" in log, log
+
+
+def test_crown():
+    """crown: single-ended, 0 dB in the mixer, six channels, and the codec's GPIO1 high only while the line-out plays"""
+    with ThreadPoolExecutor(10) as ex:
+        silent, tone, jack, low, wired, high, inverted, after, jack_high, gain = [ex.submit(run, m, board="crown", **kw) for m, kw in (
+            ("silent", {}), ("tone", {"steps": "0 21"}), ("jack", {"jack": (("1", "WAITING: plug"), ("0", "WAITING: pull"))}),
+            ("tone", {"steps": "21", "fault": "gpio1-low"}), ("silent", {"fault": "single-ended"}),
+            ("silent", {"fault": "gpio1-high"}), ("silent", {"fault": "gpio1-inverted"}),
+            ("tone", {"steps": "21", "fault": "gpio1-after"}),
+            ("jack", {"fault": "gpio1-jack", "jack": (("1", "WAITING: plug"), ("0", "WAITING: pull"))}),
+            ("tone", {"steps": "21", "fault": "gain-later"}))]
+    rc, log, ev, line, _ = silent.result()
+    assert rc == 0 and "(rc1): 0x0004, low" in log and line == "1" and not any(e[1] == "play" for e in ev), log
+    rc, log, ev, line, _ = tone.result()
+    assert rc == 0 and "speaker heard at DAC1 raw 21" in log and line == "1", log
+    # 6 dB more than checkers at the same step: both inputs of the mixer are at 0 dB
+    assert "-126.1 dB in all" in log and "-118.2 dB in all" in log and "loopback -28.9" in log, log
+    rc, log, ev, line, _ = jack.result()
+    assert rc == 0 and line == "1" and not any(e[1:3] == ["amp", "Off"] for e in ev), log
+    # GPIO1 does not follow: refused before the amplifier is ever turned on
+    rc, log, ev, line, _ = low.result()
+    assert rc == 1 and "register rc1 is 0x0004, wanted 0x0006" in log and not any(e[1:3] == ["amp", "Off"] for e in ev), log
+    # a wrong register: never good
+    for job, why in ((wired, "register r05 is 0x8000"), (high, "register rc1 is 0x0006, wanted 0x0004"),
+                     (inverted, "register rc1 is 0x0005, wanted 0x0004"), (after, "register rc1 is 0x0006, wanted 0x0004"),
+                     (jack_high, "register rc1 is 0x0006, wanted 0x0004"), (gain, "the guard: mixer gain")):
+        rc, log, ev, line, _ = job.result()
+        assert rc == 1 and why in log and "RESULT: GOOD" not in log and line == "1", (why, log)
 
 
 def test_tone_not_heard():
@@ -369,7 +410,8 @@ def test_init_leaves_with_the_amplifier_off():
                   "timeout 5 umount /rootfs", "timeout 5 sync"], ev
     # every other board and trial leaves as before
     plain = ["restore", "report", "killall", "timeout 5 sync", "timeout 5 umount /rootfs", "timeout 5 sync"]
-    for kw in ({"board": "cronos"}, {"marker": False}):
+    assert leave(board="crown")[0] == ev, "crown leaves the same way"
+    for kw in ({"board": "cronos"}, {"marker": False}, {"board": "crown", "marker": False}):
         ev, _ = leave(**kw)
         assert ev == plain, (kw, ev)
     ev, _ = leave(rootfs=0)
@@ -381,7 +423,7 @@ def test_init_leaves_with_the_amplifier_off():
 
 def test_init_dropbear_keepalive():
     part = init_part("\t# -F -E: stays in the foreground", "DB_PID=$!\n")
-    for board, marker, want in (("checkers", True, True), ("cronos", True, False), ("checkers", False, False)):
+    for board, marker, want in (("checkers", True, True), ("crown", True, True), ("cronos", True, False), ("checkers", False, False)):
         with tempfile.TemporaryDirectory(prefix="techo5-spkdb-") as td:
             d = Path(td)
             script = 'chroot() { echo "$*" > %s/args; }\nDB_KEYS="-r KEY"\n%s%s\nwait\n' % (
@@ -405,7 +447,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--unit":
         sys.exit(as_unit(sys.argv[2], sys.argv[3:]))
     tests = [f for n, f in sorted(globals().items()) if n.startswith("test_")]
-    with ThreadPoolExecutor(4) as ex:
+    with ThreadPoolExecutor(8) as ex:  # they mostly wait
         done = [(f.__name__, ex.submit(f)) for f in tests]
     bad = 0
     for n, r in done:

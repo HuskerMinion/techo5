@@ -111,6 +111,10 @@ func slotSystem() bool {
 // before it empties the other slot.
 func installRootfs(ctx context.Context, m Manifest, progress func(float32), phase func(string)) error {
 	defer beginEstimates()()
+	// Wake files an earlier try could not put back: nothing that ends in a reboot begins before they are.
+	if w := TheWakeFiles; wakeAsideBoard && w != nil && !w.home() {
+		return errWakeAside
+	}
 	// The 2nd gen Show 5 and the Echo Spot on their 6.18 kernel run from the pair 618/618b, which only
 	// their own init boots (slotctl works on that pair when it is the booted root; slots a and b are the
 	// 4.9 kernel's way back and are never touched). Any other root outside a and b is nobody's: nothing
@@ -138,8 +142,8 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	}
 	// A kernel on trial (athena, update/kernel) has its tries to use first: a new slot on trial with it
 	// would share its boots, and a bad kernel would take the slot down with it.
-	if !pair && (layout.Board == rookBoard || layout.Checkers()) && kernel.OnTrial(kernel.Default) {
-		// A Spot or a 1st gen Show 5 on 4.9 has a kernel trial only from the 6.18 installer, cut off after it seeded one. The trial
+	if !pair && movedByInstaller(layout.Board) && kernel.OnTrial(kernel.Default) {
+		// A Spot, a 1st gen Show 5 or a 1st gen Show 8 on 4.9 has a kernel trial only from the 6.18 installer, cut off after it seeded one. The trial
 		// never settles here, and the 2nd gen Show 5's restore --to-6.18 below is no command of theirs.
 		return fmt.Errorf("update: a move to 6.18 was begun and not finished; run the Linux 6.18 installer from a computer with --abort to stay on 4.9, and then once more without it if you want 6.18; %s waits until then", m.Version)
 	}
@@ -164,7 +168,7 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 		if err == nil {
 			return nil
 		}
-		if ctx.Err() != nil || errors.Is(err, errSwitchFailed) || errors.Is(err, errOtherBoard) {
+		if ctx.Err() != nil || errors.Is(err, errSwitchFailed) || errors.Is(err, errOtherBoard) || errors.Is(err, errWakeAside) {
 			// After the switch was asked for, slotctl's state is what it is: no tarball over it. And the
 			// tarball of a release that is not for this device is not for it either.
 			return err
@@ -335,6 +339,12 @@ var runningBuild = func() string {
 	return string(bytes.TrimSpace(b))
 }
 
+// movedByInstaller is whether only the installer on a computer moves this board from 4.9 to 6.18: every
+// board of the 6.18 pair but the 2nd gen Show 5, which has restore --to-6.18 of its own.
+func movedByInstaller(board string) bool {
+	return board == rookBoard || board == "checkers" || board == "crown"
+}
+
 // rookBoard is the Echo Spot's name in layout.Board.
 const rookBoard = "rook"
 
@@ -350,9 +360,10 @@ var (
 	rookPair   = pair618Board{kernel.RookDefault, "arm-rook618"}
 	// The key is written out whole: tools/install-checkers618.py looks for it in the daemon.
 	checkersPair = pair618Board{kernel.CheckersDefault, "arm-checkers618"}
+	crownPair    = pair618Board{kernel.CrownDefault, "arm-crown618"}
 )
 
-// onPair618 is the 6.18 pair board this unit is (a Show 5 or the Echo Spot on 6.18), ok
+// onPair618 is the 6.18 pair board this unit is (a Show 5, the 1st gen Show 8 or the Echo Spot on 6.18), ok
 // false on any other kernel or board (a stand-in in tests).
 var onPair618 = func() (pair618Board, bool) {
 	switch {
@@ -362,6 +373,8 @@ var onPair618 = func() (pair618Board, bool) {
 		return rookPair, true
 	case layout.CheckersMainline():
 		return checkersPair, true
+	case layout.CrownMainline():
+		return crownPair, true
 	}
 	return pair618Board{}, false
 }
@@ -408,14 +421,14 @@ var prepareKernel = func(slotDir, prev string) (bool, error) {
 }
 
 // pairInstallOK says why an install into the other slot of the 6.18 pair is refused, or nil. It is
-// refused unless this is a Show 5 or the Echo Spot on 6.18 offered its own rootfs
-// (arm-cronos618, arm-checkers618, arm-rook618), and the booted slot is the good, active one (it is what the unit falls
+// refused unless this is a Show 5, the 1st gen Show 8 or the Echo Spot on 6.18 offered its own rootfs
+// (arm-cronos618, arm-checkers618, arm-crown618, arm-rook618), and the booted slot is the good, active one (it is what the unit falls
 // back on while the new slot is on trial). A kernel trial that is running, failed or unreadable refuses
 // too (it is also refused by installRootfs, kernel.OnTrial). slotctl checks the rest again.
 func pairInstallOK(booted, key string) error {
 	b, ok := onPair618()
 	if !ok {
-		return fmt.Errorf("update: slot %s is a 6.18 slot, and this is not a Show 5 or an Echo Spot on TECHO5's 6.18 kernel; nothing is installed", booted)
+		return fmt.Errorf("update: slot %s is a 6.18 slot, and this is not a Show 5, a 1st gen Show 8 or an Echo Spot on TECHO5's 6.18 kernel; nothing is installed", booted)
 	}
 	if key != b.key {
 		return fmt.Errorf("update: the 6.18 pair takes the %s rootfs, not %s", b.key, key)

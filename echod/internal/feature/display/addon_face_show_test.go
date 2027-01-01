@@ -3,6 +3,7 @@
 package display
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"testing"
@@ -322,6 +323,63 @@ func TestAddonFaceShowTimersAlertAndMissed(t *testing.T) {
 	rFoot.weatherMu.Unlock()
 	if footTimersBox.Empty() {
 		t.Error("foot timer (line style) was not drawn over the home face")
+	}
+}
+
+// A face that draws the running timers itself ("face": {"timers": true}) stays up in every timer style,
+// with nothing of the device's timers over it and no tap zone for them. A ring still takes the screen.
+func TestAddonFaceDrawsItsOwnTimers(t *testing.T) {
+	previewFont(t)
+	fh, d, _ := useFaceHost(t)
+	sh := &fakeHost{tiles: []addonhost.ScreenTile{{ID: "radio", Name: "Radio"}}}
+	useHost(t, sh)
+	t.Cleanup(func() { _ = config.Set().Screen().TimerStyle(timerLine) })
+
+	fh.mu.Lock()
+	fh.addons = []addonhost.FaceAddon{{ID: "radio", Name: "Radio", OwnTimers: true}}
+	fh.mu.Unlock()
+	refreshAddonFaces()
+	if err := config.Set().Screen().ClockStyle("addon:radio"); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 9, 16, 14, 7, 0, 0, time.Local)
+	sh.set("radio", addonapi.OnPage, sampleFacePage(), at)
+	running := []timer.Countdown{{ID: "t1", Name: "Pasta", Left: 3 * time.Minute, Total: 10 * time.Minute, Active: true}}
+
+	for _, style := range timerStyles {
+		if err := config.Set().Screen().TimerStyle(style.value); err != nil {
+			t.Fatal(err)
+		}
+		d.addonFrameBegin()
+		s := scene{now: at, phase: "idle", style: styleFactsFor(clockStyle(), at), timers: running}
+		d.addonFaceScene(&s, true, at)
+		d.addonSettle()
+		if s.addonFace == nil {
+			t.Errorf("%s: the timer took the screen from the face", style.label)
+			continue
+		}
+		with := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+		r := newRenderer(with)
+		r.draw(s)
+		r.weatherMu.Lock()
+		zone := r.timersAt
+		r.weatherMu.Unlock()
+		if !zone.Empty() {
+			t.Errorf("%s: the device's timers have a tap zone over the face: %v", style.label, zone)
+		}
+		s.timers = nil
+		without := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+		newRenderer(without).draw(s)
+		if !bytes.Equal(with.Pix, without.Pix) {
+			t.Errorf("%s: the device drew its timers over the face", style.label)
+		}
+
+		s.timers, s.ring = running, ringState{timer: "Pasta"}
+		ringing := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+		newRenderer(ringing).draw(s)
+		if bytes.Equal(ringing.Pix, without.Pix) {
+			t.Errorf("%s: a ringing timer did not take the screen", style.label)
+		}
 	}
 }
 

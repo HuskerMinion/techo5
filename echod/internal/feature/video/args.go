@@ -345,14 +345,51 @@ func DemuxArgs(d Decoding) []string {
 		sound = seekSound(d.Start)
 	}
 	a = append(a, "-i", d.URL)
-	a = append(a, "-map", "0:v:"+strconv.Itoa(d.Info.VideoIndex), "-an", "-sn", "-dn",
-		"-c:v", "copy", "-bsf:v", annexBFilter(d.Info.VideoCodec), "-f", "matroska", "pipe:3")
+	a = append(a, "-map", "0:v:"+strconv.Itoa(d.Info.VideoIndex), "-an", "-sn", "-dn")
+	if d.Info.AudioIndex >= 0 {
+		a = append(a, "-thread_queue_size", strconv.Itoa(pictureQueue(d.Info)))
+	}
+	a = append(a, "-c:v", "copy", "-bsf:v", annexBFilter(d.Info.VideoCodec), "-f", "matroska", "pipe:3")
 	if d.Info.AudioIndex >= 0 {
 		a = append(a, "-map", "0:a:"+strconv.Itoa(d.Info.AudioIndex), "-vn", "-sn", "-dn",
 			"-af", sound, "-ac", strconv.Itoa(soundChannels), "-ar", strconv.Itoa(soundRate),
 			"-f", "s16le", "pipe:1")
 	}
 	return a
+}
+
+// A stream's sound can lie some seconds behind its picture in the file, as in a film converted while it
+// plays. One ffmpeg hands over both, and the player takes the picture only as far as the sound has come: with
+// the picture's pipe full, ffmpeg stopped reading, never came to the sound, and the two waited for each other
+// (#1480). So ffmpeg keeps the picture it has read ahead in a queue: pictureAhead of it, or as much of that as
+// pictureQueueBytes holds. The queue is as large as the sound is far behind, and next to nothing otherwise.
+const (
+	pictureAhead      = 10 * time.Second
+	pictureQueueBytes = 24 << 20
+
+	// pictureRateUnknown is the bit rate taken for a stream that names none, as one converted while it plays:
+	// about the most a film at 1080p has.
+	pictureRateUnknown = 20_000_000
+
+	// pictureQueueLeast is ffmpeg's own length, and the fewest pictures asked for.
+	pictureQueueLeast = 8
+
+	// pictureQueueMost is the most asked for, 10 s at 60 a second, whatever rates the stream claims.
+	pictureQueueMost = 600
+)
+
+// pictureQueue is the length of that queue in pictures, which is how ffmpeg counts it.
+func pictureQueue(i Info) int {
+	fps := i.FPS
+	if fps <= 0 || fps > 240 {
+		fps = 60 // named none: enough for either, and the bytes are still held to
+	}
+	rate := i.BitRate
+	if rate <= 0 {
+		rate = pictureRateUnknown
+	}
+	ahead := min(pictureAhead.Seconds(), pictureQueueBytes*8/float64(rate))
+	return min(max(int(math.Ceil(ahead*fps)), pictureQueueLeast), pictureQueueMost)
 }
 
 // StreamDemuxArgs is DemuxArgs for an add-on's pipe-fed hardware video stream (videostream1):

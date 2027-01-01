@@ -97,7 +97,7 @@ func TestSoundPackRefusals(t *testing.T) {
 		"nested":        {"manifest.json": m, "sub/alarm.wav": ok},
 		"absolute":      {"manifest.json": m, "/etc/alarm.wav": ok},
 		"wrong type":    {"manifest.json": m, "alarm.wav": ok, "settings.json": []byte("{}")},
-		"unknown sound": {"manifest.json": m, "doorbell.wav": ok},
+		"unknown sound": {"manifest.json": m, "car_horn.wav": ok},
 		"no manifest":   {"alarm.wav": ok},
 		"bad manifest":  {"manifest.json": []byte(`{"format":"other","version":1}`), "alarm.wav": ok},
 		"too long":      {"manifest.json": m, "alarm.wav": ok, "volume_change.wav": wavFile(t, Rate, 1, 3000)},

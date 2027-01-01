@@ -6,7 +6,7 @@
  * SYM827 CPU DVFS, Mali-T720 GPU, MT6323 PMIC, AUXADC/TMP103 thermal zones,
  * eMMC HS200 (mmc0), MT7668S SDIO Wi-Fi/BT (mmc2 + GPIO 28 WIFI_PWR + GPIO 32
  * PMU_EN), UART0, USB0 peripheral gadget, 800x1280 Jadard JD936x MIPI-DSI
- * panel + TPS65132 +/-5.8 V LCD bias + DISP_PWM0 backlight, FocalTech FT5426
+ * panel + TPS65132 LCD bias + DISP_PWM0 backlight, FocalTech FT5426
  * touchscreen, Solteam JSA1214 ambient light sensor, volume keys, camera
  * shutter switch, amazon-gating hardware mute latch, MT8163 AFE + Lattice SPI
  * 6-mic FPGA + dual TLV320AIC3101 ADCs (0x18/0x19) + RT5616 DAC, and
@@ -35,10 +35,14 @@
 		stdout-path = "serial0:921600n8";
 	};
 
-	memory@40000000 {
+	/*
+	 * Stock LK finds the memory node by its exact name ("memory") and writes the live DRAM banks
+	 * into it; a node with a unit address is left alone. Amazon's crown trees carry the same
+	 * 512 MiB placeholder.
+	 */
+	memory {
 		device_type = "memory";
-		/* 1 GiB DRAM on crown; stock LK rewrites actual size at boot. */
-		reg = <0 0x40000000 0 0x40000000>;
+		reg = <0 0x40000000 0 0x20000000>;
 	};
 
 	reserved-memory {
@@ -68,9 +72,16 @@
 		ramoops@44410000 {
 			compatible = "ramoops";
 			reg = <0 0x44410000 0 0xe0000>;
+			no-map;
 			record-size = <0x1000>;
 			console-size = <0x10000>;
 			pmsg-size = <0x10000>;
+		};
+
+		/* Stock minirdump window completes LK's 1 MiB 0x44400000 block. */
+		minirdump@444f0000 {
+			reg = <0 0x444f0000 0 0x10000>;
+			no-map;
 		};
 	};
 
@@ -91,14 +102,16 @@
 			label = "Volume Up";
 			linux,code = <KEY_VOLUMEUP>;
 			gpios = <&pio 36 GPIO_ACTIVE_LOW>;
-			debounce-interval = <20>;
+			debounce-interval = <50>;
+			wakeup-source;
 		};
 
 		key-volume-down {
 			label = "Volume Down";
 			linux,code = <KEY_VOLUMEDOWN>;
 			gpios = <&pio 37 GPIO_ACTIVE_LOW>;
-			debounce-interval = <20>;
+			debounce-interval = <50>;
+			wakeup-source;
 		};
 
 		switch-camera-lens-cover {
@@ -177,6 +190,8 @@
 
 	sound: sound {
 		compatible = "amzn,mt8163-show-sound";
+		/* ALSA card id "mt8163crown". */
+		model = "mt8163-crown";
 		pinctrl-names = "default";
 		pinctrl-0 = <&aud_pins_default>;
 		mediatek,platform = <&afe>;
@@ -197,7 +212,7 @@
 &psci {
 	compatible = "arm,psci";
 	method = "smc";
-	cpu_on = <0xc4000003>;
+	cpu_on = <0x84000003>;
 };
 
 &cpu0 {
@@ -254,6 +269,18 @@
 };
 
 &larb2 {
+	status = "okay";
+};
+
+&vdecsys {
+	status = "okay";
+};
+
+&larb1 {
+	status = "okay";
+};
+
+&vcodec {
 	status = "okay";
 };
 
@@ -362,24 +389,25 @@
 		};
 	};
 
+	/*
+	 * No voltage here: Amazon's kernel and bootloader never set one, for any of the panels, so the chip keeps its
+	 * own (5.2 V on the one unit read). Until 2026-12-28 this node raised it to 5.8 V.
+	 */
 	lcd_bias: regulator@3e {
 		compatible = "ti,tps65132";
 		reg = <0x3e>;
+		ti,tablet-mode;
 		pinctrl-names = "default";
 		pinctrl-0 = <&lcd_bias_pins>;
 
 		tps65132_pos: outp {
 			regulator-name = "outp";
-			regulator-min-microvolt = <5800000>;
-			regulator-max-microvolt = <5800000>;
 			enable-gpios = <&pio 8 GPIO_ACTIVE_HIGH>;
 			regulator-boot-on;
 		};
 
 		tps65132_neg: outn {
 			regulator-name = "outn";
-			regulator-min-microvolt = <5800000>;
-			regulator-max-microvolt = <5800000>;
 			enable-gpios = <&pio 9 GPIO_ACTIVE_HIGH>;
 			regulator-boot-on;
 		};
@@ -398,13 +426,22 @@
 	pinctrl-0 = <&i2c1_pins_default>;
 	status = "okay";
 
+	/*
+	 * Vproc, as on checkers. Our tree runs from VSEL1 (suspend-voltage-selector 0: sleep register
+	 * VSEL0), so GPIO34 is hogged high in &pio below, and the pin state here puts the pin in GPIO
+	 * mode before the driver probes. Amazon's crown tree names GPIO34 as the chip's VSEL line too.
+	 * Our tree needs DIE_ID 1 and DIE_REV 12: check that on 4.9 before the first 6.18 start. The
+	 * range is Amazon's OPP range, 1.15 to 1.30 V.
+	 */
 	sym827_vproc: regulator@60 {
 		compatible = "silergy,sym827";
 		reg = <0x60>;
-		fcs,suspend-voltage-selector = <1>;
+		fcs,suspend-voltage-selector = <0>;
 		regulator-name = "sym827-vproc";
-		regulator-min-microvolt = <600000>;
-		regulator-max-microvolt = <1387500>;
+		regulator-min-microvolt = <1150000>;
+		regulator-max-microvolt = <1300000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sym827_vsel_pins>;
 		regulator-enable-ramp-delay = <400>;
 		regulator-ramp-delay = <8000>;
 		regulator-always-on;
@@ -423,6 +460,8 @@
 		reg = <0x1b>;
 		clocks = <&show_mclk_24m576>;
 		clock-names = "mclk";
+		/* Amazon's amp_control = <1>: the codec's GPIO1 is high while the line-out plays. Single-ended (hw_mode 0). */
+		amzn,lineout-amp-gpio1;
 	};
 
 	/*
@@ -437,10 +476,19 @@
 		interrupt-parent = <&pio>;
 		interrupts = <123 IRQ_TYPE_EDGE_FALLING>;
 		reset-gpios = <&pio 123 GPIO_ACTIVE_LOW>;
-		vcc-supply = <&mt6323_vgp1_reg>;
+		/* As Amazon's fts driver: VMCH at 3.0 V. VGP1 is the generic touch node's and stays on, below. */
+		vcc-supply = <&mt6323_vmch_reg>;
 		iovcc-supply = <&mt6323_vio18_reg>;
-		touchscreen-size-x = <800>;
-		touchscreen-size-y = <1280>;
+		/*
+		 * The controller reports the 800x1280 panel turned a quarter. As Amazon's driver: panel
+		 * x = 800 - raw y, panel y = raw x, with both ends in the range (0 to 800, 0 to 1280). The
+		 * sizes are the raw axes. One touch firmware is not turned: the driver looks for it.
+		 */
+		touchscreen-size-x = <1281>;
+		touchscreen-size-y = <801>;
+		touchscreen-inverted-y;
+		touchscreen-swapped-x-y;
+		amzn,axes-by-firmware;
 	};
 
 	tmp103_0: tmp103@71 {
@@ -476,10 +524,12 @@
 		reset-gpios = <&pio 51 GPIO_ACTIVE_HIGH>;
 		vcamaf-supply = <&mt6323_vcamaf_reg>;
 		vgp3-supply = <&mt6323_vcn18_reg>;
-		pinctrl-names = "audi2s1-mode0", "audi2s1-mode1", "i2s-mclk";
+		pinctrl-names = "audi2s1-mode0", "audi2s1-mode1", "i2s-mclk",
+				"i2s-mclk-off";
 		pinctrl-0 = <&aud_pins_i2s1_mode0>;
 		pinctrl-1 = <&aud_pins_i2s1_mode1>;
 		pinctrl-2 = <&aud_pins_i2s_mclk>;
+		pinctrl-3 = <&aud_pins_i2s_mclk_off>;
 	};
 };
 
@@ -552,10 +602,12 @@
 	resets = <&infracfg MT8163_INFRA_RST0_MSDC2>;
 	reset-names = "hrst";
 	bus-width = <4>;
-	max-frequency = <200000000>;
+	/*
+	 * MT7668 at SDIO high speed (50 MHz, no tuning), as on cronos and checkers: at SDR104 the
+	 * first CMD53 read failed with a data CRC error on cronos under 6.18.
+	 */
+	max-frequency = <50000000>;
 	cap-sd-highspeed;
-	sd-uhs-sdr50;
-	sd-uhs-sdr104;
 	cap-sdio-irq;
 	keep-power-in-suspend;
 	enable-sdio-wakeup;
@@ -567,6 +619,19 @@
 	assigned-clocks = <&topckgen CLK_TOP_MSDC30_2_SEL>;
 	assigned-clock-parents = <&topckgen CLK_TOP_MSDCPLL_D2>;
 	status = "okay";
+};
+
+/*
+ * As on checkers: TOPRGU runs as a plain single-stage reset timer (no bark interrupt), and the PMIC
+ * key block stays off: the Show's buttons are GPIO keys, and a PWRKEY/HOMEKEY long press must not
+ * be able to request a PMIC hard reset.
+ */
+&watchdog {
+	/delete-property/ interrupts;
+};
+
+&mt6323keys {
+	status = "disabled";
 };
 
 /* Critical and boot-on MT6323 PMIC rails matching stock crown.dtsi + crown_pvt.dts. */
@@ -629,7 +694,10 @@
 	regulator-boot-on;
 };
 
+/* The touch controller's supply: Amazon's fts driver sets 3.0 V. With no user it would be switched off. */
 &mt6323_vmch_reg {
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
 	regulator-boot-on;
 };
 
@@ -747,6 +815,21 @@
 		line-name = "aic3101-reset";
 	};
 
+	/* SYM827 VSEL pin high: VSEL1 is the active Vproc register (see sym827_vproc). */
+	sym827-vsel-hog {
+		gpio-hog;
+		gpios = <34 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "sym827-vsel";
+	};
+	/* SYM827 VSEL in GPIO mode, high (see sym827_vproc): the only state that names GPIO 34. */
+	sym827_vsel_pins: sym827-vsel-pins {
+		pins {
+			pinmux = <MT8163_PIN_34_KPROW1__FUNC_GPIO34>;
+			output-high;
+		};
+	};
+
 	amazon_gating_pins: amazon-gating-pins {
 		pins-enable {
 			pinmux = <MT8163_PIN_27_EINT5__FUNC_GPIO27>;
@@ -756,7 +839,12 @@
 		pins-events {
 			pinmux = <MT8163_PIN_47_EINT15__FUNC_GPIO47>,
 				 <MT8163_PIN_48_EINT16__FUNC_GPIO48>;
-			bias-disable;
+			/*
+			 * Pull-up with R1 R0 = 0 1, as checkers, which has the same latch on the same pins.
+			 * These pins have a pull register of their own, where bias-disable takes the pull
+			 * away: the checkers mute button then gave no interrupt.
+			 */
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
 			input-enable;
 		};
 	};
@@ -813,6 +901,15 @@
 		};
 	};
 
+	/* MCLK pin parked while the FPGA loads, as Amazon's driver does. */
+	aud_pins_i2s_mclk_off: aud-i2s1-mclk-off-pins {
+		pins {
+			pinmux = <MT8163_PIN_6_PWRAP_SPI0_CSN2__FUNC_GPIO6>;
+			input-enable;
+			bias-pull-down;
+		};
+	};
+
 	camera_pins_default: camera-pins {
 		/*
 		 * Pins 101..106 are dedicated MIPI_RX_ANA CSI0 input pads
@@ -847,7 +944,8 @@
 			pinmux = <MT8163_PIN_36_KPCOL0__FUNC_GPIO36>,
 				 <MT8163_PIN_37_KPCOL1__FUNC_GPIO37>,
 				 <MT8163_PIN_142_EINT21__FUNC_GPIO142>;
-			bias-pull-up;
+			/* These pins need the R1 R0 value: without it the driver leaves the bootloader's. */
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
 			input-enable;
 		};
 	};

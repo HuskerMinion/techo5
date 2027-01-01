@@ -475,10 +475,13 @@ func (u *Firmware) Install(ctx context.Context) {
 	working := updateRing(config.Get())
 	defer working.Done()
 
+	// The ring's indication ends by itself when its work has gone quiet for a minute (led's busyLimit).
+	// A download and an unpack take longer and report as they go, so each report says the work is still
+	// under way: the chase stays for the whole of it and ends with it.
 	u.progress(found, 0)
 	err = update.Install(ctx, found,
-		func(at float32) { u.progress(found, at) },
-		func(phase string) { u.phaseReport(found, phase) })
+		func(at float32) { working.Still(); u.progress(found, at) },
+		func(phase string) { working.Still(); u.phaseReport(found, phase) })
 
 	// Home Assistant learns nothing from the command it sent — the update entity has no way to say an
 	// install failed, and the card just goes back to offering it. So the failure has to arrive as state,

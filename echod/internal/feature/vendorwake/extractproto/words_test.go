@@ -2,7 +2,10 @@ package extractproto
 
 import (
 	"errors"
+	"fmt"
 	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/keywords"
 )
 
 // The protocol carries the words asked for and found, and lets a word's folder through like Alexa's;
@@ -36,17 +39,22 @@ func TestWordsOnTheWire(t *testing.T) {
 	if err := (Init{Words: []string{"../ALEXA"}}).Validate(); !errors.Is(err, ErrProtocol) {
 		t.Errorf("Init with a bad word: %v", err)
 	}
-	if err := (End{ErrKind: ErrKindOK, Words: []string{"COMPUTER"}, FoundWords: []string{"COMPUTER", "ECHO"}}).Validate(); err != nil {
+	if err := (End{ErrKind: ErrKindOK, Words: []string{"COMPUTER"}, Found: keywords.Found{"COMPUTER": {"en-US"}, "ECHO": {"en-US", "de-DE"}}}).Validate(); err != nil {
 		t.Errorf("End with words: %v", err)
 	}
-	if err := (End{ErrKind: ErrKindOK, FoundWords: []string{"a/b"}}).Validate(); !errors.Is(err, ErrProtocol) {
+	if err := (End{ErrKind: ErrKindOK, Found: keywords.Found{"a/b": {"en-US"}}}).Validate(); !errors.Is(err, ErrProtocol) {
 		t.Errorf("End with a bad word: %v", err)
 	}
-	many := make([]string, MaxFoundWords+1)
-	for i := range many {
-		many[i] = "W"
+	for _, locales := range [][]string{nil, {"../x"}, make([]string, keywords.MaxLocales+1)} {
+		if err := (End{ErrKind: ErrKindOK, Found: keywords.Found{"ECHO": locales}}).Validate(); !errors.Is(err, ErrProtocol) {
+			t.Errorf("End with %d bad languages: %v", len(locales), err)
+		}
 	}
-	if err := (End{ErrKind: ErrKindOK, FoundWords: many}).Validate(); !errors.Is(err, ErrLimit) {
+	many := keywords.Found{}
+	for i := range MaxFoundWords + 1 {
+		many[fmt.Sprintf("W%d", i)] = []string{"en-US"}
+	}
+	if err := (End{ErrKind: ErrKindOK, Found: many}).Validate(); !errors.Is(err, ErrLimit) {
 		t.Errorf("End with too many words: %v", err)
 	}
 }

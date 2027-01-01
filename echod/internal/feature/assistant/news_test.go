@@ -180,3 +180,11 @@ func TestAFeedInAnOlderCharacterSetIsRead(t *testing.T) {
 		t.Fatalf("got %+v, %v", ep, err)
 	}
 }
+
+func TestNewsByNameInAnotherAlphabet(t *testing.T) {
+	all := []config.NewsSource{{Name: "Morning"}, {Name: "Новости"}}
+	got, err := pickNews("НОВОСТИ", all, len(all))
+	if err != nil || got.Name != all[1].Name {
+		t.Fatalf("got %q, %v; want %q", got.Name, err, all[1].Name)
+	}
+}

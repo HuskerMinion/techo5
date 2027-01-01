@@ -871,8 +871,9 @@ hold() {
 CHROOT_MOUNTS=""
 SYS_PID=""
 
-# The checkers speaker trial (bench image; RT5616 and an amplifier on GPIO35), and no other trial or board.
-checkers_spk_trial() { [ -f /speaker-trial ] && [ "$(cat /board 2>/dev/null)" = checkers ]; }
+# The speaker trial of checkers and crown (bench image; RT5616 and an amplifier on GPIO35), and no other trial or board.
+rt5616_board() { case "$(cat /board 2>/dev/null)" in checkers | crown) return 0 ;; esac; return 1; }
+rt5616_spk_trial() { [ -f /speaker-trial ] && rt5616_board; }
 
 # Run a command in the background and wait 3 s for it at most, so nothing here can delay the reboot.
 spk_bounded() {
@@ -889,7 +890,7 @@ spk_bounded() {
 	done
 }
 
-# Leaving the checkers speaker trial: the amplifier off. The control is the reverse of its name, "On" is OFF.
+# Leaving that speaker trial: the amplifier off. The control is the reverse of its name, "On" is OFF.
 spk_amp_off() { spk_bounded chroot /rootfs amixer -q -c 0 cset name=Ext_Speaker_Amp_Switch On; }
 
 # TERM, so speaker-check runs its own cleanup: the kill pass below is SIGKILL, which it cannot catch.
@@ -905,7 +906,7 @@ cleanup_and_reboot() {
 	reason=$1
 	log "$reason"
 	# Before anything slow (the boot slot sum, the report): a tone may be playing.
-	if checkers_spk_trial && [ "$ROOTFS_READY" = 1 ]; then
+	if rt5616_spk_trial && [ "$ROOTFS_READY" = 1 ]; then
 		spk_amp_off
 		spk_bounded spk_term
 	fi
@@ -950,7 +951,7 @@ cleanup_and_reboot() {
 	done
 	sleep 1
 	# Again, now that nothing is left to turn it back on. /rootfs is still mounted.
-	if checkers_spk_trial && [ "$ROOTFS_READY" = 1 ]; then
+	if rt5616_spk_trial && [ "$ROOTFS_READY" = 1 ]; then
 		spk_amp_off
 	fi
 	for m in $CHROOT_MOUNTS; do
@@ -1083,8 +1084,11 @@ fi
 SYSTEM_MODE=0
 [ "$IS_SHOW" = 1 ] && [ -r /system-mode ] && [ -r /lib/sysinit-lib.sh ] && SYSTEM_MODE=1
 
-# Peripherals (cronos: input devices, mic mute latch, ambient light sensor, Goodix touch).
+# Peripherals (input devices, mic mute latch, ambient light sensor, touch controller: the FocalTech
+# at 0x38 on crown, the Goodix at 0x5d on the Show 5s).
 # Read-only: sysfs/procfs reads and dmesg, nothing is written or played.
+TOUCH_ADDR=005d
+[ "$SHOW_BOARD" = crown ] && TOUCH_ADDR=0038
 peripheral_report() {
 	pr_in=$(awk -F'"' '/^N: Name=/ {printf "%s|", $2}' /proc/bus/input/devices 2>/dev/null)
 	log "periph $1 input: ${pr_in:-none}"
@@ -1095,17 +1099,17 @@ peripheral_report() {
 		pr_als="$pr_als ${d##*/}=$(cat "$d/name" 2>/dev/null) raw=$(cat "$d"/in_illuminance_raw 2>/dev/null || echo -) scale=$(cat "$d"/in_illuminance_scale 2>/dev/null || echo -)"
 	done
 	log "periph $1 als:${pr_als:- no iio device}"
-	pr_gt=""
-	for d in /sys/bus/i2c/devices/*-005d; do
+	pr_tp=""
+	for d in /sys/bus/i2c/devices/*-"$TOUCH_ADDR"; do
 		[ -e "$d" ] || continue
-		pr_gt="$pr_gt ${d##*/} driver=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)"
+		pr_tp="$pr_tp ${d##*/} driver=$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)"
 	done
-	log "periph $1 goodix:${pr_gt:- no 005d i2c device} touch-input=$(grep -ci 'goodix' /proc/bus/input/devices 2>/dev/null)"
-	log "periph $1 kernel: $(dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'jsa1|goodix|gpio-privacy|amazon-gating|gpio-keys' | tail -6 | sed 's/^[^]]*] //' | cut -c1-110 | tr '\n' '|')"
+	log "periph $1 touch:${pr_tp:- no $TOUCH_ADDR i2c device} touch-input=$(grep -ciE 'goodix|EP0' /proc/bus/input/devices 2>/dev/null)"
+	log "periph $1 kernel: $(dmesg 2>/dev/null | grep -av '] t: ' | grep -aiE 'jsa1|goodix|edt_ft5x06|gpio-privacy|amazon-gating|gpio-keys' | tail -6 | sed 's/^[^]]*] //' | cut -c1-110 | tr '\n' '|')"
 }
 
-# Camera probe (bench image on cronos and checkers; read-only). Loads SENINF, the board's sensor driver
-# (cronos OV02B10 at 0x3c, checkers OV9734 at 0x36) and the CAM capture driver once, at one timed hook, then logs what the kernel found: the module result,
+# Camera probe (bench image on the Shows; read-only). Loads SENINF, the board's sensor driver
+# (cronos OV02B10 at 0x3c, checkers and crown OV9734 at 0x36) and the CAM capture driver once, at one timed hook, then logs what the kernel found: the module result,
 # the sensor's I2C binding, its chip ID line, the media/video device names and the privacy latch.
 # The sensor driver reads its chip ID at probe (power on, read, power off) unless the mute latch is
 # engaged, and says so. Nothing here opens a video node, sets a format or streams, and nothing is
@@ -1113,7 +1117,7 @@ peripheral_report() {
 CAM_SENSOR=ov02b10
 CAM_ADDR=003c
 CAM_MODS="mt8163_seninf ov02b10 mt8163_cam"
-if [ "$SHOW_BOARD" = checkers ]; then
+if [ "$SHOW_BOARD" = checkers ] || [ "$SHOW_BOARD" = crown ]; then
 	CAM_SENSOR=ov9734
 	CAM_ADDR=0036
 	CAM_MODS="mt8163_seninf ov9734 mt8163_cam"
@@ -1161,8 +1165,8 @@ camera_probe() {
 # Speaker trials (NOTES-CRONOS-SPEAKER.md; only with /speaker-trial in the ramdisk). Bench mode (S1, S2): run
 # from audio_load. System mode (S3): run before boot.sh, and the full system starts only if the state is "ok",
 # so the daemon never meets the amplifier at its power-on defaults; the daemon then sets its own level, read
-# back (echod amp_cronos618.go). checkers (RT5616 and an amplifier on GPIO35) has its own speaker trial, bench
-# mode only: checkers_spk_prepare and checkers_spk_levels below. On cronos the card keeps its playback link (the trial DTB keeps
+# back (echod amp_cronos618.go). checkers and crown (RT5616 and an amplifier on GPIO35) have their own speaker trial, bench
+# mode only: rt5616_spk_prepare and rt5616_spk_levels below. On cronos the card keeps its playback link (the trial DTB keeps
 # amzn,dac-codec), so it waits for the MAX98396 driver; this loads it by insmod from /lib/speaker (outside
 # the modules tree: nothing else can load it) and, as soon as the card is up, puts the amplifier at its
 # minimum and reads it back: Digital Volume 0 (-63.5 dB: the ALSA control is inverted against register
@@ -1170,7 +1174,7 @@ camera_probe() {
 # a playback stream) stays off: S1 cannot make sound. /run/speaker-state ends "ok" only if every value read
 # back as set and no amplifier reset followed the writes; anything else is "refused".
 SPK_CARD=mt8163cronos
-checkers_spk_prepare() {
+rt5616_spk_prepare() {
 	for sp_m in snd-soc-rl6231 snd-soc-rt5616 techo5-spk-probe; do
 		insmod "/lib/speaker/$sp_m.ko" 2>/run/speaker-insmod.err && continue
 		log "speaker: insmod $sp_m failed: $(head -c 120 /run/speaker-insmod.err); no speaker trial"
@@ -1183,9 +1187,9 @@ checkers_spk_prepare() {
 }
 
 # The amplifier off first, then everything at its minimum, read back from the chip (speaker-check silent, S1).
-checkers_spk_levels() {
+rt5616_spk_levels() {
 	sp_i=0
-	while ! grep -q 'mt8163checkers' /proc/asound/cards 2>/dev/null && [ "$sp_i" -lt 30 ]; do
+	while ! grep -q "mt8163$(cat /board 2>/dev/null)" /proc/asound/cards 2>/dev/null && [ "$sp_i" -lt 30 ]; do
 		beat
 		sleep 1
 		sp_i=$((sp_i + 1))
@@ -1199,7 +1203,7 @@ checkers_spk_levels() {
 
 speaker_prepare() {
 	[ -f /speaker-trial ] || return 0
-	if [ "$(cat /board 2>/dev/null)" = checkers ]; then checkers_spk_prepare; return 0; fi
+	if rt5616_board; then rt5616_spk_prepare; return 0; fi
 	# The board's own revision, from the DTB the bootloader picked for it: only v4.3 has the MAX98396
 	# amplifier node. No unit's idme value is written into this script.
 	if ! grep -aq 'amazon,cronos-v4.3' /proc/device-tree/compatible 2>/dev/null; then
@@ -1224,7 +1228,7 @@ spk_ctl() {
 speaker_levels() {
 	[ -f /speaker-trial ] || return 0
 	[ "$(cat /run/speaker-state 2>/dev/null)" = refused ] && return 0
-	if [ "$(cat /board 2>/dev/null)" = checkers ]; then checkers_spk_levels; return 0; fi
+	if rt5616_board; then rt5616_spk_levels; return 0; fi
 	sp_i=0
 	while ! grep -q "\[$SPK_CARD" /proc/asound/cards 2>/dev/null && [ "$sp_i" -lt 30 ]; do
 		beat
@@ -1924,10 +1928,10 @@ if [ -s /data/misc/techo5/ssh/authorized_keys ]; then
 	beat
 	# -F -E: stays in the foreground (run in the background from here) and logs to
 	# /run/dropbear.log, so a refused login shows its reason; the keeper copies new lines to the log.
-	# Checkers speaker trial only: -K ends a session over a dead link, so that with ssh -t speaker-check
+	# The RT5616 speaker trial only: -K ends a session over a dead link, so that with ssh -t speaker-check
 	# gets a HUP instead of stepping on with nobody watching.
 	DB_KEEP=""
-	if checkers_spk_trial; then DB_KEEP="-K 15"; fi
+	if rt5616_spk_trial; then DB_KEEP="-K 15"; fi
 	# shellcheck disable=SC2086
 	chroot /rootfs dropbear -F -E -s -p 22 $DB_KEEP $DB_KEYS -P /run/dropbear.pid >/run/dropbear.log 2>&1 &
 	DB_PID=$!
@@ -2215,6 +2219,10 @@ cpu_burst() {
 	vproc_report "burst +10s"
 }
 
+# The capture device opens only with the FPGA's own channel count (amzn,num-channels): 4 on the Show 5s
+# (2 microphones, 2 loopback), 6 on crown (ch0 to ch3 microphones, ch4 and ch5 loopback).
+MIC_CH=4
+[ "$SHOW_BOARD" = crown ] && MIC_CH=6
 mic_test() {
 	(
 		mt_f=/run/mic-$1.raw
@@ -2226,18 +2234,18 @@ mic_test() {
 			log "mic $1: no capture PCM"
 			exit 0
 		fi
-		timeout 15 chroot /rootfs arecord -q -D "hw:${mt_card:-0},${mt_pcm:-0}" -c 4 -r 16000 -f S24_3LE -d 4 -t raw - \
+		timeout 15 chroot /rootfs arecord -q -D "hw:${mt_card:-0},${mt_pcm:-0}" -c "$MIC_CH" -r 16000 -f S24_3LE -d 4 -t raw - \
 			> "$mt_f" 2>/run/mic-$1.err
 		mt_rc=$?
 		mt_n=$(wc -c < "$mt_f" 2>/dev/null | tr -d ' ')
-		mt_lv=$(od -An -v -tu1 "$mt_f" 2>/dev/null | awk '
+		mt_lv=$(od -An -v -tu1 "$mt_f" 2>/dev/null | awk -v C="$MIC_CH" '
 			{ for (i = 1; i <= NF; i++) { b[k++] = $i
-				if (k == 12) { for (c = 0; c < 4; c++) {
+				if (k == 3 * C) { for (c = 0; c < C; c++) {
 					v = b[3*c] + 256*b[3*c+1] + 65536*b[3*c+2]; if (v >= 8388608) v -= 16777216
 					a = v < 0 ? -v : v; s[c] += a; if (a > p[c]) p[c] = a; if (!v) z[c]++ }
 					n++; k = 0 } } }
 			END { if (!n) { print "no frames"; exit }
-				for (c = 0; c < 4; c++) printf "ch%d peak %d (%.3f%%) mean %.1f zero %.1f%% ", c, p[c], 100*p[c]/8388608, s[c]/n, 100*z[c]/n }')
+				for (c = 0; c < C; c++) printf "ch%d peak %d (%.3f%%) mean %.1f zero %.1f%% ", c, p[c], 100*p[c]/8388608, s[c]/n, 100*z[c]/n }')
 		rm -f "$mt_f"
 		# VIBR is the ADC's analog supply (patch 0070); show whether it is on and at what level.
 		mt_vibr=none

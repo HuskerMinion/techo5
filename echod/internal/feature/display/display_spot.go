@@ -379,6 +379,8 @@ type Display struct {
 	// or this device's own Music Assistant player's (home.OwnModes), which Radio alone does not carry.
 	// Taps go by what is drawn.
 	showingModes home.PlayModes
+	// showingNoStar is Now Playing drawn without its star (starless).
+	showingNoStar bool
 	// cameraSel is the camera list's middle row.
 	cameraSel int
 	// contactTop is the first contact the Call list shows.
@@ -394,12 +396,18 @@ type Display struct {
 	// screenshots that are going to be published.
 	demoUntil time.Time
 
+	// start is the mark moving before the first clock; the frame loop's own (boot_still_spot.go).
+	start startSplash
+
 	poke chan struct{}
 
 	// shots are screenshot requests, answered with a copy of the next frame once it is drawn whole.
 	shots chan chan *image.RGBA
 	dev   *screen.Device
-	r     *roundRenderer
+	// fades and picturesDrawn are the frame loop's own (picture_fade.go), as the Show's.
+	fades         fadeTally
+	picturesDrawn bool
+	r             *roundRenderer
 
 	// The video face (video_spot.go), as the Show's display holds its page.
 	videoUntil      time.Time
@@ -645,7 +653,7 @@ func (d *Display) Restore(c config.Config) {
 
 func (d *Display) command(s esphome.LightState) {
 	pct := int(math.Round(float64(s.Brightness) * 100))
-	if s.On && s.Brightness == 0 {
+	if s.Brightness == 0 {
 		pct = int(math.Round(float64(d.light.Get().Brightness) * 100))
 		if pct == 0 {
 			pct = config.DefaultScreenBrightness
@@ -658,8 +666,8 @@ func (d *Display) command(s esphome.LightState) {
 func (d *Display) wakeLight(now time.Time) float64 { return sunriseProgress(now) }
 
 func (d *Display) apply(on bool, pct int, save bool) {
-	presence.Hush() // the screen's own light is about to change; the camera is not to take it for somebody
-	pct = min(max(pct, 0), 100)
+	presence.Hush()             // the screen's own light is about to change; the camera is not to take it for somebody
+	pct = min(max(pct, 1), 100) // not 0, which reads as no brightness set (ceilingOrDefault)
 	d.mu.Lock()
 	d.on, d.ceiling = on, pct
 	// Somebody chose this, so the night no longer owns the face: a face put to sleep in the night stays
@@ -1233,7 +1241,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			d.mu.Lock()
 			m := d.showingModes
 			d.mu.Unlock()
-			switch musicTapAt(m, g.X, g.Y) {
+			switch d.musicTap(m, g.X, g.Y) {
 			case tapRepeat:
 				go home.Get().CycleRepeat()
 			case tapSpeaker:
@@ -1777,16 +1785,33 @@ func styleCycleEligibleSpot(s *roundScene, boring, nightGlow, answerUp bool) boo
 		s.addonCard == nil && s.photoHide == nil
 }
 
+// turnEq builds the equalizer view for a turn on its own face, or resets an add-on turn look's
+// phase timer once the turn is no longer shown (its own face, a cue, or a mid-turn add-on page).
+func (d *Display) turnEq(phase, cue string, turnOver bool, now time.Time) *eqView {
+	if equalizerOn() && (phase == "listening" || phase == "thinking" || phase == "replying" || phase == "lingering") {
+		eq := eqFor(phase, nightNow(now), now)
+		eq.wave = waveOn()
+		return eq
+	}
+	if !turnOver && cue == "" {
+		resetAddonTurnPhase()
+	}
+	return nil
+}
+
 func (d *Display) frame() (next time.Duration) {
 	began := time.Now()
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
 	d.addonFrameBegin()
 	defer d.addonSettle()
+	d.picturesDrawn = false
+	defer d.picturesDone()
 	d.videoPainting, d.vp.dark, d.vp.keep = false, false, false
 	if d.handBack.Swap(false) {
 		d.vp.drop() // the panel went back to the add-on: what it showed is not the video's any more
 	}
 	now := time.Now()
+	d.start.begin(now)
 	if d.dev != nil {
 		applySkin(d.dev, side, side)
 	} else {
@@ -1970,12 +1995,7 @@ func (d *Display) frame() (next time.Duration) {
 	s.cue, s.phase, s.heard, s.reply, s.turnOver = d.turnScene(s.phase, s.heard, s.reply, s.failed)
 	s.longer = longerOf(view, now)
 	s.said = voice.Spoken(s.reply, now)
-	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
-		s.eq = eqFor(s.phase, nightNow(now), now)
-		s.eq.wave = waveOn()
-	} else if !s.turnOver {
-		resetAddonTurnPhase()
-	}
+	s.eq = d.turnEq(s.phase, s.cue, s.turnOver, now)
 	s.muted, _ = mute.Get().Muted()
 	s.mutedSubtle = muteRingSubtle.Load()
 	s.linkDown = d.link.down(now)
@@ -2091,8 +2111,13 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.noteModes(s.nowPlaying, s.radio.Modes)
 	if s.nowPlaying {
-		s.faved = d.spotStarFilled(s.radio)
+		var known bool
+		s.faved, known = d.spotStarFilled(s.radio)
+		s.noStar = starless(s.radio, known)
 	}
+	d.mu.Lock()
+	d.showingNoStar = s.noStar
+	d.mu.Unlock()
 	if s.nowPlaying || (s.menuOpen && s.menuMode == modeRadio) {
 		if rows := radioRows(s.radio, s.playing || s.paused); s.radioSel >= len(rows) || s.radioSel < 0 {
 			s.radioSel = min(max(s.radioSel, 0), max(len(rows)-1, 0))
@@ -2153,6 +2178,9 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	s.missed = missedNote(now, true)
 
+	// Asked before the photo is: a fade that ends while this frame is drawn still gets the frame after it,
+	// which has the whole photo and its date and place (home.SlideshowCaptions).
+	photoFading := home.Get().SlideshowTransitioning()
 	if boring {
 		s.sunrise, s.sunriseFace = sunriseProgress(now), config.Get().Alarms.SunriseFace
 		// The weather art only where it will be seen: not under the night clock or the light before an
@@ -2203,6 +2231,14 @@ func (d *Display) frame() (next time.Duration) {
 				s.saverStep = countdownStep(whole, countdownRing)
 			}
 		}
+	}
+	// The words over a photo that has just faded in, fading in themselves (words_fade.go).
+	var wordsNext time.Duration
+	if len(s.slideshowCaptions) > 0 || s.slideshowCollageTitle != "" {
+		s.photoWordsShort, wordsNext = home.Get().SlideshowWords()
+	}
+	if s.photoWordsShort > 0 {
+		defer func() { next = min(next, wordsNext) }()
 	}
 	// Only while the screensaver is what shows: under the red night clock or the light before an alarm
 	// the photo is still picked but never drawn, and the countdown would redraw the night for nothing.
@@ -2337,6 +2373,14 @@ func (d *Display) frame() (next time.Duration) {
 	if !s.showVideo && !s.video.Active() {
 		d.vp.drop() // kept while the video is only covered (the Show's frame loop says why)
 	}
+	d.mu.Lock()
+	demo := now.Before(d.demoUntil)
+	d.mu.Unlock()
+	// Not at night, when it would light a dark room, nor in place of a mark that says who may be
+	// listening or watching.
+	if d.start.up(now, cycleEligible && !demo && !nightNow(now) && !s.cameraLive && !s.listening && !s.addonListening) {
+		return d.startFrame(now, began)
+	}
 	drawn := time.Now()
 	d.r.draw(s)
 	d.pressUnshown(s.press, d.r.press.shown)
@@ -2349,6 +2393,7 @@ func (d *Display) frame() (next time.Duration) {
 	if err := d.dev.Present(); err != nil {
 		slog.Warn("presenting the frame failed", "err", err)
 	}
+	d.fadeFrame(s.showDash, false, began, painted.Sub(drawn))
 	if took := time.Since(drawn); took > slowFrame && time.Since(d.slowSaid) > time.Minute {
 		d.slowSaid = time.Now()
 		slog.Info("screen: slow frame", "took", took.Round(time.Millisecond), "draw", painted.Sub(drawn).Round(time.Millisecond),
@@ -2376,7 +2421,7 @@ func (d *Display) frame() (next time.Duration) {
 		// its own pace.
 		defer func() { next = min(next, cueFrame) }()
 	}
-	if (s.slideshow != nil || s.slideshowScreensaver != nil) && home.Get().SlideshowTransitioning() {
+	if (s.slideshow != nil || s.slideshowScreensaver != nil) && (photoFading || home.Get().SlideshowTransitioning()) {
 		// A new photo fading in over the last: drawn at the fade's pace, not the idle second, or the fade
 		// is a jump or two.
 		defer func() { next = min(next, home.SlideshowFrame) }()
@@ -2404,9 +2449,10 @@ func (d *Display) frame() (next time.Duration) {
 		return time.Second // Home Assistant connecting moves it on by itself
 	case s.showDash && !s.menuOpen && s.rooms.sliding(now):
 		return roomSlideFrame // a big tile or a row of small ones sliding into place
-	case s.showDash && !s.menuOpen && d.r.picSky.moving:
-		return skyPace(artFxFrame, time.Since(began)) // the weather over a picture on it
 	case s.showDash && !s.menuOpen:
+		if wait, ok := d.r.picSky.next(time.Since(began), false); ok {
+			return wait // the weather over a picture on it, or a picture's fade
+		}
 		return time.Second // what arrives for it wakes the loop itself
 	case d.r.artDrawn:
 		return skyPace(artFxFrame, time.Since(began)) // rain or snow is falling over the weather art on the screen

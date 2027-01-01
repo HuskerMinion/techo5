@@ -117,6 +117,8 @@ func capabilityLine(c string, v catalog.Version) string {
 		return fmt.Sprintf(line, strings.Join(words, ", "))
 	case addonapi.CapHACall:
 		return fmt.Sprintf(line, strings.Join(v.HACall, ", "))
+	case addonapi.CapBLEConnect:
+		return fmt.Sprintf(line, strings.Join(v.BLE, ", "))
 	case addonapi.CapLibraryRead:
 		var uses []string
 		for _, u := range v.Libraries {
@@ -137,9 +139,11 @@ var moreAsks = []struct{ prefix, key string }{
 	{"the command ", "web_addons_more_command_s"},
 	{"the entity ", "web_addons_more_entity_s"},
 	{"the Home Assistant action ", "web_addons_more_ha_action_s"},
+	{"connecting to the Bluetooth device ", "web_addons_more_ble_s"},
 	{"a library folder for ", "web_addons_more_library_s"},
 	{"the assistant running ", "web_addons_more_assistant_s"},
 	{"what it sends out: ", "web_addons_more_sends_s"},
+	{"where the sound goes: ", "web_addons_more_talk_s"},
 }
 
 // moreWords is what an update asks for beyond the version installed, as the card says it: a new
@@ -203,6 +207,9 @@ func addonsCapabilities(w http.ResponseWriter, v catalog.Version) {
 		// review checked it.
 		if c == addonapi.CapAssistant && v.Assistant != nil {
 			fmt.Fprintf(w, `<li><strong>%s</strong></li>`, trf("web_addon_assistant_sends_s", html.EscapeString(addonapi.StripHidden(v.Assistant.Sends))))
+		}
+		if c == addonapi.CapTalk && v.Talk != nil {
+			fmt.Fprintf(w, `<li><strong>%s</strong></li>`, trf("web_addon_talk_sends_s", html.EscapeString(addonapi.StripHidden(v.Talk.Sends))))
 		}
 	}
 }
@@ -469,6 +476,7 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 		addonLibraries(w, token, s)
 		addonCameras(w, token, s)
 		addonListen(w, token, s)
+		addonTalk(w, token, s)
 
 		if lines := f.Tail(s.ID, 20); len(lines) > 0 {
 			r := diag.Redactor()

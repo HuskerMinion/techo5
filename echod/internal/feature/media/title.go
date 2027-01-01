@@ -15,7 +15,11 @@ import (
 
 // Title is what a track is named as: Title large, Subtitle under it, and Source where a station or
 // "Bluetooth" is named, empty for the device's own word for it.
-type Title struct{ Title, Subtitle, Source string }
+type Title struct {
+	Title, Subtitle, Source string
+	// Addon marks audio an add-on plays (media.play), which is not a station to save.
+	Addon bool
+}
 
 // End is how a track started with a title stopped being the one loaded (Player.OnNamedEnd).
 type End int

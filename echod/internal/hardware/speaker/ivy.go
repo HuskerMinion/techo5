@@ -10,7 +10,9 @@ import "github.com/HuskerMinion/techo5/echod/internal/layout"
 // raised with the route, as it was when the speaker was first heard (2026-12-24). The card is sent 48 kHz
 // in 32-bit containers, and DL1's ring is held over its small AFE SRAM as on the clock.
 //
-// The volume curve and the 10 dB card trim are the clock's, and were judged right by ear on a unit.
+// The volume curve and the 10 dB card trim are the clock's, and were judged right by ear on a unit with the
+// factory firmware. One with the retail firmware, whose table is louder, is brought to its level first
+// (ivyAmpLevelGain).
 const ivyTrimDB = -10.0
 
 // ivyCurve is the clock's curve (sparrowCurve).
@@ -19,6 +21,7 @@ var ivyCurve = sparrowCurve
 func init() {
 	if layout.Ivy() {
 		DriverTuning = false
+		ToneWithoutTuning = true
 		periodStep = 1024
 		minPeriods = 6
 		volumeCurves = map[Output][VolumeSteps + 1]float64{OutputSpeaker: ivyCurve, OutputHeadphone: ivyCurve}

@@ -31,6 +31,8 @@ BENCH=/run/bench
 WDT=/dev/watchdog
 WLAN=/sys/class/net/wlan0
 UPTIME=/proc/uptime
+FACTORY=/proc/device-tree/idme/mac_addr/value
+KEPT=/data/techo5-linux/wlan-mac
 PET=1            # seconds between watchdog writes while waiting (the TOPRGU resets after 31 s without one)
 CHECK=60         # seconds between network checks
 FAILMAX=30       # failed bench-net starts in a row before a reset ...
@@ -45,6 +47,7 @@ case "$T5_WANT_RO" in 0|1) ;; *) T5_WANT_RO=1 ;; esac
 if [ "$T5FLASH_TEST" = 1 ]; then
 	CONF=$T5FLASH_CONF; LOG=$T5FLASH_LOG; T5CONF_VOL=${T5CONF_VOL:-tee2}
 	PATH=${T5FLASH_PATH:-$PATH}; BENCH=${T5FLASH_BENCH:-$BENCH}; WDT=${T5FLASH_WDT:-$WDT}
+	FACTORY=${T5FLASH_FACTORY:-$FACTORY}; KEPT=${T5FLASH_KEPT:-$KEPT}
 	WLAN=${T5FLASH_WLAN:-$WLAN}; UPTIME=${T5FLASH_UPTIME:-$UPTIME}; CHECK=${T5FLASH_CHECK:-$CHECK}
 	FAILMAX=${T5FLASH_FAILMAX:-$FAILMAX}; UPMIN=${T5FLASH_UPMIN:-$UPMIN}; WLANWAIT=${T5FLASH_WLANWAIT:-$WLANWAIT}
 fi
@@ -137,6 +140,27 @@ set_hostname() {
 	hostname "$h" && log "hostname set"
 }
 
+# own_address: the driver gives every Pop the same built-in address, so two of them on one network knock each
+# other off (techo5-dot#197). The address techo5-wlan-mac (techo5-dot's rootfs) gives the installed system, so
+# the rescue has the same one: the kept one, else the factory one made locally administered. Set while the
+# interface is down. Never fatal, writes nothing, and the address is not logged.
+own_address() {
+	local a
+	[ -d "$WLAN" ] || return 0
+	a=$(tr -d ':\n' < "$KEPT" 2>/dev/null | tr 'A-F' 'a-f' | grep -E '^[0-9a-f]{12}$')
+	if [ -z "$a" ]; then
+		a=$(tr -d '\000 :\n' < "$FACTORY" 2>/dev/null | tr 'A-F' 'a-f' | grep -E '^[0-9a-f]{12}$')
+		case "$a" in ""|000000000000|ffffffffffff) log "no address of its own: the driver's is used"; return 0 ;; esac
+		a=$(printf '%02x' $(((0x${a%??????????} | 2) & 254)))${a#??}
+	fi
+	a=$(echo "$a" | sed 's/../&:/g; s/:$//')
+	[ "$(cat "$WLAN/address" 2>/dev/null)" = "$a" ] && return 0
+	ip link set wlan0 down 2>/dev/null
+	if ip link set wlan0 address "$a" 2>/dev/null; then log "wlan0 has the unit's own address"
+	else log "wlan0 did not take the unit's own address: the driver's is used"; fi
+	return 0
+}
+
 net_ok() {
 	pidof wpa_supplicant > /dev/null && pidof udhcpc > /dev/null && pidof dropbear > /dev/null &&
 		[ "$(cat "$WLAN/operstate" 2>/dev/null)" = up ]
@@ -211,6 +235,7 @@ start() {
 	set_hostname
 	# Wait for the Wi-Fi interface (firmware load).
 	while [ ! -d "$WLAN" ] && [ $n -lt "$WLANWAIT" ]; do nap 1; n=$((n + 1)); done
+	own_address
 	while :; do
 		if ! net_ok; then
 			step bench-net stop > /dev/null 2>&1

@@ -84,6 +84,7 @@ func (m *Maintenance) Run(ctx context.Context) error {
 				warned()
 			case <-t.C:
 				log.flush()
+				limitLog()
 				swept = true
 			}
 		}

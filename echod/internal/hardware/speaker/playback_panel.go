@@ -52,6 +52,11 @@ func openDevice(cardFormat) (playback, *alsa.Mixer, *os.File, bool, error) {
 	}
 }
 
+// openAuxPlayback is unsupported on the panel build.
+func openAuxPlayback(*alsa.Mixer, *jackStream) (playback, error) {
+	return nil, errors.New("speaker: dual jack stream is not supported on panel")
+}
+
 // socketPlayback sends the stream to the app and keeps what it sent, at 16 kHz mono, as the
 // reference the microphone's echo canceller reads (lib/loopback). Silence is kept too: the history is
 // a clock as well as a recording, and the microphone lines up against it.

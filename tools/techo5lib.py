@@ -5,15 +5,20 @@ The same file is in techo5, techo5-dot and techo5-spot (tools/techo5lib.py); kee
 """
 import base64
 import hashlib
+import http.client
 import json
+import ntpath
 import os
 import re
 import secrets
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tarfile
 import time
+import urllib.error
 import urllib.request
 
 IS_WINDOWS = os.name == 'nt'
@@ -52,9 +57,36 @@ def note(what):
     print('   ' + what, flush=True)
 
 
+def in_windows_folder(path, windows):
+    """Whether path is the Windows folder, as %SystemRoot% names it, or inside it."""
+    at, top = (ntpath.normcase(ntpath.normpath(p)) for p in (path, windows))
+    return at == top or at.startswith(top.rstrip('\\') + '\\')
+
+
+def check_folder(folder=None, windows=None):
+    """Stops where Windows shows a 32-bit program, such as adb, other files than these: under its own folder. An
+    install there got past the backup and the flash before adb couldn't find a file (techo5#1287)."""
+    windows = os.environ.get('SystemRoot', '') if windows is None else windows
+    if os.name != 'nt' and folder is None or not windows:
+        return
+    folder = folder or repo_root()
+    if in_windows_folder(folder, windows):
+        name, drive = ntpath.basename(ntpath.normpath(folder)), ntpath.splitdrive(windows)[0]
+        why = ("this folder is inside Windows' own folder (%s), where adb can't see all the files. This run has "
+               'changed nothing. ' % windows)
+        if not name.lower().startswith('techo5'):
+            # Unpacked loose among Windows' own files: never a command that moves one of its folders.
+            fail(why + "Make a new folder %s\\techo5, copy only TECHO5's own files and the backups folder there, and run "
+                       'this again from there. Leave everything else in %s where it is' % (drive, folder))
+        to = drive + '\\' + name
+        fail(why + 'Move the whole folder, with any backups in it, and run this again from there. In a Command Prompt '
+                   'opened as administrator:\n   cd /d %s\\\n   move "%s" "%s"\n   cd "%s"' % (drive, folder, to, to))
+
+
 def run_main(fn):
     """Runs a tool's main, turning a Fail into one line and exit status 1."""
     try:
+        check_folder()
         fn()
     except Fail as e:
         print('error: %s' % e, file=sys.stderr, flush=True)
@@ -106,13 +138,121 @@ def head_is_android(path):
 
 # ------------------------------------------------------------------------------------------ downloads
 
+# Let's Encrypt's two root certificates, ISRG Root X1 (to 2035) and X2 (to 2040), as published on
+# letsencrypt.org/certificates. GitHub's certificate leads to them. Windows can still hold a copy of X2 that
+# ran out in September 2025, and Python then says GitHub's certificate has expired (techo5-dot#215). With the
+# good ones beside it the check passes.
+LETS_ENCRYPT_ROOTS = """\
+-----BEGIN CERTIFICATE-----
+MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw
+TzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2Vh
+cmNoIEdyb3VwMRUwEwYDVQQDEwxJU1JHIFJvb3QgWDEwHhcNMTUwNjA0MTEwNDM4
+WhcNMzUwNjA0MTEwNDM4WjBPMQswCQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJu
+ZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBY
+MTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK3oJHP0FDfzm54rVygc
+h77ct984kIxuPOZXoHj3dcKi/vVqbvYATyjb3miGbESTtrFj/RQSa78f0uoxmyF+
+0TM8ukj13Xnfs7j/EvEhmkvBioZxaUpmZmyPfjxwv60pIgbz5MDmgK7iS4+3mX6U
+A5/TR5d8mUgjU+g4rk8Kb4Mu0UlXjIB0ttov0DiNewNwIRt18jA8+o+u3dpjq+sW
+T8KOEUt+zwvo/7V3LvSye0rgTBIlDHCNAymg4VMk7BPZ7hm/ELNKjD+Jo2FR3qyH
+B5T0Y3HsLuJvW5iB4YlcNHlsdu87kGJ55tukmi8mxdAQ4Q7e2RCOFvu396j3x+UC
+B5iPNgiV5+I3lg02dZ77DnKxHZu8A/lJBdiB3QW0KtZB6awBdpUKD9jf1b0SHzUv
+KBds0pjBqAlkd25HN7rOrFleaJ1/ctaJxQZBKT5ZPt0m9STJEadao0xAH0ahmbWn
+OlFuhjuefXKnEgV4We0+UXgVCwOPjdAvBbI+e0ocS3MFEvzG6uBQE3xDk3SzynTn
+jh8BCNAw1FtxNrQHusEwMFxIt4I7mKZ9YIqioymCzLq9gwQbooMDQaHWBfEbwrbw
+qHyGO0aoSCqI3Haadr8faqU9GY/rOPNk3sgrDQoo//fb4hVC1CLQJ13hef4Y53CI
+rU7m2Ys6xt0nUW7/vGT1M0NPAgMBAAGjQjBAMA4GA1UdDwEB/wQEAwIBBjAPBgNV
+HRMBAf8EBTADAQH/MB0GA1UdDgQWBBR5tFnme7bl5AFzgAiIyBpY9umbbjANBgkq
+hkiG9w0BAQsFAAOCAgEAVR9YqbyyqFDQDLHYGmkgJykIrGF1XIpu+ILlaS/V9lZL
+ubhzEFnTIZd+50xx+7LSYK05qAvqFyFWhfFQDlnrzuBZ6brJFe+GnY+EgPbk6ZGQ
+3BebYhtF8GaV0nxvwuo77x/Py9auJ/GpsMiu/X1+mvoiBOv/2X/qkSsisRcOj/KK
+NFtY2PwByVS5uCbMiogziUwthDyC3+6WVwW6LLv3xLfHTjuCvjHIInNzktHCgKQ5
+ORAzI4JMPJ+GslWYHb4phowim57iaztXOoJwTdwJx4nLCgdNbOhdjsnvzqvHu7Ur
+TkXWStAmzOVyyghqpZXjFaH3pO3JLF+l+/+sKAIuvtd7u+Nxe5AW0wdeRlN8NwdC
+jNPElpzVmbUq4JUagEiuTDkHzsxHpFKVK7q4+63SM1N95R1NbdWhscdCb+ZAJzVc
+oyi3B43njTOQ5yOf+1CceWxG1bQVs5ZufpsMljq4Ui0/1lvh+wjChP4kqKOJ2qxq
+4RgqsahDYVvTH9w7jXbyLeiNdd8XM2w9U/t7y0Ff/9yi0GE44Za4rF2LN9d11TPA
+mRGunUHBcnWEvgJBQl9nJEiU0Zsnvgc/ubhPgXRR4Xq37Z0j4r7g1SgEEzwxA57d
+emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
+-----END CERTIFICATE-----
+-----BEGIN CERTIFICATE-----
+MIICGzCCAaGgAwIBAgIQQdKd0XLq7qeAwSxs6S+HUjAKBggqhkjOPQQDAzBPMQsw
+CQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2gg
+R3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMjAeFw0yMDA5MDQwMDAwMDBaFw00
+MDA5MTcxNjAwMDBaME8xCzAJBgNVBAYTAlVTMSkwJwYDVQQKEyBJbnRlcm5ldCBT
+ZWN1cml0eSBSZXNlYXJjaCBHcm91cDEVMBMGA1UEAxMMSVNSRyBSb290IFgyMHYw
+EAYHKoZIzj0CAQYFK4EEACIDYgAEzZvVn4CDCuwJSvMWSj5cz3es3mcFDR0HttwW
++1qLFNvicWDEukWVEYmO6gbf9yoWHKS5xcUy4APgHoIYOIvXRdgKam7mAHf7AlF9
+ItgKbppbd9/w+kHsOdx1ymgHDB/qo0IwQDAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0T
+AQH/BAUwAwEB/zAdBgNVHQ4EFgQUfEKWrt5LSDv6kviejM9ti6lyN5UwCgYIKoZI
+zj0EAwMDaAAwZQIwe3lORlCEwkSHRhtFcP9Ymd70/aTSVaYgLXTWNLxBo1BfASdW
+tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
+/q4AaOeMSQ+2b1tbFfLn
+-----END CERTIFICATE-----
+"""
+
+
+def _trust():
+    """What downloads are checked against: this computer's own certificates, and LETS_ENCRYPT_ROOTS."""
+    context = ssl.create_default_context()
+    context.load_verify_locations(cadata=LETS_ENCRYPT_ROOTS)
+    return context
+
+
 def _open(url):
-    return urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'techo5-installer'}), timeout=60)
+    request = urllib.request.Request(url, headers={'User-Agent': 'techo5-installer'})
+    return urllib.request.urlopen(request, timeout=60, context=_trust())
+
+
+# How long to wait before each further try of a download that failed on the way, in seconds.
+DOWNLOAD_WAITS = (3, 8, 20)
+# What a server answers when it is busy for now, not when the file is missing or refused.
+BUSY = (408, 429, 500, 502, 503, 504)
+
+
+def _passing(e):
+    """Whether a download failed on something that may be over in a moment: a busy server, or a
+    connection that would not open, dropped or went quiet. Not a missing file, a certificate this
+    computer refuses, or a full disk."""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code in BUSY
+    if isinstance(e, urllib.error.URLError):
+        # Raised before anything arrived, so an OSError in it is the network's: no name, no route, no
+        # answer. One with only words in it is an address that is wrong, and stays wrong.
+        return (isinstance(e.reason, (OSError, http.client.HTTPException))
+                and not isinstance(e.reason, ssl.SSLCertVerificationError))
+    # Out of the reading itself a bare OSError can be the disk's, so only the network's own count.
+    return (isinstance(e, (http.client.HTTPException, ConnectionError, TimeoutError, socket.timeout, ssl.SSLError))
+            and not isinstance(e, ssl.SSLCertVerificationError))
+
+
+def _get(url, take):
+    """What take makes of the answer from url, tried again after a wait when it fails on the way."""
+    for wait in DOWNLOAD_WAITS + (None,):
+        try:
+            with _open(url) as r:
+                return take(r)
+        except Exception as e:
+            if not _passing(e):
+                raise
+            why = e
+        if wait is not None:
+            note('%s did not come (%s); trying again in %d seconds' % (url, why, wait))
+            time.sleep(wait)
+    busy = Fail('could not download %s after %d tries (%s). The download server is busy, or this computer has no '
+                'steady internet connection. Wait a few minutes, then run this again' % (url, len(DOWNLOAD_WAITS) + 1, why))
+    busy.code = getattr(why, 'code', None)  # what the server answered, for a caller that has more to say about it
+    raise busy
+
+
+def _save(url, path):
+    def take(r):
+        with open(path, 'wb') as f:
+            shutil.copyfileobj(r, f, 1 << 20)
+    _get(url, take)
 
 
 def fetch(url):
-    with _open(url) as r:
-        return r.read()
+    return _get(url, lambda r: r.read())
 
 
 def fetch_json(url):
@@ -121,8 +261,7 @@ def fetch_json(url):
 
 def download(url, out):
     partial = out + '.partial'
-    with _open(url) as r, open(partial, 'wb') as f:
-        shutil.copyfileobj(r, f, 1 << 20)
+    _save(url, partial)
     os.replace(partial, out)
 
 
@@ -135,8 +274,7 @@ def download_checked(url, out, sha256):
         return
     partial = out + '.partial'
     for attempt in (1, 2):
-        with _open(url) as r, open(partial, 'wb') as f:
-            shutil.copyfileobj(r, f, 1 << 20)
+        _save(url, partial)
         got = hash_file(partial)
         if got == sha256:
             os.replace(partial, out)

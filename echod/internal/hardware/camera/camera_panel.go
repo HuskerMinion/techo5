@@ -127,6 +127,9 @@ func Get() *Camera {
 	return shared
 }
 
+// Blocked is never: the panel's camera has no privacy switch or cover of the device's own.
+func Blocked() bool { return false }
+
 func Available() bool {
 	_, err := os.Stat(filepath.Join(layout.StateDir, "camera-ready"))
 	return err == nil

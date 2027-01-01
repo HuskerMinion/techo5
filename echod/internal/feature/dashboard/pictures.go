@@ -68,6 +68,12 @@ func (w wanted) key() string {
 	return k
 }
 
+// still is whether it is a picture that changes now and then, which may fade, rather than a camera, which
+// is a new picture every few seconds: a camera entity, or one asked for by its address.
+func (w wanted) still() bool {
+	return w.camera == "" && !strings.Contains(w.url, "/api/camera_proxy") && !strings.HasPrefix(w.url, mediaSource+"camera/")
+}
+
 // shot is a picture as it stands once fetched: decoded, or why it is not.
 type shot struct {
 	img image.Image
@@ -160,8 +166,14 @@ func fetchPicture(ctx context.Context, w wanted, was keeping) (sh shot, k keepin
 		if err != nil {
 			return shot{failed: true}, keeping{}, false, err
 		}
+		// A camera that sent the same bytes again, as one on a file does until the file changes, is not
+		// decoded and drawn again.
+		k = keeping{sum: sumOf(b)}
+		if was.sum != 0 && was.sum == k.sum {
+			return shot{}, k, true, nil
+		}
 		sh, err := decodePicture(ctx, b, w)
-		return sh, keeping{}, false, err
+		return sh, k, false, err
 	}
 	u := w.url
 	if strings.HasPrefix(u, mediaSource) {
@@ -199,15 +211,20 @@ func fetchPicture(ctx context.Context, w wanted, was keeping) (sh shot, k keepin
 		return shot{noStore: k.noStore}, k, true, nil
 	}
 	k = keepingFrom(u, f)
-	h := fnv.New64a()
-	_, _ = h.Write(f.Body)
-	k.sum = h.Sum64()
+	k.sum = sumOf(f.Body)
 	if was.sum != 0 && was.sum == k.sum {
 		return shot{noStore: k.noStore}, k, true, nil
 	}
 	sh, err = decodePicture(ctx, f.Body, w)
 	sh.noStore = k.noStore
 	return sh, k, false, err
+}
+
+// sumOf is a picture's bytes' hash (keeping.sum).
+func sumOf(b []byte) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write(b)
+	return h.Sum64()
 }
 
 // decodePicture is a fetched picture decoded and shrunk to as wide as it is kept, unless it would take

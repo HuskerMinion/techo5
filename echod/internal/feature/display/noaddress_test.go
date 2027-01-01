@@ -11,8 +11,9 @@ import (
 // The Wi-Fi page opens by itself for a device with no address, and an IPv6-only network is an address
 // (#1063); an IPv4 address decides as before, whatever IPv6 says.
 func TestNoAddressCountsIPv6Only(t *testing.T) {
-	was := onIPv6
-	t.Cleanup(func() { onIPv6 = was })
+	was, wired := onIPv6, onWired
+	t.Cleanup(func() { onIPv6, onWired = was, wired })
+	onWired = func() bool { return false }
 	for _, c := range []struct {
 		addr string
 		v6   bool
@@ -36,8 +37,9 @@ func TestNoAddressCountsIPv6Only(t *testing.T) {
 
 // A leftover IPv6 address does not count while the Wi-Fi is not joined, as the network keeper has it.
 func TestNoAddressWantsTheLinkForIPv6(t *testing.T) {
-	was := onIPv6
-	t.Cleanup(func() { onIPv6 = was })
+	was, wired := onIPv6, onWired
+	t.Cleanup(func() { onIPv6, onWired = was, wired })
+	onWired = func() bool { return false }
 	onIPv6 = func() bool { return true }
 	if !noAddress(wifi.Status{}) {
 		t.Error("not joined, IPv6 left over: an address")
@@ -80,5 +82,20 @@ func TestIPv6OnlyWifiLines(t *testing.T) {
 	rows = connectionRows(sheetView{st: settings{address: "198.51.100.7", ipv6: "fd00::a1b2"}})
 	if rows[0].sub != "198.51.100.7" || rows[1].label != "IPv6 address" {
 		t.Errorf("with IPv4: %q, %q", rows[0].sub, rows[1].label)
+	}
+}
+
+// A device on a USB Ethernet adapter is on a network, with or without its Wi-Fi joined.
+func TestNoWifiPageOnEthernet(t *testing.T) {
+	wired, v6 := onWired, onIPv6
+	t.Cleanup(func() { onWired, onIPv6 = wired, v6 })
+	onIPv6 = func() bool { return false }
+	for _, on := range []bool{true, false} {
+		onWired = func() bool { return on }
+		for _, st := range []wifi.Status{{}, {Connected: true}} {
+			if got := noAddress(st); got == on {
+				t.Errorf("Ethernet %v, joined %v: noAddress %v", on, st.Connected, got)
+			}
+		}
 	}
 }

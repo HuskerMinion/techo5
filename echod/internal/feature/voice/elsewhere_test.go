@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -435,5 +436,51 @@ func TestAShortReplyRefusedAfterItsLengthPlaysHere(t *testing.T) {
 	close(release)
 	if c.playElsewhere(t.Context(), 1, u, nil, false) {
 		t.Fatal("a short reply refused after its length was counted as heard there")
+	}
+}
+
+// A reply goes to another TECHO5 speaker at its own address, and to any other player through Home Assistant's
+// converter. Home Assistant is asked what a player is until it has answered, and then not again.
+func TestOnlyATecho5SpeakerIsSentTheReplysOwnAddress(t *testing.T) {
+	old := render
+	t.Cleanup(func() { render = old; knownTecho5.Clear() })
+	knownTecho5.Clear()
+	asked, answer, fails := 0, "yes", error(nil)
+	render = func(tpl string) (string, error) {
+		asked++
+		if !strings.Contains(tpl, `"media_player.show"`) {
+			t.Errorf("asked %s", tpl)
+		}
+		return answer, fails
+	}
+	const player, url = "media_player.show", "http://192.0.2.5:8123/api/tts_proxy/a.wav"
+
+	fails = errors.New("no answer")
+	if isTecho5(player) {
+		t.Error("taken as a TECHO5 speaker with no answer")
+	}
+	answer, fails = "no", nil
+	for range 2 {
+		if isTecho5(player) {
+			t.Error("taken as a TECHO5 speaker against the answer")
+		}
+	}
+	knownTecho5.Clear()
+	answer = "yes"
+	for range 2 {
+		if !isTecho5(player) {
+			t.Error("not taken as a TECHO5 speaker")
+		}
+	}
+	if asked != 3 {
+		t.Errorf("asked %d times, want 3", asked)
+	}
+
+	if _, ok := playerCall(player, url, false)["extra"]; ok {
+		t.Error("another player was sent the reply's own address")
+	}
+	data := playerCall(player, url, true)
+	if extra, _ := data["extra"].(map[string]any); extra["bypass_proxy"] != true || data["media_content_id"] != url || data["announce"] != true {
+		t.Errorf("a TECHO5 speaker was sent %v", data)
 	}
 }

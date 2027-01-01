@@ -39,6 +39,10 @@ const ClassRingDir = "/sys/class/leds"
 // singleChannels are the Echo Input LED's class devices under SinglePath, in R, G, B order.
 var singleChannels = [3]string{"R", "G", "B"}
 
+// ringChannelColors are the color suffixes of a per-channel LED ring (lidar's mainline
+// leds-is31fl32xx exposes ring1:red..ring12:blue under ClassRingDir).
+var ringChannelColors = [3]string{"red", "green", "blue"}
+
 // Channels is the number of PWM outputs: 12 ring segments x RGB.
 const Channels = 36
 
@@ -121,14 +125,31 @@ type Ring struct {
 	classAttr  string
 	classOrder [3]int
 	classLit   bool
+
+	// channelPaths is a ring of twelve RGB segments exposed as 36 individual single-color LED class
+	// devices (lidar's mainline leds-is31fl32xx: ring1:{red,green,blue}..ring12:{red,green,blue}), in
+	// R, G, B order per segment, holding each channel's brightness path and max_brightness.
+	channelPaths []string
+	channelMax   []int
+	// iris is the Lenovo Smart Clock Essential's five RGB LEDs, on its display's driver (iris.go).
+	iris bool
 }
 
 func New() *Ring {
+	if r, ok := findIrisRing(); ok {
+		return r
+	}
 	r := &Ring{Path: DefaultPath}
-	if _, err := os.Stat(r.path()); err == nil {
+	// Check for the frame attribute itself rather than DefaultPath alone: on lidar the IS31FL3236A
+	// also sits at 0-003f, but mainline leds-is31fl32xx exposes per-channel LED class devices under
+	// ClassRingDir instead of a frame attribute.
+	if _, err := os.Stat(r.attr("frame")); err == nil {
 		return r
 	}
 	if c, ok := findClassRing(ClassRingDir); ok {
+		return c
+	}
+	if c, ok := findChannelRing(ClassRingDir); ok {
 		return c
 	}
 	if s, ok := newSingle(SinglePath); ok {
@@ -136,6 +157,51 @@ func New() *Ring {
 	}
 	r.absent = true
 	return r
+}
+
+// findChannelRing detects a 12-segment RGB ring exposed as 36 single-color LED class devices
+// (ring1:red .. ring12:blue) in dir, as mainline leds-is31fl32xx creates on lidar.
+//
+// The lidar device tree has ring1 at volume down, ring4 at mute, ring7 at volume up and ring10 at action,
+// clockwise. No offset is applied: the first microphone then faces segment 5, as on the Dot 2nd gen.
+//
+// TODO: Confirm on a lidar unit with `echod tools led walk`.
+func findChannelRing(dir string) (*Ring, bool) {
+	paths := make([]string, 0, Channels)
+	maxes := make([]int, 0, Channels)
+	for seg := range Segments {
+		for _, col := range ringChannelColors {
+			ledDir := filepath.Join(dir, fmt.Sprintf("ring%d:%s", seg+1, col))
+			brightness := filepath.Join(ledDir, "brightness")
+			if _, err := os.Stat(brightness); err != nil {
+				return nil, false
+			}
+			m := 255
+			if b, err := os.ReadFile(filepath.Join(ledDir, "max_brightness")); err == nil {
+				if v, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && v > 0 {
+					m = v
+				}
+			}
+			paths = append(paths, brightness)
+			maxes = append(maxes, m)
+		}
+	}
+	return &Ring{Path: dir, channelPaths: paths, channelMax: maxes}, true
+}
+
+// setChannelRing writes only the channels that changed since the last frame.
+func (r *Ring) setChannelRing(vals []byte) error {
+	for i, path := range r.channelPaths {
+		if r.last != nil && vals[i] == r.last[i] {
+			continue
+		}
+		v := int(vals[i]) * r.channelMax[i] / 255
+		if err := os.WriteFile(path, []byte(strconv.Itoa(v)), 0o644); err != nil {
+			r.last = nil
+			return err
+		}
+	}
+	return nil
 }
 
 // findClassRing is the first complete ring of ledmod_ class devices in dir, whichever chip's name they
@@ -204,8 +270,7 @@ func newClassRing(prefix string) (*Ring, bool) {
 
 // The Echo Pop's light is a bar of barModules RGB LEDs on an LP5018 or AW21018.
 // Everything still draws twelve segments, and classFrame
-// turns them into the bar's LEDs. Which end of the bar index 0 is on the enclosure has not been
-// looked at: the LEDs are kept in index order.
+// turns them into the bar's LEDs. Index 0 is the leftmost seen from the front (techo5-dot#219).
 const (
 	barModules = 5
 	barChip    = "lp5018"
@@ -247,6 +312,22 @@ func present(path string) bool {
 	return err == nil
 }
 
+// share is the segments LED k of n covers: from, up to but not including to.
+func share(k, n int) (from, to int) { return k * Segments / n, (k + 1) * Segments / n }
+
+// Spread is a frame of twelve segments for colors given one per light (Lights): each light's color on
+// every segment its LED covers. Where a light is a segment, that is the colors themselves.
+func Spread(lights []Color) []Color {
+	out := make([]Color, Segments)
+	for k, c := range lights {
+		from, to := share(k, len(lights))
+		for seg := from; seg < to; seg++ {
+			out[seg] = c
+		}
+	}
+	return out
+}
+
 // classFrame is the frame the class devices show for twelve segments: the segments themselves on a
 // ring of twelve, the Echo 4th gen's twenty-four as laserFrame places them, and on the bar each LED's
 // share of them (LED k takes segments k*12/5 up to (k+1)*12/5), each
@@ -262,7 +343,7 @@ func (r *Ring) classFrame(vals []byte) []byte {
 	}
 	out := make([]byte, 3*n)
 	for k := range n {
-		from, to := k*Segments/n, (k+1)*Segments/n
+		from, to := share(k, n)
 		for seg := from; seg < to; seg++ {
 			for c := range 3 {
 				out[3*k+c] = max(out[3*k+c], vals[3*seg+c])
@@ -415,8 +496,22 @@ func (r *Ring) SetFrame(vals []byte) error {
 		r.last = append(r.last[:0], vals...)
 		return nil
 	}
+	if r.iris {
+		if err := irisSetFrame(vals); err != nil {
+			return err
+		}
+		r.last = append(r.last[:0], vals...)
+		return nil
+	}
 	if r.classDirs != nil {
 		if err := r.setClass(vals); err != nil {
+			return err
+		}
+		r.last = append(r.last[:0], vals...)
+		return nil
+	}
+	if r.channelPaths != nil {
+		if err := r.setChannelRing(vals); err != nil {
 			return err
 		}
 		r.last = append(r.last[:0], vals...)
@@ -452,7 +547,7 @@ func (r *Ring) Forget() {
 
 // Frame reads back the current frame.
 func (r *Ring) Frame() ([]byte, error) {
-	if r.absent || r.single || r.classDirs != nil {
+	if r.absent || r.iris || r.single || r.classDirs != nil || r.channelPaths != nil {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		return append(make([]byte, 0, Channels), r.last...), nil
@@ -500,7 +595,7 @@ func (r *Ring) SetCurrent(v int) error {
 // does; the is31fl32xx driver of the Echo 2nd gen's Linux 6.1 kernel writes frame at full current
 // already, so there is nothing to set.
 func (r *Ring) hasCurrent() bool {
-	if r.single || r.classDirs != nil {
+	if r.iris || r.single || r.classDirs != nil || r.channelPaths != nil {
 		return false
 	}
 	_, err := os.Stat(r.attr("led_current"))
@@ -512,7 +607,7 @@ func (r *Ring) hasCurrent() bool {
 // LED blue every 88 ms until it is told to stop, so left on it pulses over everything drawn (#641). A
 // kernel without it has nothing to stop.
 func (r *Ring) SetBootAnimation(on bool) error {
-	if r.absent {
+	if r.absent || r.iris {
 		return nil
 	}
 	v := "0"
@@ -521,6 +616,9 @@ func (r *Ring) SetBootAnimation(on bool) error {
 	}
 	if r.classDirs != nil {
 		return r.classBootAnimation(on)
+	}
+	if r.channelPaths != nil {
+		return r.channelBootAnimation(on)
 	}
 	if r.single {
 		attr := filepath.Join(filepath.Dir(r.path()), "bootanimation")
@@ -557,4 +655,25 @@ func (r *Ring) classBootAnimation(on bool) error {
 		return nil
 	}
 	return r.lightClass()
+}
+
+// channelBootAnimation clears any kernel LED triggers on a per-channel ring when disabling boot
+// animation; mainline leds-is31fl32xx has no built-in boot animation trigger to re-enable.
+func (r *Ring) channelBootAnimation(on bool) error {
+	if on {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range r.channelPaths {
+		trigger := filepath.Join(filepath.Dir(p), "trigger")
+		if _, err := os.Stat(trigger); err != nil {
+			continue
+		}
+		if err := os.WriteFile(trigger, []byte("none"), 0o644); err != nil {
+			return err
+		}
+	}
+	r.last = nil
+	return nil
 }

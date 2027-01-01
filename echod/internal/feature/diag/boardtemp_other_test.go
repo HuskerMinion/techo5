@@ -1,4 +1,4 @@
-//go:build !dot || !cannoli || brownie || churro
+//go:build !dot || !cannoli || churro || (brownie && !laser)
 
 package diag
 
@@ -14,7 +14,7 @@ func TestBoardTempNotOfferedOnOtherBoards(t *testing.T) {
 	}
 	for _, e := range Get().Entities() {
 		if e.Object() == "board_temperature" {
-			t.Error("board_temperature should not be offered outside cannoli builds")
+			t.Error("board_temperature should not be offered on this board")
 		}
 	}
 }

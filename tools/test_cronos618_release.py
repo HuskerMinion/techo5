@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline checks of what release.ps1 does for both Show 5s on Linux 6.18 (-Cronos618Rootfs, -Checkers618Rootfs
+"""Offline checks of what release.ps1 does for the Shows on Linux 6.18 (-Cronos618Rootfs, -Checkers618Rootfs, -Crown618Rootfs
 and the boot image and sources that go with each): the script names the right things, and check-image.py refuses the mic
 FPGA program in a rootfs tarball. No kernel is built.
 
@@ -29,7 +29,7 @@ def tarball(path, names):
 
 class ReleaseScript(unittest.TestCase):
     def test_the_params_and_names(self):
-        for opt in ('Cronos618', 'Checkers618'):
+        for opt in ('Cronos618', 'Checkers618', 'Crown618'):
             for part in ('Rootfs', 'Boot', 'Source', 'WifiSource'):
                 self.assertIn('[string]$%s%s = ' % (opt, part), RELEASE)
                 self.assertRegex(RELEASE, r"Opt = '%s';[^}]*\b%s = \$%s%s\b" % (opt, part, opt, part))
@@ -54,9 +54,21 @@ class ReleaseScript(unittest.TestCase):
             'extract_fpga', os.path.join(HERE, 'linux', 'mt8163', 'kernel', 'extract_fpga.py'))
         ef = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(ef)
-        for dev, name in (('cronos', 'i2s_to_spi_4ch_v208.bin'), ('checkers', 'i2s_to_spi_4ch_v193.bin')):
+        for dev, name in (('cronos', 'i2s_to_spi_4ch_v208.bin'), ('checkers', 'i2s_to_spi_4ch_v193.bin'),
+                          ('crown', 'i2s_to_spi_6ch_v183.bin')):
             size, sha = ef.KNOWN[name][:2]
             self.assertRegex(RELEASE, r"Dev = '%s';[^}]*Fpga = '%s'; FpgaSize = %d; FpgaSha = '%s'" % (dev, re.escape(name), size, sha))
+
+    def test_every_list_of_rootfs_has_all_three(self):
+        # A list that misses one would skip its checks (the vendor tree, the FPGA program, the Tailscale pin).
+        code = [l for l in RELEASE.splitlines() if not l.lstrip().startswith('#')]
+        lists = [l for l in code if '@(' in l and 'pscustomobject' not in l
+                 and re.search(r'\$(Cronos|Checkers|Crown)618Rootfs', l)]
+        self.assertGreaterEqual(len(lists), 6)
+        for line in lists:
+            self.assertIn('$Cronos618Rootfs, $Checkers618Rootfs, $Crown618Rootfs)', line)
+        for opt in ('Cronos618', 'Checkers618', 'Crown618'):
+            self.assertIn('Path = $%sRootfs; Kbase = $false }' % opt, RELEASE)
 
     def test_the_four_go_together_and_stay_optional(self):
         self.assertIn('-notin 0, 4', RELEASE)
@@ -73,7 +85,7 @@ class ReleaseScript(unittest.TestCase):
         self.assertIn('module sha256: $MOD_SHA', mods)
 
     def test_the_rootfs_script_matches(self):
-        for board in ('cronos618', 'checkers618'):
+        for board in ('cronos618', 'checkers618', 'crown618'):
             with open(os.path.join(HERE, 'linux', board, 'overlay', 'etc', 'techo5', 'device.conf')) as f:
                 conf = f.read()
             self.assertIn('T5_BOARD=%s\n' % board, conf)

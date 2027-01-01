@@ -88,6 +88,9 @@ with it again and the next Music Assistant it meets sees a new player; delete th
 [Music](setup.md#5-music).)
 Alarms, radio stations, Wi-Fi and its other settings stay.
 
+On an Echo 4th gen, it also turns off the Zigbee and Thread radio, and forgets the extra address you allowed
+to use it.
+
 A device that was given access to your Home Assistant with an administrator's token deletes its own
 ESPHome entry there first. Otherwise, delete the device from **Settings → Devices & services → ESPHome**
 in your Home Assistant afterward.
@@ -466,6 +469,38 @@ actions:
 
 **Replace `Kitchen` with your device's name, and `media_player.kitchen_queue` with the media player
 that plays the queue.**
+
+## Show words on the clock display
+
+In YAML, refer to this action as `esphome.<node>_display_text`. It's on the Echo Dot 5th gen with clock only.
+
+Puts your text on the display in place of the time. Short text stays still, and longer text scrolls. A ringing timer
+or alarm brings the time back until it stops.
+
+### text (Required)
+
+*string*
+
+What to show, up to 120 characters. Empty text brings the time back.
+
+### seconds (Required)
+
+*int*
+
+How long to show it. `0` keeps it there until you clear it.
+
+```yaml
+action: esphome.kitchen_echo_display_text
+data:
+  text: Dinner is ready
+  seconds: 30
+```
+
+To bring the time back early:
+
+```yaml
+action: esphome.kitchen_echo_display_clear
+```
 
 ## Show an effect on the ring during a request
 
@@ -3977,7 +4012,8 @@ there.
 *string*
 
 The settings, by their entities' object IDs (`screen_theme` for `select.office_screen_theme`),
-separated by commas, or `all` for every setting that can be shared.
+separated by commas, or `all` for every setting that can be shared. `all` leaves out **Anything the
+assistant should know**: name it, `assistant_knows`, to send it.
 
 ### devices (Required)
 

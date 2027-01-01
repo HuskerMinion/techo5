@@ -2,6 +2,7 @@ package voice
 
 import (
 	"testing"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
@@ -28,5 +29,36 @@ func TestTheCancellerLearnsThroughTheReply(t *testing.T) {
 	w.handle(event{kind: evCancel})
 	if !last[len(last)-1] {
 		t.Fatalf("idle: adapting %v; want it on", last)
+	}
+}
+
+// A wake sound is what a canceller new to the room learns from, so it is told when the sound is heard; where
+// there is no sound it is told nothing.
+func TestTheCancellerIsToldOfTheWakeSound(t *testing.T) {
+	recordChimes(t)
+	was := learnChime
+	var from, to time.Time
+	told := 0
+	learnChime = func(a, b time.Time) { from, to = a, b; told++ }
+	t.Cleanup(func() { learnChime = was })
+
+	w := newWatcher(t, config.OnHA{})
+	set := func(tone config.Tone) {
+		t.Helper()
+		if err := config.Set().Wake(0).Tone(tone); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(config.ToneChirp)
+	before := time.Now()
+	w.handle(event{kind: evStart, at: w.at})
+	if told != 1 || from.Before(before) || to.Sub(from) < 100*time.Millisecond || to.Sub(from) > time.Second {
+		t.Errorf("told %d times, %v to %v", told, from.Sub(before), to.Sub(before))
+	}
+	w.handle(event{kind: evCancel})
+	set(config.ToneNone)
+	w.handle(event{kind: evStart, at: w.at})
+	if told != 1 {
+		t.Errorf("told of a sound with none set (%d times)", told)
 	}
 }

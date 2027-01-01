@@ -32,9 +32,9 @@
 #                   boot-$BOARD-bench-system.img. On the Echo Spot (BOARD=rook) it is the release kernel
 #                   with bench/init-rook in system mode (no restore-first: the Spot's trial runs from
 #                   recovery), /board, and no FPGA bitstream (the unit's own copy in /data is used).
-#                   BOARD=cronos, checkers and rook release images always carry the real release init
+#                   BOARD=cronos, checkers, crown and rook release images always carry the real release init
 #                   (sysinit/init) instead of an empty ramdisk.
-#   SPEAKER_TRIAL   0/empty (default) or 1 (requires BENCH=1, BOARD=cronos or checkers): also
+#   SPEAKER_TRIAL   0/empty (default) or 1 (requires BENCH=1, BOARD=cronos, checkers or crown): also
 #                   pack boot-cronos-bench-speaker.img, the speaker trial S1 (NOTES-CRONOS-SPEAKER.md):
 #                   the trial DTBs keep /sound amzn,dac-codec (pack.py --trial-speaker), the ramdisk
 #                   carries /speaker-trial and the MAX98396 module at /lib/speaker (outside the modules
@@ -42,8 +42,8 @@
 #                   first). With SYSTEM=1 the system image carries the same (speaker trial S3): its init
 #                   sets the amplifier to its minimum, read back, and starts the system only if that holds,
 #                   so the daemon never meets the amplifier at its power-on defaults.
-#                   That is cronos, around the MAX98396. checkers (RT5616 codec, amplifier on GPIO35): only
-#                   boot-checkers-bench-speaker.img, whose /lib/speaker holds the codec's modules, a read-only
+#                   That is cronos, around the MAX98396. checkers and crown (RT5616 codec, amplifier on GPIO35): only
+#                   boot-$BOARD-bench-speaker.img, whose /lib/speaker holds the codec's modules, a read-only
 #                   probe module, speaker-check and its tone (bench/speaker); its system image stays capture only.
 #   BUSYBOX         static busybox for BENCH=1 (default: inputs/busybox.static, Alpine armv7)
 #   AMZSRC          optional Amazon unpacked p/ tree for BOARD=cronos MT7668 mt76x8_wlan.ko build
@@ -117,8 +117,8 @@ esac
 case "${SPEAKER_TRIAL:-0}" in
 ""|0) ;;
 1)
-	if [ "${BENCH:-0}" != 1 ] || { [ "$BOARD" != cronos ] && [ "$BOARD" != checkers ]; }; then
-		echo "SPEAKER_TRIAL=1 requires BENCH=1 and BOARD=cronos or checkers" >&2
+	if [ "${BENCH:-0}" != 1 ] || { [ "$BOARD" != cronos ] && [ "$BOARD" != checkers ] && [ "$BOARD" != crown ]; }; then
+		echo "SPEAKER_TRIAL=1 requires BENCH=1 and BOARD=cronos, checkers or crown" >&2
 		exit 2
 	fi
 	;;
@@ -242,7 +242,7 @@ export KBUILD_BUILD_USER=techo5 KBUILD_BUILD_HOST=mt8163-build
 export KBUILD_BUILD_TIMESTAMP="2026-12-12 10:00:00 UTC"
 # The "#N" of /proc/version and `uname -v` is a build id: a number made from a hash of what the kernel is
 # built from (source tarball hash, board, compiler family, every patch, the FINAL .config
-# (every fragment merged, whichever variant this is) and, for the cronos and checkers Wi-Fi module, the
+# (every fragment merged, whichever variant this is) and, for the cronos, checkers and crown Wi-Fi module, the
 # Amazon MT7668 source tree), so it is the same for the same inputs and differs exactly when the kernel or its modules
 # do. Two 6.18 builds share the release string and CONFIG_MODVERSIONS is off, so this is what tells a slot's
 # modules which kernel they belong to (etc/techo5/kernel-build, checked by the release init, the updater and
@@ -258,7 +258,7 @@ kernel_build_id() { # <final .config>
 	h=$({
 		echo "$KSHA256 $BOARD llvm=$USE_LLVM"
 		cat "${PATCHES[@]}" "$1"
-		if { [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && [ -d "$amz" ]; then
+		if { [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = crown ]; } && [ -d "$amz" ]; then
 			(cd "$amz" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
 		fi
 	} | sha256sum | cut -c1-8)
@@ -320,7 +320,7 @@ EOF
 	chmod 0644 "$dest/SOURCES"
 }
 
-# system_release_ramdisk DIR: the release initramfs of cronos, checkers and rook: busybox, sysinit/init, the shared
+# system_release_ramdisk DIR: the release initramfs of cronos, checkers, crown and rook: busybox, sysinit/init, the shared
 # library and the board name. No modules (the slot carries them), no firmware, no keys, no shell.
 system_release_ramdisk() {
 	local B=$1
@@ -359,13 +359,22 @@ if [ "$BOARD" = rook ] && [ "${DIAG:-0}" = 1 ]; then
 	# build's patches and build id are unchanged.
 	PATCHES+=("$HERE"/patches/012*.patch)
 fi
-# Trial code of checkers (the pin report, the FPGA reload, the display start recorder): never in the release tree or
+# Trial code of checkers and crown (the pin report, the FPGA reload, the display start recorder): never in the release tree or
 # its source. Step 9 patches it in after both are made, right before the trial kernel.
 TRIAL_PATCHES_LATE=()
 if [ "$BOARD" = checkers ]; then
 	# The RT5616's line-out as Amazon's 4.9 sets it up here (amzn,differential-lineout on the codec node), the
 	# microphones after a muted start, and the display's mutex and DSI reset.
 	PATCHES+=("$HERE"/patches/013[0134]-*.patch)
+	TRIAL_PATCHES_LATE=("$HERE"/patches/0120-*.patch "$HERE"/patches/0132-*.patch "$HERE"/patches/0135-*.patch)
+fi
+if [ "$BOARD" = crown ]; then
+	# The microphones after a muted start (the same latch and enable line, GPIO 46, as checkers), and the display's
+	# mutex and DSI reset, which are in the MT8163's display driver whatever the panel. The touch axes. And the
+	# RT5616's GPIO1, high while the line-out plays (amzn,lineout-amp-gpio1 on the codec node).
+	# The panel supply's tablet mode (ti,tablet-mode on the TPS65132 node), and the full DSI porches for the panels
+	# with a continuous clock (st_inx, st_proto_inx, st_boe). And the display left on at a restart.
+	PATCHES+=("$HERE"/patches/013[1346789]-*.patch "$HERE"/patches/0141-*.patch)
 	TRIAL_PATCHES_LATE=("$HERE"/patches/0120-*.patch "$HERE"/patches/0132-*.patch "$HERE"/patches/0135-*.patch)
 fi
 if [ "$BOARD" = rook ] && [ "${SCREEN_TRIAL:-0}" = 1 ]; then
@@ -392,7 +401,7 @@ fi
 cp "$HERE"/dts/*.dtsi "$HERE"/dts/*.dts "$KTREE/arch/arm64/boot/dts/mediatek/"
 
 # 3. Configuration: arm64 defconfig + kernel/configs/hardening.config + mt8163.config
-# (+ mt8163-show.config on Show boards, + mt8163-cronos.config or mt8163-checkers.config), verifying every line stuck and checking baseline.
+# (+ mt8163-show.config on Show boards, + mt8163-cronos.config, mt8163-checkers.config or mt8163-crown.config), verifying every line stuck and checking baseline.
 cd "$KTREE"
 export KCFLAGS="-ffile-prefix-map=$KTREE=. -fdebug-prefix-map=$KTREE=. -fmacro-prefix-map=$KTREE=."
 export KAFLAGS="-ffile-prefix-map=$KTREE=. -fdebug-prefix-map=$KTREE=. -fmacro-prefix-map=$KTREE=."
@@ -411,6 +420,8 @@ if [ "$BOARD" = cronos ]; then
 	FRAGMENTS+=("$HERE/mt8163-cronos.config")
 elif [ "$BOARD" = checkers ]; then
 	FRAGMENTS+=("$HERE/mt8163-checkers.config")
+elif [ "$BOARD" = crown ]; then
+	FRAGMENTS+=("$HERE/mt8163-crown.config")
 fi
 if [ "$USE_LLVM" = 1 ]; then
 	FRAGMENTS+=("$HERE/mt8163-llvm.config")
@@ -491,15 +502,15 @@ else
 	fi
 	if [ -n "$EFF_AMZSRC" ]; then
 		AMZ_TARBALL=${AMZ_TARBALL:-Echo_Show_5_2nd_Gen_src-6.5.7.1-20251112.tar.bz2}
-		# cronos and checkers ship the module in their 6.18 rootfs: its complete source (the patched driver tree as compiled)
+		# cronos, checkers and crown ship the module in their 6.18 rootfs: its complete source (the patched driver tree as compiled)
 		# goes beside it, for the release to publish (cronos: release.ps1 -Cronos618WifiSource).
 		WIFI_SRC_ARGS=()
-		case "$BOARD" in cronos|checkers) WIFI_SRC_ARGS=(-s "$OUT/mt76x8_wlan-$BOARD-source.tar.xz") ;; esac
+		case "$BOARD" in cronos|checkers|crown) WIFI_SRC_ARGS=(-s "$OUT/mt76x8_wlan-$BOARD-source.tar.xz") ;; esac
 		BOARD="$BOARD" ARCH=arm64 LLVM="$USE_LLVM" KOUT="$KTREE" AMZSRC="$EFF_AMZSRC" AMZ_TARBALL="$AMZ_TARBALL" \
 			JOBS="$JOBS" "$REPO/tools/linux/mainline/mt7668/build-modules.sh" \
 			-o "$OUT/modules" -t "$OUT/modules-$BOARD.tar.gz" "${WIFI_SRC_ARGS[@]}"
 		EXTRA_SUM_FILES+=("modules-$BOARD.tar.gz")
-		case "$BOARD" in cronos|checkers) EXTRA_SUM_FILES+=("mt76x8_wlan-$BOARD-source.tar.xz") ;; esac
+		case "$BOARD" in cronos|checkers|crown) EXTRA_SUM_FILES+=("mt76x8_wlan-$BOARD-source.tar.xz") ;; esac
 	fi
 fi
 
@@ -520,10 +531,10 @@ if [ "$BOARD" = rook ]; then
 	rm -rf "$RKID"
 fi
 
-# cronos and checkers: the module tree of the 6.18 root filesystem (tools/linux/cronos618 for cronos): the Wi-Fi driver (Stage M0)
+# cronos, checkers and crown: the module tree of the 6.18 root filesystem (tools/linux/cronos618 for cronos): the Wi-Fi driver (Stage M0)
 # and the Bluetooth modules (btmtk.ko, then btmtksdio.ko, loaded after wlan0), debug sections off.
 # mkrootfs.sh runs depmod over it. Display, sound and everything else are built in on the release kernel.
-if { [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && [ -n "${EFF_AMZSRC:-}" ]; then
+if { [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = crown ]; } && [ -n "${EFF_AMZSRC:-}" ]; then
 	RMOD=$WORK/rootfs-modules
 	rm -rf "$RMOD" && mkdir -p -m 0755 "$RMOD/lib/modules/$KREL/extra" "$RMOD/etc/techo5"
 	# The kernel's build id travels with its modules into the rootfs (mkrootfs.sh keeps it).
@@ -543,6 +554,16 @@ if { [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && [ -n "${EFF_AMZSRC:-
 	vko=drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.ko
 	[ -f "$vko" ] || { echo "$vko was not built (CONFIG_VIDEO_MEDIATEK_MT8163_VCODEC_LEGACY=m)" >&2; exit 1; }
 	"${STRIP_KO[@]}" -o "$RMOD/lib/modules/$KREL/extra/mtk-vcodec-legacy.ko" "$vko"
+	# checkers: the JPEG encoder (CONFIG_VIDEO_MEDIATEK_JPEG=m), the H.264 encoder
+	# (CONFIG_VIDEO_MEDIATEK_MT8163_VENC=m) and what they depend on
+	if [ "$BOARD" = checkers ]; then
+		for f in v4l2-core/v4l2-mem2mem platform/mediatek/jpeg/mtk-jpeg-enc-hw \
+			platform/mediatek/jpeg/mtk-jpeg-dec-hw platform/mediatek/jpeg/mtk_jpeg \
+			platform/mediatek/venc-mt8163/mt8163-vcodec-enc; do
+			[ -f "drivers/media/$f.ko" ] || { echo "drivers/media/$f.ko was not built (see mt8163-checkers.config)" >&2; exit 1; }
+			"${STRIP_KO[@]}" -o "$RMOD/lib/modules/$KREL/extra/${f##*/}.ko" "drivers/media/$f.ko"
+		done
+	fi
 	chmod 0644 "$RMOD/lib/modules/$KREL/extra/"*.ko
 	# The Wi-Fi module's notice: MediaTek's license header (dual GPL-2.0 / BSD, whose BSD side asks for the
 	# notice with a binary) and README.TECHO5 from its source tarball, which says where its source is.
@@ -579,8 +600,8 @@ BENCH_IMG=boot-$BOARD-bench.img
 R=$WORK/ramdisk
 rm -rf "$R" && mkdir -p -m 0755 "$R"
 CHECK_REL=()
-if [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = rook ]; then
-	# cronos, checkers and rook: the real release init (sysinit/init) boots the full system from the 6.18 slot pair
+if [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = crown ] || [ "$BOARD" = rook ]; then
+	# cronos, checkers, crown and rook: the real release init (sysinit/init) boots the full system from the 6.18 slot pair
 	# (/store/slots/618, 618b). Everything else stays an empty ramdisk, and such an image must not be flashed.
 	system_release_ramdisk "$R"
 	CHECK_REL=(--system)
@@ -626,12 +647,12 @@ if [ "${CPUFREQ_TRIAL:-0}" = 1 ]; then
 	case " $BENCH_CMDLINE " in *" cpufreq.off="*) echo "CPUFREQ_TRIAL: cpufreq.off still set" >&2; exit 1 ;; esac
 	CHECK_BENCH_EXTRA=(--cpufreq-trial)
 fi
-# CPUFREQ_FULL=1 (cronos or checkers, with CPUFREQ_TRIAL=1): the trial DTs keep Amazon's whole OPP table up to 1.3 GHz
+# CPUFREQ_FULL=1 (cronos, checkers or crown, with CPUFREQ_TRIAL=1): the trial DTs keep Amazon's whole OPP table up to 1.3 GHz
 # (pack.py --trial-cpu-full) for the one trial that measures 1.216 and 1.3 GHz under load; check-boot.py
 # --cpufreq-full refuses anything above 1.3 GHz and a table that does not reach it.
 if [ "${CPUFREQ_FULL:-0}" = 1 ]; then
-	{ [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ]; } && [ "${CPUFREQ_TRIAL:-0}" = 1 ] ||
-		{ echo "CPUFREQ_FULL=1 needs BOARD=cronos or checkers, and CPUFREQ_TRIAL=1" >&2; exit 1; }
+	{ [ "$BOARD" = cronos ] || [ "$BOARD" = checkers ] || [ "$BOARD" = crown ]; } && [ "${CPUFREQ_TRIAL:-0}" = 1 ] ||
+		{ echo "CPUFREQ_FULL=1 needs BOARD=cronos, checkers or crown, and CPUFREQ_TRIAL=1" >&2; exit 1; }
 	PACK_FULL=(--trial-cpu-full)
 	CHECK_BENCH_EXTRA+=(--cpufreq-full)
 fi
@@ -706,7 +727,7 @@ bench_ramdisk() {
 		printf '%s\n' "speaker trial: amplifier at its minimum, read back, before any playback" > "$B/speaker-trial"
 		chmod 0644 "$B/speaker-trial"
 	fi
-	if [ "$BOARD" = checkers ] && [ "${SPEAKER_TRIAL:-0}" = 1 ] && [ "${3:-}" = speaker ]; then
+	if [ "$BOARD" != cronos ] && [ "${SPEAKER_TRIAL:-0}" = 1 ] && [ "${3:-}" = speaker ]; then
 		mkdir -p -m 0755 "$B/lib/speaker"
 		cp "$OUT/speaker-amp/snd-soc-rl6231.ko" "$OUT/speaker-amp/snd-soc-rt5616.ko" \
 			"$OUT/speaker-amp/techo5-spk-probe.ko" "$B/lib/speaker/"
@@ -817,8 +838,8 @@ build_variant() {
 			DEPMOD=/sbin/depmod modules_install
 		find "$mtmp/lib/modules/$KREL/kernel" -name 'panfrost.ko*' -delete
 		# The speaker trial keeps one copy of the MAX98396 module aside, for its own ramdisk only.
-		# On checkers, the RT5616's two modules and the probe module built against this kernel.
-		if [ "${SPEAKER_TRIAL:-0}" = 1 ] && [ "$name" = trial ] && [ "$BOARD" = checkers ]; then
+		# On checkers and crown, the RT5616's two modules and the probe module built against this kernel.
+		if [ "${SPEAKER_TRIAL:-0}" = 1 ] && [ "$name" = trial ] && [ "$BOARD" != cronos ]; then
 			rm -rf "$OUT/speaker-amp" "$WORK/spk-probe" && mkdir -p "$OUT/speaker-amp"
 			find "$mtmp/lib/modules/$KREL/kernel" \( -name 'snd-soc-rt5616.ko' -o -name 'snd-soc-rl6231.ko' \) \
 				-exec cp {} "$OUT/speaker-amp/" \;
@@ -837,10 +858,10 @@ build_variant() {
 		# enable the amplifier (the trial DT has no amzn,dac-codec either, pack.py --trial-dt).
 		find "$mtmp/lib/modules/$KREL/kernel" \( -name 'snd-soc-max98396.ko*' -o -name 'snd-soc-tas5805m.ko*' \
 			-o -name 'snd-soc-rt5616.ko*' -o -name 'snd-soc-rl6231.ko*' \) -delete
-		# The camera ISP modules stay out of the ramdisk, except on cronos and checkers: their
+		# The camera ISP modules stay out of the ramdisk, except on the Shows: their
 		# bench/init camera probe (read-only, no streaming) loads SENINF, the board's sensor
-		# (cronos OV02B10, checkers OV9734) and the CAM driver.
-		if [ "$BOARD" = checkers ]; then
+		# (cronos OV02B10, checkers and crown OV9734) and the CAM driver.
+		if [ "$BOARD" = checkers ] || [ "$BOARD" = crown ]; then
 			find "$mtmp/lib/modules/$KREL/kernel" -name 'ov02b10.ko*' -delete
 		elif [ "$BOARD" != cronos ]; then
 			find "$mtmp/lib/modules/$KREL/kernel" \( -name '*mt8163*cam*.ko*' -o -name 'mt8163_seninf.ko*' \
@@ -948,11 +969,13 @@ if [ "$BOARD" != rook ]; then
 fi
 if [ "$BOARD" = checkers ]; then
 	TRIAL_FRAGS+=("$HERE/mt8163-trial-checkers.config")
+elif [ "$BOARD" = crown ]; then
+	TRIAL_FRAGS+=("$HERE/mt8163-trial-crown.config")
 fi
 # trial_rootfs_modules SYSTEM_IMG OUT.tar.gz: the module tree of a rootfs slot for the one-shot full-system
-# run (checkers), as rootfs-modules-checkers.tar.gz but from the trial kernel in SYSTEM_IMG, with its build
+# run (checkers and crown), as rootfs-modules-<board>.tar.gz but from the trial kernel in SYSTEM_IMG, with its build
 # id, so that slot fits that kernel and no other. Run while KTREE holds the trial build. It carries no boot
-# image: build the slot with MODULES_TGZ=<this> ALLOW_NO_KERNEL=1 tools/linux/checkers618/build-rootfs.sh.
+# image: build the slot with MODULES_TGZ=<this> ALLOW_NO_KERNEL=1 tools/linux/<board>618/build-rootfs.sh.
 # Never published.
 trial_rootfs_modules() {
 	local R=$WORK/rootfs-modules-trial x=lib/modules/$KREL/extra id f ko rko=
@@ -972,6 +995,13 @@ trial_rootfs_modules() {
 	f=drivers/media/platform/mediatek/vcodec-legacy/mtk-vcodec-legacy.ko
 	[ -f "$f" ] || { echo "$f was not built (CONFIG_VIDEO_MEDIATEK_MT8163_VCODEC_LEGACY=m)" >&2; return 1; }
 	"${STRIP_KO[@]}" -o "$R/$x/mtk-vcodec-legacy.ko" "$f"
+	if [ "$BOARD" = checkers ]; then # as in the release's modules, above
+		for f in v4l2-core/v4l2-mem2mem platform/mediatek/jpeg/mtk-jpeg-enc-hw \
+			platform/mediatek/jpeg/mtk-jpeg-dec-hw platform/mediatek/jpeg/mtk_jpeg; do
+			[ -f "drivers/media/$f.ko" ] || { echo "drivers/media/$f.ko was not built (CONFIG_VIDEO_MEDIATEK_JPEG=m)" >&2; return 1; }
+			"${STRIP_KO[@]}" -o "$R/$x/${f##*/}.ko" "drivers/media/$f.ko"
+		done
+	fi
 	find "$R" -type d -exec chmod 0755 {} +
 	chmod 0644 "$R/etc/techo5/kernel-build" "$R/$x/"*.ko
 	LC_ALL=C tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP" \
@@ -1016,9 +1046,9 @@ if [ "${BENCH:-0}" = 1 ] && [ "$BOARD" != rook ]; then
 		python3 "$HERE/check-boot.py" --bench --system "${SPK_CHECK[@]}" --board "$BOARD" --baseline "$BASELINE" \
 			"${CHECK_BENCH_EXTRA[@]}" "$OUT/$SYSTEM_IMG"
 		IMAGES="$IMAGES $SYSTEM_IMG"
-		if [ "$BOARD" = checkers ] && [ -n "${EFF_AMZSRC:-}" ]; then
-			trial_rootfs_modules "$OUT/$SYSTEM_IMG" "$OUT/rootfs-modules-checkers-trial.tar.gz"
-			EXTRA_SUM_FILES+=("rootfs-modules-checkers-trial.tar.gz")
+		if { [ "$BOARD" = checkers ] || [ "$BOARD" = crown ]; } && [ -n "${EFF_AMZSRC:-}" ]; then
+			trial_rootfs_modules "$OUT/$SYSTEM_IMG" "$OUT/rootfs-modules-$BOARD-trial.tar.gz"
+			EXTRA_SUM_FILES+=("rootfs-modules-$BOARD-trial.tar.gz")
 		fi
 	fi
 	if [ "${SPEAKER_TRIAL:-0}" = 1 ]; then

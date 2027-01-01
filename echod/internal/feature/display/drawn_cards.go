@@ -17,6 +17,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/metrics"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/mdi"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/picscale"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/xfade"
 )
 
 // The drawn dashboard's layout: sections in columns, the way Home Assistant lays a sections view out,
@@ -423,8 +424,9 @@ func (r *paint) block(b dashboard.Block, x, y, w int, pal dashPal, adj dashAdjus
 // zone remembers where a tile or a row is, for a tap or a slide to find it.
 func (r *paint) zone(tiles *[]dashTile, box image.Rectangle, t dashboard.Tile) {
 	// A media player is something to press on even with nothing to tap: its sheet (media_sheet.go);
-	// so is a thermostat (climate_sheet.go), off or keeping a range with no one level to slide.
-	if t.Tap != nil || t.Adjust != nil || strings.HasPrefix(t.Entity, "media_player.") || strings.HasPrefix(t.Entity, "climate.") {
+	// so are a thermostat (climate_sheet.go), off or keeping a range with no one level to slide,
+	// and a vacuum where there is a sheet for it (vacuum_sheet.go).
+	if t.Tap != nil || t.Adjust != nil || strings.HasPrefix(t.Entity, "media_player.") || strings.HasPrefix(t.Entity, "climate.") || hasVacuumSheet && strings.HasPrefix(t.Entity, "vacuum.") {
 		*tiles = append(*tiles, dashTile{r: box, action: t.Tap, adjust: t.Adjust, entity: t.Entity, name: t.Name})
 	}
 }
@@ -918,17 +920,37 @@ func (r *paint) gaugeCard(b image.Rectangle, g dashboard.Gauge, pal dashPal) {
 
 // pictureCard draws a camera's snapshot or a picture, filling the card, with its name along the foot.
 func (r *paint) pictureCard(b image.Rectangle, p dashboard.Picture, pal dashPal) {
-	fc := r.faces()
 	r.card(b, pal.rad, pal.card)
+	var fading *picFade
 	if msg, ok := pictureNote(p); ok {
+		fc := r.faces()
 		r.text(fc.sub, msg, b.Min.X+(b.Dx()-r.width(fc.sub, msg))/2, b.Min.Y+b.Dy()/2, pal.sub)
 	} else {
-		inner := b.Inset(r.s(2))
+		inner := b.Inset(r.s(cardPicIn))
+		fading = r.fadeOf(p, inner, inner, true, pal)
+		if clip := inner.Intersect(r.dst.Rect); fading != nil && !clip.Empty() {
+			r.picSky.drawn = append(r.picSky.drawn, movingPicture{frame: b, pic: inner, clip: clip, p: p, pal: pal, card: true, fade: fading})
+		}
+	}
+	r.cardFace(b, p, fading)
+}
+
+// cardPicIn is how far in from its card's edge a picture is.
+const cardPicIn = 2
+
+// cardFace is a picture card's picture, when there is one to draw, or what its fade has come to, and its
+// name along the foot.
+func (r *paint) cardFace(b image.Rectangle, p dashboard.Picture, fading *picFade) {
+	inner := b.Inset(r.s(cardPicIn))
+	if fading != nil {
+		xfade.Draw(r.dst, inner.Min, fading.from, fading.to, fading.weight)
+	} else if _, ok := pictureNote(p); !ok {
 		picscale.CatmullRom.Scale(r.dst, inner, p.Image, cover(p.Image.Bounds(), inner), draw.Src)
 	}
 	if p.Name != "" {
 		band := image.Rect(b.Min.X, b.Max.Y-r.s(40), b.Max.X, b.Max.Y)
 		washOver(r.dst, band, color.RGBA{0, 0, 0, 140})
+		fc := r.faces()
 		r.text(fc.label, r.fit(fc.label, p.Name, b.Dx()-2*r.s(cardPad)), b.Min.X+r.s(cardPad), b.Max.Y-r.s(12), color.RGBA{255, 255, 255, 255})
 	}
 }

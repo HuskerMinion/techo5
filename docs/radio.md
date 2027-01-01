@@ -193,6 +193,10 @@ Settings → Devices & services → Helpers.
 With Music Assistant's own music, the star marks the song as a favorite there instead
 ([Music library](dashboards.md#music-library)).
 
+Music that something else plays to the device (AirPlay, Spotify, DLNA, the line in, a phone over
+Bluetooth or an add-on) has no star, since it is not a station. The exception is a track Music
+Assistant says it is playing to the device itself.
+
 ## If something goes wrong
 
 | What you see | What to do |

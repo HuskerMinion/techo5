@@ -95,7 +95,7 @@ func toneValue(db float64) string {
 
 // toneSub says what the pair of them are for, on the first of the two rows.
 func toneSub() string {
-	if !config.Get().Speaker.ASPWanted() {
+	if media.Get().ToneNeedsEQ() && !config.Get().Speaker.ASPWanted() {
 		return tr("ui_needs_speaker_eq_which_is_off")
 	}
 	return tr("ui_adjusts_the_speaker_tuning_to_the_room")

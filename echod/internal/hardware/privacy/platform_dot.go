@@ -1,4 +1,4 @@
-//go:build dot && !donut && !cannoli
+//go:build dot && !donut && !cannoli && !lidar && !iris
 
 package privacy
 
@@ -26,6 +26,10 @@ func platformLight() (LED, error) {
 	}
 	return exportedLED()
 }
+
+// The lamp on 6.1 has one level (driverLED61). A light that could not be reached still counts: the choice
+// stays, and the log says what failed.
+func platformLightHasLevels() bool { return present(brightness) || !present(lamp61) }
 
 // Nothing to seed: the hardware holds the microphones, and the saved state reaches the latch through
 // the mute feature. See privacy.Seed.

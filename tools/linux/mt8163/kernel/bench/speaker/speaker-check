@@ -1,5 +1,5 @@
 #!/bin/sh
-# Speaker trials of the Echo Show 5 1st gen (checkers) on 6.18. In the speaker trial image only; bench/init
+# Speaker trials of the Echo Show 5 1st gen (checkers) and Show 8 1st gen (crown) on 6.18. In the speaker trial image only; bench/init
 # copies it to /run and runs "silent" once the sound card is up. The others run over SSH:
 #
 #   sh /run/speaker-check silent   S1: amplifier off, every level at its minimum, everything read back. No stream.
@@ -11,7 +11,8 @@
 # extamp-switch). What the line and the codec really are comes from the trial's probe module, never from the
 # mixer alone. Levels (rt5616.c): DAC1 Playback Volume raw 0 to 175 = -65.625 dB + 0.375 dB a step, so 175 is
 # 0 dB; OUT Playback Volume raw 0 = -46.5 dB, and it stays 0 here. The tone is -20 dBFS, so the loudest step
-# is -20 + 0 - 46.5 = -66.5 dB. TECHO5's lowest volume step on this Show is -45 dB.
+# is -20 + 0 - 46.5 = -66.5 dB on checkers, whose mixer takes 6 dB off each of its two inputs. crown's does not, as
+# on 4.9, so the same tone on both adds up to 6 dB more: -60.5 dB. TECHO5's lowest volume step is -45 dB on checkers.
 # Exit 0 only with "RESULT: GOOD".
 MODE=${1:-silent}
 R=/run/speaker
@@ -25,6 +26,15 @@ RECST=/proc/asound/card0/pcm1c/sub0/status
 AMP=Ext_Speaker_Amp_Switch
 STEPS="0 21 43 64 85 107 128 150 175"
 CAP=175
+# What differs between the two boards. CH and LOOP: channels of the recording, and the first loopback one. DFO:
+# LOUT_CTRL2's differential bit. R2A_*: the stereo DAC mixer with every input off, playing, and its gain bits. GP_ON:
+# GPIO_CTRL2 while the line-out plays (crown: the codec's GPIO1 high); 0x0004 otherwise on both.
+if grep -q mt8163crown "$CARDS" 2>/dev/null; then
+	CARD=crown CH=6 LOOP=4 DFO=0x0000 R2A_OFF=0x5252 R2A_ON=0x1010 R2A_REST=0x1010 GAIN=0x0000 GAINTXT="0 dB" SUM=6 GP_ON=0x0006
+else
+	CARD=checkers CH=4 LOOP=2 DFO=0x8000 R2A_OFF=0x7373 R2A_ON=0x3131 R2A_REST=0x3131 GAIN=0x2121 GAINTXT="-6 dB" SUM=0 GP_ON=0x0004
+fi
+FRAME=$((CH * 3))
 UP_MIN=200
 UP_MAX=420
 [ "$MODE" != jack ] || UP_MAX=380
@@ -107,8 +117,9 @@ at_minimum() { # STATE
 	want r19 "$1" 0xffff 0x0000
 	want r03 "$1" 0xffff 0xe7e7
 	want r02 "$1" 0xffff 0xe7e7
-	want r05 "$1" 0x8000 0x8000
-	want r2a "$1" 0xffff 0x7373
+	want r05 "$1" 0x8000 $DFO
+	want r2a "$1" 0xffff $R2A_OFF
+	want rc1 "$1" 0x0007 0x0004
 	want r45 "$1" 0x6000 0x6000
 	want r53 "$1" 0xf000 0xf000
 }
@@ -144,7 +155,7 @@ start_guard() {
 		if [ "$d" -lt 0 ] || [ "$o" -lt 0 ] || [ "$m" -lt 0 ]; then why="the chip cannot be read"
 		elif [ $((d >> 8)) -gt "$al" ] || [ $((d & 255)) -gt "$al" ]; then why="DAC1 $(f r19 "$g") is above $al"
 		elif [ $((o & 0x3f3f)) -ne $((0x2727)) ]; then why="line-out volume $(f r03 "$g") is not the minimum"
-		elif [ $((m & 0x2121)) -ne $((0x2121)) ]; then why="mixer gain $(f r2a "$g") is not -6 dB"
+		elif [ $((m & 0x2121)) -ne $((GAIN)) ]; then why="mixer gain $(f r2a "$g") is not $GAINTXT"
 		fi
 		if is_off "$g"; then on=0
 		else
@@ -173,21 +184,21 @@ running() { # STATUSFILE: wait up to 3 s for a running stream; prints when it wa
 }
 until_cs() { while [ "$(cs)" -lt "$1" ]; do sleep 0.02; done; }
 
-# heard OFFSET: the 1 kHz level at microphones 1 and 2 (channels 0 and 1; 2 and 3 are the digital loopback of
+# heard OFFSET: the 1 kHz level at microphones 1 and 2 (channels 0 and 1; the last two are the digital loopback of
 # the stream, reported but never counted), in blocks of 1/8 s. OFFSET is where the stream starts in the recording,
 # in hundredths of a second. Only 1.2 to 2.825 s into the stream is looked at (awk is slow on the unit): the first 5
 # blocks are the silence with the amplifier on, blocks 9 to 13 (from 2.2 s) the tone.
 heard() {
-	tail -c +$((($1 + 120) * 160 * 12 + 1)) "$R/mics.raw" | head -c $((13 * 2000 * 12)) | od -An -v -tu1 -w12 | awk '
+	tail -c +$((($1 + 120) * 160 * FRAME + 1)) "$R/mics.raw" | head -c $((13 * 2000 * FRAME)) | od -An -v -tu1 -w$FRAME | awk -v F=$FRAME -v L=$((LOOP * 3)) '
 	function s24(lo, mid, hi,   v) { v = lo + 256 * mid + 65536 * hi; if (v >= 8388608) v -= 16777216; return v / 8388608 }
 	function level(a, b,   p) { p = a * a + b * b - k * a * b; p = 2 * sqrt(p > 0 ? p : 0) / N; return p > 1e-9 ? 20 * log(p) / log(10) : -180 }
 	BEGIN { N = 2000; k = 2 * cos(2 * 3.14159265358979 * 1000 / 16000); lo = 999 }
 	# byte by byte: some od versions break a line where their buffer ends
-	{ for (j = 1; j <= NF; j++) { q[++nq] = $j; if (nq == 12) { nq = 0; frame() } } }
+	{ for (j = 1; j <= NF; j++) { q[++nq] = $j; if (nq == F) { nq = 0; frame() } } }
 	function frame(   x, s, d, l) {
 		x = s24(q[1], q[2], q[3]); s = x + k * a1 - a2; a2 = a1; a1 = s
 		x = s24(q[4], q[5], q[6]); s = x + k * b1 - b2; b2 = b1; b1 = s
-		x = s24(q[7], q[8], q[9]); s = x + k * c1 - c2; c2 = c1; c1 = s
+		x = s24(q[L + 1], q[L + 2], q[L + 3]); s = x + k * c1 - c2; c2 = c1; c1 = s
 		if (++i == N) {
 			nb++
 			d = (level(a1, a2) + level(b1, b2)) / 2; l = level(c1, c2)
@@ -211,7 +222,7 @@ one_tone() {
 	echo "$1" > "$R/allow"
 	ctl "DAC1 Playback Volume" "$1,$1"
 	[ "$bad" = 0 ] || finish
-	arecord -q -D "$RECDEV" -t raw -f S24_3LE -r 16000 -c 4 -d 5 "$R/mics.raw" 2> "$R/arec.err" &
+	arecord -q -D "$RECDEV" -t raw -f S24_3LE -r 16000 -c $CH -d 5 "$R/mics.raw" 2> "$R/arec.err" &
 	rec=$!
 	r0=$(running "$RECST") || stop "the microphones did not start: $(head -c 100 "$R/arec.err")"
 	aplay -q -D hw:0,0 -t raw -f S16_LE -r 48000 -c 2 "$TONE" 2> "$R/aplay.err" &
@@ -220,9 +231,10 @@ one_tone() {
 	s=$(probe)
 	is_off "$s" || stop "the amplifier is on before its time"
 	want r03 "$s" 0xffff 0x2727
-	want r05 "$s" 0x8000 0x8000
-	want r2a "$s" 0xffff 0x3131
+	want r05 "$s" 0x8000 $DFO
+	want r2a "$s" 0xffff $R2A_ON
 	want r19 "$s" 0xffff $(($1 * 257))
+	want rc1 "$s" 0x0007 $GP_ON
 	[ "$bad" = 0 ] || finish
 	if [ "$2" = yes ]; then
 		guard_ok || stop "the guard: $(cat "$R/guard" 2>/dev/null)"
@@ -243,14 +255,14 @@ one_tone() {
 	[ "$bad" = 0 ] || finish
 	h=$(heard $((t0 - r0)))
 	rm -f "$R/mics.raw"
-	db=$(awk -v r="$1" 'BEGIN { printf "%.1f", -20 - 65.625 + 0.375 * r - 46.5 }')
+	db=$(awk -v r="$1" -v s="$SUM" 'BEGIN { printf "%.1f", -20 - 65.625 + 0.375 * r - 46.5 + s }')
 	res "DAC1 raw $1 ($db dB in all), amplifier $([ "$2" = yes ] && echo on || echo OFF): $h"
 	case "$h" in HEARD*) return 0 ;; quiet*) return 1 ;; *) stop "no usable recording ($h)" ;; esac
 }
 
 say "speaker-check $MODE, uptime $(cut -d. -f1 /proc/uptime) s"
 for c in amixer aplay arecord awk od killall; do command -v "$c" >/dev/null 2>&1 || stop "no $c here"; done
-grep -q 'mt8163checkers' "$CARDS" 2>/dev/null || stop "no checkers sound card"
+grep -q "mt8163$CARD" "$CARDS" 2>/dev/null || stop "no checkers or crown sound card"
 [ -r "$P" ] || stop "no probe module"
 
 case "$MODE" in
@@ -261,7 +273,7 @@ silent)
 	at_minimum "$s"
 	[ ! -e "$PLAYST" ] && fail "no playback device"
 	grep -q closed "$PLAYST" 2>/dev/null || fail "a stream is open"
-	res "GPIO1 of the codec (rc1): $(f rc1 "$s") (4.9 leaves 0x0004, by its source)"
+	res "GPIO1 of the codec (rc1): $(f rc1 "$s"), low"
 	finish
 	;;
 tone | jack)
@@ -302,6 +314,7 @@ if [ "$MODE" = tone ]; then
 	sleep 6 # the codec powers down 5 seconds after the stream
 	guard_ok || stop "the guard: $(cat "$R/guard" 2>/dev/null)"
 	s=$(probe)
+	want rc1 "$s" 0x0007 0x0004
 	want r03 "$s" 0x8080 0x8080 # want, not reg: an unreadable register is -1, which has every bit set
 	finish
 fi
@@ -333,6 +346,7 @@ s=$(probe)
 res "headphone path up: $s"
 is_off "$s" || stop "the amplifier line went on"
 want r2a "$s" 0xffff 0x1010
+want rc1 "$s" 0x0007 0x0004
 want r02 "$s" 0xffff 0x2727
 want r03 "$s" 0xffff 0xe7e7
 want r53 "$s" 0xf000 0xf000
@@ -342,7 +356,8 @@ n=0
 while [ $n -lt 32 ]; do amp_check; sleep 0.25; n=$((n + 1)); done
 s=$(probe)
 res "headphone path down: $s"
-want r2a "$s" 0xffff 0x3131
+want r2a "$s" 0xffff $R2A_REST
+want rc1 "$s" 0x0007 0x0004
 want r02 "$s" 0x8080 0x8080
 jack_wait 0 "pull it out again"
 minimum

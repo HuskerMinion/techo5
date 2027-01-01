@@ -29,6 +29,7 @@ func TestSharedSettingsTouchNothingOfTheDevicesOwn(t *testing.T) {
 			byID[v.ObjectID] = e
 		}
 	}
+	byID[share.AssistantKnows] = share.AssistantText() // no entity of Home Assistant's
 	for _, id := range share.IDs() {
 		e, ok := byID[id]
 		if !ok {
@@ -45,7 +46,9 @@ func TestSharedSettingsTouchNothingOfTheDevicesOwn(t *testing.T) {
 		go func() { defer close(done); change(e, before) }()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		// Long: a command saves the setting, which waits for the disk, and that takes seconds while
+		// other tests and builds write to it.
+		case <-time.After(time.Minute):
 			t.Fatalf("%s: its command did not come back", id)
 		}
 		after := config.Get()
@@ -73,7 +76,9 @@ func TestSharedSettingsTouchNothingOfTheDevicesOwn(t *testing.T) {
 	if share.Shareable("settings_sharing") {
 		t.Error("sharing itself is on the list")
 	}
-	// What the remote API may not change, sharing may not either.
+	// What the remote API may not change, sharing may not either. The assistant's text is no entity, so the
+	// remote API does not have it at all.
+	delete(byID, share.AssistantKnows)
 	for id, e := range byID {
 		if share.Shareable(id) && !remote.Writable(e) {
 			t.Errorf("%s is on the share list but read-only through the remote API", id)
@@ -94,6 +99,8 @@ func change(e esphome.Entity, before config.Config) {
 			n = float64(v.Get()) - v.Step
 		}
 		v.OnCommand(float32(n))
+	case *esphome.Text:
+		v.OnCommand(v.Get() + " and more")
 	case *esphome.Select:
 		for _, o := range v.Options {
 			v.OnCommand(o)
@@ -125,7 +132,7 @@ var neverShared = []string{
 	"follow_ups_1", "follow_ups_2", "follow_up_1", "follow_up_2", "follow_up_tone_1", "follow_up_tone_2",
 	"wake_tone_1", "wake_tone_2", "wake_effect_1", "wake_effect_2", "volume", "ring_volume", "voice_volume", "call_volume", "intercom_do_not_disturb",
 	"slideshow_mode", "immich_favorites", "calendar_popups", "weather_source", "radar_source", "lyrics",
-	"quiet_hours", "weather_alerts", "screen_microphone_off",
+	"quiet_hours", "quiet_hours_start", "quiet_hours_end", "weather_alerts", "screen_microphone_off",
 }
 
 func TestNeverSharedIsNotOnTheList(t *testing.T) {

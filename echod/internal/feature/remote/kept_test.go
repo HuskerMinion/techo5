@@ -35,6 +35,7 @@ var keptByRestore = map[string]keptSetting{
 	"dlna_video":                   {func(c *config.Config) { c.Video.DLNA = true }, func(c config.Config) bool { return c.Video.DLNA }},
 	"sendspin":                     {func(c *config.Config) { c.Sendspin.Enabled = !c.Sendspin.Enabled }, nil},
 	"cast":                         {func(c *config.Config) { c.Cast.Enabled = true }, func(c config.Config) bool { return c.Cast.Enabled }},
+	"zigbee_thread_radio":          {func(c *config.Config) { c.Zigbee.On = true }, func(c config.Config) bool { return c.Zigbee.On }},
 	"snapcast":                     {func(c *config.Config) { c.Snapcast.Enabled = true }, func(c config.Config) bool { return c.Snapcast.Enabled }},
 	"snapcast_server":              {func(c *config.Config) { c.Snapcast.Server = "192.168.1.30" }, func(c config.Config) bool { return c.Snapcast.Server != "" }},
 	"bluetooth_proxy":              {func(c *config.Config) { c.Bluetooth.Proxy = true }, func(c config.Config) bool { return c.Bluetooth.Proxy }},
