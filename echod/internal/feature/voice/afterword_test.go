@@ -1,0 +1,244 @@
+package voice
+
+import (
+	"bytes"
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
+)
+
+// stretch is stretches of audio one after another, each so many milliseconds at a level.
+func stretch(parts ...[2]int) []int16 {
+	var out []int16
+	for _, s := range parts {
+		out = append(out, filledSamples(samplesIn(time.Duration(s[0])*time.Millisecond), int16(s[1]))...)
+	}
+	return out
+}
+
+// inFrames is audio as the microphones hand it on.
+func inFrames(audio []int16) [][]int16 {
+	var out [][]int16
+	for ; len(audio) >= mic.FrameSamples; audio = audio[mic.FrameSamples:] {
+		out = append(out, audio[:mic.FrameSamples])
+	}
+	return out
+}
+
+func handedOn(audio []int16) chan []int16 {
+	frames := inFrames(audio)
+	ch := make(chan []int16, len(frames))
+	for _, f := range frames {
+		ch <- f
+	}
+	return ch
+}
+
+// Somebody who ran straight on is told from somebody who paused, with the short stops and soft sounds speech
+// has in it, and as soon as it can be. Where there is no telling it is no: nothing changes for them.
+func TestWhoRanStraightOn(t *testing.T) {
+	word := stretch([2]int{500, 1500})
+	for _, l := range []struct {
+		name  string
+		room  int
+		word  []int16 // up to when it was heard
+		after []int16
+		want  bool
+		took  int // milliseconds listened to
+	}{
+		{"straight on", 80, word, stretch([2]int{400, 1200}), true, 100},
+		{"a pause", 80, word, stretch([2]int{1500, 80}), false, 120},
+		{"a pause already", 80, stretch([2]int{300, 1500}, [2]int{200, 80}), stretch([2]int{400, 80}), false, 0},
+		{"a pause begun", 80, stretch([2]int{400, 1500}, [2]int{80, 80}), stretch([2]int{400, 80}), false, 40},
+		{"heard before the word was over", 80, word, stretch([2]int{80, 1500}, [2]int{900, 80}), false, 200},
+		{"a word's end little louder than the room", 300, stretch([2]int{300, 3000}, [2]int{160, 700}, [2]int{100, 300}), stretch([2]int{900, 300}), false, 20},
+		{"the stop in a t", 80, word, stretch([2]int{40, 1200}, [2]int{80, 80}, [2]int{300, 1200}), true, 140},
+		{"a soft sh", 80, word, stretch([2]int{160, 400}, [2]int{300, 1200}), true, 100},
+		{"stop", 80, word, stretch([2]int{200, 1200}, [2]int{900, 80}), true, 100},
+		{"a room as loud as the speaker", 1000, word, stretch([2]int{900, 1000}), false, 100},
+		{"nothing but the room", 80, stretch([2]int{500, 80}), stretch([2]int{400, 80}), false, 100},
+	} {
+		ch := handedOn(l.after)
+		all := len(ch)
+		got := ranStraightOn(context.Background(), append(stretch([2]int{1500, l.room}), l.word...), ch)
+		took := (all - len(ch)) * 1000 * mic.FrameSamples / mic.Rate
+		if got != l.want || took != l.took {
+			t.Errorf("%s: %v after %d ms, want %v after %d", l.name, got, took, l.want, l.took)
+		}
+	}
+}
+
+// Microphones that stopped, or a wait that is over, hold nothing up.
+func TestWhoRanOnIsNotWaitedForWithoutMicrophones(t *testing.T) {
+	word := stretch([2]int{1500, 80}, [2]int{500, 1500})
+	closed := make(chan []int16)
+	close(closed)
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, l := range []struct {
+		name string
+		ctx  context.Context
+		ch   chan []int16
+	}{{"no frames", context.Background(), make(chan []int16)}, {"stopped", context.Background(), closed}, {"over", over, make(chan []int16)}} {
+		if ranStraightOn(l.ctx, word, l.ch) || ranStraightOn(l.ctx, nil, l.ch) {
+			t.Errorf("%s: taken for somebody talking", l.name)
+		}
+	}
+}
+
+// streamedWake is a rig whose streaming run has just heard the word, with what the microphones heard around
+// it, and no wake sound unless a tone is given.
+func streamedWake(t *testing.T, after []int16, tone config.Tone) *wakeRig {
+	t.Helper()
+	r := newWakeRig(t, "Home Assistant 2026.12.1")
+	if err := config.Set().OnHA().Stream(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Wake(0).Tone(tone); err != nil {
+		t.Fatal(err)
+	}
+	r.ring = stretch([2]int{1500, 80}, [2]int{500, 1500})
+	r.live = inFrames(after)
+	r.handle(event{kind: evWatch})
+	r.handle(event{kind: evWakeStart})
+	r.handle(event{kind: evWakeEnd})
+	return r
+}
+
+// decidedAfterWord is the answer on whether they ran on, put to the conversation.
+func (r *wakeRig) decidedAfterWord() {
+	r.t.Helper()
+	r.handle(next(r.t, r.conversation, evAfterWord))
+}
+
+// A request run straight on from the word is sent from its start, on a run of its own once the one that heard
+// the word has closed, however that one ends, and with no wake word phrase: Home Assistant would refuse it.
+func TestARequestRunStraightOnIsSentFromItsStart(t *testing.T) {
+	r := streamedWake(t, stretch([2]int{400, 1200}), config.ToneNone)
+	if r.phase != phaseIdle || !r.waitingLook {
+		t.Fatalf("while it listens: phase %s, shown %v", r.phase, r.waitingLook)
+	}
+	r.decidedAfterWord()
+	if r.pending == nil || len(r.plainStarts) != 0 || !r.waitingLook {
+		t.Fatalf("the turn did not wait for the run to close: %+v, shown %v", r.pending, r.waitingLook)
+	}
+	r.mu.Lock()
+	r.at = r.at.Add(200 * time.Millisecond) // the run took that long, and was heard through
+	r.ring = append(r.ring, stretch([2]int{200, 1200})...)
+	r.live = taggedFrames(2, 400)
+	r.mu.Unlock()
+	r.handle(event{kind: evError, code: errNoText})
+	r.handle(event{kind: evRunEnd})
+	r.drain()
+	if r.phase != phaseListening || !r.woke || !slices.Equal(r.plainStarts, []string{""}) || r.stops != 1 {
+		t.Fatalf("phase %s, woke %v, starts %q, stops %d", r.phase, r.woke, r.plainStarts, r.stops)
+	}
+	want := pcm(stretch([2]int{300, 1500}, [2]int{200, 1200}, [2]int{40, 400}))
+	if !bytes.Equal(r.data2, want) {
+		t.Errorf("sent %d bytes, want %d", len(r.data2), len(want))
+	}
+}
+
+// Somebody who paused keeps the run that heard the word: no other run, and nothing sent twice. With a wake
+// sound nobody is listened for, and the turn opens at once.
+func TestAPauseKeepsTheRunThatHeardTheWord(t *testing.T) {
+	check := func(name string, r *wakeRig) {
+		t.Helper()
+		r.drain()
+		if r.phase != phaseListening || !r.woke || r.deciding != nil || len(r.plainStarts) != 0 || r.stops != 0 || r.pending != nil {
+			t.Errorf("%s: phase %s, starts %q, stops %d, pending %+v", name, r.phase, r.plainStarts, r.stops, r.pending)
+		}
+	}
+	r := streamedWake(t, stretch([2]int{400, 80}), config.ToneNone)
+	r.decidedAfterWord()
+	check("a pause", r)
+	check("a wake sound", streamedWake(t, stretch([2]int{400, 1200}), config.ToneHA))
+}
+
+// The word goes on being sent to Home Assistant while it is listened for, so a pause loses nothing.
+func TestTheRunIsSentTheAudioUntilItIsKnown(t *testing.T) {
+	r := streamedWake(t, nil, config.ToneNone)
+	w := r.deciding.w
+	stopped := false
+	stop := w.stop
+	w.stop = func() { stopped = true; stop() }
+	if r.watch != nil || stopped {
+		t.Fatal("the audio stopped as the word was heard")
+	}
+	r.decidedAfterWord()
+	if !stopped {
+		t.Error("the audio goes on beside the turn's own")
+	}
+}
+
+// What else happens in that moment: the run's own events open the turn on it, as they found one before; the
+// device's own engine hearing the same word changes nothing; a cancel, a cut microphone and a button end it.
+func TestWhatComesWhileTheWordsEndIsListenedFor(t *testing.T) {
+	check := func(name string, r *wakeRig, phase phase, stops int) {
+		t.Helper()
+		r.drain()
+		if r.phase != phase || r.deciding != nil || r.stops != stops {
+			t.Errorf("%s: phase %s, deciding %v, stops %d, want %s and %d", name, r.phase, r.deciding != nil, r.stops, phase, stops)
+		}
+	}
+	talking := stretch([2]int{400, 1200})
+
+	r := streamedWake(t, talking, config.ToneNone)
+	r.handle(event{kind: evSTTStart})
+	if r.deciding == nil {
+		t.Error("speech-to-text starting ended the wait")
+	}
+	r.handle(event{kind: evHeard, text: "turn the light on"})
+	check("heard", r, phaseThinking, 0)
+	r.handle(event{kind: evAfterWord, gen: r.decided, answer: true})
+	check("an answer too late", r, phaseThinking, 0)
+
+	// With a wake sound the turn was open already: an error ends both the same way.
+	r = streamedWake(t, talking, config.ToneHA)
+	r.handle(event{kind: evError, code: errNoText})
+	check("an error, with a wake sound", r, phaseIdle, 1)
+	r = streamedWake(t, talking, config.ToneNone)
+	r.handle(event{kind: evError, code: errNoText})
+	check("an error", r, phaseIdle, 1)
+	if r.pending != nil || r.waitingLook {
+		t.Error("an error left the ring or a turn waiting")
+	}
+
+	r = streamedWake(t, talking, config.ToneNone)
+	r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
+	if r.deciding == nil || r.pending != nil {
+		t.Error("the device's own wake for the same word took over")
+	}
+	r.decidedAfterWord()
+	if r.pending == nil || !r.pending.ranOn {
+		t.Errorf("after both heard it: %+v", r.pending)
+	}
+
+	r = streamedWake(t, talking, config.ToneNone)
+	r.handle(event{kind: evCancel})
+	check("a cancel", r, phaseIdle, 1)
+	if r.waitingLook {
+		t.Error("a cancel left the ring lit")
+	}
+
+	r = streamedWake(t, talking, config.ToneNone)
+	answer := next(t, r.conversation, evAfterWord)
+	r.mu.Lock()
+	r.busyMic = true
+	r.mu.Unlock()
+	r.handle(answer)
+	check("a cut microphone", r, phaseIdle, 1)
+	if r.pending != nil || r.waitingLook {
+		t.Error("a cut microphone left the ring or a turn waiting")
+	}
+
+	r = streamedWake(t, talking, config.ToneNone)
+	r.handle(event{kind: evStart, slot: 0, at: r.at})
+	if r.deciding != nil || r.pending == nil || r.pending.ranOn || r.pending.woke {
+		t.Errorf("a button: %+v", r.pending)
+	}
+}
