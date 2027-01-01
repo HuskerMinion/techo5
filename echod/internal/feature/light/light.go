@@ -207,7 +207,9 @@ func (l *Light) show() {
 	s := l.light.Get()
 
 	if s.On && s.Effect != "" && s.Effect != component.EffectNone {
-		l.base.Play(s.Effect, ColorOf(s))
+		// The color carries the brightness for an effect in the light's color. One in colors of its own
+		// takes it from here.
+		l.base.React(s.Effect, ColorOf(s), led.Room{Brightness: func() float64 { return float64(s.Brightness) }})
 		return
 	}
 

@@ -3,6 +3,7 @@ package led
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -253,7 +254,27 @@ func effect(name string, base Color, room Room) (Frame, error) {
 		}
 		return e.Senses(p, room), nil
 	}
+	if len(e.Palette) > 0 && room.Brightness != nil {
+		return dimmed(e.New(p), room.Brightness), nil
+	}
 	return e.New(p), nil
+}
+
+// dimmed is frame turned down to how bright the light was set, for an effect that brings colors of its
+// own: one in the ring's color already has the brightness in its base.
+func dimmed(frame Frame, brightness func() float64) Frame {
+	return func(elapsed time.Duration) []Color {
+		f := math.Max(0, math.Min(1, brightness()))
+		in := frame(elapsed)
+		if f == 1 {
+			return in
+		}
+		out := make([]Color, len(in))
+		for i, c := range in {
+			out[i] = scale(c, f)
+		}
+		return out
+	}
 }
 
 // RunEffect animates until ctx is canceled. under is what to show wherever this draws nothing, or nil
