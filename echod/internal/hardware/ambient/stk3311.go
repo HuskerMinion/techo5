@@ -30,14 +30,7 @@ const (
 
 	stkALSOn = 0x02
 	stkReset = 0x00
-	// gain x1 (bits 5..4 = 00), IT 100ms
-	stkALSGain1 = 0x00
-	// gain x4
-	stkALSGain4 = 0x10
-	// gain x16
-	stkALSGain16 = 0x20
-	// gain x64
-	stkALSGain64 = 0x30
+	// The datasheet's gains are bits 5..4 of stkALSCtrl: 0x00 x1, 0x10 x4, 0x20 x16, 0x30 x64.
 	// The Iris's STK3311 delivers ALS data only with this register value (gain x6.4, IT bits
 	// 1001), which is what the stock firmware writes. Standard gain/IT combinations read zero,
 	// likely because the photodiode path behind the plastic housing needs the highest
