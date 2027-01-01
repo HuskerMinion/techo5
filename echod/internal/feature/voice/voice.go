@@ -602,12 +602,25 @@ var shownHere func(heard string) bool
 // SetShownHere installs what the screen shows of what was heard.
 func SetShownHere(fn func(heard string) bool) { shownHere = fn }
 
+// stopAfterRequest is how long after a request ended the stop word can still be the end of it, "turn off the
+// light at the bus stop": the detector tells a word once its score has peaked, and the device's own end of
+// speech can be the sooner of the two.
+const stopAfterRequest = time.Second
+
+// waitedFor is how long the turn has waited on its answer, for one that does.
+func (c *conversation) waitedFor() time.Duration {
+	return time.Duration(c.now().UnixNano() - c.thinkingAt.Load())
+}
+
 // Interrupt is the stop word.
 //
-// It only acts while the device is making a sound. "Stop" is an ordinary word: somebody halfway through
-// "stop the timer" is talking to Home Assistant, not to the device, and cutting their turn off there
-// would be worse than not listening for it at all. Nothing is playing then, so there is nothing the word
-// could sensibly mean.
+// It only acts while the device is making a sound, or waits on an answer. "Stop" is an ordinary word:
+// somebody halfway through "stop the timer" is talking to Home Assistant, not to the device, and cutting their
+// turn off there would be worse than not listening for it at all. Nothing is playing then, so there is nothing
+// the word could sensibly mean.
+//
+// Once the request is in, it means the request: an assistant can take most of a minute over one, and a press
+// of the button was the only way out (#1484). Not in the first moment (stopAfterRequest).
 func (v *Voice) Interrupt() {
 	// What realtime voice remembers of the last exchanges (realtime_memory.go) is let go whatever the word
 	// stops, and with nothing to stop too: saying it is the one way to have that at once.
@@ -649,6 +662,15 @@ func (v *Voice) Interrupt() {
 	}
 	if !speaker.Sound().Busy() && !ring.IsSounding() {
 		if !musicPlaying() && !videoRunning() {
+			if v.turn.Phase() == phaseThinking {
+				if waited := v.turn.waitedFor(); waited < stopAfterRequest {
+					slog.Info("stop word as the request ended, taken for part of it", "waited_ms", waited.Milliseconds())
+					return
+				}
+				slog.Info("stop word while waiting on the answer: canceling the request")
+				v.turn.Cancel()
+				return
+			}
 			// Nothing audible, but the wake light held at full after an alarm (#161) is the device
 			// plainly doing something, and stop is what somebody waking under it says to turn it off.
 			if releaseRing() {

@@ -452,6 +452,10 @@ type conversation struct {
 	leftRun atomic.Bool
 	endless string
 
+	// thinkingAt is when the last turn to wait on its answer began to, in Unix nanoseconds: the stop word asks
+	// it off this goroutine (waitedFor).
+	thinkingAt atomic.Int64
+
 	// runTail is a turn that ended thinking or replying, whose run can still be sending: a reply
 	// interrupted by the wake word goes on streaming for a moment, past its RUN_END. lateRun is a turn
 	// opened after one, on Home Assistant, whose own RUN_START has not come yet: until it does, what
@@ -2355,6 +2359,9 @@ func (c *conversation) showPhase(override string) {
 }
 
 func (c *conversation) enter(p phase) {
+	if p == phaseThinking && c.phase != p {
+		c.thinkingAt.Store(c.now().UnixNano())
+	}
 	c.phase = p
 	c.adapt()
 	c.visible.Store(int32(p))
