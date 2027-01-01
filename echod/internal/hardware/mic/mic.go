@@ -804,6 +804,11 @@ func Mono(raw []byte) []int16 {
 func captureDevice() (int, int, alsa.Config, error) {
 	cfg := alsa.Config{Channels: Channels, Rate: Rate, Format: alsa.FormatS24_3LE,
 		Bits: Bits, PeriodSize: period, Periods: periods}
+	if layout.Octave() {
+		// amzn-mt-spi-pcm requires the FPGA's 513-frame minimum period (period_bytes_min=13851),
+		// 1..10 periods. The Source still consumes 20 ms application frames from this stream.
+		cfg.PeriodSize, cfg.Periods = 513, 2
+	}
 	if id := namedCaptureCard(layout.Board, layout.CheckersMainline(), layout.SpotMainline(), layout.CrownMainline()); id != "" {
 		card, device, found, err := alsa.FindPCM(id, "Microphones", true)
 		if err != nil {

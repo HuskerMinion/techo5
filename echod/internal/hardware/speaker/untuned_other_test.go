@@ -1,4 +1,4 @@
-//go:build !dot || donut || iris
+//go:build !dot || donut || iris || octave
 
 package speaker
 

@@ -202,6 +202,10 @@ type Player struct {
 	// wasDriven is whether the last period spread went through the tuning.
 	wasDriven bool
 	spread    []byte
+	// aecRef is the stereo echo reference built from spread (the DSP'd driver output).
+	aecRef []byte
+	// refSign is the sign each card channel is summed with into aecRef (refSigns).
+	refSign []int32
 	// heat is how hard the unit's thermal policy says to throttle the speaker, as the kernel's
 	// audio_cooler state, 0 to 3 (heat_cannoli.go); the write loop hands it to the chains.
 	heat atomic.Int32
@@ -468,6 +472,10 @@ func New() *Player {
 			p.drivers = append(p.drivers, make([]float32, period))
 		}
 		p.plainIn = [][]float32{make([]float32, period), make([]float32, period)}
+		var plainDip, dip float64
+		p.refSign, plainDip, dip = refSigns(plain, slots, period)
+		slog.Info("echo reference driver signs", "signs", p.refSign,
+			"plain_sum_dip_db", math.Round(plainDip*10)/10, "dip_db", math.Round(dip*10)/10)
 	}
 	p.voice, p.resampling = NewResampler(config.ResampleSinc)
 	p.SetVolume(VolumeSteps)
@@ -1413,10 +1421,16 @@ func (p *Player) Run(ctx context.Context) error {
 				aux.logSync(d, p.jackDelay.frames)
 			}
 			if softRef && echoref.InUse() {
-				// sent is post-tuning: only the upsampler, the ring ahead of it, and OutputExtra sit
-				// between sent and the speaker, but for a split board's crossover and limiters
-				// (spreadDrivers), which come after it.
-				echoref.Push(sent, Rate, at.Add(time.Duration(d)*time.Second/Rate+OutputExtra+boardOutputLate+
+				// The canceller subtracts what the room actually hears. On a split board that is the drivers
+				// after the crossover, EQ and limiters (spreadDrivers), not the pre-split stereo: sum them
+				// into the reference so it carries the DSP'd spectrum, with the split's own latency (already
+				// in the driver samples) accounted for.
+				ref := sent
+				if cur.chans() != Channels {
+					p.aecRef = downmixRef(p.spread, cur.chans(), p.refSign, p.aecRef[:0])
+					ref = p.aecRef
+				}
+				echoref.Push(ref, Rate, at.Add(time.Duration(d)*time.Second/Rate+OutputExtra+boardOutputLate+
 					time.Duration(p.upLate.Load())))
 			}
 		} else {
@@ -2769,6 +2783,30 @@ func (p *Player) initializeMixer() {
 			}
 		}
 	}
+}
+
+// downmixRef builds the two-channel echo reference from a slot-per-driver period. In the room the
+// drivers sum to what the microphones hear, so the reference the canceller needs is their sum (mono,
+// duplicated to both channels), not the pre-split stereo the rest of the chain keeps. Each slot goes in
+// with its sign from refSigns (nil: all +1), so drivers in opposite polarity do not cancel each other
+// out of it. The average keeps it inside S16; the canceller adapts the reference gain.
+func downmixRef(spread []byte, ch int, signs []int32, out []byte) []byte {
+	frames := len(spread) / (ch * 2)
+	for i := 0; i < frames; i++ {
+		base := i * ch
+		var sum int32
+		for c := 0; c < ch; c++ {
+			v := int32(int16(binary.LittleEndian.Uint16(spread[(base+c)*2:])))
+			if c < len(signs) && signs[c] < 0 {
+				v = -v
+			}
+			sum += v
+		}
+		v := uint16(int16(sum / int32(ch)))
+		out = binary.LittleEndian.AppendUint16(out, v)
+		out = binary.LittleEndian.AppendUint16(out, v)
+	}
+	return out
 }
 
 // spreadDrivers appends the card's period for a board with a slot per driver (slots) to out: each slot

@@ -1,4 +1,4 @@
-//go:build !spot && !panel && (!dot || donut || cannoli || lidar)
+//go:build !spot && !panel && (!dot || donut || cannoli || lidar || octave)
 
 package privacy
 

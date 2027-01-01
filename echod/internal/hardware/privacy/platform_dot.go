@@ -1,4 +1,4 @@
-//go:build dot && !donut && !cannoli && !lidar && !iris
+//go:build dot && !donut && !cannoli && !lidar && !iris && !octave
 
 package privacy
 

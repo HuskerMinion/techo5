@@ -1,4 +1,4 @@
-//go:build !panel && !(dot && (donut || cannoli))
+//go:build !panel && !(dot && (donut || cannoli || octave))
 
 package speaker
 
