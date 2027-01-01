@@ -160,15 +160,15 @@ To ask for music by voice, see [Playing music by voice with Music Assistant](doc
 
 ## What's new
 
-**v1.6.93** (with spot-v1.4.93 and dot-v1.0.121):
+**v1.6.94** (with spot-v1.4.94 and dot-v1.0.122):
 
-- Realtime voice remembers what you just talked about, for five minutes.
-- Realtime voice can run Home Assistant scripts you pick, one after another.
-  ([guide](docs/setup.md#realtime-voice))
-- Home Assistant can undo its own mute on the Echo Show 5 and Echo Show 8, 1st gen.
-- An add-on can connect to a Bluetooth device it names, once you agree.
-- Dates, weather and voice phrases in Lithuanian.
-- The first word after the wake word isn't lost when Home Assistant confirms it.
+- Music and your shopping list can be home pages on the Show.
+- The doorbell can ring with your own recording.
+- Amazon's "Alexa" works on the Echo Pop and the Echo Plus 2nd gen, with the engine from your own device.
+  ([guide](docs/setup.md#alexa-with-amazons-own-engine))
+- The Echo Plus 2nd gen plays with Fire OS's own speaker tuning.
+- "Alexa, what time is it" in one breath keeps its first word when Home Assistant listens for the wake word.
+- Pausing one device in an AirPlay group pauses only that one.
 
 Older changes are in [docs/whats-new.md](docs/whats-new.md). Every
 [release](https://github.com/HuskerMinion/techo5/releases) has the full list.

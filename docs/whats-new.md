@@ -1,7 +1,19 @@
 # What's new
 
-Every bigger change from September to December 2026, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
+Every bigger change from September 2026 on, newest first. Each [release](https://github.com/HuskerMinion/techo5/releases) lists the rest.
 
+- 🎵 **Music and the shopping list as home pages, your own doorbell, Amazon's engine on two more Echos** (v1.6.94,
+  spot-v1.4.94, dot-v1.0.122). Music and your shopping list can be home pages on the Show ([#1451](https://github.com/HuskerMinion/techo5/pull/1451),
+  thanks adocampo). The doorbell can ring with a recording you upload ([#1460](https://github.com/HuskerMinion/techo5/pull/1460), thanks DevFlorian).
+  "Anything the assistant should know" can be linked or copied between your devices
+  ([D1469](https://github.com/HuskerMinion/techo5/discussions/1469), thanks dzats2019). Dashcast can show pages larger or smaller
+  ([#1428](https://github.com/HuskerMinion/techo5/pull/1428), thanks chrisboyle). Amazon's "Alexa" works on the Echo Pop ([dot#258](https://github.com/HuskerMinion/techo5-dot/issues/258), thanks PlasmaSoftUK) and the
+  Echo Plus 2nd gen, which also plays with Fire OS's own speaker tuning ([#1473](https://github.com/HuskerMinion/techo5/pull/1473), thanks HOW-YOU1). "Alexa, what time is it" in one
+  breath keeps its first word when Home Assistant listens for the wake word ([#1472](https://github.com/HuskerMinion/techo5/pull/1472), thanks HeimdallMidgard). Pausing one device
+  in an AirPlay group pauses only that one ([dot#249](https://github.com/HuskerMinion/techo5-dot/issues/249), [dot#250](https://github.com/HuskerMinion/techo5-dot/issues/250), thanks JLIspace). A reply sent to another TECHO5 speaker is as loud
+  as its own ([#1481](https://github.com/HuskerMinion/techo5/issues/1481), thanks bongkage). Nearest device tells devices apart in a quiet room, so update all your devices
+  together ([#1415](https://github.com/HuskerMinion/techo5/issues/1415), thanks dev-z). An update fits beside Amazon's wake word files on the 2019 Echo Dot 3rd gen, from the next update on
+  ([dot#189](https://github.com/HuskerMinion/techo5-dot/issues/189), thanks benlewisbot and dzats2019).
 - 🧠 **Realtime voice remembers, and unmute from Home Assistant on two more Shows** (v1.6.93, spot-v1.4.93,
   dot-v1.0.121). For five minutes after an answer, realtime voice knows what you just talked about
   ([#1392](https://github.com/HuskerMinion/techo5/pull/1392), thanks markusbaumg). It can run Home Assistant scripts you pick, one after another
