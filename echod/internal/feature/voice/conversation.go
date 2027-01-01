@@ -114,6 +114,7 @@ const (
 	evAnnounced                       // and was cut off, so no answer follows (event.reply)
 	evScored                          // the peak a wake word reached (event.slot, event.peak)
 	evContested                       // the devices decided on a wake Home Assistant confirmed (event.gen, event.answer)
+	evAfterWord                       // whether the request ran straight on from a word Home Assistant heard (event.gen, event.answer)
 	evPeerConfirmed                   // another device's wake was confirmed by Home Assistant (event.text)
 	evWakeDropped                     // wake word audio could not be sent (queue full or subscription changed); text is the turn's id
 	evSTTStart                        // Home Assistant moved the run on to speech-to-text, after any wake check passed (#954)
@@ -138,6 +139,9 @@ type event struct {
 
 	// rate is what an evStreamAudio's audio is at, 0 for the voice rate.
 	rate int
+
+	// reach, on an evAfterWord, is how long before the word was heard the request began.
+	reach time.Duration
 
 	// taken, on an evStreamAudio, is counted on once the reply's errand has the chunk (stream.chunk), or
 	// once it is dropped on the way there (dropped).
@@ -570,6 +574,11 @@ type nextTurn struct {
 
 	// wakeToken pairs an add-on wake turn with the exact wakeCrossing recorded by WakeCrossedAddon.
 	wakeToken uint64
+
+	// ranOn is a request that ran straight on from a word Home Assistant heard in a streaming run
+	// (afterword.go): at is when it heard it, and the turn sends reach from before that.
+	ranOn bool
+	reach time.Duration
 }
 
 // reply is which answer is being spoken, and how. Only one of them is set: a url means it is being
@@ -1468,8 +1477,12 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	// meanwhile, by a button or the device's own engine, takes over before we wait on any closing
 	// watch run so a late contest decision cannot overwrite pending (#832).
 	if d := c.deciding; c.phase == phaseIdle && d != nil {
+		if d.afterWord && n.woke && slot == d.w.slot {
+			slog.Info("wake word ignored, home assistant has just heard it", "slot", slot+1)
+			return false
+		}
 		slog.Info("a turn asked for while the devices decide on a confirmed wake", "slot", slot+1)
-		c.deciding = nil
+		c.undecide()
 		n.afterWatch = true
 		if d.continued {
 			c.closeRun()
@@ -1494,6 +1507,12 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	// A turn ended as a mistake is still being closed by Home Assistant (draining): this one waits for
 	// that, as one that interrupts a turn does.
 	if c.phase == phaseIdle && c.draining {
+		if p := c.pending; p != nil && p.ranOn && n.woke && slot == p.slot {
+			// The device's own engine on the same word: the turn waiting has its start already, and
+			// reports no phrase, which Home Assistant would refuse so soon after hearing it.
+			slog.Info("wake word ignored, home assistant has just heard it", "slot", slot+1)
+			return false
+		}
 		slog.Info("waiting for the mistaken turn's run to close", "slot", slot+1)
 		c.pending = &n
 		return false
@@ -1518,7 +1537,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			slot: slot, woke: n.woke, asked: n.asked, remote: n.remote, at: n.at, waited: n.waited,
 			afterWatch: n.afterWatch, confirmed: n.confirmed, candidate: n.candidate, peak: n.peak,
 			clarity: n.clarity, chimed: chimed, overTurn: n.overTurn || n.woke, replyEnd: n.replyEnd,
-			wakeToken: n.wakeToken, wordEnded: n.wordEnded,
+			wakeToken: n.wakeToken, wordEnded: n.wordEnded, ranOn: n.ranOn, reach: n.reach,
 		}
 		c.turn.Cancels(activity.Interrupted)
 		c.idle("interrupted", activity.Canceled)
@@ -1635,7 +1654,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	case n.woke && n.candidate:
 		c.turn.Scored(n.peak)
 		Confirmed.Emit(Confirmation{Slot: slot, Peak: n.peak})
-	case n.woke && (!n.continued || n.confirmed):
+	case n.woke && !n.ranOn && (!n.continued || n.confirmed):
 		c.wakeOpened(slot, n.at)
 	}
 	// Only a wake's: a follow-up or a button never had one measured, and one it carried over would be
@@ -1907,6 +1926,10 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			}
 			history = min(heard+before, mic.Held)
 			afterAsk = heard
+		} else if n.ranOn {
+			// The end of the word can be in it, and is not the speaker starting on the request (afterAsk).
+			history = min(heard+n.reach, mic.Held, c.clearOfReply())
+			afterAsk = max(heard, time.Millisecond)
 		} else if !n.replyEnd.IsZero() {
 			sinceEnd := max(c.now().Sub(n.replyEnd), 0)
 			out := c.speakerLatency()

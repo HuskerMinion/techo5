@@ -2780,10 +2780,11 @@ Voice assistants). Home Assistant listens for one wake word per voice assistant.
   Assistant all the time, and Home Assistant's engine listens for the wake word too. It uses the first
   voice assistant's wake word. When Home Assistant hears it, the device chimes and the request goes on
   as usual, with no extra delay. You can speak right after the wake word, without waiting for the
-  chime, as with the device's own wake word. The device's own wake words still work alongside: a wake
-  the device hears itself first closes
-  the stream, which can add up to about a second before the chime, and a word both hear opens one
-  request. After a request, an announcement or a question from Home Assistant, the stream starts again
+  chime, as with the device's own wake word. With the wake sound off, the device listens for a moment
+  (up to about 0.2 seconds) to hear if you went straight on. If you did, it starts a new request so
+  the first word isn't lost, and Home Assistant shows a short, empty one before it. The device's own
+  wake words still work alongside: a wake the device hears itself first closes the stream, which can
+  add up to about a second before the chime, and a word both hear opens one request. After a request, an announcement or a question from Home Assistant, the stream starts again
   on its own.
 - **Confirm wake with Home Assistant**: the device keeps listening, and only asks Home Assistant
   about a wake of the first wake word that it wasn't sure of. A wake that scores at least **Confirm
