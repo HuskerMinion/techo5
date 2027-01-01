@@ -2436,7 +2436,7 @@ word before it, and with the music down the wake word is heard again.
   list still shows it and the device's log says why. It comes back when you choose it again (pick
   **None**, then the word), when a model is sent or removed, or when the device starts again.
 - **Volume down word threshold** (0.90 to start with) sets how sure it has to be. It gets none of the
-  allowance the wake words and the stop word get while the speaker plays: it is only ever said over
+  allowance the wake words get while the speaker plays: it is only ever said over
   music, and it acts at once (a moment later with the volume up or next song word listening too: see
   below). At the top of its range, it is off. Its scores don't show in **Last wake score**, and **Keep
   wake clips** keeps none of it: the device's log has each one (`wake detected` and `wake near miss`,
@@ -2670,8 +2670,9 @@ your own**, on a device with microphones.
   during a call, and the command words while music plays. For each it gives the model, its slot as the
   log numbers it (`slot=104`), its threshold, and what a score is judged against now. During
   playback with echo cancellation active, wake words use their **Wake word threshold (playing)**, which can
-  be higher or lower than the normal threshold. The stop word keeps its fixed 0.10 allowance;
-  command words and the hang-up word during a call do not get that allowance.
+  be higher or lower than the normal threshold. The stop word has a
+  fixed 0.10 allowance over a ring, an answer or an announcement, and none over music alone;
+  command words and the hang-up word during a call get none.
 - **Last heard** lists the latest detections, near misses, wakes the device was unsure of (with
   **Confirm wake with Home Assistant** on: a score over its threshold but under the wake word's), and
   words that became ready or were taken out, each with the numbers its line in the log has.

@@ -171,10 +171,8 @@ const slackFloor = config.MinWakeThreshold
 // is worth more than the false wakes it risks: the music is the reference the canceller has, so it
 // is the one sound least able to fake the word.
 //
-// The stop word takes the same slack as every other slot. It needs it more than they do, not less:
-// it is the one word said while the speaker is certainly playing, because playing is what it is
-// asked to stop. Exempting it made the one word whose job is to interrupt a sound the only word
-// judged with no allowance for the sound. Hang-up and command words are still governed by slackFor.
+// The stop word takes the same slack over a ring, a reply or an announcement, which it has to be heard
+// over to stop, and none over music (slackFor). Hang-up and command words are governed by slackFor too.
 func thresholdFor(slot int, base func(int) float64, stop float64, canceling bool) float64 {
 	t := stop
 	if slot != StopSlot {
@@ -200,10 +198,14 @@ func thresholdWithPlayback(slot int, base func(int) float64, stop float64, cance
 // even with the far end silent, so they would always be judged low, and a word heard by mistake ends the
 // call. The stop word keeps the allowance over a ring, which it has to be heard over to stop.
 //
+// Over music alone the stop word gets none: it acts at once, with no turn after it to show a mistake, and
+// songs have it in them. Five Dots in a group kept pausing on a word nobody said, and 0.85 set against
+// that was judged as 0.75 (techo5-dot#250). voiced is a reply or an announcement sounding.
+//
 // The command words (command.go) never get it. They are listened for only while the speaker plays, so
 // the allowance would be off their thresholds all the time, and they act at once with no turn after them
 // to show a mistake: the music they are said over is the one thing they must not take for the word.
-func slackFor(slot int, canceling, onCall, ringing bool) bool {
+func slackFor(slot int, canceling, onCall, ringing, voiced bool) bool {
 	switch {
 	case !canceling, isCommandSlot(slot):
 		return false
@@ -211,6 +213,8 @@ func slackFor(slot int, canceling, onCall, ringing bool) bool {
 		return false
 	case onCall && slot == StopSlot:
 		return ringing
+	case slot == StopSlot:
+		return ringing || voiced
 	}
 	return true
 }
@@ -254,7 +258,7 @@ func newDetect() *Detect {
 		// A call still waiting to be dialed has no far end in the speaker, only "Calling Mom.", so the
 		// stop word keeps the slack it has over any announcement.
 		onCall := phone.Get().Busy() && !phone.Get().State().Waiting
-		return slackFor(slot, mic.Get().Canceling(), onCall, ring.IsSounding())
+		return slackFor(slot, mic.Get().Canceling(), onCall, ring.IsSounding(), speaker.Get().VoiceSounding())
 	}
 	e.Threshold = func(slot int) float64 {
 		return thresholdWithPlayback(slot, base, config.Get().Wake.Stop.Threshold, slack(slot), wakeword.PlayingThreshold)

@@ -8,7 +8,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 )
 
-// The stop word keeps its existing fixed allowance when the speaker plays.
+// The stop word keeps its existing fixed allowance over a ring, a reply or an announcement.
 //
 // While the canceller runs, what reaches the detector is the residual and the word scores lower, so
 // every slot's threshold drops by playingSlack. The stop word used to return before that adjustment
@@ -47,14 +47,14 @@ func TestTheCommandWordsGetNoSlack(t *testing.T) {
 	for _, slot := range []int{CommandSlot, VolumeUpSlot, NextSongSlot} {
 		for _, canceling := range []bool{false, true} {
 			for _, onCall := range []bool{false, true} {
-				slack := slackFor(slot, canceling, onCall, false)
+				slack := slackFor(slot, canceling, onCall, false, false)
 				if got := thresholdFor(slot, base, 0.7, slack); got != 0.9 {
 					t.Errorf("slot %d canceling=%v onCall=%v: judged at %v, want its own 0.9", slot, canceling, onCall, got)
 				}
 			}
 		}
 	}
-	if got, want := thresholdFor(0, base, 0.7, slackFor(0, true, false, false)), base(0)-playingSlack; got != want {
+	if got, want := thresholdFor(0, base, 0.7, slackFor(0, true, false, false, false)), base(0)-playingSlack; got != want {
 		t.Errorf("the wake word is judged at %v, want %v with the slack", got, want)
 	}
 }
@@ -158,7 +158,8 @@ func TestNoSlackForEndingACall(t *testing.T) {
 		canceling, onCall  bool
 		ringing, wantSlack bool
 	}{
-		{"stop word, no call", StopSlot, true, false, false, true},
+		{"stop word, no call", StopSlot, true, false, false, false},
+		{"stop word over a ring, no call", StopSlot, true, false, true, true},
 		{"stop word, on a call", StopSlot, true, true, false, false},
 		{"stop word over a ring on a call", StopSlot, true, true, true, true},
 		{"hang-up word, on a call", HangupSlot, true, true, false, false},
@@ -166,8 +167,32 @@ func TestNoSlackForEndingACall(t *testing.T) {
 		{"wake word, on a call", 0, true, true, false, true},
 		{"nothing playing", StopSlot, false, false, false, false},
 	} {
-		if got := slackFor(c.slot, c.canceling, c.onCall, c.ringing); got != c.wantSlack {
+		if got := slackFor(c.slot, c.canceling, c.onCall, c.ringing, false); got != c.wantSlack {
 			t.Errorf("%s: slack %v, want %v", c.name, got, c.wantSlack)
+		}
+	}
+}
+
+// Over music alone the stop word is judged at its own threshold: it acts at once, and songs have it in them
+// (techo5-dot#250). Over a ring, a reply or an announcement it keeps the allowance, and the wake words keep
+// theirs over all of it.
+func TestTheStopWordGetsNoSlackOverMusicAlone(t *testing.T) {
+	for _, l := range []struct {
+		name                               string
+		slot                               int
+		canceling, onCall, ringing, voiced bool
+		want                               bool
+	}{
+		{"music", StopSlot, true, false, false, false, false},
+		{"a ring", StopSlot, true, false, true, false, true},
+		{"a reply", StopSlot, true, false, false, true, true},
+		{"a reply, canceller off", StopSlot, false, false, false, true, false},
+		{"a call", StopSlot, true, true, false, true, false},
+		{"a ring during a call", StopSlot, true, true, true, false, true},
+		{"the wake word over music", 0, true, false, false, false, true},
+	} {
+		if got := slackFor(l.slot, l.canceling, l.onCall, l.ringing, l.voiced); got != l.want {
+			t.Errorf("%s: allowance %v, want %v", l.name, got, l.want)
 		}
 	}
 }
