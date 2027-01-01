@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	neturl "net/url"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1060,11 +1062,13 @@ func (p *Player) command(c esphome.MediaCommand) {
 
 // announce plays a url over whatever is going on, which is what Home Assistant means by one: a
 // doorbell or a spoken alert, not a track. It plays as it arrives (#559), at the level it arrives at:
-// a chime is not speech, and nothing here has ever made one louder.
+// a chime is not speech, and nothing here has ever made one louder. What comes from Home Assistant's own
+// speech address is speech, and plays as a reply does: another TECHO5 speaker's reply, sent here with
+// Replies play on (#1481).
 func (p *Player) announce(url string) {
 	p.Sounding(true)
 	claim := speaker.Sound().ClaimSpeech("announce", func(ctx context.Context, spk *speaker.Player) error {
-		return PlaySpeech(ctx, url, &SpeechStream{Buffer: AnnounceBuffer}, spk)
+		return PlaySpeech(ctx, url, asAnnounced(url), spk)
 	})
 	p.announced.Store(claim)
 
@@ -1078,6 +1082,19 @@ func (p *Player) announce(url string) {
 			slog.Error("playing the announcement failed", "url", safeURL(url), "err", safeErr(err, url)) // a stop is not a failure
 		}
 	})
+}
+
+// asAnnounced is how the announcement at url plays: brought to speech's level and through Louder speech
+// when it is speech.
+func asAnnounced(url string) *SpeechStream {
+	speech := isSpeechURL(url)
+	return &SpeechStream{Buffer: AnnounceBuffer, Gain: speech, Louder: speech}
+}
+
+// isSpeechURL is whether raw is Home Assistant's address for something it says (tts_proxy).
+func isSpeechURL(raw string) bool {
+	u, err := neturl.Parse(raw)
+	return err == nil && strings.HasPrefix(u.Path, "/api/tts_proxy/")
 }
 
 // Sounding marks a reply or an announcement as playing, and puts back whatever the player was doing

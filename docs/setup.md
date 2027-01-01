@@ -2149,7 +2149,9 @@ treat as outside words. Do not expose such entities to Assist.
 By default the assistant's replies come out of this device. Under **Replies play on** (the setup page,
 **Voice**) you can type a Home Assistant media player instead, like `media_player.kitchen_dot`, for a room
 with a better speaker. Each reply is then sent to that player as an announcement, so music there is
-turned down while it speaks and carries on afterwards. The device uses its own Home Assistant access
+turned down while it speaks and carries on afterwards. On another TECHO5 speaker, picked by its own media
+player and not its Music Assistant one, it plays like that speaker's own replies, with its **Louder
+speech**. The device uses its own Home Assistant access
 for this. Leave the box empty to go back to this device. Anything that is not a `media_player.` id is
 refused.
 
