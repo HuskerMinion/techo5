@@ -54,17 +54,20 @@ func irisWeather(f *segclock.Face, now time.Time, clock24 bool) {
 		f.Celsius = celsius
 	}
 
-	if p := w.Humidity; p != "" {
-		p = strings.TrimSuffix(p, "%")
-		if len(p) > 2 {
-			p = p[len(p)-2:]
-		}
-		f.Humidity = p
-	}
+	f.Humidity = irisHumidity(w.Humidity)
 
 	f.WeatherIcon, f.WeatherIcon2 = segclock.WeatherIconsFor(w.Condition)
 	f.Thunder = segclock.IsThunder(w.Condition)
 	f.Rain = segclock.IsRain(w.Condition)
+}
+
+// irisHumidity is a humidity as home gives it ("64%") in the two digits there are: 99 for 100%.
+func irisHumidity(h string) string {
+	h = strings.TrimSuffix(h, "%")
+	if len(h) > 2 {
+		return "99"
+	}
+	return h
 }
 
 // irisTemp is a temperature as home gives it ("-3.6°") in whole degrees, and whether they are Celsius. It is

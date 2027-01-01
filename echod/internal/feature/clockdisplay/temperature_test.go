@@ -1,6 +1,7 @@
 package clockdisplay
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -129,5 +130,22 @@ func TestListenWeather(t *testing.T) {
 	say("will it rain", "thinking")
 	if n != 2 {
 		t.Error("still listening after stop")
+	}
+}
+
+// The unit chosen in Home Assistant is shown there as chosen, and the one before when it could not be saved.
+func TestTheTemperatureUnitChosenIsShown(t *testing.T) {
+	d := New()
+	var err error
+	d.saveUnits = func(string) error { return err }
+	d.tempUnit.OnCommand(celsiusLabel)
+	d.tempUnit.OnCommand(fahrenheitLabel)
+	if got := d.tempUnit.Get(); got != fahrenheitLabel {
+		t.Errorf("shows %q after %q", got, fahrenheitLabel)
+	}
+	err = errors.New("no room")
+	d.tempUnit.OnCommand(celsiusLabel)
+	if got := d.tempUnit.Get(); got != fahrenheitLabel {
+		t.Errorf("shows %q, which was not saved", got)
 	}
 }

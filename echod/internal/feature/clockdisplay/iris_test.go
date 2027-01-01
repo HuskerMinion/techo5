@@ -32,3 +32,11 @@ func TestIrisTemp(t *testing.T) {
 		}
 	}
 }
+
+func TestIrisHumidity(t *testing.T) {
+	for in, want := range map[string]string{"": "", "7%": "7", "64%": "64", "99%": "99", "100%": "99"} {
+		if got := irisHumidity(in); got != want {
+			t.Errorf("irisHumidity(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

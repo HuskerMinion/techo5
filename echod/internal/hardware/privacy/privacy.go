@@ -92,8 +92,8 @@ func Hush() (release func()) {
 // word spoken in it started a turn on a device its owner believed was deaf. Short, and every boot.
 //
 // Only where the cut is software (the Spot, and the software mute over the hardware latch on the Show 5,
-// the 1st gen Show 8, the 2nd gen Show 8 on TECHO5's mainline kernel and the devices of
-// platform_donut.go).
+// the 1st gen Show 8, the 2nd gen Show 8 on TECHO5's mainline kernel, the devices of
+// platform_donut.go and the Smart Clock Essential).
 // On the other Shows and Dots the hardware alone holds the microphones and nothing reads this; setting
 // it there would be worse than useless, because unmuting writes the latch rather than this flag and
 // the frames would stay silent afterwards.

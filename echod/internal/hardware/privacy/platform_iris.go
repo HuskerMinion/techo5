@@ -27,7 +27,6 @@ func (irisMute) HardwareActs(bool) bool  { return true }
 func (irisMute) OnMove(func()) bool      { return true }
 func (irisMute) heldByTheDaemon()        {}
 func (irisMute) Lag() time.Duration      { return 0 }
-func (irisMute) Persisted() bool         { return false }
 
 func platformMute() (Mute, error) {
 	initIrisMuteLED()
@@ -69,4 +68,5 @@ func platformLight() (LED, error) { return irisLED{}, nil }
 // The light is a GPIO: on or off, with no level to choose.
 func platformLightHasLevels() bool { return false }
 
-func seedSoftwareCut(bool) {}
+// seedSoftwareCut puts the saved mute in force before capture opens. See privacy.Seed.
+func seedSoftwareCut(muted bool) { softwareCut.Store(muted) }

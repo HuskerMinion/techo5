@@ -235,7 +235,13 @@ func New() *Display {
 		default:
 			return
 		}
-		d.change(d.tempUnit.ObjectID, v, func(*settings) {}, func() error { return d.saveUnits(u) })
+		d.change(d.tempUnit.ObjectID, v, func(*settings) {}, func() error {
+			if err := d.saveUnits(u); err != nil {
+				return err
+			}
+			d.showTempUnit(config.Home{Units: u})
+			return nil
+		})
 	}
 	d.alarmDot.OnCommand = func(on bool) {
 		d.change(d.alarmDot.ObjectID, on, func(s *settings) { s.alarmDot = on },
