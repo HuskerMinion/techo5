@@ -138,10 +138,10 @@ func noHeadphones() []string {
 	return nil
 }
 
-// speaker_eq and clearer_speech are not put up on the Echo Plus 2nd gen, which has no driver tuning yet
-// (media.Player.EQAvailable).
+// speaker_eq and clearer_speech are not put up on the Echo Plus 2nd gen, which has no driver tuning yet, nor on
+// the Smart Clock Essential (media.Player.EQAvailable).
 func noEQ() []string {
-	if layout.Lidar() && !speaker.DriverTuning {
+	if (layout.Lidar() || layout.Iris()) && !speaker.DriverTuning {
 		return []string{"speaker_eq", "clearer_speech"}
 	}
 	return nil

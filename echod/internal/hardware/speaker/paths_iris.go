@@ -30,6 +30,8 @@ var pathSequence = map[Output][]kctl{
 var headphoneOff []kctl
 
 func init() {
+	// Bass and Treble go in front of the speaker's own EQ (eq_iris.go), which lifts nothing over full scale.
+	ToneWithoutTuning = true
 	hissingAmp = func() bool { return false }
 	toneCeilingStep = func() int { return 0 }
 	topLimitStep = func() int { return 0 }
@@ -61,7 +63,9 @@ const (
 const DRAMHold = ""
 const startFull = false
 
-var softRef = false
+// softRef: the microphones' echo reference is made from what the speaker sent (mic/device_iris.go).
+const softRef = true
+
 var openSequence []kctl
 
 const MediaService = "media"

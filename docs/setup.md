@@ -997,9 +997,10 @@ HTTP.
   **Speaker gain** for louder replies without the bass distorting.
 - **Bass and treble** (Settings → Sound, or **Bass** and **Treble** in Home Assistant): -6 to +6 dB
   each. They change the speaker's own tuning, so they need **Speaker EQ** on, a switch in Home
-  Assistant that is on unless you turn it off. The Lenovo Smart Clock and Smart Display 7 have no such
-  tuning: there the two work by themselves, whatever **Speaker EQ** says, and a boost is held under the
-  loudest the speaker plays without one. The Echo Pop, the Echo Input, the ThinkSmart View, the Skylight
+  Assistant that is on unless you turn it off. The Lenovo Smart Clock, Smart Clock Essential and Smart
+  Display 7 have no such tuning: there the two work by themselves, whatever **Speaker EQ** says, and a boost
+  is held under the loudest the speaker plays without one. The Smart Clock Essential doesn't show
+  **Speaker EQ** or **Clearer speech**, as its own EQ is always on. The Echo Pop, the Echo Input, the ThinkSmart View, the Skylight
   and the Panel don't have them yet, and don't show them.
 - **LED ring** (Echo Dot 2nd, 3rd and 5th generation and Echo 2nd generation): a light in Home Assistant,
   under the device's configuration. Assist leaves it alone unless you expose it (**Settings → Voice
@@ -1775,7 +1776,8 @@ result, so a change here changes all of them.
   microphones' converters. Turning it up makes everything louder, the room as much as you, so it buys
   level, not a cleaner signal, and it leaves less room before a loud voice up close clips. Leveling
   (below) already brings speech up, so raise the gain only if the device misses you from across the
-  room with leveling on.
+  room with leveling on. The Smart Clock Essential's converter has no gain to set: there it is done in
+  software, with the same effect.
 - **Microphone mixing**: how the microphones are combined into the one channel everything hears. **Center mic** and **All
   microphones** are always offered. **Delay and sum** is too on the Show 8s, the Spot, the Echo Dot 2nd and 3rd
   gen, the Echo 2nd gen and the Echo Input, but not on the Show 5, which has two microphones; the Echo Dot 4th

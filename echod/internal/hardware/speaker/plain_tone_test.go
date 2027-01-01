@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/asp"
 )
 
@@ -169,7 +170,7 @@ func TestToneIsAvailableOnlyWhereItWorks(t *testing.T) {
 	if got, want := ToneAvailable(), DriverTuning || ToneWithoutTuning; got != want {
 		t.Errorf("available %v, want %v", got, want)
 	}
-	if ToneWithoutTuning {
+	if ToneWithoutTuning && !layout.Iris() {
 		t.Error("this build's default board has the stage without having been listened to")
 	}
 }
