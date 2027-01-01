@@ -53,6 +53,7 @@ type FaceAddon struct {
 	Name      string
 	ShowTime  bool
 	OwnTimers bool
+	OwnMusic  bool
 }
 
 // FaceAddons is the installed add-ons granted screen.face, sorted by lower-cased name with the id
@@ -71,7 +72,8 @@ func (h *Host) FaceAddons() []FaceAddon {
 		}
 		showTime := g.Man.Face != nil && g.Man.Face.Time
 		out = append(out, FaceAddon{ID: g.ID, Name: name, ShowTime: showTime,
-			OwnTimers: g.Man.Face != nil && g.Man.Face.Timers && slices.Contains(g.Capabilities(), addonapi.CapAlarmsRead)})
+			OwnTimers: g.Man.Face != nil && g.Man.Face.Timers && slices.Contains(g.Capabilities(), addonapi.CapAlarmsRead),
+			OwnMusic:  g.Man.Face != nil && g.Man.Face.Music})
 	}
 	slices.SortFunc(out, func(a, b FaceAddon) int {
 		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {

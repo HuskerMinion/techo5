@@ -495,6 +495,14 @@ func (d *Display) panelBoardBusy(ringing, update bool) bool {
 // opens the dashboard from the clock.
 func (d *Display) addonBackEdge() int { return d.r.drawerEdge() }
 
+// faceShowsMusic reports whether the chosen home face shows Music Assistant's music itself ("face":
+// {"music": true}) and has a page to show it on. Without one, Now Playing shows as on any face.
+func faceShowsMusic() bool {
+	id, ok := addonFaceID(clockStyle())
+	t := addonFacesNow.Load()
+	return ok && t != nil && t.ownMusic[id] && faceHasPage(id)
+}
+
 // addonFaceOwnTimers reports whether face add-on id draws the running timers itself.
 func addonFaceOwnTimers(id string) bool {
 	t := addonFacesNow.Load()

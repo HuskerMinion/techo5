@@ -53,7 +53,7 @@ type Manifest struct {
 
 	// Face ("face1") sets options for an add-on's page when chosen as the home screen: whether the
 	// device draws a small time over the face, and whether the face draws the running timers itself
-	// ("face2", with alarms.read). Only with the screen.face capability.
+	// ("face2", with alarms.read) or shows Music Assistant's music itself ("face3"). Only with the screen.face capability.
 	Face *addonapi.FaceOptions `json:"face,omitempty"`
 
 	// StandsIn ("standin1") names the device's pages the add-on's page can stand in for, when the

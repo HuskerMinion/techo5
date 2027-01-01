@@ -21,6 +21,10 @@ const LevelFace1 = "face1"
 // addon.json sets "timers" requires face2 beside face1: firmware from before it refuses the key.
 const LevelFace2 = "face2"
 
+// LevelFace3 is a home face that shows Music Assistant's music itself (FaceOptions.Music). A version
+// whose addon.json sets "music" requires face3 beside face1: firmware from before it refuses the key.
+const LevelFace3 = "face3"
+
 // CapScreenFace ("face1") lets the owner choose the add-on's page as the home screen instead of the
 // clock when nothing else is on the screen. It needs CapScreen, and never goes with CapScreenHold or
 // CapPanel.
@@ -53,6 +57,11 @@ type FaceOptions struct {
 	// that finishes still rings on the device's own page, and the Classic clock that stands in for an
 	// add-on that is not running still shows the timers.
 	Timers bool `json:"timers,omitempty"`
+
+	// Music is true for a face that shows what Music Assistant plays on the device itself (face3): a
+	// Show leaves Now Playing and the music strip off that face for it. Everything else that plays, and a
+	// followed room, still has them, and so has Music Assistant while the add-on has no page to show.
+	Music bool `json:"music,omitempty"`
 }
 
 // FaceStatus answers face.status and is the data of a face.state event: whether the owner has chosen
