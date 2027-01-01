@@ -14,6 +14,9 @@ import "github.com/HuskerMinion/techo5/echod/internal/layout"
 // whole tree works out at 55 in 100: crumpetRatio stands in for the ubifsRatio fsRatio takes elsewhere, since
 // its store is the tightest of all and its second update has little to spare.
 //
+// Amazon's wake engine, where its owner chose it, takes about 25 MB of that store, and with two languages of
+// imported words an update no longer fits beside it: it is set aside in memory meanwhile (wakeaside_linux.go).
+//
 // crumpetCredit is what it counts on from emptying a slot. One at 80 was 1.4 MB short on paper for an update that
 // then went in with 21 MB to spare: its slot was worked out at 33.0 MB and gave back about 32.0 (techo5-dot#189).
 const (
@@ -35,5 +38,6 @@ func inPlaceForCrumpet(crumpet bool) {
 		inPlaceBoard, inPlaceSuffix, deltaBoard, markedBoard = true, "-crumpet", true, "crumpet"
 		memFloor = 100 << 20
 		creditShare = crumpetCredit
+		wakeAsideBoard = true
 	}
 }

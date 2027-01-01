@@ -24,3 +24,5 @@ func RollBack(func()) error {
 }
 
 func sweepHalfBuilt() {}
+
+func recoverWakeAside() {}

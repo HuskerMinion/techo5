@@ -124,7 +124,10 @@ func OnTrial() bool {
 func Start() (onTrial, rebooting bool) {
 	// A delta update cut off by a power cut leaves a slot nothing boots but which holds room the store
 	// needs: emptied in the background, never while an install runs (delta_linux.go).
-	go sweepHalfBuilt()
+	go func() {
+		sweepHalfBuilt()
+		recoverWakeAside()
+	}()
 	if !OnTrial() {
 		return false, false
 	}

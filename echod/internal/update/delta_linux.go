@@ -208,8 +208,31 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 	spool := spoolNeed(plan, inMemory)
 	free := freeAt(slotsDir)
 	emptyFirst, err := deltaWhere(free, slotsDir, plan, spool, sp)
+	putBack, wake := func() error { return nil }, int64(0)
 	if err != nil {
-		return roomHint(err)
+		var blobs int64
+		for _, s := range plan.Blobs() {
+			if inMemory[s.Offset] {
+				blobs = max(blobs, s.Length)
+			}
+		}
+		back, takes, aerr := setWakeAside(ctx, free, deltaNeed(slotsDir, plan, spool), sp, blobs)
+		if aerr != nil {
+			slog.Info("update: no room made by setting Amazon's wake files aside", "why", aerr)
+			return roomHint(err)
+		}
+		putBack, wake = back, takes
+		// However this ends, the files go back to the flash. Registered before the build's own clean-up, so
+		// on a failure what was built is gone by then.
+		defer func() {
+			if perr := putBack(); perr != nil {
+				slog.Error("update: Amazon's wake files are still only in memory; a restart loses imported words", "err", perr)
+			}
+		}()
+		free = freeAt(slotsDir)
+		if emptyFirst, err = deltaWhere(free, slotsDir, plan, spool, sp); err != nil {
+			return roomHint(err)
+		}
 	}
 
 	// The running slot is the one a rollback goes back to, and it is about to share files with the new
@@ -332,6 +355,13 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 	took := int64(-1)
 	if after := freeAt(slotsDir); freeBefore >= 0 && after >= 0 {
 		took = max(freeBefore-after, 0)
+	}
+	// Nothing switches to the new slot while the wake files are only in memory: the reboot would lose them.
+	if now := freeAt(slotsDir); wake > 0 && now >= 0 && now < wake+wakeBackSpare {
+		return fmt.Errorf("update: %d bytes free beside the new slot, and Amazon's wake files need about %d to go back: %w", now, wake, syscall.ENOSPC)
+	}
+	if err := putBack(); err != nil {
+		return fmt.Errorf("update: the new slot leaves no room to put Amazon's wake files back: %w", err)
 	}
 	// The proved tree takes the other slot's place: its state file first, then the old tree aside and
 	// the new one in, then the old one removed. A power cut at any point leaves no state file on the
@@ -850,6 +880,16 @@ func otherSlotIntact(name string) error {
 		return fmt.Errorf("update: slot %s is not the tree it was built as (%v); rolling back to it is refused", name, err)
 	}
 	return nil
+}
+
+// recoverWakeAside puts back wake files a daemon that was cut off left in memory (wakeaside_linux.go), once
+// the sweep has removed what that update had built, and never while an install runs.
+func recoverWakeAside() {
+	if !wakeAsideBoard || TheWakeFiles == nil || !installing.TryLock() {
+		return
+	}
+	defer installing.Unlock()
+	TheWakeFiles.Recover()
 }
 
 // sweepLockWait bounds how long the start-up sweep waits for the store lock.
