@@ -1679,6 +1679,8 @@ Under Settings → **Sound**, or on the device's Assist satellite in Home Assist
   headroom for everything else, so on those devices pick one of the first four if any of them suits.
   Does **Hey Jarvis** miss a high voice? See
   [Hey Jarvis and high voices](#hey-jarvis-and-high-voices).
+  Small children the device rarely hears? Try [Alexa with Amazon's own engine](#alexa-with-amazons-own-engine).
+  It fixed that for one family's 5-year-old ([#1471](https://github.com/HuskerMinion/techo5/issues/1471)).
 - **Wake word threshold** (0.5 to 0.99): the score the wake word has to reach. Higher wakes by
   mistake less often; lower hears you more easily. If it wakes by mistake, raise it a step at a time
   (0.90, 0.93, 0.95) and watch **Last wake score** on the device in Home Assistant: a false wake that
