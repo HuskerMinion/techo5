@@ -25,6 +25,10 @@ import (
 // had begun, 4 times of 6. Home Assistant goes on hearing the microphones until it is known which it was.
 // When there is no telling, the run there is is kept.
 //
+// Home Assistant can also hear the word late: a whole second, for the second request after a long quiet, and a
+// short request is then over before it says so. The run there is waited for one that had been said already, for
+// 7 to 15 seconds. So a request that was over by then is sent from its start as well (saidAlready).
+//
 // Only without a wake sound: with one, people wait for it. The levels and times are HeimdallMidgard's (#1472),
 // from 31 recordings on an Echo 2nd gen.
 const (
@@ -42,6 +46,9 @@ const (
 	// roomBefore is how much is heard from before, for the level of the room and of the word.
 	roomBefore = 2 * time.Second
 
+	// saidBefore is the same for a request that was over before the word was heard.
+	saidBefore = 3 * time.Second
+
 	// pauseOverRoom is how loud a pause can be, over the room's own level. The end of the word is no measure
 	// of it: it was as little as 6 dB over the room. The same goes for the dip between the word and a request
 	// run straight on from it, measured without the room's rumble (edges).
@@ -53,6 +60,21 @@ const (
 
 	// resumedFor is how long somebody has to have talked again to have gone on with the request.
 	resumedFor = 2 * mic.FrameSamples
+
+	// lateBy is how long before the word was heard somebody has to have stopped for it to have been heard late.
+	// Alone, the word was over at most 160 ms before, 5 times of 5 on a Dot 5.
+	lateBy = 300 * time.Millisecond
+
+	// wordAndMore is the least a wake word and a request in one breath take, over what a long word said slowly
+	// does. "Alexa" took up to 540 ms, and "Alexa, what time is it" 1040 to 1220 ms.
+	wordAndMore = time.Second
+
+	// sameBreath is the longest pause between a wake word and its request for the two to be one request.
+	sameBreath = 500 * time.Millisecond
+
+	// wordLeast and wordMost are how long after its start a wake word said in one breath with a request ends.
+	wordLeast = 300 * time.Millisecond
+	wordMost  = 700 * time.Millisecond
 
 	// framesLate is how long the next frame can take: microphones that stopped must not hold the turn.
 	framesLate = 500 * time.Millisecond
@@ -72,9 +94,16 @@ func (c *conversation) listenAfterWord(w *watching) {
 	c.showWaiting(w.slot)
 	// Music goes down from the word on too, or the start of the request is heard over it.
 	c.hold(true)
-	frames, pre, unlisten := c.listenHistory("after the wake word", roomBefore)
+	frames, pre, unlisten := c.listenHistory("after the wake word", saidBefore)
 	safe.Go("after the wake word", func() {
 		defer unlisten()
+		if reach, said := saidAlready(pre); said && ctx.Err() == nil {
+			slog.Info("home assistant heard the wake word late, with the request over", "slot", w.slot+1,
+				"from_ms", reach.Milliseconds())
+			c.post(event{kind: evAfterWord, gen: gen, answer: true, reach: reach})
+			return
+		}
+		pre = pre[max(len(pre)-samplesIn(roomBefore), 0):]
 		next, at := afterTheWord(ctx, pre, frames)
 		if ctx.Err() != nil {
 			return
@@ -200,6 +229,77 @@ func afterTheWord(ctx context.Context, audio []int16, frames <-chan []int16) (ne
 			audio = append(audio, frame...)
 		}
 	}
+}
+
+// saidAlready is whether a wake word and the request after it were both over by the end of audio, where the
+// word was heard, and how long before that the request began. The last of the talking is the two of them in one
+// breath, or the request with the word a short pause before it. Where the word could be elsewhere, as in talking
+// that reaches back to the start of audio, there is no telling.
+func saidAlready(audio []int16) (reach time.Duration, said bool) {
+	const block = mic.FrameSamples
+	quiet, told := pauseLevel(audio)
+	if !told {
+		return 0, false
+	}
+	type stretch struct{ start, end int }
+	first := len(audio) % block
+	var talk []stretch // with no pause in any of them
+	for at := first; at < len(audio); at += block {
+		if level(audio[at:at+block]) < quiet {
+			continue
+		}
+		if n := len(talk); n > 0 && at-talk[n-1].end < samplesIn(pauseFor) {
+			talk[n-1].end = at + block
+		} else {
+			talk = append(talk, stretch{at, at + block})
+		}
+	}
+	if len(talk) == 0 {
+		return 0, false
+	}
+	last := talk[len(talk)-1]
+	if len(audio)-last.end < samplesIn(lateBy) || last.end-last.start < samplesIn(wordAndMore) {
+		return 0, false
+	}
+	// What was said within a breath of it, the word or more.
+	from := len(talk) - 1
+	for from > 0 && talk[from].start-talk[from-1].end < samplesIn(sameBreath) {
+		from--
+	}
+	if talk[from].start-first < samplesIn(pauseFor) {
+		return 0, false
+	}
+	var at int
+	switch before := talk[from]; {
+	case from == len(talk)-1:
+		at = wordOver(audio, last.start, quiet)
+	case from == len(talk)-2 && before.end-before.start <= samplesIn(wordMost):
+		at = last.start - block // with the soft start of it
+	default:
+		return 0, false
+	}
+	return time.Duration(len(audio)-at) * time.Second / mic.Rate, true
+}
+
+// wordOver is where in audio a wake word that began at start and ran into a request is over: at the first dip
+// where it can be, by its loudness or, in a room that rumbles, without the rumble (edges). The stop before a later
+// "t" can be the deeper dip ("what time"), and a cut there would take a word of the request. One too early only
+// leaves the end of the wake word in.
+func wordOver(audio []int16, start int, quiet float64) int {
+	const block = mic.FrameSamples
+	var steps []float64
+	for at := len(audio) % block; at < len(audio); at += block {
+		steps = append(steps, edges(audio[at:at+block]))
+	}
+	slices.Sort(steps)
+	dip := pauseOverRoom * steps[len(steps)/10]
+	from := start + samplesIn(wordLeast)
+	for at := from; at < start+samplesIn(wordMost); at += block {
+		if level(audio[at:at+block]) < quiet || edges(audio[at:at+block]) < dip {
+			return at
+		}
+	}
+	return from
 }
 
 // pauseLevel is how loud a pause in audio can be: a little over the room's own level, taken from its quiet

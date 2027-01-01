@@ -83,6 +83,109 @@ func TestWhoRanStraightOn(t *testing.T) {
 	}
 }
 
+// humming is stretch with a sound in it: every other sample the other way round.
+func humming(parts ...[2]int) []int16 {
+	out := stretch(parts...)
+	for i := 1; i < len(out); i += 2 {
+		out[i] = -out[i]
+	}
+	return out
+}
+
+// A request that was over before Home Assistant heard the word is told from a word on its own, and from
+// talking that says nothing of where the word was.
+func TestARequestOverBeforeTheWordWasHeard(t *testing.T) {
+	sentence := [][2]int{{340, 1500}, {20, 100}, {700, 1200}}
+	for _, l := range []struct {
+		name  string
+		parts [][2]int
+		reach int // milliseconds, 0 for not said already
+	}{
+		{"over half a second before", append([][2]int{{1400, 80}}, append(slices.Clone(sentence), [2]int{540, 80})...), 1260},
+		{"over just before", append([][2]int{{1800, 80}}, append(slices.Clone(sentence), [2]int{140, 80})...), 0},
+		{"still talking", append([][2]int{{1900, 80}}, sentence...), 0},
+		{"the word alone, heard late", [][2]int{{2000, 80}, {500, 1500}, {500, 80}}, 0},
+		{"a long word, heard late", [][2]int{{1700, 80}, {960, 1500}, {400, 80}}, 0},
+		{"a pause after the word", [][2]int{{860, 80}, {500, 1500}, {140, 80}, {1000, 1200}, {500, 80}}, 1520},
+		{"a dip in the request after a pause", [][2]int{{860, 80}, {500, 1500}, {140, 80}, {400, 1200}, {20, 80}, {580, 1200}, {500, 80}}, 1520},
+		{"a pause in the request", [][2]int{{500, 80}, {900, 1500}, {140, 80}, {1000, 1200}, {460, 80}}, 0},
+		{"two pauses", [][2]int{{400, 80}, {400, 1500}, {140, 80}, {300, 1200}, {140, 80}, {1100, 1200}, {500, 80}}, 0},
+		{"something said well before", [][2]int{{200, 80}, {300, 1200}, {600, 80}, {340, 1500}, {20, 100}, {700, 1200}, {540, 80}}, 1260},
+		{"a stop at the start of talking all along", [][2]int{{20, 80}, {2480, 1200}, {500, 80}}, 0},
+		{"talking, a pause and the word", [][2]int{{500, 80}, {1200, 1200}, {300, 80}, {500, 1500}, {400, 80}}, 0},
+		{"talking all along", [][2]int{{2500, 1200}, {500, 80}}, 0},
+		{"a room as loud as the speaker", [][2]int{{1400, 1000}, {1060, 1200}, {540, 1000}}, 0},
+		{"nothing at all", nil, 0},
+	} {
+		reach, said := saidAlready(humming(l.parts...))
+		if said != (l.reach > 0) || reach != time.Duration(l.reach)*time.Millisecond {
+			t.Errorf("%s: said %v, %v before, want %d ms", l.name, said, reach, l.reach)
+		}
+	}
+}
+
+// "Alexa, what time is it?" as a Dot 5 heard it, which Home Assistant took a second longer than usual to hear
+// the word in: sent from before "what", and not from the deeper stop before "time".
+func TestALateWordAsMeasured(t *testing.T) {
+	heard := asMeasured(
+		[]int{
+			47, 52, 42, 48, 46, 39, 40, 39, 44, 42, 35, 45, 38, 42, 37, 33, 48, 50, 53, 65,
+			52, 116, 182, 193, 155, 298, 415, 456, 388, 230, 109, 51, 75, 82, 110, 114, 94, 63, 240, 271,
+			290, 218, 195, 239, 291, 241, 141, 82, 56, 62, 118, 121, 160, 280, 381, 314, 376, 358, 269, 293,
+			296, 283, 241, 186, 156, 139, 112, 88, 111, 129, 130, 134, 89, 56, 44, 30, 46, 52, 39, 52,
+			57, 47, 58, 36, 41, 35, 38, 39, 35, 40, 61, 44, 50, 32, 46, 53, 31, 31, 28, 50,
+		},
+		[]int{
+			13, 12, 14, 12, 13, 13, 13, 13, 13, 13, 13, 12, 12, 12, 14, 13, 15, 14, 13, 15,
+			19, 28, 47, 47, 42, 80, 116, 113, 99, 65, 32, 18, 48, 50, 152, 190, 148, 65, 47, 68,
+			59, 43, 42, 62, 80, 68, 33, 19, 15, 32, 128, 73, 76, 73, 84, 72, 84, 59, 38, 34,
+			28, 31, 35, 49, 36, 33, 68, 92, 51, 37, 31, 30, 26, 23, 23, 18, 14, 13, 14, 14,
+			12, 13, 12, 12, 13, 13, 14, 14, 13, 15, 13, 15, 15, 14, 14, 14, 13, 13, 14, 15,
+		})
+	if reach, said := saidAlready(heard); !said || reach != 1260*time.Millisecond {
+		t.Errorf("said %v, %v before, want 1.26s", said, reach)
+	}
+}
+
+// A rumble hides the dip after the word from its loudness, and a later stop is not taken for it.
+func TestALateWordOverARumble(t *testing.T) {
+	var whole, steps []int
+	add := func(ms, level, edges int) {
+		for range ms / 20 {
+			whole, steps = append(whole, level), append(steps, edges)
+		}
+	}
+	add(1400, 40, 13) // the room
+	add(340, 250, 60) // the word
+	add(20, 90, 15)
+	add(180, 250, 60)
+	add(20, 40, 14) // a "t"
+	add(500, 250, 60)
+	add(540, 40, 13)
+	if reach, said := saidAlready(asMeasured(whole, steps)); !said || reach != 1260*time.Millisecond {
+		t.Errorf("said %v, %v before, want 1.26s", said, reach)
+	}
+}
+
+// It is sent from after the word, on a run of its own, with nothing more waited for.
+func TestARequestOverBeforeTheWordWasHeardIsSent(t *testing.T) {
+	r := newWakeRig(t, "Home Assistant 2026.12.1")
+	if err := config.Set().OnHA().Stream(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Set().Wake(0).Tone(config.ToneNone); err != nil {
+		t.Fatal(err)
+	}
+	r.ring = humming([2]int{1400, 80}, [2]int{340, 1500}, [2]int{20, 100}, [2]int{700, 1200}, [2]int{540, 80})
+	r.handle(event{kind: evWatch})
+	r.handle(event{kind: evWakeStart})
+	r.handle(event{kind: evWakeEnd})
+	r.decidedAfterWord()
+	if r.pending == nil || !r.pending.ranOn || r.pending.reach != 1260*time.Millisecond {
+		t.Fatalf("not sent from its start: %+v", r.pending)
+	}
+}
+
 // Microphones that stopped, or a wait that is over, hold nothing up.
 func TestWhoRanOnIsNotWaitedForWithoutMicrophones(t *testing.T) {
 	word := stretch([2]int{1500, 80}, [2]int{500, 1500})
