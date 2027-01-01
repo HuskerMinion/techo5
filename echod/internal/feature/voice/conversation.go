@@ -301,9 +301,11 @@ type conversation struct {
 	// follows the word that actually just fired.
 	slot int
 
-	claim     *led.Claim
-	stopAudio func()
-	deadline  *time.Timer
+	claim *led.Claim
+	// waitingLook is the ring showing a turn that is held back (pending) as listening already (showWaiting).
+	waitingLook bool
+	stopAudio   func()
+	deadline    *time.Timer
 
 	// Held wake sound state for a local wake Home Assistant's Voice Support is checking (#954).
 	// chimeHeld is true while waiting on evSTTStart or chimeTimer; chimeNotify closes once the sound
@@ -1520,6 +1522,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		}
 		c.turn.Cancels(activity.Interrupted)
 		c.idle("interrupted", activity.Canceled)
+		c.showWaiting(slot)
 
 		// The stopped run has yet to close, and its last events are still on their way.
 		c.grace = time.NewTimer(graceStart)
@@ -2233,7 +2236,9 @@ func (c *conversation) idle(why string, how activity.Ending) {
 		c.runTail = true
 	}
 	c.enter(phaseIdle)
-	c.leds.ReactorDown(c.claim.Showing().Effect, c.ring.Base())
+	if why != "interrupted" { // the next turn takes the ring at once (showWaiting)
+		c.leds.ReactorDown(c.claim.Showing().Effect, c.ring.Base())
+	}
 	c.claim.Clear()
 	c.player.Sounding(false)
 	// Every way out of replying comes through here, so a reply that had audio is told as ended
@@ -2353,12 +2358,33 @@ func (c *conversation) refuses(n nextTurn, why string) {
 // startPending opens the turn that was held back, if there is one.
 func (c *conversation) startPending() {
 	next := c.pending
+	waiting := c.waitingLook
+	c.waitingLook = false // kept over clearPending: the turn opening goes on from it
 	c.clearPending()
 
-	if next != nil && !c.start(*next) && c.pending == nil {
+	if next != nil && c.start(*next) {
+		return
+	}
+	switch {
+	case c.pending != nil:
+		c.waitingLook = waiting // held back once more
+	case waiting:
+		c.claim.Clear()
+	}
+	if next != nil && c.pending == nil {
 		// The turn put off could not open after all (muted by now, no pipeline): an announced question
 		// waiting for it goes, as it does when a turn cannot open at once.
 		c.dropQuestion()
+	}
+}
+
+// showWaiting has the ring show slot's turn as listening while it is held back for the run it cut off to
+// close. What is said meanwhile is kept and goes with the turn, so a ring gone dark for that long said the
+// device had stopped listening when it had not (#1462).
+func (c *conversation) showWaiting(slot int) {
+	if effect := wakeword.Effect(slot); effect != "" {
+		c.waitingLook = true
+		c.claim.Play(led.LookFor(effect, phaseListening.String()), c.ring.Base())
 	}
 }
 
@@ -2368,6 +2394,12 @@ func (c *conversation) clearPending() {
 	if c.grace != nil {
 		c.grace.Stop()
 		c.grace = nil
+	}
+	if c.waitingLook {
+		c.waitingLook = false
+		if c.phase == phaseIdle {
+			c.claim.Clear()
+		}
 	}
 
 	// A turn that is not going to open cannot be what a track is waiting for.
