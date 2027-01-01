@@ -885,8 +885,10 @@ func (p *Player) Restore(c config.Config) {
 }
 
 // EQAvailable is whether Speaker EQ and Clearer speech are offered: not on the Echo Plus 2nd gen, which has no
-// tuning yet, so neither would do a thing.
-func (p *Player) EQAvailable() bool { return speaker.DriverTuning || layout.Board != "lidar" }
+// tuning yet, nor on the Smart Clock Essential, whose own EQ is always on, so neither would do a thing.
+func (p *Player) EQAvailable() bool {
+	return speaker.DriverTuning || layout.Board != "lidar" && !layout.Iris()
+}
 
 // SpeakerEQ is whether Speaker EQ is asked for, in force or not (asp.OnCommand).
 func (p *Player) SpeakerEQ() bool { return config.Get().Speaker.ASPWanted() }
