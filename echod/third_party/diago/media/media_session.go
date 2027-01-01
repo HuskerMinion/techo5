@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // SPDX-FileCopyrightText: Copyright (c) 2024, Emir Aganovic
 
+// Changed by TECHO5: the keys of an encrypted call are kept when its media is updated. See ../README.md.
+
 package media
 
 import (
@@ -166,6 +168,8 @@ type MediaSession struct {
 	localCtxSRTP  *srtp.Context
 	remoteCtxSRTP *srtp.Context
 	srtpRemoteTag int
+	localSDES     sdesInline // the key localCtxSRTP was made from
+	remoteSDES    string     // the key remoteCtxSRTP was made from
 
 	// RTP NAT enables handling RTP behind NAT. Checkout also RTPSourceLock
 	RTPNAT          int // 0 - disabled, 1 - Learn source change (RTP Symetric)
@@ -308,14 +312,11 @@ func (s *MediaSession) Fork() *MediaSession {
 		sessionVersion: s.sessionVersion,
 		DTLSConf:       s.DTLSConf,
 	}
-	// techo5: keep SDES-SRTP state in the fork, as upstream does from v0.42.0. Without it a 200 OK
-	// that follows early media (a 183 with SDP) is applied to a session that has no SRTP context,
-	// and the answer fails with "remote requested secure RTP, but no context is created".
 	if s.SecureRTP == 1 {
 		cp.SecureRTP, cp.SRTPAlg = s.SecureRTP, s.SRTPAlg
 		cp.Raddr, cp.remoteProto = s.Raddr, s.remoteProto
-		cp.localCtxSRTP = s.localCtxSRTP
-		cp.remoteCtxSRTP = s.remoteCtxSRTP
+		cp.localCtxSRTP, cp.localSDES = s.localCtxSRTP, s.localSDES
+		cp.remoteCtxSRTP, cp.remoteSDES = s.remoteCtxSRTP, s.remoteSDES
 		cp.srtpRemoteTag = s.srtpRemoteTag
 	}
 	return &cp
@@ -372,27 +373,32 @@ func (s *MediaSession) LocalSDP() []byte {
 		// or when the peer actually offered SRTP
 		if s.Raddr.IP == nil || s.remoteCtxSRTP != nil {
 			err := func() error {
-				// TODO detect algorithm
-				profile := srtp.ProtectionProfile(s.SRTPAlg)
-				keysalt, keyLen, err := generateMasterKeySalt(profile)
-				if err != nil {
-					return err
-				}
-				masterKey, masterSalt := keysalt[:keyLen], keysalt[keyLen:]
+				if s.localCtxSRTP != nil {
+					localSDES = s.localSDES
+				} else {
+					// TODO detect algorithm
+					profile := srtp.ProtectionProfile(s.SRTPAlg)
+					keysalt, keyLen, err := generateMasterKeySalt(profile)
+					if err != nil {
+						return err
+					}
+					masterKey, masterSalt := keysalt[:keyLen], keysalt[keyLen:]
 
-				inline := base64.StdEncoding.EncodeToString(keysalt)
-				localSDES = sdesInline{
-					alg:    srtpProfileString(profile),
-					base64: inline,
-					tag:    1,
-				}
+					inline := base64.StdEncoding.EncodeToString(keysalt)
+					localSDES = sdesInline{
+						alg:    srtpProfileString(profile),
+						base64: inline,
+						tag:    1,
+					}
 
-				ctx, err := srtp.CreateContext(masterKey, masterSalt, profile)
-				if err != nil {
-					return fmt.Errorf("CreateContext failed: %v", err)
-				}
+					ctx, err := srtp.CreateContext(masterKey, masterSalt, profile)
+					if err != nil {
+						return fmt.Errorf("CreateContext failed: %v", err)
+					}
 
-				s.localCtxSRTP = ctx
+					s.localCtxSRTP = ctx
+					s.localSDES = localSDES
+				}
 
 				if s.srtpRemoteTag > 0 {
 					// Match remote tag if exists
@@ -557,6 +563,7 @@ func (s *MediaSession) RemoteSDP(sdpReceived []byte) error {
 	s.mode = negotiateMediaDirection(mode, s.Mode)
 
 	// Check for SDES
+	hasRemoteCrypto := false
 	for _, v := range attrs {
 		if strings.HasPrefix(v, "crypto:") {
 			vals := strings.Split(v, " ")
@@ -594,11 +601,16 @@ func (s *MediaSession) RemoteSDP(sdpReceived []byte) error {
 			masterKey := keyBytes[:16]
 			masterSalt := keyBytes[16:]
 
+			hasRemoteCrypto = true
+			// The same key again keeps its context, which counts how often the sequence numbers wrapped.
+			if s.remoteCtxSRTP != nil && s.remoteSDES == inline {
+				break
+			}
 			ctx, err := srtp.CreateContext(masterKey, masterSalt, profile)
 			if err != nil {
 				return fmt.Errorf("CreateContext failed: %v", err)
 			}
-			s.remoteCtxSRTP = ctx
+			s.remoteCtxSRTP, s.remoteSDES = ctx, inline
 
 			break
 		}
@@ -730,12 +742,14 @@ func (s *MediaSession) RemoteSDP(sdpReceived []byte) error {
 
 	// Offerer path: we called LocalSDP() before RemoteSDP(), so localCtxSRTP
 	// may already be set. If the remote answer has no crypto, clear it to
-	// avoid sending encrypted RTP to a peer expecting plaintext.
-	if s.localCtxSRTP != nil && s.remoteCtxSRTP == nil && !secureRequest {
-		s.localCtxSRTP = nil
+	// avoid sending encrypted RTP to a peer expecting plaintext. The same goes for keys kept by Fork.
+	if !hasRemoteCrypto && !secureRequest {
+		s.localCtxSRTP, s.localSDES = nil, sdesInline{}
+		s.remoteCtxSRTP, s.remoteSDES = nil, ""
+		s.srtpRemoteTag = 0
 	}
 
-	if secureRequest && s.remoteCtxSRTP == nil {
+	if secureRequest && !hasRemoteCrypto {
 		return fmt.Errorf("remote requested secure RTP, but no context is created proto=%s", md.Proto)
 	}
 	return nil

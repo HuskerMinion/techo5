@@ -246,6 +246,11 @@ func (s *RTPSession) startMonitor(goroutines int) error {
 	if s.closed {
 		return errRTPSessionClosed
 	}
+	// techo5: as upstream from v0.42. A fork keeps the connection, and stopping the monitor before it expired
+	// both deadlines: with only the read one cleared, the first report sent failed and no more were.
+	if err := s.Sess.rtcpConn.SetDeadline(time.Time{}); err != nil {
+		return err
+	}
 	s.monitorRun = true
 	s.monitorWG.Add(goroutines)
 	return nil

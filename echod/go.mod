@@ -21,6 +21,8 @@ require (
 	github.com/mewkiz/flac v1.0.13
 	github.com/miekg/dns v1.1.72
 	github.com/pion/opus v0.1.1-0.20260806214105-56fe97fcac80
+	github.com/pion/rtcp v1.2.15
+	github.com/pion/rtp v1.8.18
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
@@ -64,8 +66,6 @@ require (
 	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
 	github.com/pion/logging v0.2.4 // indirect
 	github.com/pion/randutil v0.1.0 // indirect
-	github.com/pion/rtcp v1.2.15 // indirect
-	github.com/pion/rtp v1.8.18 // indirect
 	github.com/pion/srtp/v3 v3.0.6 // indirect
 	github.com/pion/transport/v3 v3.1.1 // indirect
 	github.com/pion/transport/v4 v4.0.1 // indirect
@@ -88,5 +88,5 @@ require (
 
 replace github.com/zserge/microwakeword => ./third_party/microwakeword
 
-// diago v0.32.0 with the SRTP fix from v0.42.0 (Fork keeps SDES state); see NOTICE.
+// diago v0.32.0 with fixes to encrypted calls and RTCP reports; see third_party/diago/README.md.
 replace github.com/emiago/diago => ./third_party/diago
