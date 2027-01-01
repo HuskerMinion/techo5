@@ -1004,7 +1004,8 @@ HTTP.
 - **LED ring** (Echo Dot 2nd, 3rd and 5th generation and Echo 2nd generation): a light in Home Assistant,
   under the device's configuration. Assist leaves it alone unless you expose it (**Settings → Voice
   assistants → Expose**), so "lights on" in its room doesn't light the ring too. A Home Assistant that
-  already had it exposed keeps it that way until you change it there.
+  already had it exposed keeps it that way until you change it there. Its brightness also turns down the
+  effects that have colors of their own, such as **Rainbow** and **Fireplace**.
 - **Timer countdown color** and **Ringing color** (every device with a light ring, in Home Assistant): the
   color and brightness of a running timer, and of anything that rings: timers, alarms and critical
   notifications. **Ringing color** also has the effect, **Pulse** unless you choose another. The ring shows a
