@@ -370,7 +370,7 @@ func (c *conversation) watchEvent(e event) bool {
 	if d := c.deciding; d != nil && d.afterWord && (e.kind == evError || ofRun(e.kind) && e.kind != evSTTStart && e.kind != evRunEnd) {
 		// The run has moved on before it was known whether the request ran straight on: what it says is a
 		// turn's, which opens on it now. One that could not open has said so itself.
-		c.afterWord(false)
+		c.afterWord(false, 0)
 		if c.phase == phaseIdle {
 			e.dropped()
 			return true
@@ -423,7 +423,7 @@ func (c *conversation) watchEvent(e event) bool {
 
 	case evAfterWord:
 		if d := c.deciding; d != nil && d.afterWord && d.gen == e.gen {
-			c.afterWord(e.answer)
+			c.afterWord(e.answer, e.reach)
 		}
 		return true
 

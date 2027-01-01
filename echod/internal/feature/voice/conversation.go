@@ -140,6 +140,9 @@ type event struct {
 	// rate is what an evStreamAudio's audio is at, 0 for the voice rate.
 	rate int
 
+	// reach, on an evAfterWord, is how long before the word was heard the request began.
+	reach time.Duration
+
 	// taken, on an evStreamAudio, is counted on once the reply's errand has the chunk (stream.chunk), or
 	// once it is dropped on the way there (dropped).
 	taken *atomic.Int64
@@ -573,8 +576,9 @@ type nextTurn struct {
 	wakeToken uint64
 
 	// ranOn is a request that ran straight on from a word Home Assistant heard in a streaming run
-	// (afterword.go): at is when it heard it, and the turn sends ranOnReach from before that.
+	// (afterword.go): at is when it heard it, and the turn sends reach from before that.
 	ranOn bool
+	reach time.Duration
 }
 
 // reply is which answer is being spoken, and how. Only one of them is set: a url means it is being
@@ -1533,7 +1537,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			slot: slot, woke: n.woke, asked: n.asked, remote: n.remote, at: n.at, waited: n.waited,
 			afterWatch: n.afterWatch, confirmed: n.confirmed, candidate: n.candidate, peak: n.peak,
 			clarity: n.clarity, chimed: chimed, overTurn: n.overTurn || n.woke, replyEnd: n.replyEnd,
-			wakeToken: n.wakeToken, wordEnded: n.wordEnded, ranOn: n.ranOn,
+			wakeToken: n.wakeToken, wordEnded: n.wordEnded, ranOn: n.ranOn, reach: n.reach,
 		}
 		c.turn.Cancels(activity.Interrupted)
 		c.idle("interrupted", activity.Canceled)
@@ -1923,8 +1927,8 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			history = min(heard+before, mic.Held)
 			afterAsk = heard
 		} else if n.ranOn {
-			// The end of the word is in it, and is not the speaker starting on the request (afterAsk).
-			history = min(heard+ranOnReach, mic.Held, c.clearOfReply())
+			// The end of the word can be in it, and is not the speaker starting on the request (afterAsk).
+			history = min(heard+n.reach, mic.Held, c.clearOfReply())
 			afterAsk = max(heard, time.Millisecond)
 		} else if !n.replyEnd.IsZero() {
 			sinceEnd := max(c.now().Sub(n.replyEnd), 0)

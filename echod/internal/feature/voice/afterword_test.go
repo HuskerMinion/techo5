@@ -3,6 +3,7 @@ package voice
 import (
 	"bytes"
 	"context"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -56,6 +57,8 @@ func TestWhoRanStraightOn(t *testing.T) {
 		{"a pause begun", 80, stretch([2]int{400, 1500}, [2]int{80, 80}), stretch([2]int{400, 80}), false, 40},
 		{"heard before the word was over", 80, word, stretch([2]int{80, 1500}, [2]int{900, 80}), false, 200},
 		{"a word's end little louder than the room", 300, stretch([2]int{300, 3000}, [2]int{160, 700}, [2]int{100, 300}), stretch([2]int{900, 300}), false, 20},
+		{"talking again by then", 80, stretch([2]int{300, 1500}, [2]int{140, 80}, [2]int{60, 1200}), stretch([2]int{400, 1200}), true, 0},
+		{"a knock after a pause", 80, stretch([2]int{300, 1500}, [2]int{160, 80}, [2]int{20, 1200}), stretch([2]int{400, 80}), false, 0},
 		{"the stop in a t", 80, word, stretch([2]int{40, 1200}, [2]int{80, 80}, [2]int{300, 1200}), true, 140},
 		{"a soft sh", 80, word, stretch([2]int{160, 400}, [2]int{300, 1200}), true, 120},
 		{"a pause as late as one can be", 80, word, stretch([2]int{100, 1500}, [2]int{900, 80}), false, 220},
@@ -298,5 +301,57 @@ func TestARunThatEndsWhileTheWordsEndIsListenedFor(t *testing.T) {
 	r.handle(event{kind: evError, code: "stt-provider-missing"})
 	if r.phase != phaseIdle || !r.draining || r.waitingLook {
 		t.Errorf("phase %s, still closing %v, ring %v", r.phase, r.draining, r.waitingLook)
+	}
+}
+
+// asMeasured is audio with the loudness measured every 20 ms on an Echo Dot 5th gen, whole and without the
+// room's rumble (edges).
+func asMeasured(whole, edges []int) []int16 {
+	var out []int16
+	for i, l := range whole {
+		step := float64(edges[i]) / 2
+		low := math.Sqrt(max(float64(l*l)-step*step, 0))
+		for at := range mic.FrameSamples {
+			if at%2 == 1 {
+				step = -math.Abs(step)
+			} else {
+				step = math.Abs(step)
+			}
+			out = append(out, int16(math.Round(low+step)))
+		}
+	}
+	return out
+}
+
+// The request is sent from the dip before it, without the end of the word: "Alexa, what time is it" in one
+// breath came out as "So what time is it". Where the word runs into it with no dip, it is sent the longer way.
+func TestARequestIsSentFromTheDipBeforeIt(t *testing.T) {
+	room := stretch([2]int{20, 0})
+	for range 70 {
+		room = append(room, asMeasured([]int{38}, []int{13})...)
+	}
+	for range 15 { // the word
+		room = append(room, asMeasured([]int{250}, []int{60})...)
+	}
+	for _, l := range []struct {
+		name         string
+		whole, edges []int // up to when the word was heard
+		want         time.Duration
+	}{
+		{"a dip", []int{206, 226, 237, 182, 202, 169, 178, 175, 178, 114, 81, 48, 38},
+			[]int{48, 55, 70, 54, 45, 44, 49, 58, 51, 28, 18, 15, 12}, 60 * time.Millisecond},
+		{"one the rumble hides", []int{314, 365, 252, 195, 197, 270, 407, 222, 94, 64, 55, 51},
+			[]int{70, 69, 56, 42, 44, 62, 98, 55, 25, 17, 15, 15}, 60 * time.Millisecond},
+		{"over as it is heard", []int{227, 196, 169, 146, 153, 191, 203, 134, 71},
+			[]int{55, 46, 41, 31, 37, 51, 48, 37, 22}, 20 * time.Millisecond},
+		{"none", []int{95, 74, 189, 324, 379, 346, 306, 307, 236, 202, 179, 132, 158, 214, 358, 421},
+			[]int{99, 60, 81, 87, 82, 81, 82, 62, 53, 40, 26, 29, 35, 66, 99, 85}, ranOnReach},
+	} {
+		if got := requestReach(append(slices.Clone(room), asMeasured(l.whole, l.edges)...)); got != l.want {
+			t.Errorf("%s: sent from %v before, want %v", l.name, got, l.want)
+		}
+	}
+	if got := requestReach(nil); got != ranOnReach {
+		t.Errorf("nothing heard: %v", got)
 	}
 }
