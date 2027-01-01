@@ -91,7 +91,9 @@ func runSine(s *Split, hz, ampL, ampR float64, n int) (drv []float64, inMono flo
 }
 
 // TestOctaveBiquad checks the RBJ translation against known points: a low shelf
-// lifts DC by its gain, a low pass is ~0 dB in band, and an unknown type errors.
+// lifts DC by its gain, a low pass is ~0 dB in band, an all-pass is flat in
+// magnitude at every frequency (its job is phase, not level), and an unknown
+// type errors.
 func TestOctaveBiquad(t *testing.T) {
 	ls, err := octaveBiquad("LOW_SHELF", 100, math.Sqrt2/2, 12)
 	if err != nil {
@@ -104,6 +106,15 @@ func TestOctaveBiquad(t *testing.T) {
 	if g := iirResponse([]iirSection{lp}, 100); math.Abs(g) > 0.5 {
 		t.Errorf("low pass in band: %.2f dB, want ~0", g)
 	}
+	ap, err := octaveBiquad("ALL_PASS", 1000, math.Sqrt2/2, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hz := range []float64{50, 1000, 8000, 20000} {
+		if g := iirResponse([]iirSection{ap}, hz); math.Abs(g) > 0.1 {
+			t.Errorf("all-pass at %g Hz: %.3f dB, want ~0 (flat magnitude)", hz, g)
+		}
+	}
 	if _, err := octaveBiquad("WOBBLE", 1000, 1, 0); err == nil {
 		t.Error("an unknown filter type should be refused")
 	}
@@ -112,7 +123,7 @@ func TestOctaveBiquad(t *testing.T) {
 // TestOctaveSplitResponse checks that, below the limiter's ceiling, each driver's
 // measured gain equals the gain of the cascade its spec lists (iirResponse over
 // the same sections) — so the split runs exactly those filters, routed (unity for
-// a centred mono tone) onto the right driver.
+// a centered mono tone) onto the right driver.
 func TestOctaveSplitResponse(t *testing.T) {
 	specs := synthOctaveSpecs(t)
 	cases := []struct {

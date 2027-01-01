@@ -88,13 +88,13 @@ type octaveDriverSpec struct {
 }
 
 // octaveBiquad is the RBJ cookbook biquad for one crossover or global-EQ
-// definition, at Rate. It is the same textbook translation the offline analyzer
-// used to verify the reconstruction (re-work/speaker-dsp/analyze_octave_dsp.py);
-// the cookbook is public, the Fc/Q/gain it is fed are the device's. ALL_PASS and
-// BYPASS come back flat — an identity section the cascade skips at run time.
+// definition, at Rate — the standard Audio EQ Cookbook translation, public, fed
+// the device's Fc/Q/gain. ALL_PASS keeps a flat magnitude but applies the phase
+// shift the crossover relies on where two drivers meet; BYPASS is an identity
+// section the cascade passes through untouched.
 func octaveBiquad(ftype string, fc, q, gainDB float64) (iirSection, error) {
 	t := strings.TrimSuffix(strings.ToUpper(ftype), "_CB")
-	if t == "BYPASS" || t == "ALL_PASS" {
+	if t == "BYPASS" {
 		return iirSection{b0: 1}, nil
 	}
 	if fc <= 0 || fc >= Rate/2 {
@@ -120,6 +120,9 @@ func octaveBiquad(ftype string, fc, q, gainDB float64) (iirSection, error) {
 		a0, a1, a2 = 1+al, -2*cw, 1-al
 	case "NOTCH":
 		b0, b1, b2 = 1, -2*cw, 1
+		a0, a1, a2 = 1+al, -2*cw, 1-al
+	case "ALL_PASS":
+		b0, b1, b2 = 1-al, -2*cw, 1+al
 		a0, a1, a2 = 1+al, -2*cw, 1-al
 	case "PEAK", "PEAKING":
 		b0, b1, b2 = 1+al*a, -2*cw, 1-al*a
@@ -200,7 +203,8 @@ func readOctaveDEQ(path string) ([]iirSection, int, error) {
 	var f struct {
 		Delay int `json:"Phase Compensation Integer Delay"`
 	}
-	if err := json.Unmarshal(stripComments(raw), &f); err != nil {
+	clean := trailingComma.ReplaceAllString(string(stripComments(raw)), "$1")
+	if err := json.Unmarshal([]byte(clean), &f); err != nil {
 		return nil, 0, fmt.Errorf("%s: %w", path, err)
 	}
 	if f.Delay < 0 || f.Delay > maxDriverDelay {
