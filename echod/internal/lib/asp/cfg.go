@@ -10,7 +10,8 @@ import (
 )
 
 // readFloats parses a coefficient file, one float per line with a trailing comma, and insists on the
-// count it should hold: a file of the wrong length is a different tuning.
+// count it should hold: a file of the wrong length is a different tuning. The Echo Plus 2nd gen's files
+// close a list they never open: a "]" and a "}" on lines of their own, after the last coefficient.
 func readFloats(path string, want int) ([]float32, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -22,6 +23,9 @@ func readFloats(path string, want int) ([]float32, error) {
 	s := bufio.NewScanner(f)
 	for line := 1; s.Scan(); line++ {
 		text := strings.TrimSpace(s.Text())
+		if len(out) == want && (text == "]" || text == "}") {
+			continue
+		}
 		text = strings.TrimSuffix(text, ",")
 		if text == "" || strings.HasPrefix(text, "/*") || strings.HasPrefix(text, "//") {
 			continue

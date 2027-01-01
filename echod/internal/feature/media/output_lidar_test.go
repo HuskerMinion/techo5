@@ -24,7 +24,7 @@ func TestTheEchoPlus2HasNoAutomaticOutput(t *testing.T) {
 	if got := p.Output(); got != outputSpeaker {
 		t.Errorf("automatic, saved, is shown as %q", got)
 	}
-	if p.EQAvailable() {
-		t.Error("Speaker EQ is offered without a tuning")
+	if !p.EQAvailable() {
+		t.Error("Speaker EQ is not offered, though the board has a tuning")
 	}
 }
