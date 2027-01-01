@@ -154,17 +154,14 @@ const mayHaveTAS5805M = false
 // OutputBoost is make-up gain on the output.
 const OutputBoost = 1.0
 
-// DriverTuning is off for now: the woofer/tweeter crossover runs in the DAC biquads managed by the
-// kernel driver, while Fire OS's upstream ASP files have not yet been read and wired into lib/asp.
-//
-// TODO: Read Fire OS's /vendor/etc/audio-algorithms (AFE.cfg, EQ_50/90/100.cfg, ParametricEQ.cfg,
-// MBCL.cfg) from a lidar unit and add an asp.Set if upstream dynamic EQ/limiter tuning is wanted.
-const DriverTuning = false
+// DriverTuning is on: Fire OS's own tuning (asp.Lidar) plays in front of the woofer/tweeter crossover,
+// which runs in the DAC biquads managed by the kernel driver, as it does under Fire OS.
+const DriverTuning = true
 
-// tuningSet is nil while DriverTuning is false.
-var tuningSet *asp.Set
+// tuningSet is asp.Lidar, by name: the directory looks like the Dot's.
+var tuningSet = &asp.Lidar
 
-// firstCurves and builtinMusicRows are empty while DriverTuning is false.
+// firstCurves and builtinMusicRows are empty: the unit's AFE.cfg has its own volume table (ownVolumeTable).
 var (
 	firstCurves      = map[string][VolumeSteps + 1]float64{}
 	builtinMusicRows = map[string][VolumeSteps + 1]int{}
@@ -184,5 +181,6 @@ const (
 	hwBits         = Bits
 )
 
-// ownVolumeTable is false: only the 2nd gen Shows read their AFE.cfg's table.
-func ownVolumeTable() bool { return false }
+// ownVolumeTable is true: the unit's AFE.cfg has a music volume table of the volume's 31 steps, which
+// turns the music down in front of the tuning and is 0 dB at the top.
+func ownVolumeTable() bool { return true }
