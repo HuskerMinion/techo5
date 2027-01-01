@@ -119,6 +119,15 @@ func TestHistoryKeepsThePrerollWithASoundWhenAsked(t *testing.T) {
 	}
 }
 
+// measured is how much history is taken for want of it to be sent: with no wake sound and the word's end known,
+// as much as it takes to tell the gap after the word from the room (afterTail).
+func measured(want time.Duration, tone config.Tone, ended bool) time.Duration {
+	if ended && tone == config.ToneNone {
+		return want - wordEndMargin + roomBefore
+	}
+	return want
+}
+
 // With the word's own end known, a turn with no wake sound starts there, a frame before it, and not the
 // fixed 250 ms back; one with a sound keeps its own rule, and one with no end known keeps the 250 ms (#1155).
 func TestHistoryStartsAtTheWordsEnd(t *testing.T) {
@@ -137,6 +146,7 @@ func TestHistoryStartsAtTheWordsEnd(t *testing.T) {
 	} {
 		t.Run(l.name, func(t *testing.T) {
 			r := newWakeRig(t, "Home Assistant 2026.5.3")
+			r.ring = stretch([2]int{3000, 500})
 			_ = config.Set().Wake(0).Tone(l.tone)
 			_ = config.Set().Microphone().PrerollWithSound(l.preroll)
 			_ = config.Set().Microphone().Cancel(true)
@@ -153,8 +163,11 @@ func TestHistoryStartsAtTheWordsEnd(t *testing.T) {
 			r.wakeCrossed(0, 1, 0.97, r.at, ended)
 			r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
 			r.drain()
-			if len(took) != 1 || took[0] != l.want {
-				t.Errorf("history taken %v, want one of %v", took, l.want)
+			if want := measured(l.want, l.tone, l.ended); len(took) != 1 || took[0] != want {
+				t.Errorf("history taken %v, want one of %v", took, want)
+			}
+			if sent := len(r.data) / 2; sent != samplesIn(l.want) {
+				t.Errorf("sent %d ms, want %v", sent*1000/mic.Rate, l.want)
 			}
 		})
 	}
@@ -305,8 +318,8 @@ func TestAWakeOverAReplyKeepsWhatWasSaidWhileTheRunClosed(t *testing.T) {
 			r.mu.Unlock()
 			r.handle(event{kind: evRunEnd})
 			r.drain()
-			if r.phase != phaseListening || len(took) != 1 || took[0] != l.want {
-				t.Errorf("phase %s, history taken %v, want one of %v", r.phase, took, l.want)
+			if want := measured(l.want, l.tone, l.ended); r.phase != phaseListening || len(took) != 1 || took[0] != want {
+				t.Errorf("phase %s, history taken %v, want one of %v", r.phase, took, want)
 			}
 		})
 	}

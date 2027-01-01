@@ -1981,7 +1981,13 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			return false
 		}
 	} else {
-		c.startAudio(slot, n.followUp, hadAudio(n), history, afterAsk, replyHold, n.chimed, preAudio)
+		// Only where the history starts at the word's end, or before: what was waited for a sound or asked of
+		// Home Assistant has a start of its own.
+		var wordEnd time.Duration
+		if preAudio == nil && n.woke && !n.confirmed && !n.continued && !n.ranOn && !ended.IsZero() && !wakeword.Tones(slot, n.followUp) {
+			wordEnd = endHistory(c.now().Sub(ended)) - wordEndMargin
+		}
+		c.startAudio(slot, n.followUp, hadAudio(n), history, wordEnd, afterAsk, replyHold, n.chimed, preAudio)
 	}
 	// The phrase is logged for a follow-up too, because it is what chose the pipeline — not because
 	// anyone said it.
@@ -2846,7 +2852,8 @@ func (c *conversation) ringSamples() int {
 // the tail of history since a confirmed candidate was asked about (#832), zero otherwise; replyHold
 // is how long live frames must wait for a preceding reply or announcement to clear (#960). preAudio
 // is non-nil when start already took history and subscribed to live frames ahead of the start request.
-func (c *conversation) startAudio(slot int, followUp, continued bool, history, afterAsk, replyHold time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
+// wordEnd is how long ago the wake word ended, for a turn to be sent from the gap after it (afterTail).
+func (c *conversation) startAudio(slot int, followUp, continued bool, history, wordEnd, afterAsk, replyHold time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
 	var (
 		ctx    context.Context
 		cancel context.CancelFunc
@@ -2874,7 +2881,7 @@ func (c *conversation) startAudio(slot int, followUp, continued bool, history, a
 		}
 		defer streams.Done()
 		defer listened()
-		c.stream(ctx, be, slot, followUp, continued, id, history, afterAsk, replyHold, chimed, preAudio)
+		c.stream(ctx, be, slot, followUp, continued, id, history, wordEnd, afterAsk, replyHold, chimed, preAudio)
 	})
 }
 
@@ -2903,7 +2910,7 @@ func hadAudio(n nextTurn) bool { return n.continued && !n.confirmed }
 
 // stream sends microphone frames until it is told to stop. chimed is when the wake sound played, for a
 // turn whose wake word chimed as it was heard (#727), zero for one that chimed as it opened.
-func (c *conversation) stream(ctx context.Context, be backend, slot int, followUp, continued bool, id string, history, afterAsk, replyHold time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
+func (c *conversation) stream(ctx context.Context, be backend, slot int, followUp, continued bool, id string, history, wordEnd, afterAsk, replyHold time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
 	var (
 		frames      <-chan []int16
 		pre         []int16
@@ -2917,6 +2924,16 @@ func (c *conversation) stream(ctx context.Context, be backend, slot int, followU
 	if preAudio != nil {
 		frames, pre, unlisten = preAudio.frames, preAudio.pre, preAudio.unlisten
 		wakeSamples, lv, hasLV, at, chimePlayed = preAudio.wakeSamples, preAudio.lv, true, preAudio.at, preAudio.chimePlayed
+	} else if wordEnd > 0 {
+		// The room's own level, which a gap is told by, is from before the word.
+		frames, pre, unlisten = c.listenHistory("turn", max(history, wordEnd+roomBefore))
+		from, end := max(len(pre)-samplesIn(history), 0), max(len(pre)-samplesIn(wordEnd), 0)
+		heard, gap := afterTail(ctx, pre, end, frames)
+		if gap > end {
+			slog.Info("turn: the end of the wake word is left out", "ms", (gap-end)*1000/mic.Rate)
+			from = gap
+		}
+		pre = heard[from:]
 	} else {
 		frames, pre, unlisten = c.listenHistory("turn", history)
 	}
