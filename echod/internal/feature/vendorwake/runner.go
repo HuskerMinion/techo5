@@ -774,7 +774,7 @@ func restartEngines(d time.Duration) error {
 		select {
 		case <-e.done:
 		case <-late.C:
-			return errors.New("Amazon's engine did not stop in time")
+			return errors.New("the vendor engine did not stop in time")
 		}
 	}
 	return nil

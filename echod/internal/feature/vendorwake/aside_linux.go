@@ -103,7 +103,7 @@ func SetAside(ctx context.Context, store string) (*Aside, error) {
 		return nil, fmt.Errorf("%s is not a folder", dir)
 	}
 	if mounted(dir) || mounted(asideDir) {
-		return nil, errors.New("Amazon's engine is set aside already")
+		return nil, errors.New("the vendor engine is set aside already")
 	}
 	if _, err := os.Stat(filepath.Join(dir, ManifestName)); err != nil {
 		return nil, err
@@ -282,7 +282,7 @@ func tryAdoptLock(store string) (func(), error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("Amazon's engine is being copied: %w", err)
+		return nil, fmt.Errorf("the vendor engine is being copied: %w", err)
 	}
 	return func() {
 		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
