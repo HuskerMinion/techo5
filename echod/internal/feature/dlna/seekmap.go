@@ -278,6 +278,10 @@ func (m *seekMap) mapFLAC(g *ranger, hint time.Duration) error {
 	}
 	m.kind = "flac"
 	m.flacHead = append([]byte("fLaC\x80\x00\x00\x22"), info...) // STREAMINFO, the last block
+	// The tail fetched after a seek has fewer samples than the full file; clearing TotalSamples keeps
+	// go-flac/pcm from reporting ErrTruncatedStream instead of io.EOF when the track ends.
+	m.flacHead[8+13] &^= 0x0f
+	clear(m.flacHead[8+14 : 8+18])
 	m.dur = hint
 	if total > 0 {
 		m.dur = samplesTime(total, m.rate)
