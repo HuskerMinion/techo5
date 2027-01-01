@@ -238,12 +238,12 @@ def parse_patch_targets(patch_text: str) -> tuple[list[str], list[str]]:
 
 def test_patches(ktree: Path) -> Path:
     patches = sorted((HERE / "patches").glob("*.patch"))
-    assert len(patches) == 104, (
-        "Expected 104 MT8163 patches (82 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
+    assert len(patches) == 105, (
+        "Expected 105 MT8163 patches (83 shared, 0110..0118 for rook, 0120 for checkers trials and the Spot's "
         f"diagnostic build, 0130..0135 for checkers, 0136..0139 and 0141 for crown, 0140 with 0133..0135 for the Spot's screen trial), found {len(patches)}"
     )
     nums = [p.name[:4] for p in patches]
-    shared = [f"{n:04}" for n in range(1, 81) if n != 42] + ["0090", "0091", "0100"]
+    shared = [f"{n:04}" for n in range(1, 81) if n != 42] + ["0090", "0091", "0092", "0100"]
     assert nums == shared + [f"{n:04}" for n in range(110, 119)] + ["0120", "0130", "0131", "0132", "0133", "0134", "0135", "0136", "0137", "0138", "0139", "0140", "0141"], f"unexpected patch numbering: {nums}"
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="techo5-mt8163-stage-"))
@@ -539,11 +539,12 @@ def test_patches(ktree: Path) -> Path:
         bsh = (HERE / "build.sh").read_text()
         assert 'if [ "$BOARD" = cronos ]; then\n\tFRAGMENTS+=("$HERE/mt8163-cronos.config")' in bsh
         assert "extra/mtk-vcodec-legacy.ko" in bsh
-        # checkers has the same two symbols in its own overlay (its device tree enables the decoder), and the two of
-        # the JPEG encoder (0090), no more
+        # checkers has the same two symbols in its own overlay (its device tree enables the decoder), the two of
+        # the JPEG encoder (0090) and the one of the H.264 encoder (0092), no more
         lines = lambda n: [l for l in (HERE / n).read_text().splitlines() if l.startswith("CONFIG_")]
         assert lines("mt8163-checkers.config") == lines("mt8163-cronos.config") + [
-            "CONFIG_COMMON_CLK_MT8163_VENCSYS=y", "CONFIG_VIDEO_MEDIATEK_JPEG=m"]
+            "CONFIG_COMMON_CLK_MT8163_VENCSYS=y", "CONFIG_VIDEO_MEDIATEK_JPEG=m",
+            "CONFIG_VIDEO_MEDIATEK_MT8163_VENC=m"]
         assert 'elif [ "$BOARD" = checkers ]; then\n\tFRAGMENTS+=("$HERE/mt8163-checkers.config")' in bsh
         # crown: the same again, and its tree enables the decoder and names its own sound card
         assert lines("mt8163-crown.config") == lines("mt8163-cronos.config")

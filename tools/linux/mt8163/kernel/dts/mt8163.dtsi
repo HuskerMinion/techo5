@@ -1117,6 +1117,25 @@
 			status = "disabled";
 		};
 
+		venc: video-codec@17002000 {
+			compatible = "mediatek,mt8163-vcodec-enc";
+			reg = <0 0x17002000 0 0x1000>;
+			interrupts = <GIC_SPI 206 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&vencsys CLK_VENC_CKE1>;
+			clock-names = "venc";
+			iommus = <&iommu M4U_PORT_VENC_RCPU>,
+				 <&iommu M4U_PORT_VENC_REC>,
+				 <&iommu M4U_PORT_VENC_BSDMA>,
+				 <&iommu M4U_PORT_VENC_SV_COMV>,
+				 <&iommu M4U_PORT_VENC_RD_COMV>,
+				 <&iommu M4U_PORT_VENC_CUR_LUMA>,
+				 <&iommu M4U_PORT_VENC_CUR_CHROMA>,
+				 <&iommu M4U_PORT_VENC_REF_LUMA>,
+				 <&iommu M4U_PORT_VENC_REF_CHROMA>;
+			power-domains = <&spm MT8163_POWER_DOMAIN_VENC>;
+			status = "disabled";
+		};
+
 		jpgenc: jpgenc@17003000 {
 			compatible = "mediatek,mt8163-jpgenc", "mediatek,mtk-jpgenc";
 			reg = <0 0x17003000 0 0x1000>;
