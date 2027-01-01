@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math"
 	neturl "net/url"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -1087,14 +1088,22 @@ func (p *Player) announce(url string) {
 // asAnnounced is how the announcement at url plays: brought to speech's level and through Louder speech
 // when it is speech.
 func asAnnounced(url string) *SpeechStream {
-	speech := isSpeechURL(url)
+	speech := IsSpeechURL(url)
 	return &SpeechStream{Buffer: AnnounceBuffer, Gain: speech, Louder: speech}
 }
 
-// isSpeechURL is whether raw is Home Assistant's address for something it says (tts_proxy).
-func isSpeechURL(raw string) bool {
+// IsSpeechURL is whether raw is Home Assistant's address for something it says (tts_proxy), in a format
+// speech plays from here (decode): one in another has to come through Home Assistant's converter.
+func IsSpeechURL(raw string) bool {
 	u, err := neturl.Parse(raw)
-	return err == nil && strings.HasPrefix(u.Path, "/api/tts_proxy/")
+	if err != nil || !strings.HasPrefix(u.Path, "/api/tts_proxy/") {
+		return false
+	}
+	switch strings.ToLower(path.Ext(u.Path)) {
+	case ".wav", ".mp3", ".ogg", ".oga", ".opus":
+		return true
+	}
+	return false
 }
 
 // Sounding marks a reply or an announcement as playing, and puts back whatever the player was doing

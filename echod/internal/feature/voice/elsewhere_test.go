@@ -440,12 +440,12 @@ func TestAShortReplyRefusedAfterItsLengthPlaysHere(t *testing.T) {
 }
 
 // A reply goes to another TECHO5 speaker at its own address, and to any other player through Home Assistant's
-// converter. Home Assistant is asked what a player is once it is known, and again while it is not.
+// converter. Home Assistant is asked what a player is until it has answered, and then not again.
 func TestOnlyATecho5SpeakerIsSentTheReplysOwnAddress(t *testing.T) {
 	old := render
 	t.Cleanup(func() { render = old; knownTecho5.Clear() })
 	knownTecho5.Clear()
-	asked, answer, fails := 0, "True", error(nil)
+	asked, answer, fails := 0, "yes", error(nil)
 	render = func(tpl string) (string, error) {
 		asked++
 		if !strings.Contains(tpl, `"media_player.show"`) {
@@ -459,11 +459,12 @@ func TestOnlyATecho5SpeakerIsSentTheReplysOwnAddress(t *testing.T) {
 	if isTecho5(player) {
 		t.Error("taken as a TECHO5 speaker with no answer")
 	}
-	answer, fails = "False", nil
-	if isTecho5(player) {
+	answer, fails = "no", nil
+	if isTecho5(player) || isTecho5(player) {
 		t.Error("taken as a TECHO5 speaker against the answer")
 	}
-	answer = "True"
+	knownTecho5.Clear()
+	answer = "yes"
 	if !isTecho5(player) || !isTecho5(player) {
 		t.Error("not taken as a TECHO5 speaker")
 	}

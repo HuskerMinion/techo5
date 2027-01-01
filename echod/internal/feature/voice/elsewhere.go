@@ -27,14 +27,15 @@ import (
 // callPlayer asks Home Assistant to play url on entity. announce has music there lower and carry on
 // afterwards. It is a variable so a test can stand in for Home Assistant.
 var callPlayer = func(entity, url string) error {
-	return hass.Get().Call("media_player", "play_media", playerCall(entity, url, isTecho5(entity)))
+	return hass.Get().Call("media_player", "play_media", playerCall(entity, url, media.IsSpeechURL(url) && isTecho5(entity)))
 }
 
 // playerCall is what play_media is asked with. To another TECHO5 speaker (techo5) the reply goes at its own
 // address: Home Assistant otherwise hands an ESPHome player an address of its converter instead
 // (ffmpeg_proxy), which says nothing of what is behind it, and the speaker could not tell a reply, which
 // Louder speech is for, from a chime, which it is not (#1481). The reply is in the format this device asked
-// for, which the other one plays as well. Any other player keeps the conversion it may need.
+// for, which the other one plays as well. Any other player, and an address that is not a spoken reply's in a
+// format a TECHO5 speaker plays as speech (media.IsSpeechURL), keeps the conversion it may need.
 func playerCall(entity, url string, techo5 bool) map[string]any {
 	data := map[string]any{
 		"entity_id":          entity,
@@ -48,7 +49,7 @@ func playerCall(entity, url string, techo5 bool) map[string]any {
 	return data
 }
 
-// knownTecho5 holds the players found to be TECHO5 speakers, so Home Assistant is asked once for each.
+// knownTecho5 holds whether each player asked about is a TECHO5 speaker, so Home Assistant is asked once.
 var knownTecho5 sync.Map
 
 // render has Home Assistant render a template; a variable for the tests.
@@ -58,20 +59,19 @@ var render = func(template string) (string, error) { return hass.Get().Render(te
 // speaker through Music Assistant is not: that plays a stream of its own. One that cannot be asked is not
 // either, and the reply goes as to any player.
 func isTecho5(entity string) bool {
-	if _, ok := knownTecho5.Load(entity); ok {
-		return true
+	if is, ok := knownTecho5.Load(entity); ok {
+		return is.(bool)
 	}
 	e := strconv.Quote(entity)
-	out, err := render("{{ device_attr(" + e + ", 'manufacturer') == 'TECHO5' and " + e + " in integration_entities('esphome') }}")
+	// A word, not true or false: Home Assistant sends those as JSON's own, not as text.
+	out, err := render("{{ 'yes' if device_attr(" + e + ", 'manufacturer') == 'TECHO5' and " + e + " in integration_entities('esphome') else 'no' }}")
 	if err != nil {
 		slog.Warn("replies: could not ask what the player is", "player", entity, "err", err)
 		return false
 	}
-	if strings.TrimSpace(out) != "True" {
-		return false
-	}
-	knownTecho5.Store(entity, true)
-	return true
+	is := strings.TrimSpace(out) == "yes"
+	knownTecho5.Store(entity, is)
+	return is
 }
 
 // stopPlayer asks Home Assistant to stop entity. A variable for the tests, as callPlayer is.

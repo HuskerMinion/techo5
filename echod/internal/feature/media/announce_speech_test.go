@@ -8,6 +8,7 @@ func TestAnAnnouncementOfSpeechPlaysAsSpeech(t *testing.T) {
 	for url, speech := range map[string]bool{
 		"http://192.0.2.5:8123/api/tts_proxy/abc123.wav":            true,
 		"https://ha.invalid/api/tts_proxy/abc123.mp3?x=1":           true,
+		"http://192.0.2.5:8123/api/tts_proxy/abc123.flac":           false,
 		"http://192.0.2.5:8123/api/esphome/ffmpeg_proxy/d/abc.wav":  false,
 		"http://192.0.2.5:8123/media/local/doorbell.mp3":            false,
 		"http://192.0.2.5:8123/local/api/tts_proxy/doorbell.mp3":    false,
