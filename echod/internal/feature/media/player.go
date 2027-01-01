@@ -1905,10 +1905,11 @@ func (p *Player) ReceiverPaused(name string, paused bool) {
 		p.stream.senderPause()
 		return
 	}
-	p.stoppedAt.Add(1)
 	// One paused only here has a sender that never stopped: going on after a skip is no play asked for here.
 	// A sender that starts to play says so (ReceiverStarts).
-	p.stream.unpauseIf(func(*track, bool) bool { return !p.stream.untaken })
+	if p.stream.unpauseIf(func(*track, bool) bool { return !p.stream.untaken }) {
+		p.stoppedAt.Add(1)
+	}
 }
 
 // ReceiverStarts is the sender of the received track named name starting to play: a session beginning, or
