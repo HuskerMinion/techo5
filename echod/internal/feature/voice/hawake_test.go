@@ -604,3 +604,85 @@ func TestAClearlyStrongerTryIsAskedWithoutTheWait(t *testing.T) {
 		t.Errorf("the wait after the stronger try: gap %v (was %v), next %v, now %v", w.confirmGap, gap, w.nextConfirm, w.at)
 	}
 }
+
+// Home Assistant keeps the run a restarted device had open, and ends it as the next is asked for: that
+// RUN_END comes before the new run's RUN_START, and is not the new run's (#1472). Taken for it, the device
+// gave every run up while Home Assistant went on with it.
+func TestTheEndOfARunFromBeforeTheConnectionEndsNothing(t *testing.T) {
+	w := newWatcher(t, config.OnHA{Stream: true})
+	w.leftRun.Store(true)
+	w.handle(event{kind: evWatch})
+	w.handle(event{kind: evRunEnd}) // the old one's
+	if w.watch == nil || w.fallback || w.opened() != 1 {
+		t.Fatalf("the old run's end: watch %+v, fallback %v, runs %d", w.watch, w.fallback, w.opened())
+	}
+	w.handle(event{kind: evRunStart})
+	w.handle(event{kind: evWakeStart})
+	if !w.hears.Load() {
+		t.Fatal("home assistant is listening and is not counted as such")
+	}
+
+	// Once a run has started, an end is that run's, started at its engine or not.
+	w = newWatcher(t, config.OnHA{Stream: true})
+	w.leftRun.Store(true)
+	w.handle(event{kind: evWatch})
+	w.handle(event{kind: evRunStart})
+	w.handle(event{kind: evRunEnd})
+	if w.watch != nil || !w.fallback {
+		t.Errorf("the run's own end: watch %+v, fallback %v", w.watch, w.fallback)
+	}
+
+	// A word heard before the new run has started: the old one's end is not the stopped run's either, which
+	// has its own still to come.
+	w = newWatcher(t, config.OnHA{Stream: true})
+	w.ha.start = func(string) error { return nil }
+	w.leftRun.Store(true)
+	w.handle(event{kind: evWatch})
+	w.handle(event{kind: evStart, slot: 0, woke: true, at: w.at})
+	w.handle(event{kind: evRunEnd})
+	if w.phase != phaseIdle || w.pending == nil {
+		t.Fatalf("the old run's end opened the turn: phase %s, pending %+v", w.phase, w.pending)
+	}
+	w.handle(event{kind: evRunStart})
+	w.handle(event{kind: evRunEnd})
+	if w.phase != phaseListening {
+		t.Errorf("the stopped run's end did not open it: %s", w.phase)
+	}
+}
+
+// The same for a turn of its own. One whose run never starts is over all the same, as when Home Assistant's
+// setup asked for the wake word and answers it with the end alone.
+func TestTheEndOfARunFromBeforeTheConnectionDoesNotEndATurn(t *testing.T) {
+	open := func() *watcher {
+		w := newWatcher(t, config.OnHA{})
+		w.ha.start = func(string) error { return nil }
+		w.leftRun.Store(true)
+		w.handle(event{kind: evStart, slot: 0, woke: true, at: w.at})
+		w.handle(event{kind: evRunEnd})
+		if w.phase != phaseListening {
+			t.Fatalf("the old run's end ended the turn: %s", w.phase)
+		}
+		return w
+	}
+	w := open()
+	id := w.turn.ID()
+	w.handle(event{kind: evRunStart})
+	w.handle(event{kind: evNeverRan, text: id})
+	if w.phase != phaseListening {
+		t.Fatal("a turn whose run started was ended")
+	}
+	w.handle(event{kind: evRunEnd})
+	if w.phase != phaseIdle {
+		t.Error("the turn's own end was swallowed")
+	}
+
+	w = open()
+	w.handle(event{kind: evNeverRan, text: "another turn"})
+	if w.phase != phaseListening {
+		t.Fatal("ended for another turn")
+	}
+	w.handle(event{kind: evNeverRan, text: w.turn.ID()})
+	if w.phase != phaseIdle || w.runOpen {
+		t.Errorf("a run that never started: phase %s, open %v", w.phase, w.runOpen)
+	}
+}

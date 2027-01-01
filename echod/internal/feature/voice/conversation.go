@@ -108,6 +108,7 @@ const (
 	evFaint                           // a wake won with a low nearest-device score (event.slot, event.at, event.then)
 	evWatch                           // something a stream to Home Assistant depends on may have changed
 	evRunStart                        // Home Assistant opened a run (event.url: where its reply will be)
+	evNeverRan                        // leftRunFor is over for the turn event.text names (leftRunEnds)
 	evEarlyReply                      // the reply can be fetched while the agent is still writing it
 	evAnnouncing                      // an announcement that asks for an answer is being said (event.text, event.reply)
 	evAnnounceAudio                   // that announcement's speech (event.reply) has reached the speaker
@@ -444,6 +445,12 @@ type conversation struct {
 	// events can still arrive, after a turn has opened, and would end that turn: until the next run
 	// starts, a RUN_END or an error is the old run's.
 	staleRun bool
+
+	// leftRun is a connection on which no run has started yet: Home Assistant can still have one open from
+	// before it (leftRunEnds). endless is the turn whose RUN_END was taken for that run's, until its own run
+	// starts.
+	leftRun atomic.Bool
+	endless string
 
 	// runTail is a turn that ended thinking or replying, whose run can still be sending: a reply
 	// interrupted by the wake word goes on streaming for a moment, past its RUN_END. lateRun is a turn
@@ -1928,7 +1935,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			afterAsk = heard
 		} else if n.ranOn {
 			// The end of the word can be in it, and is not the speaker starting on the request (afterAsk).
-			history = min(heard+n.reach, mic.Held, c.clearOfReply())
+			history = min(max(heard+n.reach, 0), mic.Held, c.clearOfReply())
 			afterAsk = max(heard, time.Millisecond)
 		} else if !n.replyEnd.IsZero() {
 			sinceEnd := max(c.now().Sub(n.replyEnd), 0)

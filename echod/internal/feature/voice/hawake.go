@@ -393,6 +393,8 @@ func (c *conversation) watchEvent(e event) bool {
 	case evRunStart:
 		// Whatever comes now is this run's: a run let go of before it closed has nothing more to say.
 		c.staleRun = false
+		c.leftRun.Store(false)
+		c.endless = ""
 		c.runTail, c.lateRun = false, false
 		c.runURL = e.url
 		return true
@@ -530,7 +532,20 @@ func (c *conversation) watchEvent(e event) bool {
 		}
 		return true
 
+	case evNeverRan:
+		if c.endless != "" && c.endless == e.text {
+			c.endless = ""
+			c.runOpen = false
+			if c.phase != phaseIdle && c.turn.ID() == e.text {
+				c.turnEvent(event{kind: evRunEnd})
+			}
+		}
+		return true
+
 	case evRunEnd:
+		if c.leftRunEnds() {
+			return true
+		}
 		c.runOpen = false
 		if c.deciding != nil && c.deciding.continued {
 			// The confirmed wake's run ended before the devices decided: a decision now opens nothing.
@@ -636,6 +651,39 @@ func (c *conversation) watchEvent(e event) bool {
 		return false
 	}
 	return false
+}
+
+// leftRunFor is how long a turn waits for its own run to start once the end of one from before the
+// connection has come.
+const leftRunFor = 2 * time.Second
+
+// leftRunEnds is whether a RUN_END is that of a run from before this connection, which ends nothing here.
+//
+// Home Assistant keeps a satellite's run open when the connection goes, as it does when an update restarts
+// the device, and closes it when the next one is asked for: its RUN_END comes first, then the new run's
+// RUN_START. Taken for the new run's end, it had the device give that up while Home Assistant kept it open,
+// so every try after it ended the same way, and so did the next request, however much later (#1472).
+//
+// Home Assistant ends no run it has not started, but for one: a wake word its setup asked for is answered
+// with a RUN_END alone. So a turn is ended after all when its run does not start in leftRunFor.
+func (c *conversation) leftRunEnds() bool {
+	w := c.watch
+	switch {
+	case !c.leftRun.Load() || !c.runOpen:
+		return false
+	case w != nil && (w.started || w.byHA):
+		return false
+	case w == nil && c.phase != phaseIdle && !c.onHA():
+		return false
+	}
+	c.leftRun.Store(false)
+	slog.Info("home assistant closed a voice run from before this connection", "phase", c.phase)
+	if c.phase != phaseIdle {
+		id := c.turn.ID()
+		c.endless = id
+		time.AfterFunc(leftRunFor, func() { c.post(event{kind: evNeverRan, text: id}) })
+	}
+	return true
 }
 
 // failed notes a run that went wrong: the device listens for itself until another has worked, and the

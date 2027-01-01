@@ -18,11 +18,12 @@ import (
 // moment after the word ended, so the first word of a request said in one breath with it was lost: "the light
 // on" for "turn the light on" (#1472).
 //
-// So what follows the word is listened to for a moment first. Somebody who ran straight on gets a run of
-// their own, which what was said before can be sent to. Somebody who paused has lost nothing and keeps the run
-// there is: sent the end of the word and then quiet, Home Assistant's voice activity detector takes that for
-// the whole request, and ends the turn before they have begun. Home Assistant goes on hearing the microphones
-// until it is known which it was. When there is no telling, the run is kept as well.
+// So what follows the word is listened to for a moment first, and the request gets a run of its own. Somebody
+// who ran straight on has it sent from where they began. Somebody who paused has it sent from the pause: the
+// engine can hear the word before it is over, and the run there is was then sent the end of it and quiet,
+// which Home Assistant's voice activity detector takes for the whole request. It ended the turn before they
+// had begun, 4 times of 6. Home Assistant goes on hearing the microphones until it is known which it was.
+// When there is no telling, the run there is is kept.
 //
 // Only without a wake sound: with one, people wait for it. The levels and times are HeimdallMidgard's (#1472),
 // from 31 recordings on an Echo 2nd gen.
@@ -74,16 +75,25 @@ func (c *conversation) listenAfterWord(w *watching) {
 	frames, pre, unlisten := c.listenHistory("after the wake word", roomBefore)
 	safe.Go("after the wake word", func() {
 		defer unlisten()
-		ranOn := ranStraightOn(ctx, pre, frames)
-		if ctx.Err() == nil {
-			c.post(event{kind: evAfterWord, gen: gen, answer: ranOn, reach: requestReach(pre)})
+		next, at := afterTheWord(ctx, pre, frames)
+		if ctx.Err() != nil {
+			return
 		}
+		e := event{kind: evAfterWord, gen: gen, answer: next != untold}
+		switch next {
+		case ranOn:
+			e.reach = requestReach(pre)
+		case paused:
+			// Under zero for a pause that began after the word was heard.
+			e.reach = time.Duration(len(pre)-at) * time.Second / mic.Rate
+		}
+		c.post(e)
 	})
 }
 
-// afterWord opens the turn listenAfterWord held: on the run there is, or for somebody who ran straight on,
-// on one of its own once that has closed, sent reach from before the word was heard.
-func (c *conversation) afterWord(ranOn bool, reach time.Duration) {
+// afterWord opens the turn listenAfterWord held: on the run there is, or, own, on one of its own once that
+// has closed, sent reach from before the word was heard.
+func (c *conversation) afterWord(own bool, reach time.Duration) {
 	d := c.deciding
 	waiting := c.waitingLook
 	c.waitingLook = false // the turn opening goes on from it, and from the music held down
@@ -105,15 +115,15 @@ func (c *conversation) afterWord(ranOn bool, reach time.Duration) {
 		c.closeRun()
 		return
 	}
-	if !ranOn {
+	if !own {
 		c.answerHeard(d.w, true)
 		return
 	}
 	if ring.IsSounding() && ring.Silence() {
 		slog.Info("wake word over a ring, silencing it")
 	}
-	slog.Info("the request ran straight on from the wake word: sent from its start, on a run of its own",
-		"slot", d.w.slot+1)
+	slog.Info("the request after the wake word gets a run of its own", "slot", d.w.slot+1,
+		"from_ms", reach.Milliseconds())
 	c.closeRun()
 	c.start(nextTurn{slot: d.w.slot, woke: true, at: d.at, afterWatch: true, overTurn: d.w.overTurn, ranOn: true, reach: reach})
 }
@@ -140,39 +150,52 @@ func (c *conversation) undecide() {
 // waitsForWord is whether a turn on slot is held for listenAfterWord.
 func waitsForWord(slot int) bool { return !wakeword.Tones(slot, false) }
 
-// ranStraightOn is whether somebody went on talking straight after a wake word, which was heard at the end
-// of audio; frames is what follows it. It is no as soon as there is a pause, and no when that cannot be told.
-// A pause that was over by the time the word was heard is a yes: the request has begun, and the run there is
-// was not sent its start.
-func ranStraightOn(ctx context.Context, audio []int16, frames <-chan []int16) bool {
+// after is what somebody did after a wake word.
+type after int
+
+const (
+	untold after = iota // there is no telling
+	ranOn               // went on talking
+	paused              // was quiet first
+)
+
+// afterTheWord is what somebody did after a wake word, which was heard at the end of audio; frames is what
+// follows it. at is where in all of that a pause began. A pause that was over by the time the word was heard
+// counts as going on: the request has begun.
+func afterTheWord(ctx context.Context, audio []int16, frames <-chan []int16) (next after, at int) {
 	audio = slices.Clip(audio)
 	from := max(len(audio)-samplesIn(ranOnReach), 0)
 	by := len(audio) + samplesIn(pauseBy)
 	if quiet, told := pauseLevel(audio); told && resumed(audio, from, quiet) {
-		return true
+		return ranOn, 0
 	}
 	late := time.NewTimer(framesLate)
 	defer late.Stop()
 	for {
 		quiet, told := pauseLevel(audio)
-		paused, open := pauseAfterWord(audio, from, by, quiet)
+		at, found, open := pauseAfterWord(audio, from, by, quiet)
 		switch {
-		case paused:
-			return false
+		case found && told:
+			return paused, at
+		case found:
+			return untold, 0
 		case len(audio) > by && !open:
 			// Talking, and too late for a pause to begin.
 			slog.Debug("after the wake word: no pause", "quiet", math.Round(quiet), "told", told)
-			return told
+			if told {
+				return ranOn, 0
+			}
+			return untold, 0
 		}
 		late.Reset(framesLate)
 		select {
 		case <-ctx.Done():
-			return false
+			return untold, 0
 		case <-late.C:
-			return false
+			return untold, 0
 		case frame, ok := <-frames:
 			if !ok {
-				return false
+				return untold, 0
 			}
 			audio = append(audio, frame...)
 		}
@@ -195,9 +218,9 @@ func pauseLevel(audio []int16) (quiet float64, told bool) {
 	return min(room, most), room > 0 && room <= most
 }
 
-// pauseAfterWord is whether audio has a pause that began no earlier than from and by the sample by, or, open,
-// ends in a quiet that began by then and may yet be one.
-func pauseAfterWord(audio []int16, from, by int, quiet float64) (paused, open bool) {
+// pauseAfterWord is whether audio has a pause that began no earlier than from and by the sample by, and where,
+// or, open, ends in a quiet that began by then and may yet be one.
+func pauseAfterWord(audio []int16, from, by int, quiet float64) (start int, found, open bool) {
 	const block = mic.FrameSamples
 	run := 0
 	for at := from + (len(audio)-from)%block; at < len(audio); at += block {
@@ -207,10 +230,10 @@ func pauseAfterWord(audio []int16, from, by int, quiet float64) (paused, open bo
 		}
 		run += block
 		if at+block-run <= by && run >= samplesIn(pauseFor) {
-			return true, false
+			return at + block - run, true, false
 		}
 	}
-	return false, run > 0 && len(audio)-run <= by
+	return 0, false, run > 0 && len(audio)-run <= by
 }
 
 // resumed is whether audio has a pause that began no earlier than from and somebody talking after it.

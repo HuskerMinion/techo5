@@ -228,8 +228,12 @@ func (c *conversation) subscribe(conn *esphome.Conn, on bool, flags uint32) (old
 	defer c.subMu.Unlock()
 
 	if on {
-		if prev := c.conn.Swap(conn); prev != nil && prev != conn {
+		prev := c.conn.Swap(conn)
+		if prev != nil && prev != conn {
 			old = prev
+		}
+		if prev != conn {
+			c.leftRun.Store(true)
 		}
 		c.setWakeWordAudio(flags&subscribeWakeWordAudio != 0)
 		return old

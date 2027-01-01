@@ -48,32 +48,37 @@ func TestWhoRanStraightOn(t *testing.T) {
 		room  int
 		word  []int16 // up to when it was heard
 		after []int16
-		want  bool
+		want  after
 		took  int // milliseconds listened to
+		at    int // milliseconds from when it was heard to where the pause began
 	}{
-		{"straight on", 80, word, stretch([2]int{400, 1200}), true, 120},
-		{"a pause", 80, word, stretch([2]int{1500, 80}), false, 120},
-		{"a pause already", 80, stretch([2]int{300, 1500}, [2]int{200, 80}), stretch([2]int{400, 80}), false, 0},
-		{"a pause begun", 80, stretch([2]int{400, 1500}, [2]int{80, 80}), stretch([2]int{400, 80}), false, 40},
-		{"heard before the word was over", 80, word, stretch([2]int{80, 1500}, [2]int{900, 80}), false, 200},
-		{"a word's end little louder than the room", 300, stretch([2]int{300, 3000}, [2]int{160, 700}, [2]int{100, 300}), stretch([2]int{900, 300}), false, 20},
-		{"talking again by then", 80, stretch([2]int{300, 1500}, [2]int{140, 80}, [2]int{60, 1200}), stretch([2]int{400, 1200}), true, 0},
-		{"a knock after a pause", 80, stretch([2]int{300, 1500}, [2]int{160, 80}, [2]int{20, 1200}), stretch([2]int{400, 80}), false, 0},
-		{"the stop in a t", 80, word, stretch([2]int{40, 1200}, [2]int{80, 80}, [2]int{300, 1200}), true, 140},
-		{"a soft sh", 80, word, stretch([2]int{160, 400}, [2]int{300, 1200}), true, 120},
-		{"a pause as late as one can be", 80, word, stretch([2]int{100, 1500}, [2]int{900, 80}), false, 220},
-		{"microphones just started", 0, word, stretch([2]int{400, 1200}), false, 120},
-		{"nothing heard at all", 0, stretch([2]int{500, 0}), stretch([2]int{400, 0}), false, 120},
-		{"stop", 80, word, stretch([2]int{200, 1200}, [2]int{900, 80}), true, 120},
-		{"a room as loud as the speaker", 1000, word, stretch([2]int{900, 1000}), false, 120},
-		{"nothing but the room", 80, stretch([2]int{500, 80}), stretch([2]int{400, 80}), false, 120},
+		{"straight on", 80, word, stretch([2]int{400, 1200}), ranOn, 120, 0},
+		{"a pause", 80, word, stretch([2]int{1500, 80}), paused, 120, 0},
+		{"a pause already", 80, stretch([2]int{300, 1500}, [2]int{200, 80}), stretch([2]int{400, 80}), paused, 0, -200},
+		{"a pause begun", 80, stretch([2]int{400, 1500}, [2]int{80, 80}), stretch([2]int{400, 80}), paused, 40, -80},
+		{"heard before the word was over", 80, word, stretch([2]int{80, 1500}, [2]int{900, 80}), paused, 200, 80},
+		{"a word's end little louder than the room", 300, stretch([2]int{300, 3000}, [2]int{160, 700}, [2]int{100, 300}), stretch([2]int{900, 300}), paused, 20, -100},
+		{"talking again by then", 80, stretch([2]int{300, 1500}, [2]int{140, 80}, [2]int{60, 1200}), stretch([2]int{400, 1200}), ranOn, 0, 0},
+		{"a knock after a pause", 80, stretch([2]int{300, 1500}, [2]int{160, 80}, [2]int{20, 1200}), stretch([2]int{400, 80}), paused, 0, -180},
+		{"the stop in a t", 80, word, stretch([2]int{40, 1200}, [2]int{80, 80}, [2]int{300, 1200}), ranOn, 140, 0},
+		{"a soft sh", 80, word, stretch([2]int{160, 400}, [2]int{300, 1200}), ranOn, 120, 0},
+		{"a pause as late as one can be", 80, word, stretch([2]int{100, 1500}, [2]int{900, 80}), paused, 220, 100},
+		{"microphones just started", 0, word, stretch([2]int{400, 1200}), untold, 120, 0},
+		{"nothing heard at all", 0, stretch([2]int{500, 0}), stretch([2]int{400, 0}), untold, 120, 0},
+		{"stop", 80, word, stretch([2]int{200, 1200}, [2]int{900, 80}), ranOn, 120, 0},
+		{"a room as loud as the speaker", 1000, word, stretch([2]int{900, 1000}), untold, 120, 0},
+		{"nothing but the room", 80, stretch([2]int{500, 80}), stretch([2]int{400, 80}), untold, 120, 0},
 	} {
 		ch := handedOn(l.after)
 		all := len(ch)
-		got := ranStraightOn(context.Background(), append(stretch([2]int{1500, l.room}), l.word...), ch)
+		heard := append(stretch([2]int{1500, l.room}), l.word...)
+		got, began := afterTheWord(context.Background(), heard, ch)
 		took := (all - len(ch)) * 1000 * mic.FrameSamples / mic.Rate
 		if got != l.want || took != l.took {
 			t.Errorf("%s: %v after %d ms, want %v after %d", l.name, got, took, l.want, l.took)
+		}
+		if at := (began - len(heard)) * 1000 / mic.Rate; got == paused && at != l.at {
+			t.Errorf("%s: a pause %d ms after it was heard, want %d", l.name, at, l.at)
 		}
 	}
 }
@@ -90,8 +95,10 @@ func TestWhoRanOnIsNotWaitedForWithoutMicrophones(t *testing.T) {
 		ctx  context.Context
 		ch   chan []int16
 	}{{"no frames", context.Background(), make(chan []int16)}, {"stopped", context.Background(), closed}, {"over", over, make(chan []int16)}} {
-		if ranStraightOn(l.ctx, word, l.ch) || ranStraightOn(l.ctx, nil, l.ch) {
-			t.Errorf("%s: taken for somebody talking", l.name)
+		for _, heard := range [][]int16{word, nil} {
+			if got, _ := afterTheWord(l.ctx, heard, l.ch); got != untold {
+				t.Errorf("%s: taken for %v", l.name, got)
+			}
 		}
 	}
 }
@@ -149,20 +156,41 @@ func TestARequestRunStraightOnIsSentFromItsStart(t *testing.T) {
 	}
 }
 
-// Somebody who paused keeps the run that heard the word: no other run, and nothing sent twice. With a wake
-// sound nobody is listened for, and the turn opens at once.
-func TestAPauseKeepsTheRunThatHeardTheWord(t *testing.T) {
-	check := func(name string, r *wakeRig) {
+// Somebody who paused has the request sent from the pause, on a run of its own: the end of the word and the
+// quiet after it, sent to the run there is, was taken for the whole request (#1472). Where there is no telling,
+// and with a wake sound, the turn opens on the run there is.
+func TestARequestAfterAPauseIsSentFromThePause(t *testing.T) {
+	r := streamedWake(t, stretch([2]int{60, 1500}, [2]int{400, 80}), config.ToneNone)
+	r.decidedAfterWord()
+	if r.pending == nil || !r.pending.ranOn || r.pending.reach != -60*time.Millisecond {
+		t.Fatalf("after a pause: %+v", r.pending)
+	}
+	r.mu.Lock()
+	r.at = r.at.Add(300 * time.Millisecond)
+	r.ring = append(r.ring, stretch([2]int{60, 1500}, [2]int{240, 80})...)
+	r.live = taggedFrames(2, 400)
+	r.mu.Unlock()
+	r.handle(event{kind: evError, code: errNoText})
+	r.handle(event{kind: evRunEnd})
+	r.drain()
+	if r.phase != phaseListening || !slices.Equal(r.plainStarts, []string{""}) || r.stops != 1 {
+		t.Fatalf("phase %s, starts %q, stops %d", r.phase, r.plainStarts, r.stops)
+	}
+	if want := pcm(stretch([2]int{240, 80}, [2]int{40, 400})); !bytes.Equal(r.data2, want) {
+		t.Errorf("sent %d bytes, want %d: the pause and what follows", len(r.data2), len(want))
+	}
+
+	kept := func(name string, r *wakeRig) {
 		t.Helper()
 		r.drain()
 		if r.phase != phaseListening || !r.woke || r.deciding != nil || len(r.plainStarts) != 0 || r.stops != 0 || r.pending != nil {
 			t.Errorf("%s: phase %s, starts %q, stops %d, pending %+v", name, r.phase, r.plainStarts, r.stops, r.pending)
 		}
 	}
-	r := streamedWake(t, stretch([2]int{400, 80}), config.ToneNone)
-	r.decidedAfterWord()
-	check("a pause", r)
-	check("a wake sound", streamedWake(t, stretch([2]int{400, 1200}), config.ToneHA))
+	r = streamedWake(t, stretch([2]int{400, 1450}), config.ToneNone)
+	r.handle(event{kind: evAfterWord, gen: r.decided}) // no telling
+	kept("no telling", r)
+	kept("a wake sound", streamedWake(t, stretch([2]int{400, 1200}), config.ToneHA))
 }
 
 // The word goes on being sent to Home Assistant while it is listened for, so a pause loses nothing.
