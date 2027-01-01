@@ -3714,8 +3714,13 @@ here.
   counts as the latest change on the device it lands on, so where that setting is linked there, it is
   passed on to the rest of the link as a change made there would be.
 
-Only everyday settings can be shared: the speaker's sound, how an answer is shown and spoken, alarms'
-sound and snooze, the screen, night, photos' timing and look, calendar pop-up timing and the calendar's look, the
+**Anything the assistant should know** can be shared too, under **Voice assistant** in the list. Only
+that text goes, never a key or a server's address, and it stays out of the log. When you link it, a
+device with no text takes the other's. If both have one, one of them replaces the other, so save a copy
+of anything you want to keep first. **Copy once** always replaces the text on the other device.
+
+Only everyday settings can be shared: the speaker's sound, how an answer is shown and spoken, what the
+assistant should know, alarms' sound and snooze, the screen, night, photos' timing and look, calendar pop-up timing and the calendar's look, the
 dashboard's behavior, and how a call rings and whether a camera's own sound plays. Never what opens the device to the network or has it listen or
 watch (the same list a restore leaves alone, above), and never a password, a key, a server's address
 or the device's name. Also never anything about the microphones: what they hear, how readily and how

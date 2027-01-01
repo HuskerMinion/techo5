@@ -51,12 +51,9 @@ const maxOwnCABody = 9*ownCAPasteMost + maxBody
 
 // brainPromptMost and brainNewsMost are how many characters the assistant's instructions and its news
 // list take (brain.go). maxBrainBody is that form with both full, at nine bytes a character as above:
-// 6,000 letters of Chinese are 54,000 bytes as sent. The instructions are added to the device's own
-// and sent to the model with every conversation, at the start of every session of realtime voice, so
-// the limit is also what a long text may cost: 6,000 is what a house of several rooms with its own
-// rules needs in a language wordier than English (2,000 at first, 4,000 for #1369).
+// 6,000 letters of Chinese are 54,000 bytes as sent.
 const (
-	brainPromptMost = 6000
+	brainPromptMost = config.PromptMost
 	brainNewsMost   = 2000
 	maxBrainBody    = 9*(brainPromptMost+brainNewsMost) + maxBody
 )

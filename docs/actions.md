@@ -4012,7 +4012,8 @@ there.
 *string*
 
 The settings, by their entities' object IDs (`screen_theme` for `select.office_screen_theme`),
-separated by commas, or `all` for every setting that can be shared.
+separated by commas, or `all` for every setting that can be shared. `all` leaves out **Anything the
+assistant should know**: name it, `assistant_knows`, to send it.
 
 ### devices (Required)
 

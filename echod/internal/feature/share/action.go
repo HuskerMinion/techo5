@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 
 	esphome "github.com/ygelfand/go-esphome-device"
@@ -40,10 +41,10 @@ var copyAction = &esphome.Action{
 
 func (f *Feature) Actions() []*esphome.Action { return []*esphome.Action{copyAction} }
 
-// pickIDs is the settings named, those that can be shared, or every one for "all".
+// pickIDs is the settings named, those that can be shared, or every one but a text for "all".
 func pickIDs(s string) []string {
 	if strings.EqualFold(strings.TrimSpace(s), "all") {
-		return IDs()
+		return slices.DeleteFunc(IDs(), isText) // a text goes only where it is asked for by name
 	}
 	var out []string
 	for _, id := range strings.Split(s, ",") {

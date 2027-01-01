@@ -29,6 +29,7 @@ func TestSharedSettingsTouchNothingOfTheDevicesOwn(t *testing.T) {
 			byID[v.ObjectID] = e
 		}
 	}
+	byID[share.AssistantKnows] = share.AssistantText() // no entity of Home Assistant's
 	for _, id := range share.IDs() {
 		e, ok := byID[id]
 		if !ok {
@@ -75,7 +76,9 @@ func TestSharedSettingsTouchNothingOfTheDevicesOwn(t *testing.T) {
 	if share.Shareable("settings_sharing") {
 		t.Error("sharing itself is on the list")
 	}
-	// What the remote API may not change, sharing may not either.
+	// What the remote API may not change, sharing may not either. The assistant's text is no entity, so the
+	// remote API does not have it at all.
+	delete(byID, share.AssistantKnows)
 	for id, e := range byID {
 		if share.Shareable(id) && !remote.Writable(e) {
 			t.Errorf("%s is on the share list but read-only through the remote API", id)
@@ -96,6 +99,8 @@ func change(e esphome.Entity, before config.Config) {
 			n = float64(v.Get()) - v.Step
 		}
 		v.OnCommand(float32(n))
+	case *esphome.Text:
+		v.OnCommand(v.Get() + " and more")
 	case *esphome.Select:
 		for _, o := range v.Options {
 			v.OnCommand(o)

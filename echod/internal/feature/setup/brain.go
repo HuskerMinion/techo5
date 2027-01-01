@@ -135,26 +135,13 @@ func brainSummary(b config.Brain) []string {
 	return out
 }
 
-// boxLength is how long a text is to a box's maxlength: UTF-16 units, so a character outside the basic
-// plane is two, and a line ending one, though a form sends it as CRLF.
-func boxLength(s string) int {
-	n := 0
-	for _, r := range strings.ReplaceAll(s, "\r\n", "\n") {
-		n++
-		if r > 0xFFFF {
-			n++
-		}
-	}
-	return n
-}
-
 // saveBrain keeps the form, refusing what could not work rather than keeping it to fail at the next
 // wake word.
 //
 // The instructions' limit is the box's maxlength, which only a browser keeps to, so it is checked here
 // too: a longer text posted by anything else would be sent to the model with every conversation, and
 // the page would then show a box holding more than it lets anybody type. Counted as the box counts
-// (boxLength), so nothing the box takes is refused and nothing it would not take is kept.
+// (config.BoxLength), so nothing the box takes is refused and nothing it would not take is kept.
 func saveBrain(r *http.Request) string {
 	v := func(k string) string { return strings.TrimSpace(r.PostFormValue(k)) }
 	b := config.Brain{
@@ -208,7 +195,7 @@ func saveBrain(r *http.Request) string {
 	if strings.ContainsAny(b.Voice+b.Language+b.Model, "\r\n") {
 		return tr("web_brain_one_line_each")
 	}
-	if boxLength(b.Prompt) > brainPromptMost {
+	if config.BoxLength(b.Prompt) > brainPromptMost {
 		return trf("web_brain_prompt_too_long_d", brainPromptMost)
 	}
 	if err := config.Set().Brain().Set(b); err != nil {

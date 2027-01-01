@@ -48,6 +48,7 @@ var pageOnly = map[string]string{
 	"Rooms":                   "option_layout_rooms",
 	"Streamed":                "option_streamed",
 	"Voice: first wake word":  "option_voice_first_wake_word",
+	"Voice assistant":         "web_brain_title",
 	"Voice: second wake word": "option_voice_second_wake_word",
 	"Night":                   "option_night",
 	"Calls and cameras":       "option_calls_and_cameras",
