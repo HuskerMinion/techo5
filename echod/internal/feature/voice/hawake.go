@@ -367,10 +367,14 @@ func (c *conversation) startWatch(phrase string) error {
 // watchEvent handles what belongs to a run at the wake word stage, and reports whether it did. The rest
 // goes to the turn.
 func (c *conversation) watchEvent(e event) bool {
-	if d := c.deciding; d != nil && d.afterWord && (e.kind == evError || ofRun(e.kind) && e.kind != evSTTStart) {
+	if d := c.deciding; d != nil && d.afterWord && (e.kind == evError || ofRun(e.kind) && e.kind != evSTTStart && e.kind != evRunEnd) {
 		// The run has moved on before it was known whether the request ran straight on: what it says is a
-		// turn's, which opens on it now.
+		// turn's, which opens on it now. One that could not open has said so itself.
 		c.afterWord(false)
+		if c.phase == phaseIdle {
+			e.dropped()
+			return true
+		}
 	}
 	switch e.kind {
 	case evWatch:
@@ -541,9 +545,9 @@ func (c *conversation) watchEvent(e event) bool {
 			return true
 		}
 		w := c.watch
-		if w == nil && c.phase == phaseIdle && c.draining && c.pending != nil && !localErrors[e.code] {
-			// The run a turn is waiting on: told to stop, so whatever it ends with is how it took that, and
-			// the turn still opens.
+		if w == nil && c.phase == phaseIdle && c.draining && !localErrors[e.code] {
+			// A run told to stop: whatever it ends with is how it took that, and a turn waiting on it still
+			// opens.
 			slog.Debug("a stopped run ended", "code", e.code)
 			return true
 		}
@@ -594,6 +598,11 @@ func (c *conversation) watchEvent(e event) bool {
 			c.dropWatch()
 			c.runOpen = false
 			c.staleRun = true
+		} else if w == nil && c.draining && c.runOpen {
+			// The same for one closeRun stopped, which a turn has been waiting on.
+			c.runOpen = false
+			c.staleRun = true
+			c.runTail = c.runTail || c.pending != nil // nor is what it heard that turn's
 		}
 		return false
 	}

@@ -50,17 +50,20 @@ func TestWhoRanStraightOn(t *testing.T) {
 		want  bool
 		took  int // milliseconds listened to
 	}{
-		{"straight on", 80, word, stretch([2]int{400, 1200}), true, 100},
+		{"straight on", 80, word, stretch([2]int{400, 1200}), true, 120},
 		{"a pause", 80, word, stretch([2]int{1500, 80}), false, 120},
 		{"a pause already", 80, stretch([2]int{300, 1500}, [2]int{200, 80}), stretch([2]int{400, 80}), false, 0},
 		{"a pause begun", 80, stretch([2]int{400, 1500}, [2]int{80, 80}), stretch([2]int{400, 80}), false, 40},
 		{"heard before the word was over", 80, word, stretch([2]int{80, 1500}, [2]int{900, 80}), false, 200},
 		{"a word's end little louder than the room", 300, stretch([2]int{300, 3000}, [2]int{160, 700}, [2]int{100, 300}), stretch([2]int{900, 300}), false, 20},
 		{"the stop in a t", 80, word, stretch([2]int{40, 1200}, [2]int{80, 80}, [2]int{300, 1200}), true, 140},
-		{"a soft sh", 80, word, stretch([2]int{160, 400}, [2]int{300, 1200}), true, 100},
-		{"stop", 80, word, stretch([2]int{200, 1200}, [2]int{900, 80}), true, 100},
-		{"a room as loud as the speaker", 1000, word, stretch([2]int{900, 1000}), false, 100},
-		{"nothing but the room", 80, stretch([2]int{500, 80}), stretch([2]int{400, 80}), false, 100},
+		{"a soft sh", 80, word, stretch([2]int{160, 400}, [2]int{300, 1200}), true, 120},
+		{"a pause as late as one can be", 80, word, stretch([2]int{100, 1500}, [2]int{900, 80}), false, 220},
+		{"microphones just started", 0, word, stretch([2]int{400, 1200}), false, 120},
+		{"nothing heard at all", 0, stretch([2]int{500, 0}), stretch([2]int{400, 0}), false, 120},
+		{"stop", 80, word, stretch([2]int{200, 1200}, [2]int{900, 80}), true, 120},
+		{"a room as loud as the speaker", 1000, word, stretch([2]int{900, 1000}), false, 120},
+		{"nothing but the room", 80, stretch([2]int{500, 80}), stretch([2]int{400, 80}), false, 120},
 	} {
 		ch := handedOn(l.after)
 		all := len(ch)
@@ -240,5 +243,60 @@ func TestWhatComesWhileTheWordsEndIsListenedFor(t *testing.T) {
 	r.handle(event{kind: evStart, slot: 0, at: r.at})
 	if r.deciding != nil || r.pending == nil || r.pending.ranOn || r.pending.woke {
 		t.Errorf("a button: %+v", r.pending)
+	}
+}
+
+// While the run that heard the word closes, the device's own engine hearing it too does not take the turn's
+// start away, and a run slow to close cannot end or answer the turn that gave up waiting for it.
+func TestATurnWaitingForTheRunToCloseKeepsItsStart(t *testing.T) {
+	r := streamedWake(t, stretch([2]int{400, 1200}), config.ToneNone)
+	r.decidedAfterWord()
+	r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
+	if r.pending == nil || !r.pending.ranOn || !r.pending.afterWatch {
+		t.Fatalf("the device's own wake took its place: %+v", r.pending)
+	}
+	r.handle(event{kind: evPending})
+	r.drain()
+	if r.phase != phaseListening || !slices.Equal(r.plainStarts, []string{""}) {
+		t.Fatalf("waited long enough: phase %s, starts %q", r.phase, r.plainStarts)
+	}
+	r.handle(event{kind: evHeard, text: "the light on"})
+	r.handle(event{kind: evError, code: errNoText})
+	r.handle(event{kind: evRunEnd})
+	if r.phase != phaseListening {
+		t.Fatalf("the old run's last words ended the turn: phase %s", r.phase)
+	}
+	r.handle(event{kind: evRunStart})
+	r.handle(event{kind: evHeard, text: "turn the light on"})
+	if r.phase != phaseThinking {
+		t.Errorf("its own run: phase %s", r.phase)
+	}
+
+	r = streamedWake(t, stretch([2]int{400, 1200}), config.ToneNone)
+	r.decidedAfterWord()
+	r.handle(event{kind: evStart, slot: 0, at: r.at})
+	if r.pending == nil || r.pending.ranOn {
+		t.Errorf("a button did not take over: %+v", r.pending)
+	}
+}
+
+// A run that ends before it is known opens no turn, and an error with the microphones cut is not a failure to
+// sound for.
+func TestARunThatEndsWhileTheWordsEndIsListenedFor(t *testing.T) {
+	r := streamedWake(t, stretch([2]int{400, 1200}), config.ToneNone)
+	before := r.turn
+	r.handle(event{kind: evRunEnd})
+	r.drain()
+	if r.phase != phaseIdle || r.turn != before || r.stops != 0 || r.waitingLook {
+		t.Errorf("phase %s, a turn %v, stops %d, ring %v", r.phase, r.turn != before, r.stops, r.waitingLook)
+	}
+
+	r = streamedWake(t, stretch([2]int{400, 1200}), config.ToneNone)
+	r.mu.Lock()
+	r.busyMic = true
+	r.mu.Unlock()
+	r.handle(event{kind: evError, code: "stt-provider-missing"})
+	if r.phase != phaseIdle || !r.draining || r.waitingLook {
+		t.Errorf("phase %s, still closing %v, ring %v", r.phase, r.draining, r.waitingLook)
 	}
 }

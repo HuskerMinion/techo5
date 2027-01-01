@@ -140,7 +140,7 @@ func ranStraightOn(ctx context.Context, audio []int16, frames <-chan []int16) bo
 		switch {
 		case paused:
 			return false
-		case len(audio) >= by && !open:
+		case len(audio) > by && !open:
 			// Talking, and too late for a pause to begin.
 			slog.Debug("after the wake word: no pause", "quiet", math.Round(quiet), "told", told)
 			return told
@@ -161,7 +161,8 @@ func ranStraightOn(ctx context.Context, audio []int16, frames <-chan []int16) bo
 }
 
 // pauseLevel is how loud a pause in audio can be: a little over the room's own level, taken from its quiet
-// tenth. told is whether that is well under the speaker, without which a pause cannot be told from talking.
+// tenth. told is whether that is well under the speaker, without which a pause cannot be told from talking;
+// nothing at all is microphones that have only just started, not a room.
 func pauseLevel(audio []int16) (quiet float64, told bool) {
 	var levels []float64
 	for at := len(audio) % mic.FrameSamples; at < len(audio); at += mic.FrameSamples {
@@ -172,7 +173,7 @@ func pauseLevel(audio []int16) (quiet float64, told bool) {
 	}
 	slices.Sort(levels)
 	room, most := pauseOverRoom*levels[len(levels)/10], pauseUnderWord*levels[len(levels)-1]
-	return min(room, most), room <= most
+	return min(room, most), room > 0 && room <= most
 }
 
 // pauseAfterWord is whether audio has a pause that began no earlier than from and by the sample by, or, open,

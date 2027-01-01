@@ -1503,6 +1503,12 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	// A turn ended as a mistake is still being closed by Home Assistant (draining): this one waits for
 	// that, as one that interrupts a turn does.
 	if c.phase == phaseIdle && c.draining {
+		if p := c.pending; p != nil && p.ranOn && n.woke && slot == p.slot {
+			// The device's own engine on the same word: the turn waiting has its start already, and
+			// reports no phrase, which Home Assistant would refuse so soon after hearing it.
+			slog.Info("wake word ignored, home assistant has just heard it", "slot", slot+1)
+			return false
+		}
 		slog.Info("waiting for the mistaken turn's run to close", "slot", slot+1)
 		c.pending = &n
 		return false
