@@ -52,9 +52,11 @@ type Interpreter struct {
 	varHandleNames   map[int]string // sgIdx*1000+tensorIdx → shared_name
 	callOnceExecuted bool
 
-	// techo5: the operator being run, and the plans the optimized kernels (fast.go) keep per operator
+	// techo5: the operator being run, the plans fast.go keeps per operator, and subgraph 0's
+	// pre-resolved dispatch table (avoiding map lookups on every inference step).
 	opIdx int
-	plans map[int]any
+	plans [][]any
+	ops   []opFunc
 	// dispatch overrides the op table (tests run the original kernels through it)
 	dispatch map[int]opFunc
 }
@@ -64,11 +66,17 @@ func New(m *model.Model) (*Interpreter, error) {
 	if len(m.Subgraphs) == 0 {
 		return nil, fmt.Errorf("model has no subgraphs")
 	}
+	plans := make([][]any, len(m.Subgraphs))
+	for i, sg := range m.Subgraphs {
+		plans[i] = make([]any, len(sg.Operators))
+	}
 	interp := &Interpreter{
 		model:          m,
 		sgIdx:          0,
 		resources:      make(map[string][]byte),
 		varHandleNames: make(map[int]string),
+		plans:          plans,
+		ops:            resolveOps(m.Subgraphs[0].Operators, opDispatch),
 	}
 	interp.allocateTensors()
 	return interp, nil
@@ -99,18 +107,26 @@ func (interp *Interpreter) SetInput(data []int8) error {
 	return nil
 }
 
+func resolveOps(operators []model.Operator, table map[int]opFunc) []opFunc {
+	ops := make([]opFunc, len(operators))
+	for i, op := range operators {
+		ops[i] = table[op.OpCode]
+	}
+	return ops
+}
+
 // Invoke runs one inference step.
 func (interp *Interpreter) Invoke() error {
 	interp.sgIdx = 0
 	sg := interp.model.Subgraphs[0]
-	dispatch := interp.dispatch
-	if dispatch == nil {
-		dispatch = opDispatch
+	ops := interp.ops
+	if interp.dispatch != nil {
+		ops = resolveOps(sg.Operators, interp.dispatch)
 	}
 	for i, op := range sg.Operators {
 		interp.opIdx = i
-		fn, ok := dispatch[op.OpCode]
-		if !ok {
+		fn := ops[i]
+		if fn == nil {
 			return fmt.Errorf("op[%d]: unsupported %s (%d)",
 				i, model.OpName(op.OpCode), op.OpCode)
 		}
