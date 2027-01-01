@@ -66,4 +66,7 @@ func (irisLED) Bright() (bool, error) {
 
 func platformLight() (LED, error) { return irisLED{}, nil }
 
+// The light is a GPIO: on or off, with no level to choose.
+func platformLightHasLevels() bool { return false }
+
 func seedSoftwareCut(bool) {}
