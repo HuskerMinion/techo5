@@ -434,7 +434,7 @@ func (t *Tuning) FlatAlerts() bool { return t.set.FlatAlerts }
 // MixAfter reports whether the vendor mixes a single driver's channels after the tuning (Set.MixAfter).
 func (t *Tuning) MixAfter() bool { return t.set.MixAfter }
 
-// Name is which set this is: "dot", "show", "crown", "spot", "radar", "donut", "cannoli" or "laser".
+// Name is which set this is: "dot", "show", "crown", "spot", "radar", "donut", "lidar", "cannoli" or "laser".
 func (t *Tuning) Name() string { return t.set.Name }
 
 // Dir is the directory this tuning was loaded from.
