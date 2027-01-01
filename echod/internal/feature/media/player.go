@@ -1792,8 +1792,9 @@ func receiverSkipReaches(name string) bool {
 
 // tellSender passes t on to the sender of the received track named from, after whatever was passed on
 // before it (senderQueue). A pause the sender takes is marked taken then (pauseTook). A pause the
-// sender does not take ends the track here instead, as for a sender no pause reaches (StopOnPause),
-// unless something has played it again meanwhile.
+// sender does not take ends the track here instead, as for a sender no pause reaches (StopOnPause), or
+// leaves it paused here while the sender plays on (WaitUntaken), unless something has played it again
+// meanwhile.
 func (p *Player) tellSender(from string, t Transport) {
 	ctl := receiverControl(from)
 	if ctl == nil {
@@ -1810,7 +1811,7 @@ func (p *Player) tellSender(from string, t Transport) {
 		}
 		slog.Info("the sender of a received track was not reached", "from", from, "transport", t)
 		if t == TransportPause {
-			p.stream.stopPaused(from)
+			p.stream.pauseMissed(from, seq)
 		}
 	})
 }
@@ -1905,7 +1906,18 @@ func (p *Player) ReceiverPaused(name string, paused bool) {
 		return
 	}
 	p.stoppedAt.Add(1)
-	p.stream.Unpause()
+	// One paused only here has a sender that never stopped: going on after a skip is no play asked for here.
+	// A sender that starts to play says so (ReceiverStarts).
+	p.stream.unpauseIf(func(*track, bool) bool { return !p.stream.untaken })
+}
+
+// ReceiverStarts is the sender of the received track named name starting to play: a session beginning, or
+// going on after a pause of its own. A track paused only here, its sender playing on (WaitUntaken), plays
+// again with it.
+func (p *Player) ReceiverStarts(name string) {
+	if p.stream.unpauseIf(func(t *track, _ bool) bool { return t.received && t.item == name && p.stream.untaken }) {
+		p.stoppedAt.Add(1)
+	}
 }
 
 // SenderPaused is whether the received track loaded was paused by its sender, not from here.

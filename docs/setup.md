@@ -707,9 +707,11 @@ HTTP.
   and the song stays on the screen while it is paused, until half an hour after the iPhone lets go of
   the device (it does a few seconds after a pause); a pause or a play on the phone shows on the device
   too, and Stop pauses the phone as well. AirPlay 2 gives the device no way back to the phone: next and
-  previous on the device do nothing, and a pause on the device stops the stream there while the phone
-  keeps playing until it is paused too. The phone's volume still reaches the device. The same goes for
-  Spotify Connect, and for an AirPlay app that gives the device no way back to it. Anyone on the
+  previous on the device do nothing, and a pause on the device pauses only that device. The phone and the
+  other speakers play on, and play on the device joins them again where they are. Pausing and playing on
+  the phone brings it back too. The phone's volume still reaches the device. An AirPlay app that gives the
+  device no way back to it works the same way. With Spotify Connect, a pause on the device stops the
+  stream there while the phone keeps playing until it is paused too. Anyone on the
   same network can play to the device while one is on, as with any AirPlay or Spotify speaker, and
   Spotify Connect keeps the login a phone hands it until it is turned off.
 

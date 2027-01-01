@@ -198,6 +198,47 @@ func (m *Stream) pauseTook(name string, seq uint64, now time.Time) {
 	}
 }
 
+// waitUntaken holds the received tracks that stay paused here when their sender cannot be asked to pause
+// (WaitUntaken).
+var waitUntaken sync.Map
+
+// WaitUntaken has the received track named name stay, paused, when the sender does not take a pause from
+// here, rather than end. The sender plays on, and what it sends goes by unheard, so a play here comes back
+// in where the sender has got to. An AirPlay 2 sender is the one: it gives the device no way back to it, and
+// a speaker in a group of several that ended its track sat silent in the group, with nothing here to play,
+// until it was taken out and added again (techo5-dot#250).
+func WaitUntaken(name string) { waitUntaken.Store(name, true) }
+
+// pauseMissed is the sender of the received track named name not taking the listener's pause seq. The
+// track ends, or with WaitUntaken stays paused here; either way only while it is paused, and for
+// WaitUntaken by that same pause.
+func (m *Stream) pauseMissed(name string, seq uint64) {
+	if _, ok := waitUntaken.Load(name); !ok {
+		m.stopPaused(name)
+		return
+	}
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.track != nil && m.track.received && m.track.item == name && m.paused && !m.bySender && m.pauses == seq {
+		m.untaken = true
+	}
+}
+
+// untakenOn is whether t is the track loaded, paused here with its sender playing on (WaitUntaken).
+func (m *Stream) untakenOn(t *track) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.track == t && m.untaken
+}
+
+// untakenQuiet is how long the sender of such a track may send nothing before the track ends. It has
+// stopped, and what it sends next is a track of its own, which plays: pausing and playing on the phone
+// brings a speaker back. Short, since the phone may play again within moments.
+const untakenQuiet = 2 * time.Second
+
 // receive reads what the remote sends and queues it, until the remote goes quiet or the track is
 // replaced.
 func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toSpeaker) error {
@@ -235,7 +276,11 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 
 		// Armed only around the read, as for a url: waiting for a reply to finish is not the remote
 		// going quiet.
-		_ = src.SetReadDeadline(time.Now().Add(receiveQuiet))
+		quiet := receiveQuiet
+		if m.untakenOn(t) {
+			quiet = untakenQuiet
+		}
+		_ = src.SetReadDeadline(time.Now().Add(quiet))
 		// What emptied the queue while the track was held up (a pause, a reply) was meant to.
 		short.from(m.out.Splices())
 		// Held before the read, after it, or at any time between: a hold that ended while the read
@@ -294,8 +339,8 @@ func (m *Stream) receive(ctx context.Context, t *track, src PCMSource, conv *toS
 		case errors.Is(err, os.ErrDeadlineExceeded):
 			// A sender paused along with the track sends nothing until it plays again (ReceiverControl):
 			// the track waits for it, paused, rather than ending, until its receiver says the sender has
-			// gone (ReceiverGone).
-			if paused, _ := m.pausedOn(t); receiverControl(t.item) != nil && paused {
+			// gone (ReceiverGone). One that was never asked has stopped by itself (untakenQuiet).
+			if paused, _ := m.pausedOn(t); receiverControl(t.item) != nil && paused && !m.untakenOn(t) {
 				continue
 			}
 			slog.Info("received audio went quiet", "item", logged(t.item))

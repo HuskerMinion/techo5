@@ -334,6 +334,7 @@ func readAirPlayMetadata(ctx context.Context, path string) {
 	session := &airplaySession{remote: airplayRemote, starts: airplayStarts,
 		paused: func(paused bool) { media.Get().ReceiverPaused(home.AirPlayName, paused) },
 		gone:   func() { media.Get().ReceiverGone(home.AirPlayName) },
+		begun:  func() { media.Get().ReceiverStarts(home.AirPlayName) },
 		volume: airplayVolume,
 	}
 	followAirPlayMetadata(f, func(title, artist, album string) {
@@ -370,6 +371,7 @@ type airplaySession struct {
 	starts *startCount       // counts the times the sender starts to play, for the audio (pump)
 	paused func(paused bool) // the sender pausing, or playing again, on its own
 	gone   func()            // the sender gone for good: a track still paused here for it ends
+	begun  func()            // the sender starting to play, told along with starts
 	caps   byte              // what the sender last said it is doing: 1 playing, 2 paused, 0 nothing yet
 	next   dacpSender        // what the session being set up has said of its sender so far
 	from   netip.Addr        // where the open session came from (clip), as it was given
@@ -402,7 +404,7 @@ func (s *airplaySession) heard(typ, code string, d []byte) (another bool) {
 		if d[0] == 1 && s.caps == 2 {
 			// Playing again within the session: an iPhone that pauses keeps it a while before it
 			// ends it, and one played again meanwhile says no more than this.
-			s.starts.start()
+			s.begins()
 		}
 		s.caps = d[0]
 		s.paused(d[0] == 2)
@@ -435,12 +437,20 @@ func (s *airplaySession) heard(typ, code string, d []byte) (another bool) {
 			s.from, s.next, s.open = s.next.from, dacpSender{}, true
 		}
 		if code == "pbeg" || s.caps == 2 {
-			s.starts.start()
+			s.begins()
 		}
 		s.caps = 1
 		s.paused(false)
 	}
 	return another
+}
+
+// begins is the sender starting to play: a session beginning, or going on after a pause.
+func (s *airplaySession) begins() {
+	s.starts.start()
+	if s.begun != nil {
+		s.begun()
+	}
 }
 
 // ended is the session ending (pend, or disc from the session's own address), and says whether it is
