@@ -526,6 +526,12 @@ func (c *conversation) watchEvent(e event) bool {
 			return true
 		}
 		w := c.watch
+		if w == nil && c.phase == phaseIdle && c.draining && c.pending != nil && !localErrors[e.code] {
+			// The run a turn is waiting on: told to stop, so whatever it ends with is how it took that, and
+			// the turn still opens.
+			slog.Debug("a stopped run ended", "code", e.code)
+			return true
+		}
 		if w == nil {
 			// The end of a run at the wake word stage that was let go of before it closed: nothing failed,
 			// and a turn opened since must not end for it. A run a turn opens never reaches the wake word
@@ -766,6 +772,13 @@ func (c *conversation) answerHeard(w *watching, continued bool) {
 		// when the device scored it (historyFor, #477, #832).
 		n.at, n.confirmed, n.candidate, n.peak = w.from, true, !w.faint, w.peak
 		n.wordEnded = w.ended
+	} else if continued && prerollSet(w.slot) > 0 {
+		// Microphone pre-roll length: Home Assistant passes on to speech-to-text only what comes after its
+		// engine heard the word, so the start of a request said in one breath with it is in this device's
+		// history alone. The turn opens on a run of its own, which that can be sent to first, as for a wake
+		// the device heard itself.
+		c.closeRun()
+		continued, n.continued, n.afterWatch = false, false, true
 	}
 	if w.weighed {
 		n.clarity = wakeClarity{dB: w.clarity, measured: true}
