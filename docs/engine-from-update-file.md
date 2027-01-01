@@ -85,7 +85,8 @@ ls sys/lib/libpryon.so sys/bin/linker sys/local/models/keyword
 ```
 
 Warnings about permissions or symlinks are fine. The `ls` at the end has to find all three paths. The folder
-is about 100 MB. Once it's copied, `system.img` and the update file can go.
+is a few hundred MB: 342 MB for one `cronos` update (Fire OS NS65751), and it varies with the update and the
+device. Once it's copied, `system.img` and the update file can go.
 
 ## Step 3: Copy the folder to the device
 
