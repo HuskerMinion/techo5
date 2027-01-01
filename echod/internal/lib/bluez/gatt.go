@@ -339,27 +339,61 @@ func (c *Central) Connect(ctx context.Context, address string, random bool) (int
 	c.mu.Unlock()
 	stopAll(stops)
 
+	services, err := c.Services(address)
+	if err := usable(path, services, err); err != nil {
+		c.abandon(address, l)
+		return 0, err
+	}
+
+	// Any characteristic says the link's MTU.
 	mtu := defaultMTU
-	if _, err := c.Services(address); err == nil {
-		// Any characteristic says the link's MTU.
-		var char dbus.ObjectPath
-		c.mu.Lock()
-		for _, a := range l.attrs {
-			if a.ifc == gattCharIfc {
-				char = a.path
-				break
-			}
+	var char dbus.ObjectPath
+	c.mu.Lock()
+	for _, a := range l.attrs {
+		if a.ifc == gattCharIfc {
+			char = a.path
+			break
 		}
-		c.mu.Unlock()
-		if char != "" {
-			if v, err := c.conn.Object(service, char).GetProperty(gattCharIfc + ".MTU"); err == nil {
-				if m, ok := v.Value().(uint16); ok && int(m) > mtu {
-					mtu = int(m)
-				}
+	}
+	c.mu.Unlock()
+	if char != "" {
+		if v, err := c.conn.Object(service, char).GetProperty(gattCharIfc + ".MTU"); err == nil {
+			if m, ok := v.Value().(uint16); ok && int(m) > mtu {
+				mtu = int(m)
 			}
 		}
 	}
 	return mtu, nil
+}
+
+// usable is why a connected device's services cannot be used, or nil. bluetoothd says they are resolved also
+// when it dropped every one of them (bluez issue 3127). A link with none is no use to whoever asked for it, and
+// reported as a good one it keeps Home Assistant from trying another proxy. The services bluetoothd keeps to
+// itself, such as the battery's, are not in the list: a device with only those could not be read before either.
+func usable(path dbus.ObjectPath, services []Service, err error) error {
+	if err != nil {
+		return fmt.Errorf("bluez: reading the services of %s: %w", path, err)
+	}
+	if len(services) == 0 {
+		return fmt.Errorf("bluez: %s: connected, but no services were found", path)
+	}
+	return nil
+}
+
+// abandon ends a link Connect made and does not hand on.
+func (c *Central) abandon(address string, l *link) {
+	c.mu.Lock()
+	l.closing = true
+	if c.links[address] != l {
+		c.mu.Unlock()
+		return // gone by itself, or the device is a newer link's now
+	}
+	stops := c.drop(address, l)
+	c.mu.Unlock()
+	stopAll(stops)
+	ctx, cancel := context.WithTimeout(context.Background(), dbusCallTimeout)
+	defer cancel()
+	_ = c.conn.Object(service, l.path).CallWithContext(ctx, deviceIfc+".Disconnect", 0).Err
 }
 
 // resolved waits for a connected device's services to be discovered.
