@@ -1,8 +1,6 @@
 package media
 
 import (
-	"bytes"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -20,10 +18,7 @@ func TestLoggedKeepsAPhonesNameOut(t *testing.T) {
 		}
 	}
 
-	var buf bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	defer slog.SetDefault(old)
+	buf := captureLog(t)
 	r := &ranShort{item: BluetoothPrefix + "Sam's iPhone"}
 	r.look(1, false, time.Unix(1_000_000, 0))
 	r.look(2, false, time.Unix(1_000_001, 0))
@@ -69,10 +64,7 @@ func TestAHoldWithinAReadIsSeen(t *testing.T) {
 
 // The line for a gap says the longest wait for audio since the line before, and none from a hold.
 func TestRanShortSaysTheLongestWait(t *testing.T) {
-	var buf bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	defer slog.SetDefault(old)
+	buf := captureLog(t)
 	at := time.Unix(1_000_000, 0)
 	r := &ranShort{item: "AirPlay"}
 	r.waited(640, 3*time.Second)
@@ -100,10 +92,7 @@ func TestRanShortSaysTheLongestWait(t *testing.T) {
 // The line also says the longest this side took between two reads and the most sound queued, since the
 // line before; a hold, during which nothing is read, counts in neither.
 func TestRanShortSaysTheBusiestAndTheQueue(t *testing.T) {
-	var buf bytes.Buffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	defer slog.SetDefault(old)
+	buf := captureLog(t)
 	at := time.Unix(1_000_000, 0)
 	r := &ranShort{item: "AirPlay"}
 	r.asks(at) // the first read: nothing came before it

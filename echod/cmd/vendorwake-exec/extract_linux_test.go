@@ -382,7 +382,7 @@ func TestExtractKeepalivePreventsSlowOpenSystemTimeout(t *testing.T) {
 	img := buildSyntheticFireOSTar(t, "biscuit")
 	slowSrc := &slowFirstReadAt{
 		r:     bytes.NewReader(img),
-		delay: 240 * time.Millisecond, // > 2x the 100ms ReceiveAndStage idle timeout
+		delay: 600 * time.Millisecond, // > 2x the 250ms ReceiveAndStage idle timeout
 	}
 
 	parentRange, childRange := net.Pipe()
@@ -395,8 +395,11 @@ func TestExtractKeepalivePreventsSlowOpenSystemTimeout(t *testing.T) {
 		srvErrCh <- extractproto.ServeRanges(context.Background(), parentRange, slowSrc, int64(len(img)), nil)
 	}()
 
-	childErrCh := make(chan error, 1)
+	childErrCh, childDone := make(chan error, 1), make(chan struct{})
+	// It reads extractKeepaliveInterval, which is put back once the test is over, failed or not.
+	t.Cleanup(func() { <-childDone })
 	go func() {
+		defer close(childDone)
 		defer outW.Close()
 		defer childRange.Close()
 		childErrCh <- runExtractConfined(childRange, outW, extractproto.Init{
@@ -407,7 +410,7 @@ func TestExtractKeepalivePreventsSlowOpenSystemTimeout(t *testing.T) {
 	}()
 
 	stageDir := filepath.Join(t.TempDir(), "stage")
-	res, err := extractproto.ReceiveAndStageWithTimeouts(outR, stageDir, nil, 100*time.Millisecond, 500*time.Millisecond)
+	res, err := extractproto.ReceiveAndStageWithTimeouts(outR, stageDir, nil, 250*time.Millisecond, 1500*time.Millisecond)
 	if err != nil {
 		t.Fatalf("ReceiveAndStageWithTimeouts failed despite child keepalives: %v", err)
 	}
