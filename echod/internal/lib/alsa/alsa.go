@@ -135,7 +135,7 @@ func (p *hwParams) interval(param int) uint32 {
 // as int64 lays the pointer out four bytes late on a 32-bit kernel, which reads as EFAULT.
 type xferi struct {
 	result int
-	buf    uintptr
+	buf    unsafe.Pointer
 	frames uintptr
 }
 
@@ -270,7 +270,7 @@ func (c *Capture) Read(buf []byte) (int, error) {
 		return 0, fmt.Errorf("buffer smaller than one frame (%d bytes)", c.frameBytes)
 	}
 	x := xferi{
-		buf:    uintptr(unsafe.Pointer(&buf[0])),
+		buf:    unsafe.Pointer(&buf[0]),
 		frames: uintptr(frames),
 	}
 	if err := ioctl(c.f.Fd(), ioctlReadi, unsafe.Pointer(&x)); err != nil {
@@ -280,6 +280,9 @@ func (c *Capture) Read(buf []byte) (int, error) {
 				func() error { return ioctlArgless(c.f.Fd(), ioctlStart) })
 		}
 		return 0, err
+	}
+	if x.result < 0 {
+		return 0, syscall.Errno(-x.result)
 	}
 	return int(x.result) * c.frameBytes, nil
 }

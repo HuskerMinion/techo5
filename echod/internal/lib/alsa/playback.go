@@ -167,11 +167,11 @@ func (p *Playback) Write(buf []byte) (int, error) {
 		return 0, fmt.Errorf("buffer smaller than one frame (%d bytes)", p.frameBytes)
 	}
 	x := xferi{
-		buf:    uintptr(unsafe.Pointer(&buf[0])),
+		buf:    unsafe.Pointer(&buf[0]),
 		frames: uintptr(frames),
 	}
 	if os.Getenv("ALSA_TRACE") != "" {
-		fmt.Fprintf(os.Stderr, "alsa: writei fd=%d buf=%#x frames=%d frameBytes=%d\n", p.f.Fd(), x.buf, x.frames, p.frameBytes)
+		fmt.Fprintf(os.Stderr, "alsa: writei fd=%d buf=%p frames=%d frameBytes=%d\n", p.f.Fd(), x.buf, x.frames, p.frameBytes)
 	}
 	if err := ioctl(p.f.Fd(), ioctlWritei, unsafe.Pointer(&x)); err != nil {
 		if err == syscall.EPIPE {
@@ -180,6 +180,9 @@ func (p *Playback) Write(buf []byte) (int, error) {
 			return 0, ErrUnderrun
 		}
 		return 0, err
+	}
+	if x.result < 0 {
+		return 0, syscall.Errno(-x.result)
 	}
 
 	if !p.started && !p.full {
