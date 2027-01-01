@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
 )
 
 // The night's two settings in Home Assistant, beside Screen and Auto brightness: its hours, and what
@@ -95,9 +97,14 @@ func nightHoursSelect(d *Display) *esphome.Select {
 // nightNow is whether it is night: the hours, unless Home Assistant has the night (Night hours set to
 // Controlled by Home Assistant), and the Night mode switch over either. With hours set, the switch
 // holds until they next start or end the night, and no longer than a day; left to Home Assistant, it
-// holds until it is turned again.
+// holds until it is turned again. With Home Assistant gone for a while (haGoneFor) nobody turns it, and the
+// hours set before stand in until it is back; with none ever set the switch goes on holding (#1486).
 func nightNow(now time.Time) bool {
 	sc := config.Get().Screen
+	_, _, set := nightWindow(sc.Night) // not nightHoursSet: a Spot's default hours are nobody's choice
+	if haGone() && sc.NightByHA && set {
+		return config.InNights(nightHoursSet(), sc.NightWeekend, now)
+	}
 	hours := !sc.NightByHA && config.InNights(nightHoursSet(), sc.NightWeekend, now)
 	if sc.NightOverride != "on" && sc.NightOverride != "off" {
 		return hours
@@ -109,6 +116,34 @@ func nightNow(now time.Time) bool {
 		}
 	}
 	return sc.NightOverride == "on"
+}
+
+// haGoneFor is how long Home Assistant has to have been away for the night hours to stand in for it: longer
+// than it takes to restart or update.
+const haGoneFor = 5 * time.Minute
+
+// haSeen is when Home Assistant was last connected, as haGone saw it, or when that was first asked.
+var haSeen struct {
+	sync.Mutex
+	at time.Time
+}
+
+// haHere and haClock are the connection and the time haGone goes by; tests replace them.
+var (
+	haHere  = firstrun.HomeConnected
+	haClock = time.Now
+)
+
+// haGone is whether Home Assistant has been away for haGoneFor. It is asked at every frame, which is what
+// keeps haSeen; it goes by its own clock, as the wall's can be set meanwhile.
+func haGone() bool {
+	haSeen.Lock()
+	defer haSeen.Unlock()
+	now := haClock()
+	if haHere() || haSeen.at.IsZero() {
+		haSeen.at = now
+	}
+	return now.Sub(haSeen.at) >= haGoneFor
 }
 
 // nextNightChange is the first time after at that the hours, the weekend's among them, start or end the

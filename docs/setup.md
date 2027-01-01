@@ -1125,7 +1125,8 @@ other Shows don't have the switches.
 - **Night warmth** (Show, a switch in Home Assistant, off at first): a warmer, lamp-like white on the
   screen through the night hours. Not on the Spot or the Panel app.
 - **Night mode** switch in Home Assistant: start or end the night now, from a bedtime automation for
-  example. Set Night hours to **Controlled by Home Assistant** to leave the night to the switch alone.
+  example. Set Night hours to **Controlled by Home Assistant** to leave the night to the switch alone. After five
+  minutes without Home Assistant, the hours you set before take over until it is back.
   See [Turning the night on from an automation](actions.md#turning-the-night-on-from-an-automation).
 - **Wi-Fi quiet hours** (a switch in Home Assistant, off at first), with **Wi-Fi quiet hours start**
   and **Wi-Fi quiet hours end** (01:00 to 07:00 until set): for a home that turns its access point

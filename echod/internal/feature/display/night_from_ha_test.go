@@ -10,6 +10,10 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
+// Home Assistant is here in every test but the one it goes away in: the package's tests take longer than
+// haGoneFor.
+func init() { haHere = func() bool { return true } }
+
 // nightWithHA is a screen whose night is Home Assistant's, with hours still set from before and Night mode
 // turned on or off a moment ago.
 func nightWithHA(t *testing.T, on bool) *Display {
@@ -101,5 +105,43 @@ func TestChoosingHoursKeepsTheSwitchOverHours(t *testing.T) {
 	d.choose("night", 2)
 	if sc := config.Get().Screen; sc.NightOverride != "on" || sc.NightOverrideAt != at {
 		t.Errorf("the switch became %q at %d", sc.NightOverride, sc.NightOverrideAt)
+	}
+}
+
+// With Home Assistant gone for a while the hours set before stand in for its night, whichever way the switch
+// was left, and its choice is back as soon as it is. A restart of it changes nothing, nor does it where no
+// hours were ever set (#1486).
+func TestTheHoursStandInForHomeAssistantsNightWhileItIsGone(t *testing.T) {
+	wasHere, wasClock := haHere, haClock
+	forget := func() { haSeen.Lock(); haSeen.at = time.Time{}; haSeen.Unlock() }
+	forget()
+	t.Cleanup(func() { haHere, haClock = wasHere, wasClock; forget() })
+	at, here := time.Now(), true
+	haClock, haHere = func() time.Time { return at }, func() bool { return here }
+	midnight, noon := time.Date(2027, 1, 5, 0, 30, 0, 0, time.Local), time.Date(2027, 1, 5, 12, 0, 0, 0, time.Local)
+	for _, on := range []bool{true, false} {
+		at, here = at.Add(time.Hour), true
+		nightWithHA(t, on)
+		check := func(when string, night, day bool) {
+			t.Helper()
+			if a, b := nightNow(midnight), nightNow(noon); a != night || b != day {
+				t.Errorf("switch %v, %s: night at midnight %v, at noon %v, want %v and %v", on, when, a, b, night, day)
+			}
+		}
+		check("connected", on, on)
+		here, at = false, at.Add(haGoneFor-time.Second)
+		check("a restart", on, on)
+		at = at.Add(time.Second)
+		check("gone", true, false)
+		if err := config.Set().Screen().Night(""); err != nil {
+			t.Fatal(err)
+		}
+		check("gone, no hours set", on, on)
+		if err := config.Set().Screen().Night("22-6"); err != nil {
+			t.Fatal(err)
+		}
+		check("gone still", true, false)
+		here = true
+		check("back", on, on)
 	}
 }

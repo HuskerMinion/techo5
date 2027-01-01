@@ -2823,7 +2823,8 @@ A Show or a Spot also has a **Night mode** switch, on while it is night. Turn it
 a "house to sleep" scene for example, to start or end the night now. With night hours set, the switch
 holds until the hours next start or end the night, then the hours take over again. To leave the night
 to Home Assistant entirely, set **Night hours** to **Controlled by Home Assistant**: the hours are then
-ignored and it is night only while the switch is on.
+ignored and it is night only while the switch is on. If the device has been without Home Assistant for five
+minutes, it goes by the hours you set before, if there are any, until Home Assistant is back.
 
 ```yaml
 action: switch.turn_on
