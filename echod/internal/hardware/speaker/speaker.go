@@ -107,6 +107,8 @@ type Player struct {
 
 	// noPlayback is set when the kernel has no playback device at all (ErrNoPlayback): Run then idles.
 	noPlayback bool
+	// cardless is set while there is no card to play to (Start): Run then plays without it (withoutCard).
+	cardless bool
 
 	// Jack changed: a headphone was physically plugged in or pulled out.
 	OnJack hook.Hook[Output]
@@ -693,18 +695,69 @@ func (p *Player) Name() string { return "speaker" }
 // open takes the playback stream and the mixer. Mixer writes happen in Run: the first one enumerates
 // the card, which takes over a second.
 func (p *Player) open() error {
-	f := formatFor(p.Output())
-	pb, m, hold, mainline, err := openDevice(f)
+	c, err := p.openCard()
 	if err != nil {
 		return err
 	}
-
-	p.devMu.Lock()
-	p.pb, p.mixer, p.hold, p.pbFormat = pb, m, hold, f
-	p.stormReset = stormReset(hold != nil)
-	p.mainline = mainline
-	p.devMu.Unlock()
+	p.useCard(c)
 	return nil
+}
+
+// heldCard is a card that has been opened: the stream, its format, the mixer and the DRAM hold.
+type heldCard struct {
+	pb       playback
+	mixer    *alsa.Mixer
+	hold     *os.File
+	mainline bool
+	format   cardFormat
+}
+
+// close lets go of a card nobody took.
+func (c heldCard) close() {
+	if c.pb != nil {
+		_ = c.pb.Close()
+	}
+	if c.mixer != nil {
+		_ = c.mixer.Close()
+	}
+	if c.hold != nil {
+		_ = c.hold.Close()
+	}
+}
+
+// openCard opens the card for the output as it is now, without making it the player's.
+func (p *Player) openCard() (heldCard, error) {
+	f := formatFor(p.Output())
+	pb, m, hold, mainline, err := openDevice(f)
+	if err != nil {
+		return heldCard{}, err
+	}
+	return heldCard{pb: pb, mixer: m, hold: hold, mainline: mainline, format: f}, nil
+}
+
+// useCard makes c the card the player plays to.
+func (p *Player) useCard(c heldCard) {
+	p.devMu.Lock()
+	defer p.devMu.Unlock()
+	p.pb, p.mixer, p.hold, p.pbFormat = c.pb, c.mixer, c.hold, c.format
+	p.stormReset = stormReset(c.hold != nil)
+	p.mainline = c.mainline
+	p.cardless = false
+}
+
+// onMainline is whether the card is the 2nd gen Show 5's mainline one (openDevice).
+func (p *Player) onMainline() bool {
+	p.devMu.Lock()
+	defer p.devMu.Unlock()
+	return p.mainline
+}
+
+// accepts is whether what is queued will be played: the card is held, or there is none and a sink
+// (Bluetooth) takes the sound instead.
+func (p *Player) accepts() bool {
+	p.devMu.Lock()
+	defer p.devMu.Unlock()
+	return p.pb != nil || p.cardless && p.sink.Load() != nil
 }
 
 // device is the hardware, or nils when it is not held.
@@ -965,14 +1018,15 @@ func (p *Player) Reopen() {
 		return
 	}
 	p.apply(initSequence)
-	if !p.mainline && boardAmpQuiet != nil {
+	mainline := p.onMainline()
+	if !mainline && boardAmpQuiet != nil {
 		if mixer := heldAmpMixer(p); mixer != nil {
 			if err := boardAmpQuiet(mixer); err != nil {
 				slog.Error("speaker: putting the amplifier in safe mode failed", "err", err)
 			}
 		}
 	}
-	if !p.mainline && boardAmpSetup != nil {
+	if !mainline && boardAmpSetup != nil {
 		if mixer := heldAmpMixer(p); mixer != nil {
 			if err := boardAmpSetup(mixer); err != nil {
 				slog.Error("speaker: amplifier setup failed; leaving safe mode on", "err", err)
@@ -1121,11 +1175,16 @@ var cardPlaying func(ctx context.Context)
 // Run feeds the stream until ctx is canceled, writing silence when nothing is queued.
 func (p *Player) Run(ctx context.Context) error {
 	p.devMu.Lock()
-	none := p.noPlayback
+	cardless, none := p.cardless, p.noPlayback
 	p.devMu.Unlock()
-	if none {
-		<-ctx.Done()
-		return nil
+	if cardless || none {
+		open := p.openCard
+		if none {
+			open = nil
+		}
+		if !p.withoutCard(ctx, open) {
+			return nil
+		}
 	}
 	pb, _ := p.device()
 	if pb == nil {
@@ -2004,11 +2063,11 @@ func (p *Player) render() []int16 {
 
 // Play queues interleaved stereo samples.
 //
-// Audio offered while the device is not held is dropped rather than queued. Nothing is draining the
+// Audio offered while nothing will play it (accepts) is dropped rather than queued. Nothing is draining the
 // queue then, so it would grow for as long as the speaker stayed away — and a device that cannot play
 // should say so in the log rather than in memory.
 func (p *Player) Play(samples []int16) {
-	if pb, _ := p.device(); pb == nil {
+	if !p.accepts() {
 		if n := p.deaf.Add(1); n == 1 || n%100 == 0 {
 			slog.Warn("audio dropped, no playback device", "times", n)
 		}
@@ -2257,7 +2316,7 @@ func (p *Player) Chime(level float64, notes ...Note) {
 // Overlay mixes samples into what is already queued, extending the queue if they outlast it. Sums are
 // clamped: two things at once are louder than either, and wrapping would turn that into a crack.
 func (p *Player) Overlay(samples []int16) {
-	if pb, _ := p.device(); pb == nil {
+	if !p.accepts() {
 		p.Play(samples)
 		return
 	}
@@ -2598,7 +2657,7 @@ func (p *Player) gainFor(step int) float32 {
 // Bell mixes a ring's chime into the bell's own queue, to go out at step rather than at the media
 // volume. Dropped with no device, as Play drops.
 func (p *Player) Bell(step int, level float64, notes ...Note) {
-	if pb, _ := p.device(); pb == nil {
+	if !p.accepts() {
 		return
 	}
 	var out []int16
@@ -2653,6 +2712,7 @@ func (p *Player) Close() error {
 	p.devMu.Lock()
 	pb, mixer, hold := p.pb, p.mixer, p.hold
 	p.pb, p.mixer, p.hold = nil, nil, nil
+	p.cardless = false
 	p.devMu.Unlock()
 	p.ring.Store(nil) // the next device says afresh
 
@@ -2685,7 +2745,7 @@ func (p *Player) Bed() *Bed { return &Bed{p: p} }
 // Play queues interleaved stereo samples, dropped as Player.Play drops them with no device.
 func (b *Bed) Play(samples []int16) {
 	p := b.p
-	if pb, _ := p.device(); pb == nil {
+	if !p.accepts() {
 		if n := p.deaf.Add(1); n == 1 || n%100 == 0 {
 			slog.Warn("audio dropped, no playback device", "times", n)
 		}
@@ -2733,7 +2793,7 @@ func (b *Bed) Drain() {
 // Underlay queues interleaved stereo for the underlay lane (under), dropped as Player.Play drops audio
 // with no device.
 func (p *Player) Underlay(samples []int16) {
-	if pb, _ := p.device(); pb == nil {
+	if !p.accepts() {
 		if n := p.deaf.Add(1); n == 1 || n%100 == 0 {
 			slog.Warn("audio dropped, no playback device", "times", n)
 		}
