@@ -61,7 +61,7 @@ customElements.define("search-card", class extends HTMLElement {
 		t.Skipf("the browser did not start: %v", err)
 	}
 	defer b.close()
-	tab, closeTab, err := b.open(ctx, "/lovelace/0", 480, 320, map[string]bool{"lovelace": true}, false)
+	tab, closeTab, err := b.open(ctx, "/lovelace/0", 480, 320, "", map[string]bool{"lovelace": true}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

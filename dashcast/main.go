@@ -23,6 +23,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -36,6 +37,7 @@ func main() {
 		key:    strings.TrimSpace(os.Getenv("DASHCAST_KEY")),
 		listen: os.Getenv("LISTEN"),
 		chrome: os.Getenv("CHROME"),
+		zoom:   validateZoom(strings.TrimSpace(os.Getenv("DASHCAST_ZOOM"))),
 	}
 	if cfg.listen == "" {
 		cfg.listen = ":9555"
@@ -100,11 +102,32 @@ func main() {
 	}
 }
 
+func validateZoom(input string) string {
+	if len(input) < 1 {
+		return ""
+	}
+	unsuffixed, hadPercent := strings.CutSuffix(input, "%")
+	zoom, err := strconv.ParseFloat(unsuffixed, 64)
+	if err != nil {
+		slog.Warn("DASHCAST_ZOOM does not look valid (e.g. 1.3 or 130%); ignoring it", "input", input)
+		return ""
+	}
+	if hadPercent {
+		zoom /= 100
+	}
+	if zoom < 0.1 || zoom > 10 {
+		slog.Warn("DASHCAST_ZOOM is outside of range 10% to 1000%; ignoring it", "input", input)
+		return ""
+	}
+	// Valid, now pass the exact input into CSS to avoid introducing rounding errors
+	return input
+}
+
 // minKey is the shortest DASHCAST_KEY accepted.
 const minKey = 16
 
 type config struct {
-	ha, token, key, listen, chrome string
+	ha, token, key, listen, chrome, zoom string
 
 	// pages is the web pages a device may be shown besides the dashboards (pages.go).
 	pages []webPage

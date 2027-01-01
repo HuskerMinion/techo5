@@ -46,7 +46,7 @@ func TestAParkedTabShowsAgain(t *testing.T) {
 	defer b.close()
 
 	open := func(key string) *warmTab {
-		tab, closeTab, err := b.open(ctx, "/lovelace/0", 480, 240, map[string]bool{"lovelace": true}, false)
+		tab, closeTab, err := b.open(ctx, "/lovelace/0", 480, 240, "", map[string]bool{"lovelace": true}, false)
 		if err != nil {
 			t.Fatal(err)
 		}

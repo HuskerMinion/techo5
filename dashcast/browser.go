@@ -112,6 +112,21 @@ func initScript(origin, tokens, allowed []byte, kiosk bool) string {
 })();`, origin, tokens, allowed, extra)
 }
 
+func zoomScript(zoom string) string {
+	if len(zoom) < 1 {
+		return ""
+	}
+	return fmt.Sprintf(`(() => {
+  if (window.top !== window) return;
+  const apply = () => {
+    if (!document.documentElement) return;
+    document.documentElement.style.zoom = "%s";
+  };
+  apply();
+  document.addEventListener("DOMContentLoaded", apply, { once: true });
+})();`, zoom)
+}
+
 // kioskScript hides Home Assistant's top bar, for a screen too small to give it the room (techo5#27).
 // There are two of them, each inside its component's own shadow root where a page-wide style cannot
 // reach: a dashboard's (hui-root, which the Energy page uses too) and the other pages' (History,
@@ -179,7 +194,7 @@ func chromePath(named string) string {
 
 // open is a new tab showing path at w by h, signed in to Home Assistant, in the dark theme a screen
 // in a room wants. The tab closes with ctx.
-func (b *browser) open(ctx context.Context, path string, w, h int, allowed map[string]bool, kiosk bool) (context.Context, func(), error) {
+func (b *browser) open(ctx context.Context, path string, w, h int, zoom string, allowed map[string]bool, kiosk bool) (context.Context, func(), error) {
 	// No options: a tab of a browser already running takes none of the browser's, and chromedp
 	// panics if it is given one (WithErrorf is one) - which it did on every device's first
 	// connection (techo5#26). The browser has its quiet logger from newBrowser.
@@ -209,6 +224,11 @@ func (b *browser) open(ctx context.Context, path string, w, h int, allowed map[s
 		chromedp.ActionFunc(func(ctx context.Context) error {
 			if _, err := page.AddScriptToEvaluateOnNewDocument(script).Do(ctx); err != nil {
 				return err
+			}
+			if z := zoomScript(zoom); z != "" {
+				if _, err := page.AddScriptToEvaluateOnNewDocument(z).Do(ctx); err != nil {
+					return err
+				}
 			}
 			return watchFields(ctx) // a field tapped brings up the device's keyboard (field.go)
 		}),
