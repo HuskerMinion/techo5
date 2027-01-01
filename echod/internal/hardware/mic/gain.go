@@ -38,6 +38,8 @@ func inputControls(adc string) map[string]uint32 {
 
 // routeInputsHook lets a board whose converter controls are not the Dot 2's ADC_A..D shape do its
 // own routing when the capture opens.
+//
+//lint:ignore U1000 used where the capture is ALSA's (capture_alsa.go), not in the Panel app
 var routeInputsHook func()
 
 // Rewire gives the capture device back, which the supervised service reopens a moment later: open()
