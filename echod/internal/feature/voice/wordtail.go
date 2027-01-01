@@ -17,12 +17,13 @@ import (
 // right at: only a little is, and nothing with a hiss in it, as the "s" before the stop in "stop" is.
 const (
 	// tailPause is how long after the word's reported end a pause can begin and have only the rest of the
-	// word before it: under the shortest request there is, "stop" or "no".
-	tailPause = 200 * time.Millisecond
+	// word before it: under the shortest request there is, "no" or "up". The end is 58 ms early as a rule; a
+	// word it is further off for keeps the rest, which is heard as an "uh" and costs no request its words.
+	tailPause = 120 * time.Millisecond
 
 	// tailDip is the same for a dip with no pause to it, as between two words said in one breath: under what
-	// a word takes to come to a stop of its own, as "open" does.
-	tailDip = 100 * time.Millisecond
+	// a word takes to come to a stop of its own, as "it's", "what's" and "stop" do.
+	tailDip = 60 * time.Millisecond
 
 	// hiss is how large the steps of a sound are for its loudness (edges over level), from where it is no
 	// vowel. The end of "Alexa" measured 0.2 to 0.35 on a Dot 5, the start of "so" 1.
@@ -77,13 +78,16 @@ func tailGap(audio []int16, end int) (at int, known bool) {
 			return i, true
 		}
 		if level(b) < quiet {
-			if run += block; run >= samplesIn(pauseFor) {
+			if run += block; i+block-run-end > samplesIn(tailPause) {
+				return end, true
+			}
+			if run >= samplesIn(pauseFor) {
 				return i + block - run, true
 			}
 			continue
 		}
 		run = 0
-		if i-end >= samplesIn(tailPause) || edges(b) > hiss*level(b) {
+		if i+block-end > samplesIn(tailPause) || edges(b) > hiss*level(b) {
 			return end, true
 		}
 	}

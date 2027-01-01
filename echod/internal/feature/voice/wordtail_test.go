@@ -34,13 +34,16 @@ func TestWhereTheWordsTailEnds(t *testing.T) {
 		want  int // milliseconds after the reported end
 	}{
 		{"a tail and a pause", [][]int16{vowel(60, 200), quietRoom(600)}, 60},
-		{"a long tail and a pause", [][]int16{vowel(180, 200), quietRoom(600)}, 180},
+		{"a long tail and a pause", [][]int16{vowel(120, 200), quietRoom(600)}, 120},
 		{"a tail, then a dip in one breath", [][]int16{vowel(60, 200), quietRoom(20), vowel(600, 300)}, 60},
 		{"no tail, a pause", [][]int16{quietRoom(600)}, 0},
 		{"no tail, straight on", [][]int16{vowel(600, 300)}, 0},
 		{"stop, straight on", [][]int16{hissing(80, 150), quietRoom(60), vowel(200, 300), quietRoom(600)}, 0},
 		{"so", [][]int16{hissing(100, 150), vowel(200, 300), quietRoom(600)}, 0},
 		{"no", [][]int16{vowel(240, 300), quietRoom(600)}, 0},
+		{"a brisk no", [][]int16{vowel(140, 300), quietRoom(600)}, 0},
+		{"it's", [][]int16{vowel(80, 300), quietRoom(40), hissing(100, 150), vowel(200, 300)}, 0},
+		{"stop over a rumble", [][]int16{asMeasured([]int{300, 300, 300, 300}, []int{150, 150, 150, 150}), quietRoom(60), vowel(200, 300), quietRoom(600)}, 0},
 		{"open", [][]int16{vowel(140, 300), quietRoom(60), vowel(400, 300)}, 0},
 		{"a tail too long to tell from a word", [][]int16{vowel(280, 200), quietRoom(600)}, 0},
 		{"a room as loud as the speaker", [][]int16{vowel(600, 200)}, 0},
@@ -59,7 +62,7 @@ func TestWhereTheWordsTailEnds(t *testing.T) {
 		if !slices.Equal(got, slices.Concat(heard, after)[:len(got)]) {
 			t.Errorf("%s: what was heard is not handed back whole", l.name)
 		}
-		if most := 360 * time.Millisecond; len(got)-len(heard) > samplesIn(most) {
+		if most := 280 * time.Millisecond; len(got)-len(heard) > samplesIn(most) {
 			t.Errorf("%s: held back for %d ms", l.name, (len(got)-len(heard))*1000/mic.Rate)
 		}
 	}

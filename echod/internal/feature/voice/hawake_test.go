@@ -686,3 +686,28 @@ func TestTheEndOfARunFromBeforeTheConnectionDoesNotEndATurn(t *testing.T) {
 		t.Errorf("a run that never started: phase %s, open %v", w.phase, w.runOpen)
 	}
 }
+
+// A turn given up before its run started leaves nothing behind it: its own end closes its run, and the wait
+// for its start, over later, closes no run asked for since.
+func TestATurnGivenUpBeforeItsRunStartedLeavesNothing(t *testing.T) {
+	w := newWatcher(t, config.OnHA{})
+	w.ha.start = func(string) error { return nil }
+	w.leftRun.Store(true)
+	w.handle(event{kind: evStart, slot: 0, woke: true, at: w.at})
+	w.handle(event{kind: evCancel})
+	w.handle(event{kind: evRunEnd})
+	if w.runOpen {
+		t.Error("the end of a turn given up did not close its run")
+	}
+
+	w.leftRun.Store(true)
+	w.handle(event{kind: evStart, slot: 0, woke: true, at: w.at})
+	w.handle(event{kind: evRunEnd}) // the old run's
+	id := w.turn.ID()
+	w.handle(event{kind: evCancel})
+	w.runOpen = true // the next one's
+	w.handle(event{kind: evNeverRan, text: id})
+	if !w.runOpen {
+		t.Error("a turn long over closed the next one's run")
+	}
+}

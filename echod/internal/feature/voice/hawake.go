@@ -535,8 +535,9 @@ func (c *conversation) watchEvent(e event) bool {
 	case evNeverRan:
 		if c.endless != "" && c.endless == e.text {
 			c.endless = ""
-			c.runOpen = false
+			// Of this turn alone: a run asked for since is its own to close.
 			if c.phase != phaseIdle && c.turn.ID() == e.text {
+				c.runOpen = false
 				c.turnEvent(event{kind: evRunEnd})
 			}
 		}
@@ -675,6 +676,8 @@ func (c *conversation) leftRunEnds() bool {
 		return false
 	case w == nil && c.phase != phaseIdle && !c.onHA():
 		return false
+	case w == nil && c.phase == phaseIdle && !c.draining:
+		return false // the run of a turn given up before it started: nothing else would close it
 	}
 	c.leftRun.Store(false)
 	slog.Info("home assistant closed a voice run from before this connection", "phase", c.phase)

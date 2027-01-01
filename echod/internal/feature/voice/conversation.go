@@ -2232,7 +2232,7 @@ func (c *conversation) idle(why string, how activity.Ending) {
 	c.disarm()
 	c.closing, c.closingExact = false, false
 	// What comes now is past any turn: nothing is waiting on its own run's start.
-	c.lateRun = false
+	c.lateRun, c.endless = false, ""
 
 	if was != phaseIdle {
 		if rt, ok := c.be.(*rtBackend); ok {
@@ -2929,6 +2929,10 @@ func (c *conversation) stream(ctx context.Context, be backend, slot int, followU
 		frames, pre, unlisten = c.listenHistory("turn", max(history, wordEnd+roomBefore))
 		from, end := max(len(pre)-samplesIn(history), 0), max(len(pre)-samplesIn(wordEnd), 0)
 		heard, gap := afterTail(ctx, pre, end, frames)
+		if ctx.Err() != nil {
+			unlisten()
+			return
+		}
 		if gap > end {
 			slog.Info("turn: the end of the wake word is left out", "ms", (gap-end)*1000/mic.Rate)
 			from = gap
