@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -236,8 +237,17 @@ func TestAnMP3AnnouncementIsStillReadWhole(t *testing.T) {
 	}
 	tail := rate * Tail / 1000
 	got, plays := out.all()
-	if len(got) != len(whole)+tail || plays != 2 {
+	lead := len(whole) + tail - len(got) // the quiet before its first sound, which is not played
+	if lead < 0 || lead > samplesAt(SpeechLead, rate) || plays != 2 {
 		t.Fatalf("played %d samples in %d pieces, want %d in two (the clip, then the tail)", len(got), plays, len(whole)+tail)
+	}
+	if !slices.Equal(got[:len(got)-tail], whole[lead:]) {
+		t.Fatal("the clip did not play as it was decoded")
+	}
+	for _, v := range whole[:lead] {
+		if v > speechQuiet || v < -speechQuiet {
+			t.Fatalf("%d was taken off the start as quiet", v)
+		}
 	}
 	if out.rates[0] != rate || out.rates[1] != rate {
 		t.Fatalf("played at %v, want both at the clip's %d Hz", out.rates, rate)
@@ -367,5 +377,58 @@ func TestTheRunningGainLiftsSpeechWithoutClipping(t *testing.T) {
 func TestSpeechTailStaysShort(t *testing.T) {
 	if Tail < 20 || Tail > 100 {
 		t.Fatalf("media.Tail = %d ms, want between 20 and 100 ms", Tail)
+	}
+}
+
+// The near-silence an engine puts before the first word is not waited through: up to SpeechLead of it goes,
+// but for a little before the first sound, at either rate and however it is cut into pieces.
+func TestTheQuietBeforeTheFirstWordIsTaken(t *testing.T) {
+	for _, tc := range []struct{ quiet, rate, piece, want int }{
+		{140, speaker.VoiceRate, 1024, 20}, // milliseconds of quiet left
+		{140, speaker.Rate, 3072, 20},
+		{140, speaker.VoiceRate, 1 << 20, 20},
+		{500, speaker.VoiceRate, 1024, 300},
+		{10, speaker.VoiceRate, 1024, 10},
+		{0, speaker.VoiceRate, 1024, 0},
+	} {
+		ms := tc.rate / 1000
+		in := make([]int16, (tc.quiet+800)*ms)
+		for i := range in {
+			in[i] = int16(i%2*40 - 20) // a hiss under speechQuiet
+			if i >= tc.quiet*ms {
+				in[i] = int16(3000 + i%7)
+			}
+		}
+		in[(tc.quiet+400)*ms] = 0 // quiet later on is the speech's own
+		data := make([]byte, 2*len(in))
+		for i, v := range in {
+			binary.LittleEndian.PutUint16(data[2*i:], uint16(v))
+		}
+		out := newFakeOut(1 << 20)
+		s := &SpeechStream{Buffer: 650 * time.Millisecond}
+		for at := 0; at < len(data); at += tc.piece {
+			s.TakeAt(data[at:min(at+tc.piece, len(data))], tc.rate, out)
+		}
+		s.Finish(out)
+		got, _ := out.all()
+		want := in[(tc.quiet-tc.want)*ms:]
+		if !slices.Equal(got, want) {
+			t.Fatalf("%+v: %d samples played, want %d", tc, len(got), len(want))
+		}
+		if secs := float64(len(want)) / float64(tc.rate); math.Abs(s.Seconds()-secs) > 1e-6 || s.Bytes() != len(data) {
+			t.Fatalf("%+v: counts %.3f s and %d bytes, want %.3f and %d", tc, s.Seconds(), s.Bytes(), secs, len(data))
+		}
+		if took := time.Duration(tc.quiet-tc.want) * time.Millisecond; s.Trimmed() != took {
+			t.Fatalf("%+v: counts %v taken off, want %v", tc, s.Trimmed(), took)
+		}
+	}
+
+	// Quiet all through, it is played as it came.
+	out := newFakeOut(0)
+	s := &SpeechStream{Buffer: 650 * time.Millisecond}
+	s.Take(make([]byte, 2*speaker.VoiceRate/2), out)
+	s.Finish(out)
+	if got, _ := out.all(); len(got) != speaker.VoiceRate/2 {
+		t.Fatalf("a quiet clip played as %d samples", len(got))
 	}
 }

@@ -88,6 +88,31 @@ func TestTalkVoiceHoldsBackAndFlushes(t *testing.T) {
 	}
 }
 
+// The quiet taken off an answer's start is given and never played: it is not counted as still to come, which
+// would hold the add-on back that much early for the rest of the answer.
+func TestTalkVoiceCountsTheQuietStartItDrops(t *testing.T) {
+	r := newTalkVoiceRig(t)
+	defer r.stop()
+	voice := make([]int16, 24000/2) // half a second, the first 220 ms of it quiet
+	for i := 24000 * 220 / 1000; i < len(voice); i++ {
+		voice[i] = int16(3000 + i%7)
+	}
+	if err := r.Play(context.Background(), voice, 24000, false); err != nil {
+		t.Fatal(err)
+	}
+	const given = 500 * time.Millisecond
+	var heard, left time.Duration
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if heard, left = r.Status(); heard+left != given {
+			t.Fatalf("status %v heard, %v left, of %v", heard, left, given)
+		}
+		if left < r.p.Latency()+50*time.Millisecond { // the latency is counted as to come to the end
+			return
+		}
+	}
+	t.Errorf("all of it was played, and %v is counted as still to come", left)
+}
+
 func TestTalkVoiceAnswersFollowOneAnother(t *testing.T) {
 	r := newTalkVoiceRig(t)
 	defer r.stop()

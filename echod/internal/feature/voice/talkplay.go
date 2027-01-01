@@ -54,7 +54,7 @@ type talkAnswer struct {
 	p      *speaker.Player
 
 	given  atomic.Int64 // how much Play has taken, in nanoseconds of speech
-	pushed atomic.Int64 // how much of that has gone to the player
+	pushed atomic.Int64 // how much of that has gone to the player, or was taken off its quiet start
 }
 
 type talkPiece struct {
@@ -153,7 +153,11 @@ func (v *talkVoice) open(ctx context.Context) (*talkAnswer, error) {
 		}
 	}
 	a = &talkAnswer{pieces: make(chan talkPiece), p: v.p}
-	a.speech = media.SpeechStream{Buffer: talkCushion, Gain: true, Louder: true, Started: func() { a.sounds.Store(true); v.audible() }, Say: func(out []int16) {
+	a.speech = media.SpeechStream{Buffer: talkCushion, Gain: true, Louder: true, Started: func() {
+		a.pushed.Add(int64(a.speech.Trimmed())) // given, and never to be played
+		a.sounds.Store(true)
+		v.audible()
+	}, Say: func(out []int16) {
 		if phone.RepliesIntoCall() {
 			phone.Get().Say(out)
 		}
