@@ -2501,6 +2501,20 @@ func (d *Display) quietAway(now time.Time, rd home.Radio, music, wants, playing 
 // ownPlaying is this player's own stream playing or paused (media's Playing); a variable for the tests.
 var ownPlaying = func() (playing, paused bool) { return media.Get().Playing() }
 
+// followsRoom is whether Now Playing shows another room's player.
+var followsRoom = home.Following
+
+// musicAssistantShowing is whether Music Assistant has something for the screen: a track carried here
+// over Sendspin, or one paused from here and held. Only Sendspin carries a remote's stream; AirPlay,
+// Spotify, DLNA and Bluetooth are this player's own (ownPlaying).
+var musicAssistantShowing = func() bool {
+	if media.Get().ExternalShowing() {
+		return true
+	}
+	_, _, _, held := media.Get().Held()
+	return held
+}
+
 // nowPlayingUp is whether the last screen painted was the Now Playing page, idle and with nothing
 // over it, for a swipe's volume to be the followed player's.
 func (d *Display) nowPlayingUp() bool {
@@ -2516,11 +2530,14 @@ func (d *Display) nowPlayingUp() bool {
 // reason the page exists at all, so it is asked first: its audio never passes through this player's own
 // stream, which is what Playing() reports on.
 func (d *Display) nowPlaying() bool {
-	if media.Get().ExternalShowing() || home.Following() {
+	if followsRoom() {
 		return true
 	}
-	if _, _, _, ok := media.Get().Held(); ok {
-		return true
+	if musicAssistantShowing() {
+		// A face that shows Music Assistant's music itself (face3) stays up over it, playing or paused.
+		// Not over what this player plays while Music Assistant waits paused: that is not the face's.
+		playing, paused := ownPlaying()
+		return playing || paused || !faceShowsMusic()
 	}
 	// An add-on home face stays up over media it started itself (media.play), and (with radio1)
 	// built-in radio when it also holds radio.control. External streams, followed rooms and held

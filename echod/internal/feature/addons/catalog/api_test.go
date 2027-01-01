@@ -1415,6 +1415,14 @@ func TestScreenFaceVersion(t *testing.T) {
 	if !both.mayRequire(addonapi.LevelFace2) || (Version{Capabilities: both.Capabilities[:2]}).mayRequire(addonapi.LevelFace2) {
 		t.Error("face2 is for a version with screen.face and alarms.read")
 	}
+	// "music" (face3) needs nothing beside screen.face.
+	withMusic := strings.Replace(withFace, `{"time":true}`, `{"music":true}`, 1)
+	if m, err := ParseManifest([]byte(withMusic)); err != nil || m.Face == nil || !m.Face.Music {
+		t.Errorf(`"face": {"music": true}: %v`, err)
+	}
+	if !(Version{Capabilities: both.Capabilities[:2]}).mayRequire(addonapi.LevelFace3) || (Version{Capabilities: both.Capabilities[:1]}).mayRequire(addonapi.LevelFace3) {
+		t.Error("face3 is for a version with screen.face")
+	}
 
 	mv := mealsVersion("0.1.0")
 	mv.Capabilities = append(mv.Capabilities, addonapi.CapScreen, addonapi.CapScreenFace)

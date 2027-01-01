@@ -97,6 +97,7 @@ type addonFaceTable struct {
 	all       []clockStyleChoice
 	showTime  map[string]bool
 	ownTimers map[string]bool
+	ownMusic  map[string]bool
 	names     map[string]string
 }
 
@@ -149,6 +150,7 @@ func refreshAddonFaces() {
 		all:       append(make([]clockStyleChoice, 0, len(clockStyles)+len(list)), clockStyles...),
 		showTime:  map[string]bool{},
 		ownTimers: map[string]bool{},
+		ownMusic:  map[string]bool{},
 		names:     map[string]string{},
 	}
 	taken := make(map[string]bool, len(t.all)+len(list))
@@ -170,6 +172,7 @@ func refreshAddonFaces() {
 		t.all = append(t.all, c)
 		t.showTime[a.ID] = a.ShowTime
 		t.ownTimers[a.ID] = a.OwnTimers
+		t.ownMusic[a.ID] = a.OwnMusic
 		t.names[a.ID] = a.Name
 	}
 	reset := false
@@ -250,9 +253,11 @@ func faceKeepsMedia(faceID string) bool {
 // page scene to show it on. If the add-on crashed or has no scene, Now Playing still shows rather
 // than leaving the Classic fallback clock hiding the music.
 func faceShowsMedia(faceID string) bool {
-	if !faceKeepsMedia(faceID) {
-		return false
-	}
+	return faceKeepsMedia(faceID) && faceHasPage(faceID)
+}
+
+// faceHasPage reports whether face add-on faceID has a page scene to show now.
+func faceHasPage(faceID string) bool {
 	sh := addonHost()
 	if sh == nil {
 		return false

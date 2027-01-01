@@ -1648,6 +1648,13 @@ rim. A timer that finishes still rings on the device's own page, and the Classic
 add-on is not running shows the timers as ever. List `"face2"` in `"requires"` beside `"face1"` and
 `"device1"`: firmware from before it refuses the key.
 
+`"face": {"music": true}` (`face3`) says the face shows what Music Assistant plays on the device itself,
+with its own controls; the add-on gets both from Home Assistant, not from the device. A Show then leaves
+Now Playing and the music strip off that face while Music Assistant plays here or is paused, whatever
+**Now playing** says. Spotify Connect, AirPlay, DLNA, Bluetooth, the radio and a followed room keep them, and so does
+Music Assistant while the add-on is not running or has no page scene. The Spot keeps Now Playing. List
+`"face3"` in `"requires"` beside `"face1"`: firmware from before it refuses the key.
+
 Only the owner chooses a home face; there is no op by which an add-on chooses itself. Every installed
 add-on granted `screen.face` is listed at the end of **Clock style** (on-screen settings, the setup
 page and Home Assistant's select) as `"Name (Add-on)"`, stored as `clock_style` = `"addon:<id>"`. It
@@ -1672,7 +1679,8 @@ a face, and **Swipe between clock styles** steps onto and off a face like any bu
 - **Now Playing**: wins over a face as it does over the clock, except for audio the face's add-on
   started itself (`media.play`), and for the device's built-in radio when the face's add-on is also
   granted `radio.control` (`radio1`), where the face stays up so it can show what plays. External
-  streams (Sendspin, Spotify, AirPlay) and followed rooms still win over the face.
+  streams (Sendspin, Spotify, AirPlay) and followed rooms still win over the face, but on a Show not
+  Sendspin over a face that shows Music Assistant's music itself (`face3`).
 - **Touch**: taps on the add-on's blocks reach it as `touch` and `change` on `page`, and vertical
   swipes scroll its lists. A tap anywhere else does what the owner's **Tap on the clock** says, as on
   the clock: *Assist* (the default) starts a voice turn, or stops what the device is playing or saying.
