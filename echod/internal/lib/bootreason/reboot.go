@@ -14,6 +14,7 @@ import (
 var (
 	hooksMu sync.Mutex
 	hooks   []func()
+	waits   []func()
 
 	resetting atomic.Bool
 )
@@ -26,13 +27,29 @@ func BeforeReboot(fn func()) {
 	hooks = append(hooks, fn)
 }
 
-// runHooks runs what BeforeReboot registered.
+// BeforeRebootWait has fn run before every reboot the daemon makes, before the quick ones, and waited for up to
+// waitTime: for what must not be lost and can take its time. fn must return at once where there is nothing.
+func BeforeRebootWait(fn func()) {
+	hooksMu.Lock()
+	defer hooksMu.Unlock()
+	waits = append(waits, fn)
+}
+
+// runHooks runs what BeforeRebootWait and BeforeReboot registered.
 func runHooks() {
 	hooksMu.Lock()
-	list := append([]func(){}, hooks...)
+	long, quick := append([]func(){}, waits...), append([]func(){}, hooks...)
 	hooksMu.Unlock()
+	runList(long, waitTime)
+	runList(quick, hookTime)
+}
+
+func runList(list []func(), most time.Duration) {
+	if len(list) == 0 {
+		return
+	}
 	// Each hook is kept from stopping the reboot: a panic in one is caught, and all of them get at
-	// most hookTime. The reboot comes after a slot was put on trial (update), so a hook that never
+	// their time (hookTime, waitTime). The reboot comes after a slot was put on trial (update), so a hook that never
 	// returned would leave the device on the old slot until someone pulled the plug.
 	done := make(chan struct{})
 	go func() {
@@ -46,12 +63,15 @@ func runHooks() {
 	}()
 	select {
 	case <-done:
-	case <-time.After(hookTime):
+	case <-time.After(most):
 	}
 }
 
 // hookTime is how long the hooks before a reboot may take, together; a variable, for tests.
 var hookTime = 5 * time.Second
+
+// waitTime is the same for BeforeRebootWait's.
+var waitTime = 3 * time.Minute
 
 // Resetting says the restart coming is a reset for someone else (feature/firstrun), which deletes what
 // the device keeps: nothing is to be saved for it, as it would only be written and then deleted.

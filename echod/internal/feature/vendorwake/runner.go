@@ -680,9 +680,15 @@ func (r *Runner) run(ctx context.Context) {
 	pause := backoffMin
 	for ctx.Err() == nil {
 		started := time.Now()
-		err := r.once(ctx, sets)
+		hctx, end := beginEngine(ctx)
+		err := r.once(hctx, sets)
+		again := hctx.Err() != nil
+		end()
 		if ctx.Err() != nil {
 			return
+		}
+		if again { // its files moved (restartEngines): not a crash, and nothing to wait for
+			continue
 		}
 		if errors.Is(err, errNameless) {
 			slog.Error("vendor wake: the engine's reports have no keyword", "reports", namelessCap)
@@ -722,6 +728,56 @@ func (r *Runner) run(ctx context.Context) {
 		}
 		pause = min(pause*2, backoffMax)
 	}
+}
+
+// The engines running now, so that one whose files move can be started again from where they are
+// (restartEngines).
+var (
+	enginesMu sync.Mutex
+	engines   = map[*engine]bool{}
+)
+
+type engine struct {
+	stop context.CancelFunc
+	done chan struct{}
+}
+
+// beginEngine is the context one helper runs under; end says the helper is gone.
+func beginEngine(ctx context.Context) (hctx context.Context, end func()) {
+	hctx, stop := context.WithCancel(ctx)
+	e := &engine{stop: stop, done: make(chan struct{})}
+	enginesMu.Lock()
+	engines[e] = true
+	enginesMu.Unlock()
+	return hctx, func() {
+		stop()
+		enginesMu.Lock()
+		delete(engines, e)
+		enginesMu.Unlock()
+		close(e.done)
+	}
+}
+
+// restartEngines ends every helper running now and waits for each, at most d in all. Their Runners start
+// new ones at once.
+func restartEngines(d time.Duration) error {
+	enginesMu.Lock()
+	running := make([]*engine, 0, len(engines))
+	for e := range engines {
+		running = append(running, e)
+		e.stop()
+	}
+	enginesMu.Unlock()
+	late := time.NewTimer(d)
+	defer late.Stop()
+	for _, e := range running {
+		select {
+		case <-e.done:
+		case <-late.C:
+			return errors.New("the vendor engine did not stop in time")
+		}
+	}
+	return nil
 }
 
 // wordSets resolves each word's model set under the active locale (WordLocale), marking the words the

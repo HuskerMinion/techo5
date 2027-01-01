@@ -111,6 +111,10 @@ func slotSystem() bool {
 // before it empties the other slot.
 func installRootfs(ctx context.Context, m Manifest, progress func(float32), phase func(string)) error {
 	defer beginEstimates()()
+	// Wake files an earlier try could not put back: nothing that ends in a reboot begins before they are.
+	if w := TheWakeFiles; wakeAsideBoard && w != nil && !w.home() {
+		return errWakeAside
+	}
 	// The 2nd gen Show 5 and the Echo Spot on their 6.18 kernel run from the pair 618/618b, which only
 	// their own init boots (slotctl works on that pair when it is the booted root; slots a and b are the
 	// 4.9 kernel's way back and are never touched). Any other root outside a and b is nobody's: nothing
@@ -164,7 +168,7 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 		if err == nil {
 			return nil
 		}
-		if ctx.Err() != nil || errors.Is(err, errSwitchFailed) || errors.Is(err, errOtherBoard) {
+		if ctx.Err() != nil || errors.Is(err, errSwitchFailed) || errors.Is(err, errOtherBoard) || errors.Is(err, errWakeAside) {
 			// After the switch was asked for, slotctl's state is what it is: no tarball over it. And the
 			// tarball of a release that is not for this device is not for it either.
 			return err
