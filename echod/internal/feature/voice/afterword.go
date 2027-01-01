@@ -69,6 +69,8 @@ func (c *conversation) listenAfterWord(w *watching) {
 	c.deciding = &deciding{w: w, at: c.now(), gen: gen, continued: true, afterWord: true}
 	// Shown as listening from the word on, as it is.
 	c.showWaiting(w.slot)
+	// Music goes down from the word on too, or the start of the request is heard over it.
+	c.hold(true)
 	frames, pre, unlisten := c.listenHistory("after the wake word", roomBefore)
 	safe.Go("after the wake word", func() {
 		defer unlisten()
@@ -84,14 +86,18 @@ func (c *conversation) listenAfterWord(w *watching) {
 func (c *conversation) afterWord(ranOn bool, reach time.Duration) {
 	d := c.deciding
 	waiting := c.waitingLook
-	c.waitingLook = false // the turn opening goes on from it
-	c.undecide()
+	c.waitingLook = false // the turn opening goes on from it, and from the music held down
+	c.deciding = nil
+	d.w.stop()
 	defer func() {
 		switch {
 		case c.pending != nil:
 			c.waitingLook = waiting // held back until the run has closed
-		case waiting && c.phase == phaseIdle:
-			c.claim.Clear()
+		case c.phase == phaseIdle:
+			c.hold(false)
+			if waiting {
+				c.claim.Clear()
+			}
 		}
 	}()
 	if c.micBusy() {
@@ -120,6 +126,9 @@ func (c *conversation) undecide() {
 		return
 	}
 	d.w.stop()
+	if c.phase == phaseIdle && c.pending == nil {
+		c.hold(false)
+	}
 	if c.waitingLook && c.pending == nil {
 		c.waitingLook = false
 		if c.phase == phaseIdle {

@@ -355,3 +355,83 @@ func TestARequestIsSentFromTheDipBeforeIt(t *testing.T) {
 		t.Errorf("nothing heard: %v", got)
 	}
 }
+
+// A word Home Assistant's own check turns down is not answered, however far the request run straight on from it
+// has come: still listened for, waiting for the check, or waiting for the run to close.
+func TestAWordTurnedDownIsNotAnsweredOnARunOfItsOwn(t *testing.T) {
+	talking := stretch([2]int{400, 1200})
+	quiet := func(name string, r *wakeRig) {
+		t.Helper()
+		r.handle(event{kind: evWakeRejected})
+		r.handle(event{kind: evSTTStart})
+		r.handle(event{kind: evRunEnd})
+		r.drain()
+		if r.phase != phaseIdle || r.pending != nil || r.deciding != nil || len(r.plainStarts) != 0 || r.waitingLook || r.holding {
+			t.Errorf("%s: phase %s, pending %+v, starts %q, ring %v, music held %v",
+				name, r.phase, r.pending, r.plainStarts, r.waitingLook, r.holding)
+		}
+	}
+	quiet("while it listens", streamedWake(t, talking, config.ToneNone))
+
+	r := streamedWake(t, talking, config.ToneNone)
+	r.decidedAfterWord()
+	quiet("while the run closes", r)
+
+	r = streamedWake(t, talking, config.ToneNone)
+	r.wakeWordAudio.Store(true)
+	r.decidedAfterWord()
+	r.drain()
+	if r.deciding == nil || r.pending != nil || r.stops != 0 {
+		t.Fatalf("the run was stopped before its word was checked: pending %+v, stops %d", r.pending, r.stops)
+	}
+	quiet("while the word is checked", r)
+}
+
+// A word that passes the check has its request sent from the start, whichever of the two is known first.
+func TestAWordThatPassesIsSentFromItsStart(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		r := streamedWake(t, stretch([2]int{400, 1200}), config.ToneNone)
+		r.wakeWordAudio.Store(true)
+		if first {
+			r.handle(event{kind: evSTTStart})
+		}
+		r.decidedAfterWord()
+		if !first {
+			r.handle(event{kind: evSTTStart})
+		}
+		r.drain()
+		if r.pending == nil || !r.pending.ranOn || r.pending.reach == 0 || r.stops != 1 {
+			t.Fatalf("checked first %v: pending %+v, stops %d", first, r.pending, r.stops)
+		}
+		r.handle(event{kind: evRunEnd})
+		r.drain()
+		if r.phase != phaseListening || !slices.Equal(r.plainStarts, []string{""}) {
+			t.Errorf("checked first %v: phase %s, starts %q", first, r.phase, r.plainStarts)
+		}
+	}
+}
+
+// Music is down from the word on, and comes back up when no turn opens.
+func TestMusicIsDownFromTheWordOn(t *testing.T) {
+	talking := stretch([2]int{400, 1200})
+	r := streamedWake(t, talking, config.ToneNone)
+	if !r.holding {
+		t.Error("full volume while the request begins")
+	}
+	r.decidedAfterWord()
+	if !r.holding {
+		t.Error("full volume while the run closes")
+	}
+	r.handle(event{kind: evRunEnd})
+	if r.phase != phaseListening || !r.holding {
+		t.Errorf("phase %s, held %v", r.phase, r.holding)
+	}
+
+	for name, e := range map[string]event{"a cancel": {kind: evCancel}, "the run ended": {kind: evRunEnd}, "an error": {kind: evError, code: errNoText}} {
+		r := streamedWake(t, talking, config.ToneNone)
+		r.handle(e)
+		if r.holding {
+			t.Errorf("%s left the music down", name)
+		}
+	}
+}

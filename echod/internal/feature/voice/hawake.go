@@ -343,6 +343,11 @@ type deciding struct {
 	// afterWord is not the devices' decision but whether the request ran straight on from a word heard in
 	// a streaming run (afterword.go). w's audio goes on meanwhile.
 	afterWord bool
+
+	// passed is whether Home Assistant's own check of the word (D912), if it has one, let the run go on to
+	// speech-to-text. ranOn is a request that ran straight on, waiting for that, and reach how far back it goes.
+	passed, ranOn bool
+	reach         time.Duration
 }
 
 // Confirmed is told of every wake Home Assistant confirmed, as the turn opens.
@@ -423,9 +428,25 @@ func (c *conversation) watchEvent(e event) bool {
 
 	case evAfterWord:
 		if d := c.deciding; d != nil && d.afterWord && d.gen == e.gen {
+			if e.answer && !d.passed && c.wakeWordAudio.Load() {
+				// Stopping the run now would stop Home Assistant's check of the word with it, and a run of
+				// the request's own is not checked: it waits for the answer.
+				d.ranOn, d.reach = true, e.reach
+				return true
+			}
 			c.afterWord(e.answer, e.reach)
 		}
 		return true
+
+	case evSTTStart:
+		if d := c.deciding; d != nil && d.afterWord {
+			d.passed = true
+			if d.ranOn {
+				c.afterWord(true, d.reach)
+			}
+			return true
+		}
+		return false
 
 	case evCancel:
 		// Given up on while the devices decide: no turn opens for that wake, and its run is stopped.
@@ -446,6 +467,14 @@ func (c *conversation) watchEvent(e event) bool {
 			slog.Info("Home Assistant's wake word check said no while the devices decided; not answering",
 				"slot", d.w.slot+1)
 			c.closeRun()
+			return true
+		}
+		// The same for one that comes while a request run straight on waits for that run to close.
+		if p := c.pending; c.phase == phaseIdle && p != nil && p.ranOn {
+			slog.Info("Home Assistant's wake word check said no to a request about to open; not answering", "slot", p.slot+1)
+			c.clearPending()
+			c.draining = true
+			c.grace = time.NewTimer(drainFor)
 			return true
 		}
 		// One while the question is still open is its answer, a no: the question closes now rather than
