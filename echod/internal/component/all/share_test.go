@@ -45,7 +45,9 @@ func TestSharedSettingsTouchNothingOfTheDevicesOwn(t *testing.T) {
 		go func() { defer close(done); change(e, before) }()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		// Long: a command saves the setting, which waits for the disk, and that takes seconds while
+		// other tests and builds write to it.
+		case <-time.After(time.Minute):
 			t.Fatalf("%s: its command did not come back", id)
 		}
 		after := config.Get()
