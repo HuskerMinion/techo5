@@ -329,9 +329,8 @@ func TestHWReopenPastTheDecodersSizeGoesToTheCores(t *testing.T) {
 // A decoder that hangs in its close once the video is stopped is aborted by the stuck watch, which is
 // still running through the close, rather than holding the one stream for ever.
 func TestHWCloseThatHangsIsAborted(t *testing.T) {
-	saved := stuckGrace
-	stuckGrace = 50 * time.Millisecond
-	t.Cleanup(func() { stuckGrace = saved })
+	saved := stuckGrace.Swap(int64(50 * time.Millisecond))
+	t.Cleanup(func() { stuckGrace.Store(saved) })
 	h := &fakeHW{hangClose: make(chan struct{})}
 	f := hwFake(t, "400", h, nil)
 	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"}); err != nil {
