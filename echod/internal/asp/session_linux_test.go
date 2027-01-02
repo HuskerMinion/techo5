@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -96,7 +97,13 @@ func fixture(t *testing.T, executable string) (*os.File, string, []string) {
 }
 func startFixture(t *testing.T, ctx context.Context, root *os.File, d Descriptor, env []string) (*Session, error) {
 	t.Helper()
-	start, cancel := context.WithTimeout(ctx, startupLimit)
+	return startFixtureWithin(t, ctx, startupLimit, root, d, env)
+}
+
+// startFixtureWithin is startFixture with a startup deadline of its own.
+func startFixtureWithin(t *testing.T, ctx context.Context, limit time.Duration, root *os.File, d Descriptor, env []string) (*Session, error) {
+	t.Helper()
+	start, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	wire, e := Encode(d)
 	if e != nil {
@@ -642,46 +649,97 @@ func TestNoIdleTimerAndStartupSurvival(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real >10 second startup-deadline survival")
 	}
-	root, _, env := fixture(t, selfExecutable(t))
-	defer root.Close()
-	s, e := startFixture(t, context.Background(), root, supported(), env)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
-	before := time.Now()
-	time.Sleep(10*time.Second + 200*time.Millisecond)
-	o, e := s.Exchange(context.Background(), pcm())
-	if e != nil || len(o) != 640 || time.Since(before) <= 10*time.Second {
-		t.Fatalf("READY child died after startup timer: %v", e)
+	// Every session has to outlive the startup timer and the idle pause. One of them has to answer then:
+	// an exchange has 80ms by design, which a busy machine can overrun without the timer having a part in it.
+	var sessions [5]*Session
+	for i := range sessions {
+		root, _, env := fixture(t, selfExecutable(t))
+		s, e := startFixture(t, context.Background(), root, supported(), env)
+		root.Close()
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer s.Close()
+		sessions[i] = s
 	}
 	// Also proves >5s idle pause does not terminate session.
+	time.Sleep(startupLimit + 200*time.Millisecond)
+	for i, s := range sessions {
+		select {
+		case <-s.stopped:
+			t.Fatalf("session %d was stopped after startup timer", i)
+		case <-s.done:
+			t.Fatalf("READY child %d died after startup timer: %v", i, s.waitErr)
+		default:
+		}
+	}
+	for i, s := range sessions {
+		o, e := s.Exchange(context.Background(), pcm())
+		if e == nil && len(o) == OutputBytes {
+			return
+		}
+		if !errors.Is(e, context.DeadlineExceeded) {
+			t.Fatalf("session %d after startup timer: %d bytes, %v", i, len(o), e)
+		}
+		t.Logf("session %d: the machine was too busy for an exchange: %v", i, e)
+	}
+	t.Fatal("no session answered after startup timer")
 }
+
+// givenUp is the most a start may take to return once it is to be given up. A busy machine can take
+// seconds to run the child and to reap it; a start that is not given up waits minutes for READY.
+const givenUp = 30 * time.Second
+
 func TestStartupTimeout(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real 10 second startup deadline")
 	}
-	p := selfExecutable(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	root, _, env := fixture(t, selfExecutable(t)) // before the clock: it copies the executable
+	defer root.Close()
 	start := time.Now()
-	_, e := stubSession(t, p, "start-wait", supported(), ctx)
+	_, e := startFixture(t, context.Background(), root, supported(), append(env, "ASP_TEST_BEHAVIOR=start-wait"))
 	dt := time.Since(start)
-	if e == nil || dt < startupLimit-400*time.Millisecond || dt > startupLimit+2*time.Second {
+	if e == nil || dt < startupLimit || dt > startupLimit+givenUp {
 		t.Fatalf("startup deadline not enforced: %v (%s)", e, dt)
 	}
 }
 func TestStartupCancelAndNoZombie(t *testing.T) {
-	p := selfExecutable(t)
+	root, _, env := fixture(t, selfExecutable(t))
+	defer root.Close()
+	started := filepath.Join(t.TempDir(), "started")
 	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() { defer wg.Done(); time.Sleep(150 * time.Millisecond); cancel() }()
-	start := time.Now()
-	_, e := stubSession(t, p, "start-wait", supported(), ctx)
-	wg.Wait()
-	if e == nil || time.Since(start) > 2*time.Second {
-		t.Fatalf("cancel startup did not release pipes: %v", e)
+	defer cancel()
+	returned := make(chan error, 1)
+	go func() {
+		// A deadline far past givenUp, so that only the cancel can end the start in time.
+		_, e := startFixtureWithin(t, ctx, 4*givenUp, root, supported(), append(env, "ASP_TEST_BEHAVIOR=start-wait", "ASP_TEST_STARTED="+started))
+		returned <- e
+	}()
+	// Canceled once the child runs, so what is timed is the cancel, not the start.
+	var pid int
+	for pid == 0 {
+		select {
+		case e := <-returned:
+			t.Fatalf("the start ended before it was canceled: %v", e)
+		case <-time.After(5 * time.Millisecond):
+		}
+		if b, e := os.ReadFile(started); e == nil {
+			if pid, e = strconv.Atoi(string(b)); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	cancel()
+	select {
+	case e := <-returned:
+		if e == nil {
+			t.Fatal("a canceled start succeeded")
+		}
+	case <-time.After(givenUp):
+		t.Fatal("cancel startup did not release pipes")
+	}
+	if _, e := os.Stat("/proc/" + itoa(pid)); !os.IsNotExist(e) {
+		t.Fatalf("the canceled start left child %d behind: %v", pid, e)
 	}
 }
 

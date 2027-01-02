@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -177,32 +178,35 @@ func TestTheActionCalledColdPlaysThePrompt(t *testing.T) {
 // The action called just after the device asked its question plays no prompt, and starts from what
 // the microphone heard since the question ended (#970).
 func TestTheActionAfterAQuestionPlaysNoPrompt(t *testing.T) {
-	ended := time.Now().Add(-500 * time.Millisecond)
-	h := fakes(t, func() time.Time { return ended })
+	// In a bubble, whose clock moves only when everything in it waits: a busy machine changes no times here.
+	synctest.Test(t, func(t *testing.T) {
+		ended := time.Now().Add(-500 * time.Millisecond)
+		h := fakes(t, func() time.Time { return ended })
 
-	f := &Feature{}
-	var changes atomic.Int32
-	f.Changed.Listen(func(struct{}) { changes.Add(1) })
-	f.Speak(context.Background(), FromAction)
+		f := &Feature{}
+		var changes atomic.Int32
+		f.Changed.Listen(func(struct{}) { changes.Add(1) })
+		f.Speak(context.Background(), FromAction)
 
-	if h.prompts.Load() != 0 || h.live.Load() != 0 || h.history.Load() != 1 {
-		t.Fatalf("prompts %d, live %d, from history %d; want no prompt and the microphone's history",
-			h.prompts.Load(), h.live.Load(), h.history.Load())
-	}
-	// Half a second back, and however long the test took to get here.
-	back := time.Duration(total-h.from.Load()) * time.Second / mic.Rate
-	if most := time.Since(ended); back < 500*time.Millisecond || back > most {
-		t.Errorf("started %v back, want 500 ms to %v", back, most)
-	}
-	if h.confirms.Load() != 1 {
-		t.Errorf("confirm notes = %d, want 1", h.confirms.Load())
-	}
-	if changes.Load() != 2 {
-		t.Errorf("Changed fired %d times, want 2 (recording, then not)", changes.Load())
-	}
-	if f.Recording() {
-		t.Error("still recording after it ended")
-	}
+		if h.prompts.Load() != 0 || h.live.Load() != 0 || h.history.Load() != 1 {
+			t.Fatalf("prompts %d, live %d, from history %d; want no prompt and the microphone's history",
+				h.prompts.Load(), h.live.Load(), h.history.Load())
+		}
+		// Half a second back, and however long the test took to get here.
+		back := time.Duration(total-h.from.Load()) * time.Second / mic.Rate
+		if most := time.Since(ended); back < 500*time.Millisecond || back > most {
+			t.Errorf("started %v back, want 500 ms to %v", back, most)
+		}
+		if h.confirms.Load() != 1 {
+			t.Errorf("confirm notes = %d, want 1", h.confirms.Load())
+		}
+		if changes.Load() != 2 {
+			t.Errorf("Changed fired %d times, want 2 (recording, then not)", changes.Load())
+		}
+		if f.Recording() {
+			t.Error("still recording after it ended")
+		}
+	})
 }
 
 // The action often comes while the question is still playing. The recording waits for it to end, and

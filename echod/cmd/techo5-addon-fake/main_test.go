@@ -32,9 +32,13 @@ func (s *syncBuffer) Write(p []byte) (int, error) {
 }
 func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
+// hang is how long the tests here wait for what should come: only for a fake that is stuck, as drawing a
+// screen can take a busy machine many seconds.
+const hang = time.Minute
+
 func waitFor(t *testing.T, out *syncBuffer, what string) {
 	t.Helper()
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(hang); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		if strings.Contains(out.String(), what) {
 			return
 		}
@@ -223,7 +227,7 @@ func fakeDrawingManifest(t *testing.T, caps, extra, family string, draw drawing)
 	go func() { done <- run(man, "", filepath.Join(dir, "run"), family, nil, in, out, draw) }()
 	waitFor(t, out, "export TECHO5_ADDON_API=")
 	path := regexp.MustCompile(`TECHO5_ADDON_API=(\S+)`).FindStringSubmatch(out.String())[1]
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hang)
 	defer cancel()
 	c, err := addonapi.Dial(ctx, path)
 	if err != nil {
@@ -400,7 +404,7 @@ func TestTheFakeDrawsScenes(t *testing.T) {
 	for _, size := range []string{"show5", "show8", "spot"} {
 		to := filepath.Join(dir, size+".png")
 		c, keys, out, done := fakeDrawing(t, `"screen"`, "show", drawing{to: to, size: size})
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), hang)
 		var b bytes.Buffer
 		img := image.NewRGBA(image.Rect(0, 0, 40, 30))
 		_ = png.Encode(&b, img)

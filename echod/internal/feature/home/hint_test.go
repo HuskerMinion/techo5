@@ -18,6 +18,28 @@ type hintRig struct {
 	h     config.Radio
 	calls chan component.Call
 	hints chan Hint
+
+	looked func(*testing.T) // a stream's name was looked up (lookups)
+}
+
+// lookups answers that no stream is in Home Assistant's lists, and returns the wait for one to have been
+// looked up. played does that on the side: one still at it when its test had ended read findListedStation
+// while the next test set it.
+func lookups(t *testing.T) (looked func(*testing.T)) {
+	old, done := findListedStation, make(chan struct{}, 4)
+	t.Cleanup(func() { findListedStation = old })
+	findListedStation = func(string) string {
+		done <- struct{}{}
+		return ""
+	}
+	return func(t *testing.T) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(time.Minute):
+			t.Fatal("the stream's name was not looked up")
+		}
+	}
 }
 
 func newHintRig(t *testing.T, wait time.Duration) *hintRig {
@@ -33,7 +55,7 @@ func newHintRig(t *testing.T, wait time.Duration) *hintRig {
 	old := startWait
 	startWait = wait
 	t.Cleanup(func() { startWait = old })
-	r := &hintRig{f: &Feature{}, h: h, calls: make(chan component.Call, 4), hints: make(chan Hint, 4)}
+	r := &hintRig{f: &Feature{}, h: h, calls: make(chan component.Call, 4), hints: make(chan Hint, 4), looked: lookups(t)}
 	t.Cleanup(component.CallService.Listen(func(c component.Call) { r.calls <- c }))
 	r.f.Hint.Listen(func(h Hint) {
 		select {
@@ -69,6 +91,13 @@ func (r *hintRig) askWatched(t *testing.T, station string, watch bool) {
 	}
 }
 
+// played is a stream arriving, with its name looked up before the test goes on.
+func (r *hintRig) played(t *testing.T, url string) {
+	t.Helper()
+	r.f.played(url)
+	r.looked(t)
+}
+
 func (r *hintRig) chosen() string {
 	r.f.mu.Lock()
 	defer r.f.mu.Unlock()
@@ -98,7 +127,7 @@ func TestAStationHomeAssistantNeverStartedSaysSo(t *testing.T) {
 // (a station that takes longer to find), is Home Assistant at work, and no note goes up.
 func TestAStationThatStartsInTimeHasNoNote(t *testing.T) {
 	for name, sign := range map[string]func(r *hintRig){
-		"the stream": func(r *hintRig) { r.f.played("http://ha.invalid/api/esphome/ffmpeg_proxy/x/a.flac") },
+		"the stream": func(r *hintRig) { r.played(t, "http://ha.invalid/api/esphome/ffmpeg_proxy/x/a.flac") },
 		"the script turning on": func(r *hintRig) {
 			r.f.stationStarted(hastate.Update{Key: hastate.Key{Entity: r.h.Service}, Value: "on"})
 		},
@@ -193,7 +222,7 @@ func TestALateStreamStillPlaysAndTakesTheNoteDown(t *testing.T) {
 	if !r.f.liveURL(url) {
 		t.Error("the late stream was not taken for the station")
 	}
-	r.f.played(url)
+	r.played(t, url)
 	select {
 	case h := <-r.hints:
 		if h.Message != "" {
@@ -209,7 +238,7 @@ func TestALateStreamStillPlaysAndTakesTheNoteDown(t *testing.T) {
 		t.Errorf("asked %q, station url %q", asked, station)
 	}
 	// Taken down once: the next stream has nothing to take down.
-	r.f.played("http://ha.invalid/api/esphome/ffmpeg_proxy/x/next.flac")
+	r.played(t, "http://ha.invalid/api/esphome/ffmpeg_proxy/x/next.flac")
 	select {
 	case h := <-r.hints:
 		t.Errorf("another note: %+v", h)

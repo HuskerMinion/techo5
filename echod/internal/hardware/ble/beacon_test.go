@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -74,39 +75,45 @@ func TestTheBeaconComesBackAfterAPause(t *testing.T) {
 // A connection made without the proxy's Pause: the beacon waits for it to be made, and comes back on a
 // radio that is not scanning too.
 func TestTheBeaconIsTakenBackFromTheKernel(t *testing.T) {
-	for _, scanning := range []bool{true, false} {
-		quickRetake(t)
-		r, peer := pausedRadio(t, scanning)
-		r.beacon = testBeacon
+	// In a bubble, whose clock moves only when everything in it waits: a busy machine changes no times here.
+	synctest.Test(t, func(t *testing.T) {
+		for _, scanning := range []bool{true, false} {
+			quickRetake(t)
+			r, peer := pausedRadio(t, scanning)
+			r.beacon = testBeacon
 
-		feed(t, r, packet(cmdLEAdvertisingEnable, []byte{0x00}), packet(cmdLECreateConnection, make([]byte, 25)))
-		time.Sleep(60 * time.Millisecond)
-		wantWritten(t, "a radio while the kernel connects", peer, nil)
-		feed(t, r, append([]byte{h4Event, evtLEMeta, 19, leConnectionComplete}, make([]byte, 18)...))
-		time.Sleep(80 * time.Millisecond)
-		wantWritten(t, "taking the beacon back", peer, restarted(scanning))
-	}
+			feed(t, r, packet(cmdLEAdvertisingEnable, []byte{0x00}), packet(cmdLECreateConnection, make([]byte, 25)))
+			time.Sleep(60 * time.Millisecond)
+			wantWritten(t, "a radio while the kernel connects", peer, nil)
+			feed(t, r, append([]byte{h4Event, evtLEMeta, 19, leConnectionComplete}, make([]byte, 18)...))
+			time.Sleep(80 * time.Millisecond)
+			wantWritten(t, "taking the beacon back", peer, restarted(scanning))
+		}
+	})
 }
 
 // A controller that refuses the beacon beside a connection is asked again when one ends, not before.
 func TestARefusedBeaconWaitsForADisconnect(t *testing.T) {
-	quickRetake(t)
-	r, peer := pausedRadio(t, true)
-	r.beacon = testBeacon
+	// In a bubble, whose clock moves only when everything in it waits: a busy machine changes no times here.
+	synctest.Test(t, func(t *testing.T) {
+		quickRetake(t)
+		r, peer := pausedRadio(t, true)
+		r.beacon = testBeacon
 
-	feed(t, r, []byte{h4Event, evtCommandComplete, 4, 1, cmdLEAdvertisingEnable & 0xff, cmdLEAdvertisingEnable >> 8, 0x0c})
-	time.Sleep(60 * time.Millisecond)
-	wantWritten(t, "a refusal", peer, nil)
+		feed(t, r, []byte{h4Event, evtCommandComplete, 4, 1, cmdLEAdvertisingEnable & 0xff, cmdLEAdvertisingEnable >> 8, 0x0c})
+		time.Sleep(60 * time.Millisecond)
+		wantWritten(t, "a refusal", peer, nil)
 
-	disconnected := []byte{h4Event, evtDisconnectionComplete, 4, 0, 0x40, 0, 0x13}
-	feed(t, r, disconnected)
-	time.Sleep(80 * time.Millisecond)
-	wantWritten(t, "a disconnect", peer, restarted(true))
+		disconnected := []byte{h4Event, evtDisconnectionComplete, 4, 0, 0x40, 0, 0x13}
+		feed(t, r, disconnected)
+		time.Sleep(80 * time.Millisecond)
+		wantWritten(t, "a disconnect", peer, restarted(true))
 
-	// The beacon is on again: the next disconnect is no reason to act.
-	feed(t, r, disconnected)
-	time.Sleep(60 * time.Millisecond)
-	wantWritten(t, "a later disconnect", peer, nil)
+		// The beacon is on again: the next disconnect is no reason to act.
+		feed(t, r, disconnected)
+		time.Sleep(60 * time.Millisecond)
+		wantWritten(t, "a later disconnect", peer, nil)
+	})
 }
 
 // A beacon still on is turned off while the scan starts.

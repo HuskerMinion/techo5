@@ -365,10 +365,14 @@ type slowFirstReadAt struct {
 	r       io.ReaderAt
 	delay   time.Duration
 	delayed atomic.Bool
+	asked   chan struct{} // closed at the first read, when not nil
 }
 
 func (s *slowFirstReadAt) ReadAt(p []byte, off int64) (int, error) {
 	if s.delayed.CompareAndSwap(false, true) {
+		if s.asked != nil {
+			close(s.asked)
+		}
 		time.Sleep(s.delay)
 	}
 	return s.r.ReadAt(p, off)
@@ -538,7 +542,9 @@ func runTestHelperExtractInheritedFDs() error {
 		}
 	}
 
-	extractKeepaliveInterval = 25 * time.Millisecond
+	// Many times shorter than the parent's 3 s idle timeout, and long enough that the slow read stays well
+	// under the 96 keepalives a stream may have.
+	extractKeepaliveInterval = 150 * time.Millisecond
 
 	rangeFile := os.NewFile(uintptr(sandbox.ExtractRangeFD), "extract-range")
 	if rangeFile == nil {
@@ -564,7 +570,8 @@ func TestExtractSubprocessClosesInheritedAndExtraNetpollFDs(t *testing.T) {
 	img := buildSyntheticFireOSTar(t, "biscuit")
 	slowSrc := &slowFirstReadAt{
 		r:     bytes.NewReader(img),
-		delay: 2400 * time.Millisecond, // > 2x the 1 s idle timeout below, which leaves a busy machine time to start the child
+		delay: 6500 * time.Millisecond, // > 2x the 3 s idle timeout below
+		asked: make(chan struct{}),
 	}
 
 	rootDir := filepath.Join(t.TempDir(), "extract-root")
@@ -671,8 +678,19 @@ func TestExtractSubprocessClosesInheritedAndExtraNetpollFDs(t *testing.T) {
 		srvErrCh <- extractproto.ServeRanges(context.Background(), parentRange, slowSrc, int64(len(img)), nil)
 	}()
 
+	// The idle timeout is for a child at work: starting one and confining it takes a busy machine seconds,
+	// so the clock starts at its first read, which is the slow one.
+	select {
+	case <-slowSrc.asked:
+	case srvErr := <-srvErrCh:
+		_ = cmd.Wait()
+		waitDone = true
+		t.Fatalf("the child ended before it read: %v (stderr: %s)", srvErr, stderr.String())
+	case <-time.After(time.Minute):
+		t.Fatal("the child did not start reading")
+	}
 	stageDir := filepath.Join(t.TempDir(), "stage")
-	res, err := extractproto.ReceiveAndStageWithTimeouts(outR, stageDir, nil, time.Second, 2*time.Second)
+	res, err := extractproto.ReceiveAndStageWithTimeouts(outR, stageDir, nil, 3*time.Second, 10*time.Second)
 	if err != nil {
 		_ = cmd.Process.Kill()
 		_ = parentRange.Close()

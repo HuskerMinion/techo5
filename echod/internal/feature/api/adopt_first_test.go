@@ -83,17 +83,37 @@ func TestTheMarkerBecomesAWindow(t *testing.T) {
 func TestTheMarkerWaitsForANetwork(t *testing.T) {
 	markerFiles(t, false)
 	var up atomic.Bool
-	adoptOnline = up.Load
+	asked := make(chan struct{})
+	adoptOnline = func() bool {
+		if up.Load() {
+			return true
+		}
+		select {
+		case asked <- struct{}{}:
+		default: // nobody is counting
+		}
+		return false
+	}
 	a := newTestAPI()
 	startFirst(t, context.Background(), a, esphome.Unprovisioned())
-	time.Sleep(50 * time.Millisecond)
+	for range 2 { // asked again, so the first no opened nothing
+		select {
+		case <-asked:
+		case <-a.firstWindow:
+			t.Fatal("the wait ended with no network")
+		case <-time.After(time.Minute):
+			t.Fatal("the device did not look for a network")
+		}
+	}
 	if !a.AdoptionOpenUntil().IsZero() || markerGone(t) {
 		t.Fatal("the window opened with no network")
 	}
 	up.Store(true)
-	deadline := time.Now().Add(2 * time.Second)
-	for a.AdoptionOpenUntil().IsZero() && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	// The wait's end, not the window's opening: the marker goes a moment after the window opens.
+	select {
+	case <-a.firstWindow:
+	case <-time.After(time.Minute):
+		t.Fatal("the wait for a network did not end")
 	}
 	if a.AdoptionOpenUntil().IsZero() {
 		t.Fatal("the window did not open once the device had a network")

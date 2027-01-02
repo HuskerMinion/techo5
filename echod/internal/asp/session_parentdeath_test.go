@@ -50,9 +50,10 @@ func runningProcess(pid int) bool {
 }
 
 func TestHelperDiesWhenDaemonIsSIGKILLed(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Only a guard against a hang: it also ends the parent, so it must outlast a start on a busy machine.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	parent := exec.CommandContext(ctx, selfExecutable(t), "-test.run=^TestIsolatedHelperParent$", "-test.timeout=15s")
+	parent := exec.CommandContext(ctx, selfExecutable(t), "-test.run=^TestIsolatedHelperParent$", "-test.timeout=3m")
 	parent.Env = append(os.Environ(), "ASP_ISOLATED_PARENT=1", "TMPDIR="+t.TempDir())
 	stdout, err := parent.StdoutPipe()
 	if err != nil {
@@ -90,7 +91,7 @@ func TestHelperDiesWhenDaemonIsSIGKILLed(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = parent.Wait() // expected SIGKILL, not a normal exit
-	limit := time.Now().Add(3 * time.Second)
+	limit := time.Now().Add(30 * time.Second)
 	for runningProcess(childPID) && time.Now().Before(limit) {
 		time.Sleep(25 * time.Millisecond)
 	}

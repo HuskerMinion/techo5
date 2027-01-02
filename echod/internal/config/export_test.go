@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -611,10 +612,18 @@ func TestSecureConnectionsAreTheDevicesOwn(t *testing.T) {
 // A long value with many addresses in it is cleaned in one pass, not one per address.
 func TestManyAddressesAreQuick(t *testing.T) {
 	s := strings.Repeat("a://", 1<<18)
-	start := time.Now()
+	// The processor time it used, not the time that went by: other work on the machine is not its own.
+	used := func() time.Duration {
+		var u syscall.Rusage
+		if err := syscall.Getrusage(syscall.RUSAGE_SELF, &u); err != nil {
+			t.Fatal(err)
+		}
+		return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+	}
+	start := used()
 	scrubAddress(s)
 	// Quadratic work would take minutes; linear takes well under a second, or a few under -race.
-	if d := time.Since(start); d > 2*time.Second*raceSlowdown {
+	if d := used() - start; d > 2*time.Second*raceSlowdown {
 		t.Errorf("a megabyte of addresses took %v", d)
 	}
 }

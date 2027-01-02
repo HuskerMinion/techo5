@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"io"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -34,7 +35,13 @@ func selfExecutable(t *testing.T) string {
 func runIPCChild() int {
 	mode := os.Getenv("ASP_TEST_BEHAVIOR")
 	if mode == "start-wait" {
-		time.Sleep(30 * time.Second)
+		// Says it runs, then never READY: far past any time the tests allow for a start given up.
+		if path := os.Getenv("ASP_TEST_STARTED"); path != "" {
+			if os.WriteFile(path+".tmp", []byte(strconv.Itoa(os.Getpid())), 0o600) != nil || os.Rename(path+".tmp", path) != nil {
+				return 6
+			}
+		}
+		time.Sleep(5 * time.Minute)
 		return 0
 	}
 	var header [HeaderSize]byte
@@ -75,7 +82,7 @@ func runIPCChild() int {
 		return 2
 	}
 	if mode == "sleep" {
-		time.Sleep(30 * time.Second)
+		time.Sleep(5 * time.Minute) // longer than any test waits for it to be ended
 		return 0
 	}
 	payload := make([]byte, int(binary.LittleEndian.Uint32(header[12:16])))

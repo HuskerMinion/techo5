@@ -33,7 +33,9 @@ func TestMediaStationNamesTheNextStream(t *testing.T) {
 	if got := nameOfStream(f); got != "SWR3" {
 		t.Fatalf("named %q, want SWR3", got)
 	}
+	looked := lookups(t)
 	f.played("http://ha.invalid/api/esphome/ffmpeg_proxy/x/b.wav")
+	looked(t)
 	if got := nameOfStream(f); got == "SWR3" {
 		t.Fatal("the stream after it is named SWR3 too")
 	}
@@ -47,7 +49,9 @@ func TestMediaStationExpires(t *testing.T) {
 	f.listedAt = time.Now().Add(-listedFor - time.Second)
 	f.mu.Unlock()
 
+	looked := lookups(t)
 	f.played(proxied)
+	looked(t)
 	if got := nameOfStream(f); got == "SWR3" {
 		t.Fatal("an old name named the stream")
 	}
@@ -61,7 +65,9 @@ func TestAnEmptyMediaStationNamesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	looked := lookups(t)
 	f.played(proxied)
+	looked(t)
 	if got := nameOfStream(f); got == "SWR3" {
 		t.Fatal("a dropped name named the stream")
 	}

@@ -42,7 +42,7 @@ func TestEncryptedCallAnsweredAfterEarlyMedia(t *testing.T) {
 			t.Fatalf("newLineUA: %v", err)
 		}
 		t.Cleanup(func() { ua.Close() })
-		return &line{acct: acct, ep: ep, dg: diago.NewDiago(ua, diago.WithLogger(quiet), diago.WithTransport(diago.Transport{
+		return &line{acct: acct, ep: ep, ua: ua, dg: diago.NewDiago(ua, diago.WithLogger(quiet), diago.WithTransport(diago.Transport{
 			Transport: "udp", BindHost: host, BindPort: bind, MediaSRTP: 1,
 		}))}
 	}
@@ -70,9 +70,22 @@ func TestEncryptedCallAnsweredAfterEarlyMedia(t *testing.T) {
 		t.Fatalf("far end: %v", err)
 	}
 
-	near := endpoint("near", freeUDPPort(host))
+	nearPort := freeUDPPort(host)
+	near := endpoint("near", nearPort)
 	if err := near.dg.ServeBackground(ctx, func(*diago.DialogServerSession) {}); err != nil {
 		t.Fatalf("near end: %v", err)
+	}
+	// sipgo says it listens a moment before its own side knows the listener, and a call placed in between
+	// opens the same port again, which is refused.
+	for {
+		if c, err := near.ua.TransportLayer().GetConnection("udp", net.JoinHostPort(host, strconv.Itoa(nearPort))); err == nil && c != nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the near end's listener was never known to its own side")
+		case <-time.After(time.Millisecond):
+		}
 	}
 	early := 0
 	d, err := near.dial(ctx, "far", func() {}, func(*diago.DialogMedia) { early++ })

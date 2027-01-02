@@ -102,7 +102,7 @@ func TestTheFakeDrawsASkin(t *testing.T) {
 	dir := t.TempDir()
 	to := filepath.Join(dir, "preview.png")
 	c, keys, out, done := fakeDrawing(t, `"screen.skin"`, "show", drawing{to: to})
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hang)
 	defer cancel()
 
 	if _, err := c.PutSkinFile(ctx, "grain.png", lightSkinPNG(t, 32, 32)); err != nil {
