@@ -209,3 +209,24 @@ func TestHideExtScan(t *testing.T) {
 		}
 	}
 }
+
+func TestIsHardwareError(t *testing.T) {
+	for _, code := range []byte{0x00, 0x01, 0x05, 0xff} {
+		pkt := []byte{0x04, 0x10, 0x01, code}
+		if !isHardwareError(pkt) {
+			t.Errorf("% x not recognized as hardware error", pkt)
+		}
+	}
+	for _, pkt := range [][]byte{
+		{0x04, 0x10, 0x01},             // too short
+		{0x04, 0x10, 0x01, 0x05, 0x00}, // too long
+		{0x04, 0x10, 0x02, 0x05},       // wrong parameter length
+		{0x04, 0x0e, 0x01, 0x00},       // different event code
+		{0x02, 0x10, 0x01, 0x05},       // ACL, not event
+		evt,
+	} {
+		if isHardwareError(pkt) {
+			t.Errorf("% x falsely recognized as hardware error", pkt)
+		}
+	}
+}

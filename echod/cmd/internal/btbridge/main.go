@@ -68,8 +68,10 @@ func Main(args []string) int {
 		}
 		*bdaddr = strings.TrimRight(strings.TrimSpace(string(b)), "\x00")
 	}
+	isSTP := *uart == ""
+	readOnTimeout := isSTP && hasBtmtksdio()
 	var stp int
-	if *uart != "" {
+	if !isSTP {
 		fd, err := brcmInit(*uart, *hcd, *baud, *bdaddr)
 		if err != nil {
 			die("%s: %v", *uart, err)
@@ -82,8 +84,8 @@ func Main(args []string) int {
 		}
 		stp = fd
 	}
-	if *bdaddr != "" && *uart == "" {
-		if err := setBdaddr(stp, *bdaddr); err != nil {
+	if *bdaddr != "" && isSTP {
+		if err := setBdaddr(stp, *bdaddr, readOnTimeout); err != nil {
 			fmt.Fprintf(os.Stderr, "btbridge: set address %s: %v (keeping the controller's own)\n", *bdaddr, err)
 		} else {
 			fmt.Fprintf(os.Stderr, "btbridge: controller address set to %s\n", *bdaddr)
@@ -102,9 +104,17 @@ func Main(args []string) int {
 
 	errc := make(chan error, 2)
 	go func() { errc <- vhciToStp(vhci, stp, *peripheral) }()
-	go func() { errc <- stpToVhci(stp, vhci, *maxPage, *p192, *legacyAdv) }()
+	go func() { errc <- stpToVhci(stp, vhci, *maxPage, *p192, *legacyAdv, isSTP, readOnTimeout) }()
 	die("%v", <-errc)
 	return 1
+}
+
+// hasBtmtksdio reports whether the btmtksdio kernel module is loaded. Its read
+// never blocks and its poll does not report a chip reset, so reads still run
+// after a select timeout when it is present.
+func hasBtmtksdio() bool {
+	_, err := os.Stat("/sys/module/btmtksdio")
+	return err == nil
 }
 
 // vhciToStp forwards packets the kernel stack sends (vhci reads block), one whole packet per read.
@@ -127,22 +137,32 @@ func vhciToStp(vhci *os.File, stp int, peripheral bool) error {
 	}
 }
 
-// stpToVhci forwards packets from the controller; waits with select when the
-// driver has nothing queued. What a read returns is framed into whole packets
-// first (h4.go): the Echo Dot's driver does not keep packet boundaries.
-func stpToVhci(stp int, vhci *os.File, maxPage int, p192, legacyAdv bool) error {
+// stpToVhci forwards packets from the controller, waiting with select before
+// each read so a blocking driver is not called while idle (except btmtksdio,
+// whose read never blocks and whose poll does not report a chip reset). What a
+// read returns is framed into whole packets first (h4.go): the Echo Dot's
+// driver does not keep packet boundaries. When exitOnHwErr is set (STP, not
+// UART), a Hardware Error event is forwarded and then ends the bridge so the
+// supervisor can reopen the device after a chip reset.
+func stpToVhci(stp int, vhci *os.File, maxPage int, p192, legacyAdv, exitOnHwErr, readOnTimeout bool) error {
 	buf := make([]byte, readSize)
 	var framer h4Framer
 	var runs backoff
 	dropped := 0
 	for {
+		ready := selectRead(stp, 50*time.Millisecond)
+		if !ready && !readOnTimeout {
+			continue
+		}
 		n, err := syscall.Read(stp, buf)
 		if err == syscall.EINTR {
 			continue
 		}
 		if err == syscall.EAGAIN {
 			// Nothing queued, said the other way round: the same as a read of no bytes.
-			wait(stp)
+			if ready {
+				time.Sleep(10 * time.Millisecond)
+			}
 			continue
 		}
 		if err != nil {
@@ -162,7 +182,9 @@ func stpToVhci(stp int, vhci *os.File, maxPage int, p192, legacyAdv bool) error 
 			fmt.Fprintf(os.Stderr, "btbridge: stp: reading again after %d refused\n", refused)
 		}
 		if n == 0 {
-			wait(stp)
+			if ready {
+				time.Sleep(10 * time.Millisecond)
+			}
 			continue
 		}
 		for _, pkt := range framer.feed(buf[:n]) {
@@ -182,18 +204,15 @@ func stpToVhci(stp int, vhci *os.File, maxPage int, p192, legacyAdv bool) error 
 			if _, err := vhci.Write(pkt); err != nil {
 				return fmt.Errorf("vhci: write %d bytes: %w", len(pkt), err)
 			}
+			if exitOnHwErr && isHardwareError(pkt) {
+				return fmt.Errorf("stp: hardware error event (code 0x%02x); exiting for restart", pkt[3])
+			}
 		}
 		if framer.dropped != dropped {
 			fmt.Fprintf(os.Stderr, "btbridge: skipped %d bytes that began no packet\n", framer.dropped-dropped)
 			dropped = framer.dropped
 		}
 	}
-}
-
-// wait blocks until the fd is readable or 50 ms pass, whichever comes first,
-// so a driver without a working poll still gets serviced promptly.
-func wait(fd int) {
-	_ = selectRead(fd, 50*time.Millisecond)
 }
 
 // selectRead is select(2) on one descriptor for reading. The descriptor's bit is set in a word of the
@@ -233,7 +252,7 @@ func fixSupportedCommands(p []byte) {
 // address bytes little-endian) straight to the controller before the kernel
 // stack sees it, so hci0 comes up with the factory address rather than the
 // firmware's default. Waits up to two seconds for the Command Complete.
-func setBdaddr(stp int, hexaddr string) error {
+func setBdaddr(stp int, hexaddr string, readOnTimeout bool) error {
 	if len(hexaddr) != 12 {
 		return fmt.Errorf("want 12 hex digits")
 	}
@@ -249,22 +268,38 @@ func setBdaddr(stp int, hexaddr string) error {
 		return err
 	}
 	buf := make([]byte, readSize)
+	var framer h4Framer
 	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		n, err := syscall.Read(stp, buf)
-		if err != nil && err != syscall.EINTR && err != syscall.EAGAIN {
-			return err
+	for {
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			break
 		}
-		if n == 0 {
-			wait(stp)
+		ready := selectRead(stp, min(50*time.Millisecond, rem))
+		if !ready && !readOnTimeout {
 			continue
 		}
-		// Command Complete for 0xFC1A: 04 0E len ncmd 1A FC status
-		if n >= 7 && buf[0] == 0x04 && buf[1] == 0x0e && buf[4] == 0x1a && buf[5] == 0xfc {
-			if buf[6] != 0 {
-				return fmt.Errorf("controller status 0x%02x", buf[6])
+		n, err := syscall.Read(stp, buf)
+		if err == syscall.EINTR {
+			continue
+		}
+		if err == syscall.EAGAIN || (n == 0 && err == nil) {
+			if ready {
+				time.Sleep(10 * time.Millisecond)
 			}
-			return nil
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, pkt := range framer.feed(buf[:n]) {
+			// Command Complete for 0xFC1A: 04 0E len ncmd 1A FC status
+			if len(pkt) >= 7 && pkt[0] == 0x04 && pkt[1] == 0x0e && pkt[4] == 0x1a && pkt[5] == 0xfc {
+				if pkt[6] != 0 {
+					return fmt.Errorf("controller status 0x%02x", pkt[6])
+				}
+				return nil
+			}
 		}
 	}
 	return fmt.Errorf("no reply")

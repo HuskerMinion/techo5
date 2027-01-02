@@ -151,6 +151,13 @@ func acceptAsPeripheral(pkt []byte) bool {
 	return true
 }
 
+// isHardwareError reports whether pkt is an HCI Hardware Error event
+// (04 10 01 <code>), which MediaTek's stp_chrdev_bt sends once after a
+// whole-chip reset before blocking further reads forever.
+func isHardwareError(pkt []byte) bool {
+	return len(pkt) == 4 && pkt[0] == h4Event && pkt[1] == 0x10 && pkt[2] == 0x01
+}
+
 // packetLen is the whole length of the packet at the start of b: -1 for an unknown type, 0 when the
 // header is not all there yet.
 func packetLen(b []byte) int {
