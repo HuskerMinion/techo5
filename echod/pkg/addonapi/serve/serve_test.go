@@ -851,6 +851,18 @@ func TestMedia(t *testing.T) {
 		"neg start":   {URL: "http://x/a.mp4", Kind: "video", StartMs: -1},
 		"huge start":  {URL: "http://x/a.mp4", Kind: "video", StartMs: addonapi.MaxMediaStartMs + 1},
 		"audio start": {URL: "http://x/a.mp3", Kind: "audio", StartMs: 5000},
+		"audio ref":   {URL: "http://x/a.mp3", Kind: "audio", Referer: "https://x/"},
+		"ref scheme":  {URL: "http://x/a.mp4", Kind: "video", Referer: "file:///etc/passwd"},
+		"ref words":   {URL: "http://x/a.mp4", Kind: "video", Referer: "x"},
+		"ref header":  {URL: "http://x/a.mp4", Kind: "video", Referer: "https://x/\r\nCookie: a=b"},
+		"ref long":    {URL: "http://x/a.mp4", Kind: "video", Referer: "http://x/" + strings.Repeat("a", addonapi.MaxURL)},
+		"ref ascii":   {URL: "http://x/a.mp4", Kind: "video", Referer: "https://x/caf\u00e9"},
+		"ref host":    {URL: "http://x/a.mp4", Kind: "video", Referer: "https://caf\u00e9.example/"},
+		"ref user":    {URL: "http://x/a.mp4", Kind: "video", Referer: "https://user:password@x/"},
+		"ref name":    {URL: "http://x/a.mp4", Kind: "video", Referer: "https://user@x/"},
+		"audio ua":    {URL: "http://x/a.mp3", Kind: "audio", UserAgent: "x"},
+		"ua header":   {URL: "http://x/a.mp4", Kind: "video", UserAgent: "x\r\nCookie: a=b"},
+		"ua long":     {URL: "http://x/a.mp4", Kind: "video", UserAgent: strings.Repeat("a", addonapi.MaxUserAgent+1)},
 	} {
 		if err := c.Call(ctx(t), addonapi.OpMediaPlay, m, nil); code(err) != addonapi.CodeBadRequest {
 			t.Errorf("%s: %v", name, err)

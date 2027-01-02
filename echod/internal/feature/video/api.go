@@ -56,6 +56,12 @@ type Request struct {
 	// Start is where in the video to begin: zero for its start, else where a seek moved it to (Seek).
 	// A video that says no length (a live stream) starts where it is, whatever this says.
 	Start time.Duration
+
+	// Referer is the page's address the fetches say they come from, empty for none: some servers send
+	// their streams to their own pages only. UserAgent is the program they say they are, empty for ffmpeg's
+	// own word.
+	Referer   string
+	UserAgent string
 }
 
 // StreamRequest is a pipe-fed hardware-only video stream from an add-on (videostream1).

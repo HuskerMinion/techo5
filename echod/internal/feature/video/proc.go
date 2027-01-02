@@ -357,19 +357,20 @@ func (d *decoder) why() error {
 // aidInet is the group Android's paranoid network gives sockets to.
 const aidInet = 3003
 
-// probe asks ffmpeg what is at the address, kept off the device by proxy ("" for the kernel's fence).
-func probe(ctx context.Context, url string, insecure bool, proxy string) (Info, error) {
+// probe asks ffmpeg what is at d's address, kept off the device by its proxy ("" for the kernel's fence).
+func probe(ctx context.Context, d Decoding) (Info, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	d, err := start(ctx, ProbeArgs(url, caFileIf(), insecure, proxy), false, false)
+	d.CAFile = caFileIf()
+	dec, err := start(ctx, ProbeArgs(d), false, false)
 	if err != nil {
 		return Info{}, err
 	}
-	<-d.done
+	<-dec.done
 	if ctx.Err() != nil {
 		return Info{}, fmt.Errorf("nothing came from the address in %s", probeTimeout)
 	}
-	return ParseProbe(d.stderr.all())
+	return ParseProbe(dec.stderr.all())
 }
 
 // probeTimeout is how long the address has to say what it is.

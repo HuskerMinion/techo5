@@ -213,3 +213,24 @@ func TestAStoppedSessionHasNotFailed(t *testing.T) {
 		t.Errorf("a stopped session ended with %v (told %v)", got, told)
 	}
 }
+
+// A referer and a user agent go with the probe and with each way of decoding, before the address they are for, and
+// are not there without one.
+func TestReferer(t *testing.T) {
+	d := Decoding{URL: "https://media.example.com/live.m3u8", Info: Info{Width: 1280, Height: 720, FPS: 25, AudioIndex: 0}, Referer: "https://example.com/", UserAgent: "TV/1.0"}
+	for name, args := range map[string]func(Decoding) []string{"probe": ProbeArgs, "decode": DecodeArgs, "demux": DemuxArgs} {
+		a := args(d)
+		i, in := slices.Index(a, "-referer"), slices.Index(a, "-i")
+		if i < 0 || a[i+1] != d.Referer || i > in {
+			t.Errorf("%s: %q", name, a)
+		}
+		if u := slices.Index(a, "-user_agent"); u < 0 || a[u+1] != d.UserAgent || u > in {
+			t.Errorf("%s: %q", name, a)
+		}
+		none := d
+		none.Referer, none.UserAgent = "", ""
+		if n := args(none); slices.Contains(n, "-referer") || slices.Contains(n, "-user_agent") {
+			t.Errorf("%s: a referer or user agent nobody gave", name)
+		}
+	}
+}

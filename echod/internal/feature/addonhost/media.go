@@ -138,10 +138,12 @@ func (d *device) start(id string, p addonapi.MediaPlay) (string, error) {
 		// Listened to before it plays, so the video's first change is heard.
 		d.listen.Do(func() { pl.listen(d.audioEnded, d.audioChanged, d.videoChanged) })
 		vid, err := pl.playVideo(video.Request{
-			URL:    p.URL,
-			Title:  p.Title,
-			Origin: video.FromAddon,
-			Start:  time.Duration(p.StartMs) * time.Millisecond,
+			URL:       p.URL,
+			Title:     p.Title,
+			Origin:    video.FromAddon,
+			Start:     time.Duration(p.StartMs) * time.Millisecond,
+			Referer:   p.Referer,
+			UserAgent: p.UserAgent,
 		})
 		if err != nil {
 			return "", asAPIError(addonapi.CodeUnavailable, err)

@@ -555,6 +555,13 @@ func (c *Client) StartMediaAt(ctx context.Context, kind, url, title string, star
 	return m.Media, err
 }
 
+// StartMediaWith is StartMedia with everything a media.play may say (its Referer, say).
+func (c *Client) StartMediaWith(ctx context.Context, p MediaPlay) (string, error) {
+	var m MediaStarted
+	err := c.Call(ctx, OpMediaPlay, p, &m)
+	return m.Media, err
+}
+
 // MediaStatus is what the add-on's latest media is doing now: State MediaIdle when it has started none.
 func (c *Client) MediaStatus(ctx context.Context) (MediaState, error) {
 	var m MediaState

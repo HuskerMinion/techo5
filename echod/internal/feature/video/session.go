@@ -371,7 +371,7 @@ func (s *session) play(insecure bool) (error, bool) {
 	// A session a seek started knows what the video is from the one before it: asking the server
 	// again would only hold the picture up.
 	if !probed {
-		info, err := probe(s.ctx, s.u.String(), insecure, proxy)
+		info, err := probe(s.ctx, Decoding{URL: s.u.String(), Insecure: insecure, Proxy: proxy, Referer: s.req.Referer, UserAgent: s.req.UserAgent})
 		if s.ctx.Err() != nil {
 			return nil, false
 		}
@@ -403,7 +403,7 @@ func (s *session) play(insecure bool) (error, bool) {
 	s.mu.Unlock()
 	s.changed()
 
-	dec, readErr, err := s.decode(Decoding{URL: s.u.String(), Info: info, Screen: s.screen, CAFile: caFileIf(), Insecure: insecure, Proxy: proxy, Start: from, Aspect: aspect})
+	dec, readErr, err := s.decode(Decoding{URL: s.u.String(), Info: info, Screen: s.screen, CAFile: caFileIf(), Insecure: insecure, Proxy: proxy, Start: from, Aspect: aspect, Referer: s.req.Referer, UserAgent: s.req.UserAgent})
 	if err != nil {
 		return err, false
 	}
