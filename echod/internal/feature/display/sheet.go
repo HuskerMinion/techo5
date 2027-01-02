@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"image"
 	"log/slog"
 	"math"
 	"slices"
@@ -37,7 +36,6 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
-	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
@@ -1615,40 +1613,6 @@ func (d *Display) OpenList(id string) bool {
 	d.openPicker(id)
 	d.wake()
 	return true
-}
-
-// sheetSwipe is a vertical swipe on the settings screen, a notch at a time: it scrolls an open list,
-// or else the card, following the finger. The swipe that opened the screen is still reporting
-// notches until its finger lifts; those are known by where they started and do nothing.
-func (d *Display) sheetSwipe(g touch.Gesture) {
-	if d.r == nil {
-		return
-	}
-	stillHere()
-	by := d.r.s(notchPx)
-	if g.Kind == touch.SwipeDown {
-		by = -by
-	}
-	d.mu.Lock()
-	opener, picking := image.Pt(g.X, g.Y) == d.openedBy, d.picker != ""
-	d.mu.Unlock()
-	if opener {
-		return
-	}
-	if picking && d.kinFollow(&d.pickScroll, d.pickLimit, by) || !picking && d.kinFollow(&d.cardScroll, d.cardLimit, by) {
-		return
-	}
-	cardMax, pickMax := d.r.scrollLimits()
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if image.Pt(g.X, g.Y) == d.openedBy {
-		return
-	}
-	if d.picker != "" {
-		d.pickScroll = min(max(d.pickScroll+by, 0), pickMax)
-		return
-	}
-	d.cardScroll = min(max(d.cardScroll+by, 0), cardMax)
 }
 
 // notchPx is how far a list scrolls for each notch a swipe reports, in the Show 5's pixels: the touch

@@ -3,6 +3,7 @@
 package display
 
 import (
+	"image"
 	"math"
 	"sync"
 	"time"
@@ -239,4 +240,38 @@ func (d *Display) drawnThrow(dr drawnDrag, speed float64) {
 		return max(content-d.r.h, 0)
 	}
 	d.fling(&d.dashScroll, most, at, min(max(speed, -flingTop), flingTop))
+}
+
+// sheetSwipe is a vertical swipe on the settings screen, a notch at a time: it scrolls an open list,
+// or else the card, following the finger. The swipe that opened the screen is still reporting
+// notches until its finger lifts; those are known by where they started and do nothing.
+func (d *Display) sheetSwipe(g touch.Gesture) {
+	if d.r == nil {
+		return
+	}
+	stillHere()
+	by := d.r.s(notchPx)
+	if g.Kind == touch.SwipeDown {
+		by = -by
+	}
+	d.mu.Lock()
+	opener, picking := image.Pt(g.X, g.Y) == d.openedBy, d.picker != ""
+	d.mu.Unlock()
+	if opener {
+		return
+	}
+	if picking && d.kinFollow(&d.pickScroll, d.pickLimit, by) || !picking && d.kinFollow(&d.cardScroll, d.cardLimit, by) {
+		return
+	}
+	cardMax, pickMax := d.r.scrollLimits()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if image.Pt(g.X, g.Y) == d.openedBy {
+		return
+	}
+	if d.picker != "" {
+		d.pickScroll = min(max(d.pickScroll+by, 0), pickMax)
+		return
+	}
+	d.cardScroll = min(max(d.cardScroll+by, 0), cardMax)
 }
