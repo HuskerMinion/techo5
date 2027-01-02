@@ -1046,14 +1046,15 @@ func (s *Server) Emit(id, event string, data any) {
 	}
 }
 
-// webAddress is whether s is an http or https address with a host, of at most MaxURL characters and with
-// no space or control character, which would end the header it is sent in.
+// webAddress is whether s is an http or https address with a host, of at most MaxURL plain ASCII
+// characters, with no space or control character, which would end the header it is sent in, and no user or
+// password, which would be sent to the server with it.
 func webAddress(s string) bool {
-	if len(s) > addonapi.MaxURL || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+	if len(s) > addonapi.MaxURL || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return false
 	}
 	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil
 }
 
 // headerWords is whether s may be a User-Agent: at most MaxUserAgent of ASCII's characters that are seen,

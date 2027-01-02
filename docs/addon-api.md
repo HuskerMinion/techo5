@@ -467,7 +467,9 @@ an http or https address) is sent as the `Referer` with the fetches, the parts o
 a server that sends its streams to its own pages only, and `"user_agent"` (`"video"` only, at most 256
 plain ASCII characters) as the `User-Agent`, for one that answers only the players it knows. A version
 whose add-on sends either requires `fetch1`, which the catalog cannot infer, so older firmware skips the
-version. The Panel app does not send them. At most 3 at once, then one
+version. The Panel app does not send them. The referer goes along unchanged where a server redirects, to another
+site or from https to http too: give the site's address only (`https://example.com/`), plain ASCII with no
+user or password in it, which is refused, and never a token or anything private. At most 3 at once, then one
 every 30 seconds. It answers `{"media": "7"}`, the id the `media.state` events of what it started
 carry. `media.pause`, `media.resume` and `media.stop` act on what the add-on started, while it is
 still what plays, and on nothing else (`bad_request`). `media.play` and `media.resume` are `busy` in
