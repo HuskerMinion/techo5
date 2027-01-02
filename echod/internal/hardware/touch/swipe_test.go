@@ -14,7 +14,10 @@ import (
 
 // drawn is what one finger along pts (frame pixels, a few apart) comes to, from down to lift. The
 // panel's raw frame is the device's (rawFrame in its test file).
-func drawn(pts []image.Point) []Kind {
+func drawn(pts []image.Point) []Kind { return drawnWith(pts, nil) }
+
+// drawnWith is drawn with listen called on the screen before the finger lands.
+func drawnWith(pts []image.Point, listen func(*Screen)) []Kind {
 	abs := func(code uint16, v int32) input.Event { return input.Event{Type: input.EvAbs, Code: code, Value: v} }
 	syn := input.Event{Type: input.EvSyn, Code: synReport}
 	rawW, rawH, toRaw := rawFrame()
@@ -28,6 +31,9 @@ func drawn(pts []image.Point) []Kind {
 	}
 	events = append(events, abs(absMTTrackingID, -1), input.Event{Type: input.EvKey, Code: btnTouch, Value: 0}, syn)
 	s := &Screen{rawW: rawW, rawH: rawH}
+	if listen != nil {
+		listen(s)
+	}
 	var mu sync.Mutex
 	var got []Kind
 	s.Gestures.Listen(func(g Gesture) { mu.Lock(); got = append(got, g.Kind); mu.Unlock() })

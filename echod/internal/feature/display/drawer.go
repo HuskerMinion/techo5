@@ -63,6 +63,12 @@ func (d *Display) drawerGesture(g touch.Gesture) {
 		if g.Kind == touch.SwipeDown {
 			by = -by
 		}
+		d.mu.Lock()
+		picking := d.drawerPick != ""
+		d.mu.Unlock()
+		if picking && d.kinFollow(&d.pickScroll, d.pickLimit, by) || !picking && d.kinFollow(&d.drawerScroll, d.cardLimit, by) {
+			return
+		}
 		cardMax, pickMax := d.r.scrollLimits()
 		d.mu.Lock()
 		if d.drawerPick != "" {
