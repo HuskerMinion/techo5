@@ -4,7 +4,7 @@ import "strings"
 
 // A station playing on the device itself can name its songs in its own stream (the StreamTitle that
 // feature/media reads): "Artist - Title", the way every internet radio player shows it. Between songs
-// stations put other words there, as they do in RDS radio text: the programme, a slogan, the news.
+// stations put other words there, as they do in RDS radio text: the program, a slogan, the news.
 // Those are shown too, as a line with no artist; only an empty title, or the station's bare name, is
 // nothing to show.
 
