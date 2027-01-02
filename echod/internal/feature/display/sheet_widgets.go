@@ -1356,6 +1356,12 @@ func (r *paint) roundFill(b image.Rectangle, rad float64, top, bottom color.RGBA
 	if b.Max.X+1 <= r.dst.Rect.Min.X || b.Min.X-1 >= r.dst.Rect.Max.X {
 		return
 	}
+	if band != nil && rad >= 0.5 {
+		if m := roundMaskFor(b.Dx(), b.Dy(), rad, corner); m != nil {
+			r.roundFillMasked(b, top, bottom, corner, m)
+			return
+		}
+	}
 	for y := max(b.Min.Y, r.dst.Rect.Min.Y); y < min(b.Max.Y, r.dst.Rect.Max.Y); y++ {
 		c := lerp(top, bottom, clamp01((float64(y)-y0)/(y1-y0)))
 		py := float64(y) + 0.5
@@ -1385,6 +1391,86 @@ func (r *paint) roundFill(b image.Rectangle, rad float64, top, bottom color.RGBA
 				continue
 			}
 			r.blendAt(x, y, c, clamp01(0.5-rrDist(float64(x)+0.5, py, x0, y0, x1, y1, rad)))
+		}
+		r.span(y, b.Min.X+corner, b.Max.X-corner, c)
+	}
+}
+
+// A page's tiles and badges are drawn again at every step of a finger scrolling it, each at a new
+// place, but of a few sizes only; and roundFill's corners, worked out a pixel at a time with a square
+// root each, were half of a frame of a Smart Display 8's dashboard (a badge, a circle, is corner
+// whole). Their coverage does not depend on where the shape is: rrDist takes each pixel's center
+// from the shape's own, both halves of whole numbers, so the difference, and all that follows from
+// it, is the same bits at any place. Nor on which corner: the four mirror each other exactly. So it
+// is worked out once for a size and radius (roundMask) and looked up after: the same coverage, the
+// same pixels.
+
+// roundMask is the coverage of the left corner columns of a rounded rectangle's rows, as roundFill
+// works them out: rows[j][k] for row j from its top edge, column k from a pixel left of its left
+// edge. The bottom rows mirror the top ones; the last row kept, when the rows between the corners'
+// curves are reached, stands for all of them (roundFill's band).
+type roundMask struct {
+	rows [][]float64
+}
+
+type roundMaskKey struct {
+	w, h int
+	rad  float64
+}
+
+// roundMaskMost is the most masks kept; past it they are let go together. A page has a few sizes.
+const roundMaskMost = 256
+
+var roundMasks struct {
+	mu sync.Mutex
+	m  map[roundMaskKey]*roundMask
+}
+
+// roundMaskFor is the mask of a w-by-h rounded rectangle of radius rad (corner as roundFill works
+// it out), worked out once.
+func roundMaskFor(w, h int, rad float64, corner int) *roundMask {
+	if w <= 0 || h <= 0 || corner < 0 {
+		return nil
+	}
+	key := roundMaskKey{w, h, rad}
+	roundMasks.mu.Lock()
+	defer roundMasks.mu.Unlock()
+	if m := roundMasks.m[key]; m != nil {
+		return m
+	}
+	x0, y0, x1, y1 := 0.0, 0.0, float64(w), float64(h)
+	m := &roundMask{}
+	for j := 0; j < (h+1)/2; j++ {
+		py := float64(j) + 0.5
+		row := make([]float64, 0, corner+1)
+		for x := -1; x < corner; x++ {
+			row = append(row, clamp01(0.5-rrDist(float64(x)+0.5, py, x0, y0, x1, y1, rad)))
+		}
+		m.rows = append(m.rows, row)
+		if math.Abs(py-(y0+y1)/2)-((y1-y0)/2-rad) <= 0 {
+			break // between the curves: this row's coverage is every such row's
+		}
+	}
+	if roundMasks.m == nil || len(roundMasks.m) >= roundMaskMost {
+		roundMasks.m = map[roundMaskKey]*roundMask{}
+	}
+	roundMasks.m[key] = m
+	return m
+}
+
+// roundFillMasked is roundFill's rows with the corners' coverage looked up in m.
+func (r *paint) roundFillMasked(b image.Rectangle, top, bottom color.RGBA, corner int, m *roundMask) {
+	_, y0, _, y1 := rectF(b)
+	h := b.Dy()
+	for y := max(b.Min.Y, r.dst.Rect.Min.Y); y < min(b.Max.Y, r.dst.Rect.Max.Y); y++ {
+		c := lerp(top, bottom, clamp01((float64(y)-y0)/(y1-y0)))
+		j := y - b.Min.Y
+		row := m.rows[min(j, h-1-j, len(m.rows)-1)]
+		for k, a := range row {
+			r.blendAt(b.Min.X-1+k, y, c, a)
+		}
+		for k := corner; k >= 0; k-- {
+			r.blendAt(b.Max.X-k, y, c, row[k])
 		}
 		r.span(y, b.Min.X+corner, b.Max.X-corner, c)
 	}
@@ -1451,7 +1537,24 @@ func (r *paint) roundHighlight(b image.Rectangle, rad float64) {
 	hl := color.RGBA{255, 255, 255, 255}
 	for y := b.Min.Y; y < b.Min.Y+int(rad)+2 && y < b.Max.Y; y++ {
 		fall := 1 - clamp01((float64(y)-y0)/(rad+2))
+		// Along the row's straight stretch the distance is the row's alone (shadowFlat), and so is
+		// the light: below the top edge it is none, and that stretch, most of a wide card's row, is
+		// passed over rather than worked out a pixel at a time.
+		flatFrom, flatTo := shadowFlat(float64(y)+0.5, x0, y0, x1, y1, rad)
+		flatA := 0.0
+		if flatFrom <= flatTo {
+			d := rrDist(float64(flatFrom)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)
+			flatA = clamp01(0.5-(math.Abs(d+0.6)-0.6)) * fall * 0.22
+		}
 		for x := b.Min.X; x < b.Max.X; x++ {
+			if x >= flatFrom && x <= flatTo {
+				if flatA <= 0 {
+					x = flatTo
+					continue
+				}
+				r.blendAt(x, y, hl, flatA)
+				continue
+			}
 			d := rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)
 			edge := clamp01(0.5 - (math.Abs(d+0.6) - 0.6))
 			r.blendAt(x, y, hl, edge*fall*0.22)
@@ -1468,11 +1571,27 @@ func (r *paint) roundShadow(b image.Rectangle, rad, blur float64, dy int, alpha 
 // roundShadowIn is roundShadow drawn only inside clip, and where mask is given, only as much as it
 // says at each pixel (0 to 1): the shadow laid on one thing drawn after it.
 func (r *paint) roundShadowIn(b image.Rectangle, rad, blur float64, dy int, alpha float64, clip image.Rectangle, mask func(x, y int) float64) {
-	x0, y0, x1, y1 := rectF(b.Add(image.Pt(0, dy)))
 	pad := int(blur) + 1
-	black := color.RGBA{0, 0, 0, 255}
 	covered := b.Inset(int(rad) + 2)
 	area := image.Rect(b.Min.X-pad, b.Min.Y+dy-pad, b.Max.X+pad, b.Max.Y+dy+pad).Intersect(clip)
+	// A clip that starts past the covered middle's left edge never jumps it, and draws it, and one that
+	// ends inside it draws the pixel the jump lands on: those are worked out a pixel at a time, as is a
+	// masked shadow.
+	cut := covered.Min.X < covered.Max.X && (area.Min.X > covered.Min.X || area.Max.X <= covered.Max.X)
+	if mask == nil && !cut {
+		if m := shadowMaskFor(b.Dx(), b.Dy(), rad, blur, dy); m != nil {
+			r.roundShadowMasked(b, pad, dy, alpha, area, m)
+			return
+		}
+	}
+	r.roundShadowEach(b, rad, blur, dy, alpha, area, mask)
+}
+
+// roundShadowEach is roundShadowIn worked out at each pixel of area.
+func (r *paint) roundShadowEach(b image.Rectangle, rad, blur float64, dy int, alpha float64, area image.Rectangle, mask func(x, y int) float64) {
+	x0, y0, x1, y1 := rectF(b.Add(image.Pt(0, dy)))
+	black := color.RGBA{0, 0, 0, 255}
+	covered := b.Inset(int(rad) + 2)
 	for y := area.Min.Y; y < area.Max.Y; y++ {
 		// Along the straight stretch of the row the distance is the row's alone (shadowFlat): it is
 		// worked out once, by rrDist at the stretch's first pixel, rather than at every pixel of it.
@@ -1498,6 +1617,143 @@ func (r *paint) roundShadowIn(b image.Rectangle, rad, blur float64, dy int, alph
 			}
 			r.blendAt(x, y, black, a)
 		}
+	}
+}
+
+// A shadow, like a rounded fill's corners (roundMask), depends only on its shape's size, radius, blur
+// and drop, the same bits wherever it is drawn: rrDist and shadowFlat take each pixel's center from
+// the shape's own, both halves of whole numbers. The radio drawer's panel cast one of 560 by 840
+// pixels, 22 ms of each frame of a finger scrolling it on a Smart Display 8, and its rows' buttons as
+// much again between them. So a shadow's falloff is worked out once for a shape (shadowMask) and only
+// laid on after: the same pixels.
+
+// shadowMask is a shadow's falloff, f in roundShadowIn, for each pixel of the w+2*pad by h+2*pad
+// area round its shape that roundShadowIn draws: row j of the area, from its top, holds the pixels
+// left of skip (from the area's left) and those from skipTo on; the covered middle between is not
+// drawn.
+type shadowMask struct {
+	w    int
+	rows []shadowMaskRow
+}
+
+type shadowMaskRow struct {
+	skip, skipTo int
+	f            []float64 // the pixels left of skip, then those from skipTo on
+}
+
+type shadowMaskKey struct {
+	w, h, dy  int
+	rad, blur float64
+}
+
+// shadowMaskMost is the most masks kept, and shadowMaskPixels the most pixels among them; past either
+// they are let go together. A page casts shadows of a few sizes.
+const (
+	shadowMaskMost   = 256
+	shadowMaskPixels = 4 << 20
+)
+
+var shadowMasks struct {
+	mu     sync.Mutex
+	m      map[shadowMaskKey]*shadowMask
+	pixels int
+}
+
+// shadowMaskFor is the falloff of a w-by-h shape's shadow, worked out once; nil for a shape too large
+// to keep.
+func shadowMaskFor(w, h int, rad, blur float64, dy int) *shadowMask {
+	if w <= 0 || h <= 0 || math.IsNaN(rad) || math.IsNaN(blur) || blur > 512 {
+		return nil
+	}
+	key := shadowMaskKey{w, h, dy, rad, blur}
+	shadowMasks.mu.Lock()
+	defer shadowMasks.mu.Unlock()
+	if m := shadowMasks.m[key]; m != nil {
+		return m
+	}
+	pad := int(blur) + 1
+	b := image.Rect(0, 0, w, h)
+	x0, y0, x1, y1 := rectF(b.Add(image.Pt(0, dy)))
+	covered := b.Inset(int(rad) + 2)
+	area := image.Rect(-pad, dy-pad, w+pad, h+dy+pad)
+	if area.Dx()*area.Dy() > shadowMaskPixels {
+		return nil
+	}
+	m := &shadowMask{w: area.Dx()}
+	n := 0
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		flatFrom, flatTo := shadowFlat(float64(y)+0.5, x0, y0, x1, y1, rad)
+		flatD := 0.0
+		if flatFrom <= flatTo {
+			flatD = rrDist(float64(flatFrom)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)
+		}
+		row := shadowMaskRow{skip: area.Dx(), skipTo: area.Dx()}
+		if y >= covered.Min.Y && y < covered.Max.Y {
+			row.skip, row.skipTo = covered.Min.X-area.Min.X, max(covered.Max.X, covered.Min.X)-area.Min.X
+		}
+		row.f = make([]float64, 0, area.Dx()-(row.skipTo-row.skip))
+		for x := area.Min.X; x < area.Max.X; x++ {
+			if x-area.Min.X == row.skip {
+				x = row.skipTo + area.Min.X
+				if x >= area.Max.X {
+					break
+				}
+			}
+			var d float64
+			if x >= flatFrom && x <= flatTo {
+				d = flatD
+			} else {
+				d = rrDist(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1, rad)
+			}
+			row.f = append(row.f, 1-clamp01((d+blur*0.3)/(blur*1.3)))
+		}
+		n += len(row.f)
+		m.rows = append(m.rows, row)
+	}
+	if shadowMasks.m == nil || len(shadowMasks.m) >= shadowMaskMost || shadowMasks.pixels+n > shadowMaskPixels {
+		shadowMasks.m, shadowMasks.pixels = map[shadowMaskKey]*shadowMask{}, 0
+	}
+	shadowMasks.m[key] = m
+	shadowMasks.pixels += n
+	return m
+}
+
+// roundShadowMasked lays the shadow of b, its falloff m, on the pixels of area (within the area m
+// covers), as roundShadowIn's blend to black does.
+func (r *paint) roundShadowMasked(b image.Rectangle, pad, dy int, alpha float64, area image.Rectangle, m *shadowMask) {
+	area = area.Intersect(r.dst.Rect)
+	ox, oy := b.Min.X-pad, b.Min.Y+dy-pad
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		row := &m.rows[y-oy]
+		lo, hi := area.Min.X-ox, area.Max.X-ox
+		r.shadowRun(y, ox, lo, min(hi, row.skip), row.f, 0, alpha)
+		r.shadowRun(y, ox, max(lo, row.skipTo), hi, row.f, row.skip-row.skipTo, alpha)
+	}
+}
+
+// shadowRun blends the pixels from lo up to hi (from ox) of row y to black, f[k+at] each's falloff.
+func (r *paint) shadowRun(y, ox, lo, hi int, f []float64, at int, alpha float64) {
+	if lo >= hi {
+		return
+	}
+	i := r.dst.PixOffset(ox+lo, y)
+	p := r.dst.Pix[i : i+4*(hi-lo) : i+4*(hi-lo)]
+	f = f[lo+at : hi+at]
+	for k, v := range f {
+		a := alpha * v * v
+		if a <= 0 {
+			continue
+		}
+		q := p[4*k : 4*k+4 : 4*k+4]
+		if a >= 1 {
+			q[0], q[1], q[2], q[3] = 0, 0, 0, 255
+			continue
+		}
+		// blendAt's blend to black: its c*a terms are nothing.
+		q[0] = uint8(float64(q[0])*(1-a) + 0.5)
+		q[1] = uint8(float64(q[1])*(1-a) + 0.5)
+		q[2] = uint8(float64(q[2])*(1-a) + 0.5)
+		q[3] = 255
 	}
 }
 

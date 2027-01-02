@@ -239,6 +239,23 @@ func (v Drawn) Weather() bool {
 	return false
 }
 
+// Fades is whether a picture on the page, a card's or one of a gallery's, may fade in over the last one.
+func (v Drawn) Fades() bool {
+	for _, s := range v.Sections {
+		for _, b := range s.Blocks {
+			if b.Picture != nil && b.Picture.Fade != 0 {
+				return true
+			}
+			for _, p := range b.Pictures {
+				if p.Fade != 0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // Element is one of a picture-elements card's elements, placed as its style places it in Home
 // Assistant: left and top name a point on the picture, and the element is moved by its own size from
 // there, by half of it unless the style's transform says otherwise, so that it is centered on it.

@@ -572,7 +572,18 @@ func (d *Display) handleTapped(x, y int, streamed bool) bool {
 func (r *renderer) drawnDashboard(s scene) {
 	r.dashSlideshow = s.slideshow
 	defer func() { r.dashSlideshow = nil }()
-	r.dashPage(s.drawn, s.dashScroll, s.dashAdjust, r.dst.Rect, s.dashTiles, s.dashLayout)
+	area := r.dst.Rect
+	page := func(p *paint) {
+		p.dashPage(s.drawn, s.dashScroll, s.dashAdjust, area, s.dashTiles, s.dashLayout)
+	}
+	if s.drawn.Fades() {
+		// A picture that may fade keeps what its card showed in picSky and lays the fade on what is under
+		// it on the screen: a band would keep the one in its own copy, and read what another band is
+		// still painting. Such a page is painted whole, as one with the weather over a picture is.
+		page(&r.paint)
+	} else {
+		r.inBands(&r.bands, page)
+	}
 	if !s.dashSheetUp() {
 		timers := r.planDashTimers(s, r.h)
 		if !r.pressOnTimers(timers) {

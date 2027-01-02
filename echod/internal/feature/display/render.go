@@ -435,6 +435,7 @@ type renderer struct {
 	reviewPagesNext, reviewAtNext int
 
 	nightBuf     *image.RGBA // the night layer kept between frames (nightLayerFor)
+	bands        bandPaints  // the paints of the drawn dashboard's bands after the first (paint_bands.go)
 	paint                    // the canvas, its size, and the settings screen's tap zones
 	climateParts             // the thermostat sheet's, where it was last drawn (climate_sheet.go)
 	fanParts                 // the fan sheet's, where it was last drawn (fan_sheet.go)
