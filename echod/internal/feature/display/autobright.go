@@ -34,6 +34,7 @@ func (d *Display) settle(ctx context.Context) {
 // started until the alarm. And once more as it ends, back to the room's level.
 func (d *Display) settleStep() {
 	rising := d.wakeLight(time.Now()) > 0
+	video := d.videoLightChanged()
 	d.mu.Lock()
 	rising = rising && d.on
 	ended := d.sunriseLit && !rising
@@ -45,7 +46,7 @@ func (d *Display) settleStep() {
 	critical := d.on && d.crit.moving()
 	d.mu.Unlock()
 	switch {
-	case rising || ended || critical:
+	case rising || ended || critical || video:
 		d.relight(true)
 	case due:
 		d.relight(false)

@@ -82,6 +82,10 @@ type Screen struct {
 	// Brightness, 1 to 50; none is the default (display.go).
 	AutoDimmest int `json:"auto_dimmest,omitempty"`
 
+	// VideoBrightness is the least a Show's screen is lit while a video is on it, in percent,
+	// whatever Brightness and auto-brightness say (display/video_light.go); 0 leaves it as it is.
+	VideoBrightness int `json:"video_brightness,omitempty"`
+
 	// Theme names the screen's palette; empty is the first one, "Custom" is Palette. It is the dark
 	// mode's theme, which is the one worn unless ThemeMode says otherwise.
 	Theme   string  `json:"theme,omitempty"`
@@ -454,6 +458,10 @@ func (w ScreenWriter) NightLightLevel(v int) error {
 
 func (w ScreenWriter) AutoDimmest(v int) error {
 	return w.st.Update(func(c *Config) { c.Screen.AutoDimmest = min(max(v, 0), 50) })
+}
+
+func (w ScreenWriter) VideoBrightness(v int) error {
+	return w.st.Update(func(c *Config) { c.Screen.VideoBrightness = min(max(v, 0), 100) })
 }
 
 func (w ScreenWriter) NightLight(v bool) error {

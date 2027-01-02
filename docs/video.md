@@ -128,6 +128,8 @@ A live stream can't be moved through: the app is told so, and it plays on.
   still ends the video, and the video pauses under the settings.
 - A call, an alarm or a timer ringing, a camera or a voice turn goes on top. The video
   pauses under it and goes on once it's gone.
+- **By day** it plays at the screen's brightness. **Video brightness** in Home Assistant
+  ([Setup](setup.md)) makes it brighter than that, by day and at night.
 - **At night** a video plays at the night light's level (half brightness if you haven't chosen a
   night light), not full brightness, even if the screen was already on. Its controls work as by day:
   a tap brings them up, and Stop ends it.

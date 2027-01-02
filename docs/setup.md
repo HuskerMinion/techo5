@@ -1203,6 +1203,10 @@ other Shows don't have the switches.
   once, a darker one only once it has lasted three seconds, so a hand reaching for the screen and
   shading the sensor doesn't dim it. It is the backlight itself that changes, not a layer drawn over
   the picture.
+- **Video brightness** (Show and Panel, in Home Assistant, 0 by default): the least the screen is lit
+  while a [video](video.md) is on it, whatever **Brightness** and auto-brightness say, for a screen kept
+  low that is too dark to watch on. It goes back when the video ends. 0 leaves it as it is. It holds at
+  night too, over the night's own rule for a video.
 - **Dim after idle** (Show and Panel, Never by default; Settings → Display, or **Dim after idle** in Home
   Assistant): after 1 to 30 minutes with no touch, no voice turn and, with Presence detection on,
   nobody seen near, the screen fades down to its **Dimmest** share of the brightness. A touch, a turn
