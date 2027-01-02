@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math"
 	neturl "net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -710,6 +711,9 @@ func (f *Feature) locationAction() *esphome.Action {
 					return nil, fmt.Errorf("home_location: %q is not a zone entity, like zone.cabin", zone)
 				}
 			}
+			if zone == config.Get().Home.Location {
+				return nil, nil // see rewire
+			}
 			if err := config.Set().Home().Location(zone); err != nil {
 				return nil, err
 			}
@@ -777,6 +781,9 @@ func (f *Feature) Actions() []*esphome.Action {
 				if r.SpeakerField == "" {
 					r.SpeakerField = "speaker"
 				}
+				if sameRadio(r, config.Get().Home.Radio) {
+					return nil, nil // see rewire
+				}
 				if err := config.Set().Home().Radio(r); err != nil {
 					return nil, err
 				}
@@ -788,8 +795,17 @@ func (f *Feature) Actions() []*esphome.Action {
 	}...)
 }
 
+// sameRadio is whether a and b wire the radio page alike; the device's own stations are not part of that.
+func sameRadio(a, b config.Radio) bool {
+	return slices.Equal(a.Stations, b.Stations) && a.Now == b.Now && a.Service == b.Service &&
+		a.Field == b.Field && a.SpeakerField == b.SpeakerField && a.Speaker == b.Speaker
+}
+
 // rewire re-registers what to follow and asks for a reconnect, since Home Assistant only asks
 // what the device wants once per connection.
+//
+// Only for a change: an automation that sets one of these each time the device connects, to what it is
+// already, would otherwise end the connection it answers, and the next, without an end (#1500).
 func (f *Feature) rewire() {
 	f.want(config.Get().Home)
 	component.Reconnect.Emit(struct{}{})

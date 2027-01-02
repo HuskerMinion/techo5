@@ -66,6 +66,9 @@ func (f *Feature) SetTodoLists(ids []string) error {
 		}
 		clean = append(clean, id)
 	}
+	if slices.Equal(clean, config.Get().Todo.Lists) {
+		return nil // see rewire
+	}
 	if err := config.Set().Todo().Lists(clean); err != nil {
 		return err
 	}

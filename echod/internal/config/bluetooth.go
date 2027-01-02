@@ -46,12 +46,12 @@ func defaultBluetooth() Bluetooth {
 type BluetoothWriter struct{ st *Store }
 
 func (w BluetoothWriter) Proxy(v bool) error {
-	return w.st.Update(func(c *Config) { c.Bluetooth.Proxy = v })
+	return w.st.UpdateChecked(func(c *Config) error { c.Bluetooth.Proxy = v; return nil })
 }
 
 // ProxyConnections is whether the proxy lends Home Assistant connections.
 func (w BluetoothWriter) ProxyConnections(v bool) error {
-	return w.st.Update(func(c *Config) { c.Bluetooth.ProxyConnections = v })
+	return w.st.UpdateChecked(func(c *Config) error { c.Bluetooth.ProxyConnections = v; return nil })
 }
 
 // SecureConnections is the controller's Secure Connections: on, as it comes, or off.

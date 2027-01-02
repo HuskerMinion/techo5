@@ -1415,6 +1415,9 @@ func (a *Alarms) Actions() []*esphome.Action {
 						list = append(list, e)
 					}
 				}
+				if slices.Equal(list, config.Get().Alarms.Follow) {
+					return nil, nil // a reconnect for no change would loop with an automation run at each connect (#1500)
+				}
 				if err := config.Set().Alarms().Follow(list); err != nil {
 					return nil, err
 				}

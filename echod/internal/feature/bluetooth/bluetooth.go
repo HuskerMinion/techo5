@@ -157,22 +157,7 @@ func build() *Proxy {
 
 	b.enable.Set(config.Get().Bluetooth.Proxy)
 	proxyPermission(config.Get().Bluetooth.Proxy)
-	b.enable.OnCommand = func(on bool) {
-		b.enable.Set(on)
-		// Saved first: until it is, a connection asked for would still be let in, after the release.
-		if err := config.Set().Bluetooth().Proxy(on); err != nil {
-			slog.Error("saving the bluetooth proxy setting failed", "err", err)
-			return
-		}
-		if !on {
-			b.links.ReleaseAll()
-		}
-		proxyPermission(on)
-		b.apply()
-
-		// What the device advertises has changed, and that is only read when a client connects.
-		component.Reconnect.Emit(struct{}{})
-	}
+	b.enable.OnCommand = b.setProxy
 
 	// The switch shows what is lent, not only what was saved: connections saved on from before the key
 	// rule stay saved, so adding a key brings them back, but they read off until then.
@@ -184,23 +169,7 @@ func build() *Proxy {
 	if saved && !linkKeyed() {
 		slog.Warn("bluetooth proxy connections are on but off until the device has an API encryption key")
 	}
-	b.connect.OnCommand = func(on bool) {
-		if on && !linkKeyed() {
-			b.connect.Set(false)
-			slog.Warn("bluetooth proxy connections need an API encryption key first")
-			return
-		}
-		b.connect.Set(on)
-		// Saved first: until it is, a connection asked for would still be let in, after the release.
-		if err := config.Set().Bluetooth().ProxyConnections(on); err != nil {
-			slog.Error("saving the bluetooth proxy connections setting failed", "err", err)
-			return
-		}
-		if !on {
-			b.links.ReleaseAll()
-		}
-		component.Reconnect.Emit(struct{}{})
-	}
+	b.connect.OnCommand = b.setConnections
 
 	board := layout.Board // read here: a test may set another once this has returned
 	safe.Go("ble radio", func() { b.settle(board) })
@@ -594,4 +563,52 @@ func (b *Proxy) deliver() {
 			send()
 		}
 	}
+}
+
+// setProxy and setConnections are the two switches, turned from Home Assistant.
+//
+// Turned to what it is, a switch does nothing: an automation that does so each time the device connects
+// would otherwise end the connection it answers, and the next, without an end (#1500). One that could not
+// be saved is put back, so the next try is a change again.
+func (b *Proxy) setProxy(on bool) {
+	b.enable.Set(on)
+	if on == config.Get().Bluetooth.Proxy {
+		return
+	}
+	// Saved first: until it is, a connection asked for would still be let in, after the release.
+	if err := config.Set().Bluetooth().Proxy(on); err != nil {
+		slog.Error("saving the bluetooth proxy setting failed", "err", err)
+		b.enable.Set(!on)
+		return
+	}
+	if !on {
+		b.links.ReleaseAll()
+	}
+	proxyPermission(on)
+	b.apply()
+
+	// What the device advertises has changed, and that is only read when a client connects.
+	component.Reconnect.Emit(struct{}{})
+}
+
+func (b *Proxy) setConnections(on bool) {
+	if on && !linkKeyed() {
+		b.connect.Set(false)
+		slog.Warn("bluetooth proxy connections need an API encryption key first")
+		return
+	}
+	b.connect.Set(on)
+	if on == config.Get().Bluetooth.ProxyConnections {
+		return
+	}
+	// Saved first: until it is, a connection asked for would still be let in, after the release.
+	if err := config.Set().Bluetooth().ProxyConnections(on); err != nil {
+		slog.Error("saving the bluetooth proxy connections setting failed", "err", err)
+		b.showConnections()
+		return
+	}
+	if !on {
+		b.links.ReleaseAll()
+	}
+	component.Reconnect.Emit(struct{}{})
 }

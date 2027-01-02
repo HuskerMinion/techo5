@@ -556,5 +556,5 @@ func (v AlarmSay) Label() string {
 }
 
 func (w AlarmsWriter) Follow(entities []string) error {
-	return w.st.Update(func(c *Config) { c.Alarms.Follow = entities })
+	return w.st.UpdateChecked(func(c *Config) error { c.Alarms.Follow = entities; return nil })
 }

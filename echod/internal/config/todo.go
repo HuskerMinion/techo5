@@ -11,5 +11,5 @@ type Todo struct {
 type TodoWriter struct{ st *Store }
 
 func (w TodoWriter) Lists(v []string) error {
-	return w.st.Update(func(c *Config) { c.Todo.Lists = v })
+	return w.st.UpdateChecked(func(c *Config) error { c.Todo.Lists = v; return nil })
 }

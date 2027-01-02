@@ -121,8 +121,13 @@ func (f *Feature) ChooseWeather(entity string) {
 	default:
 		saved = entity
 	}
+	if saved == config.Get().Home.Weather {
+		f.weatherSel.Set(chosenOption(config.Get().Home))
+		return // see rewire
+	}
 	if err := config.Set().Home().Weather(saved); err != nil {
 		slog.Warn("home: saving the weather source failed", "err", err)
+		f.weatherSel.Set(chosenOption(config.Get().Home)) // as it was: a choice not saved is taken back
 		return
 	}
 	slog.Info("home: weather source", "entity", entity)

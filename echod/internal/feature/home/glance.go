@@ -226,6 +226,9 @@ func (f *Feature) glanceAction() *esphome.Action {
 		Args: []esphome.Arg{{Name: "entities", Type: esphome.ArgString}},
 		Run: func(c esphome.Call) (any, error) {
 			list, dropped := glanceList(c.String("entities"))
+			if slices.Equal(list, config.Get().Home.Glance) {
+				return nil, nil // see rewire
+			}
 			if err := config.Set().Home().Glance(list); err != nil {
 				return nil, err
 			}

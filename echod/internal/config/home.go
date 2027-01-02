@@ -463,20 +463,21 @@ func (w HomeWriter) Units(u string) error {
 }
 
 func (w HomeWriter) Location(zone string) error {
-	return w.st.Update(func(c *Config) { c.Home.Location = zone })
+	return w.st.UpdateChecked(func(c *Config) error { c.Home.Location = zone; return nil })
 }
 
 func (w HomeWriter) Weather(entity string) error {
-	return w.st.Update(func(c *Config) { c.Home.Weather = entity })
+	return w.st.UpdateChecked(func(c *Config) error { c.Home.Weather = entity; return nil })
 }
 
 // Radio wires the radio page. The device's own stations are kept whatever r says: they are typed on
 // the setup page and written only with OwnStations, so wiring the favorites (home_radio) cannot
 // take them away.
 func (w HomeWriter) Radio(r Radio) error {
-	return w.st.Update(func(c *Config) {
+	return w.st.UpdateChecked(func(c *Config) error {
 		r.Own = c.Home.Radio.Own
 		c.Home.Radio = r
+		return nil
 	})
 }
 
@@ -597,7 +598,7 @@ func (w HomeWriter) SunEntities(rise, set string) error {
 }
 
 func (w HomeWriter) Glance(entities []string) error {
-	return w.st.Update(func(c *Config) { c.Home.Glance = entities })
+	return w.st.UpdateChecked(func(c *Config) error { c.Home.Glance = entities; return nil })
 }
 
 // Cameras sets the list of Home Assistant's cameras. Empty is All: every camera Home Assistant has.
