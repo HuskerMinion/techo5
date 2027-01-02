@@ -15,7 +15,7 @@ import (
 // Realtime voice remembers the last exchanges for a few minutes, as the assistant remembers its conversation
 // (feature/assistant's memory): a wake word's session is new, so "switch it off again" a few seconds after
 // "switch the fan on" used to find a model that knew of no fan. The session a wake word opens is now told
-// what was said in the last ones, in one note before any of its speech (connect): what the provider wrote
+// what was said in the last ones, in one note as it is set up (realtime.Config.Earlier): what the provider wrote
 // down as heard, the calls the model made, by name and arguments, and what it answered.
 //
 // What is told must not undo the lockout, which starts clean in a new session because nothing from outside
@@ -288,13 +288,8 @@ func (e *exchange) words() string {
 }
 
 // recalled logs that a session was told the last exchanges: how many, never their words.
-func recalled(n int, err error) {
-	switch {
-	case n == 0:
-	case err != nil:
-		// The turn goes on without them.
-		slog.Warn("realtime: the last exchanges could not be told to the model", "err", err)
-	default:
+func recalled(n int) {
+	if n > 0 {
 		slog.Info("realtime: the session has the last exchanges", "exchanges", n)
 	}
 }

@@ -70,7 +70,7 @@ func (o openAI) setup(c Config) []any {
 	if o.transcribe != "" {
 		input["transcription"] = map[string]any{"model": o.transcribe}
 	}
-	return []any{map[string]any{
+	update := map[string]any{
 		"type": "session.update",
 		"session": map[string]any{
 			"type":         "realtime",
@@ -85,7 +85,8 @@ func (o openAI) setup(c Config) []any {
 			"tools":       tools,
 			"tool_choice": "auto",
 		},
-	}}
+	}
+	return append([]any{update}, o.note(c.Earlier)...)
 }
 
 func (o openAI) startOfSpeech() []any { return nil }

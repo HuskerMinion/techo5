@@ -25,6 +25,7 @@ type fakeSession struct {
 	goOns   int
 	results []string
 	notes   []string
+	earlier string // what it was told of the last exchanges as it was set up
 	closed  bool
 	hold    bool     // Note sends nothing, as Gemini's does outside an activity
 	sent    []string // note, audio and end, in the order they were sent
@@ -51,6 +52,7 @@ func (s *fakeSession) EndOfSpeech() error {
 func (s *fakeSession) ToolResult(id, name, out string) error {
 	s.mu.Lock()
 	s.results = append(s.results, name+"="+out)
+	s.sent = append(s.sent, "result")
 	s.mu.Unlock()
 	return nil
 }
@@ -163,6 +165,7 @@ func newRTRig(t *testing.T) *rtRig {
 			t.Errorf("dialed with %+v", c)
 		}
 		s := newFakeSession()
+		s.earlier = c.Earlier
 		g.mu.Lock()
 		g.sess = append(g.sess, s)
 		g.mu.Unlock()

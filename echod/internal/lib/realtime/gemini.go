@@ -72,6 +72,12 @@ func (g *gemini) setup(c Config) []any {
 		}
 		decls = append(decls, d)
 	}
+	// What was said earlier is with the instructions. As realtime text once the session was open, it was
+	// input like the speech after it, and a model could act on it before anything was said (#1496).
+	instructions := []any{map[string]any{"text": c.Instructions}}
+	if c.Earlier != "" {
+		instructions = append(instructions, map[string]any{"text": c.Earlier})
+	}
 	setup := map[string]any{
 		"model": model,
 		"generationConfig": map[string]any{
@@ -80,7 +86,7 @@ func (g *gemini) setup(c Config) []any {
 				"voiceConfig": map[string]any{"prebuiltVoiceConfig": map[string]any{"voiceName": voice}},
 			},
 		},
-		"systemInstruction": map[string]any{"parts": []any{map[string]any{"text": c.Instructions}}},
+		"systemInstruction": map[string]any{"parts": instructions},
 		// The device says when somebody has finished.
 		"realtimeInputConfig":      map[string]any{"automaticActivityDetection": map[string]any{"disabled": true}},
 		"inputAudioTranscription":  map[string]any{},

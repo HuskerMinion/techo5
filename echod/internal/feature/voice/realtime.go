@@ -57,6 +57,10 @@ import (
 //
 // An add-on's command (assistant1, #1191) is waited for the same way, addonLate more in the background.
 //
+// A call the model makes before the person has finished speaking is not run, whatever it is (#1496): Gemini
+// was seen to call a script with the last request's arguments seconds before the end of speech. It is
+// answered so once they have finished (early), and the model then goes by all that was said.
+//
 // A model chosen by name can be refused, retired or with its quota used up, where the provider's own would
 // answer: the turn's session is then opened again with that one (instead, #1272), and what was said so far
 // goes to it. Gemini refuses a retired model while the session is set up, but a used-up quota at times only a
@@ -146,6 +150,10 @@ const stillRunning = "still running: Home Assistant has not finished this yet. S
 	"or more, and it carries on in the background. Tell the user it is under way and has not finished yet; " +
 	"do not say that it worked or that it failed. If it finishes while you are still talking with the " +
 	"user, you will be told how it went."
+
+// tooEarly is the answer to a call made before the person had finished speaking.
+const tooEarly = "refused: nothing was done. You called this before the user had finished speaking. Go by all " +
+	"that the user has said now, and call what it asks for, with its own arguments."
 
 // addonRunning is the same for an add-on's command.
 const addonRunning = "still running: the add-on has not finished this yet, and it carries on in the " +
@@ -247,6 +255,13 @@ type rtTurn struct {
 	// late is how calls answered as still running finished, under the backend's mu: told to the model
 	// with the next end of speech in this session (End).
 	late []string
+	// early is the calls made before the person had finished speaking, which are not run, kept to be
+	// answered as they finish (End); finished is whether they have, until the next follow-up's speech. Both
+	// under the backend's mu.
+	early    []realtime.Event
+	finished bool
+	// ran is whether a call has been run since the model was last told to go on; the pump's.
+	ran bool
 	// day is the local date the model was last told (nowtext.Day), under the backend's mu: a follow-up
 	// in the same session after midnight tells it the new one (End, #1089).
 	day string
@@ -373,6 +388,7 @@ func (r *rtBackend) resume(gen int) error {
 	}
 	if r.turn != nil {
 		t := r.turn
+		t.finished = false
 		r.mu.Unlock()
 		slog.Info("realtime: keeping the session open for the follow-up")
 		t.send.Lock()
@@ -451,6 +467,16 @@ func (r *rtBackend) open(gen int, phrase string) {
 // connect dials a turn's session, its tools gathered, and holds it to the turn's time.
 func (r *rtBackend) connect(t *rtTurn) {
 	gen := t.gen
+	r.mu.Lock()
+	if r.gen != gen {
+		r.mu.Unlock()
+		return
+	}
+	// The last exchanges go in as the session is set up. One that stands in for a refused one is told them
+	// again, being new as well.
+	earlier, exchanges := r.recall(t)
+	t.cfg.Earlier = earlier
+	r.mu.Unlock()
 	sess, err := r.dial(context.Background(), t.cfg)
 	r.mu.Lock()
 	if r.gen != gen {
@@ -490,16 +516,10 @@ func (r *rtBackend) connect(t *rtTurn) {
 	if !t.chosen {
 		r.preroll, r.ended = nil, false
 	}
-	// The last exchanges, as they stand now, go before any of that: a note is answered by nothing until
-	// speech ends. A session that stands in for a refused one is told them again, being new as well.
-	note, exchanges := r.recall(t)
-	var noteErr error
+	t.finished = ended
 	t.send.Lock()
 	r.turn = t
 	r.mu.Unlock()
-	if note != "" {
-		noteErr = sess.Note(note)
-	}
 	if len(pre) > 0 {
 		_ = sess.Audio(pre)
 	}
@@ -508,7 +528,7 @@ func (r *rtBackend) connect(t *rtTurn) {
 	}
 	t.send.Unlock()
 	slog.Info("realtime: session open", "provider", t.cfg.Provider, "model", t.model(), "functions", len(t.cfg.Functions))
-	recalled(exchanges, noteErr)
+	recalled(exchanges)
 	// The local date and time the model was told, to tell its answers from the device's clock (#1089).
 	slog.Info("realtime: told the model the local time", "now", nowtext.Stamp(t.told))
 	safe.Go("realtime events", func() { r.pump(t) })
@@ -634,9 +654,9 @@ func (r *rtBackend) End() error {
 		return nil
 	}
 	r.mu.Lock()
-	t.asked = true
-	late := t.late
-	t.late = nil
+	t.asked, t.finished = true, true
+	late, early := t.late, t.early
+	t.late, t.early = nil, nil
 	// A session kept for a follow-up can outlast local midnight (a turn's session runs up to
 	// realtimeTurn): the new date goes in with this end of speech, before the answer (#1089).
 	prevDay, dateNote := t.day, ""
@@ -676,7 +696,29 @@ func (r *rtBackend) End() error {
 		}
 		r.mu.Unlock()
 	}
+	// What was called too early is answered right before the end, so the model takes it up with all that was
+	// said. Not as it was called: it would go on while the person speaks.
+	for _, e := range early {
+		_ = t.sess.ToolResult(e.CallID, e.Name, tooEarly)
+	}
 	return r.unsent(t, t.sess.EndOfSpeech())
+}
+
+// early keeps a call made before the person had finished speaking, to be answered when they have (End), or
+// answers it now if they have by this time. It is not run.
+func (r *rtBackend) early(t *rtTurn, e realtime.Event) {
+	slog.Warn("realtime: a tool called before the end of speech, not run", "name", e.Name, "args", activity.Said(e.Args))
+	r.mu.Lock()
+	finished := t.finished
+	if !finished {
+		t.early = append(t.early, e)
+	}
+	r.mu.Unlock()
+	if finished {
+		t.send.Lock()
+		_ = t.sess.ToolResult(e.CallID, e.Name, tooEarly)
+		t.send.Unlock()
+	}
 }
 
 // Stop ends the turn's session at once, and what it was saying with it. Safe from any goroutine.
@@ -727,9 +769,12 @@ func (r *rtBackend) pump(t *rtTurn) {
 		if !r.current(t) {
 			return
 		}
-		switch e.Kind {
-		case realtime.Heard, realtime.Empty, realtime.Failed:
+		switch {
+		case e.Kind == realtime.Heard, e.Kind == realtime.Empty, e.Kind == realtime.Failed:
 			// None of an answer: OpenAI can write down what was said and then refuse the model.
+		case e.Early, e.Kind == realtime.Calls && !t.ran:
+			// Nor is a call made before the speech ended: the model can still be refused, and another is
+			// then to have all of the speech.
 		default:
 			r.answering(t)
 		}
@@ -780,6 +825,11 @@ func (r *rtBackend) pump(t *rtTurn) {
 			}
 			r.speak(t, t.voice(e.PCM, e.Rate))
 		case realtime.Call:
+			if e.Early {
+				r.early(t, e)
+				continue
+			}
+			t.ran = true
 			r.calling(t)
 			before := t.hasRead()
 			out := r.call(t, e.Name, e.Args)
@@ -789,6 +839,10 @@ func (r *rtBackend) pump(t *rtTurn) {
 			_ = t.sess.ToolResult(e.CallID, e.Name, out)
 			t.send.Unlock()
 		case realtime.Calls:
+			if !t.ran {
+				continue // all too early: the end of speech asks for the answer
+			}
+			t.ran = false
 			// Every call of the response is answered (each was, as it came): one request to go on.
 			t.send.Lock()
 			_ = t.sess.Continue()
@@ -856,6 +910,7 @@ func (r *rtBackend) over(t *rtTurn) {
 // it.
 func (r *rtBackend) finish(t *rtTurn) {
 	t.again = false // what is heard from here on is a follow-up
+	t.ran = false
 	r.settle(t)
 	t.looked = false
 	t.words, t.whole, t.answered = "", false, true

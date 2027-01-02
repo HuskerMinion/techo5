@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -51,7 +52,10 @@ type Config struct {
 	Model        string
 	Voice        string
 	Instructions string
-	Functions    []Function
+	// Earlier is what was said in the sessions before this one, or nothing: words for the model to know,
+	// which it is given as the session is set up, so that it does not take them for something said now.
+	Earlier   string
+	Functions []Function
 }
 
 // Kinds of event.
@@ -77,7 +81,10 @@ type Event struct {
 	CallID string
 	Name   string
 	Args   string // JSON
-	Err    error
+	// Early is a Call that came while the person was still speaking, before EndOfSpeech: made without the
+	// whole of what they ask for.
+	Early bool
+	Err   error
 }
 
 // codec is one provider's way of saying things.
@@ -108,9 +115,12 @@ type Session struct {
 	codec  codec
 	events chan Event
 
-	wmu    sync.Mutex
-	closed chan struct{}
-	once   sync.Once
+	wmu sync.Mutex
+	// speaking is whether the person is, as far as the session has been told: from its opening, or
+	// StartOfSpeech, until EndOfSpeech has been sent.
+	speaking atomic.Bool
+	closed   chan struct{}
+	once     sync.Once
 }
 
 const (
@@ -242,6 +252,7 @@ func Dial(ctx context.Context, c Config) (*Session, error) {
 			return nil, err
 		}
 	}
+	s.speaking.Store(true)
 	go s.readLoop()
 	return s, nil
 }
@@ -282,6 +293,7 @@ func (s *Session) Events() <-chan Event { return s.events }
 func (s *Session) StartOfSpeech() error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	s.speaking.Store(true)
 	for _, m := range s.codec.startOfSpeech() {
 		if err := s.writeLocked(m); err != nil {
 			return err
@@ -310,6 +322,9 @@ func (s *Session) EndOfSpeech() error {
 			return err
 		}
 	}
+	// After the writes: one can wait on the network for seconds, and a call read meanwhile was made without
+	// the end of speech. What answers it cannot be read before the write is done.
+	s.speaking.Store(false)
 	return nil
 }
 
@@ -388,24 +403,35 @@ func (s *Session) writeLocked(m any) error {
 
 func (s *Session) readLoop() {
 	defer close(s.events)
-	emit := func(e Event) {
-		select {
-		case s.events <- e:
-		case <-s.closed:
-		}
-	}
 	for {
 		_, msg, err := s.conn.ReadMessage()
 		if err != nil {
 			select {
 			case <-s.closed:
 			default:
-				emit(Event{Kind: Failed, Err: refusal(err, closeWords(err))})
+				s.emit(Event{Kind: Failed, Err: refusal(err, closeWords(err))})
 			}
 			return
 		}
-		s.codec.read(msg, emit)
+		s.take(msg)
 	}
+}
+
+func (s *Session) emit(e Event) {
+	select {
+	case s.events <- e:
+	case <-s.closed:
+	}
+}
+
+// take is a message from the provider as events. Whether its calls are early is as it is read, not as an
+// event is taken from the channel, which can be after the speech has ended; and once for all of them.
+func (s *Session) take(msg []byte) {
+	early := s.speaking.Load()
+	s.codec.read(msg, func(e Event) {
+		e.Early = e.Kind == Call && early
+		s.emit(e)
+	})
 }
 
 // scrub takes a key out of an error, which can quote the address it was in.

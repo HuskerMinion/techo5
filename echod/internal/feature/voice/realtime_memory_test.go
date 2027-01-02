@@ -80,17 +80,14 @@ func (g *rtRig) remembered() int {
 	return len(g.r.mem)
 }
 
-// toldAtOpen is the one note a session was given as it opened, or nothing.
+// toldAtOpen is what a session was told of the last exchanges as it was set up, or nothing. None of it may
+// come as a note, which a model can take for something said now (#1496).
 func toldAtOpen(t *testing.T, s *fakeSession) string {
 	t.Helper()
-	_, notes, _ := s.snapshot()
-	if len(notes) > 1 {
+	if _, notes, _ := s.snapshot(); len(notes) > 0 {
 		t.Fatalf("%d notes: %q", len(notes), notes)
 	}
-	if len(notes) == 0 {
-		return ""
-	}
-	return notes[0]
+	return s.earlier
 }
 
 func heard(text string) realtime.Event { return realtime.Event{Kind: realtime.Heard, Text: text} }
@@ -142,13 +139,6 @@ func TestRealtimeRemembersTheLastExchange(t *testing.T) {
 	if strings.Contains(note, "done HassTurnOn") {
 		t.Errorf("the note has a tool's result:\n%s", note)
 	}
-	s2.mu.Lock()
-	first := s2.sent[0]
-	s2.mu.Unlock()
-	if first != "note" {
-		t.Errorf("the note went after %s", first)
-	}
-
 	// Logged once the session is open, which is after all of that has gone to it.
 	waitUntilT(t, func() bool { return strings.Contains(logs.String(), "the session has the last exchanges") })
 	got := logs.String()
@@ -453,8 +443,9 @@ func TestRealtimeMemoryGoesWithItsSettings(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			g := newRTRig(t)
 			g.r.mcpFor = func(string) mcpClient { return g.mcp }
-			g.r.dial = func(context.Context, realtime.Config) (rtSession, error) {
+			g.r.dial = func(_ context.Context, c realtime.Config) (rtSession, error) {
 				s := newFakeSession()
+				s.earlier = c.Earlier
 				g.mu.Lock()
 				g.sess = append(g.sess, s)
 				g.mu.Unlock()
@@ -596,32 +587,4 @@ func TestRealtimeMemoryWithARefusedModel(t *testing.T) {
 		t.Fatalf("the note: %q", note)
 	}
 	g.tried(t, "the-new-one", "", "the-new-one", "")
-}
-
-// A note the provider does not take leaves the turn as it was: it runs without the last exchanges, which
-// stay remembered.
-func TestRealtimeMemoryNoteNotTaken(t *testing.T) {
-	g := newRTRig(t)
-	s := g.wake(t)
-	g.answer(t, s, heard("switch the fan on"), said("It is on."))
-	g.end()
-
-	logs := captureInfoLogs(t)
-	own := g.r.dial
-	g.r.dial = func(ctx context.Context, c realtime.Config) (rtSession, error) {
-		sess, err := own(ctx, c)
-		sess.(*fakeSession).hold = true
-		return sess, err
-	}
-	s = g.wake(t)
-	g.answer(t, s, heard("and off again"), said("It is off."))
-	if note := toldAtOpen(t, s); note != "" {
-		t.Fatalf("told %q", note)
-	}
-	if n := g.remembered(); n != 2 {
-		t.Fatalf("%d exchanges remembered, want 2", n)
-	}
-	if got := logs.String(); !strings.Contains(got, "could not be told") || strings.Contains(got, "has the last exchanges") {
-		t.Errorf("the log:\n%s", got)
-	}
 }
