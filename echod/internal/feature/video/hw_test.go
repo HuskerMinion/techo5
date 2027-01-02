@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -618,4 +619,18 @@ func TestHoldReaderEndsOnClose(t *testing.T) {
 		}
 	}
 	t.Error("the hold's reader did not end")
+}
+
+// A live stream's sound is queued ahead as its picture is, so a stall of its server is not heard at once; one
+// with a length is not.
+func TestDemuxArgsLiveSoundQueue(t *testing.T) {
+	d := Decoding{URL: "http://198.51.100.20/live.m3u8", Info: Info{Width: 1280, Height: 720, FPS: 25, VideoCodec: "h264"}}
+	want := "-ar 48000 -thread_queue_size " + strconv.Itoa(liveSoundQueue) + " -f s16le pipe:1"
+	if a := strings.Join(DemuxArgs(d), " "); !strings.Contains(a, want) {
+		t.Errorf("live: %s", a)
+	}
+	d.Info.Duration = time.Minute
+	if a := strings.Join(DemuxArgs(d), " "); !strings.Contains(a, "-ar 48000 -f s16le pipe:1") {
+		t.Errorf("with a length: %s", a)
+	}
 }

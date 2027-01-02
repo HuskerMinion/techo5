@@ -352,8 +352,11 @@ func DemuxArgs(d Decoding) []string {
 	a = append(a, "-c:v", "copy", "-bsf:v", annexBFilter(d.Info.VideoCodec), "-f", "matroska", "pipe:3")
 	if d.Info.AudioIndex >= 0 {
 		a = append(a, "-map", "0:a:"+strconv.Itoa(d.Info.AudioIndex), "-vn", "-sn", "-dn",
-			"-af", sound, "-ac", strconv.Itoa(soundChannels), "-ar", strconv.Itoa(soundRate),
-			"-f", "s16le", "pipe:1")
+			"-af", sound, "-ac", strconv.Itoa(soundChannels), "-ar", strconv.Itoa(soundRate))
+		if d.Info.Duration <= 0 {
+			a = append(a, "-thread_queue_size", strconv.Itoa(liveSoundQueue))
+		}
+		a = append(a, "-f", "s16le", "pipe:1")
 	}
 	return a
 }
@@ -377,6 +380,15 @@ const (
 	// pictureQueueMost is the most asked for, 10 s at 60 a second, whatever rates the stream claims.
 	pictureQueueMost = 600
 )
+
+// liveSoundQueue is the length of the sound's own queue for a live stream, in ffmpeg's frames: about 12 s
+// of AAC's 1024 samples, 2.5 MB. A live playlist starts some parts behind its end, and ffmpeg fetches those at
+// once, but with the sound's pipe full it stopped reading there, a second or so ahead of what is
+// heard, and every stall of the network or the server longer than that was a break. With the sound
+// queued beside the picture, what the playlist already has is fetched ahead, and a stall shorter than that is
+// not heard. A stream with a length keeps ffmpeg's own queue: a film would hold pictureQueueBytes of picture
+// all the way through.
+const liveSoundQueue = 600
 
 // pictureQueue is the length of that queue in pictures, which is how ffmpeg counts it.
 func pictureQueue(i Info) int {
