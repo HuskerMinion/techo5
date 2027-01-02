@@ -11,10 +11,6 @@ import (
 // enough not to modulate the bass it is riding on.
 const attack = 2 * time.Millisecond
 
-// floorDB is the level below which a band counts as silent and its gain is left where it is. Tracking
-// an envelope to negative infinity only costs precision.
-const floorDB = -120
-
 // mbclState is the four-band compressor and limiter, plus the limiter across the sum of them.
 type mbclState struct {
 	split *crossover
@@ -81,14 +77,19 @@ type limiter struct {
 // pushLow drops everything that can no longer be the lowest and adds i, keeping low rising.
 func (l *limiter) pushLow(i int, want float64) {
 	for l.head != l.tail {
-		back := (l.tail - 1 + len(l.low)) % len(l.low)
+		back := l.tail - 1
+		if back < 0 {
+			back = len(l.low) - 1
+		}
 		if l.want[l.low[back]] < want {
 			break
 		}
 		l.tail = back
 	}
 	l.low[l.tail] = i
-	l.tail = (l.tail + 1) % len(l.low)
+	if l.tail++; l.tail == len(l.low) {
+		l.tail = 0
+	}
 }
 
 func (s *mbclState) delay(int) int {
@@ -245,17 +246,24 @@ func (b *bandState) process(x []float32) {
 			x[i] *= b.compGain
 		}
 	}
+	// Most samples are under the threshold, and those need no level in dB. near is a hair under it, so
+	// that the comparison in dB still decides.
+	near := math.Pow(10, b.compThreshDB/20) * (1 - 1e-9)
+	slope := 1 - 1/b.compRatio
 	for i, v := range x {
-		level := b.track(float64(v))
+		b.track(float64(v))
 
 		want := 0.0
-		if level > b.compThreshDB {
-			want = -(level - b.compThreshDB) * (1 - 1/b.compRatio)
-			want = math.Max(want, b.compGainMinDB)
+		if b.env > near {
+			if level := levelDB(b.env); level > b.compThreshDB {
+				want = max(-(level-b.compThreshDB)*slope, b.compGainMinDB)
+			}
 		}
 
 		b.gainDB = approach(b.gainDB, want, b.attack, b.relCo)
-		x[i] = float32(float64(v) * math.Pow(10, b.gainDB/20))
+		if b.gainDB != 0 {
+			x[i] = float32(float64(v) * gainOf(b.gainDB))
+		}
 	}
 	if b.limGain != 1 {
 		for i := range x {
@@ -265,18 +273,14 @@ func (b *bandState) process(x []float32) {
 	b.lim.process(x)
 }
 
-// track follows the band's peak, falling at the release rate, and reports it in dB.
-func (b *bandState) track(v float64) float64 {
+// track follows the band's peak, falling at the release rate.
+func (b *bandState) track(v float64) {
 	a := math.Abs(v)
 	if a > b.env {
 		b.env = a
 	} else {
 		b.env += (a - b.env) * b.relCo
 	}
-	if b.env <= 0 {
-		return floorDB
-	}
-	return 20 * math.Log10(b.env)
 }
 
 func (l *limiter) process(x []float32) {
@@ -292,9 +296,13 @@ func (l *limiter) process(x []float32) {
 
 		out := l.delay[l.front]
 		l.delay[l.front] = v
-		l.front = (l.front + 1) % n
+		if l.front++; l.front == n {
+			l.front = 0
+		}
 		if l.low[l.head] == l.front {
-			l.head = (l.head + 1) % len(l.low)
+			if l.head++; l.head == len(l.low) {
+				l.head = 0
+			}
 		}
 
 		target := l.want[l.low[l.head]]
@@ -309,8 +317,14 @@ func (l *limiter) process(x []float32) {
 		}
 
 		// The gain arrives ahead of the peak, so this only has to catch what rounding leaves.
+		// Compared by hand: math.Min and math.Max are calls on 32-bit ARM, and this runs for every sample.
 		v := float64(out) * l.gain
-		x[i] = float32(math.Max(-l.ceiling, math.Min(l.ceiling, v)))
+		if v > l.ceiling {
+			v = l.ceiling
+		} else if v < -l.ceiling {
+			v = -l.ceiling
+		}
+		x[i] = float32(v)
 	}
 }
 
