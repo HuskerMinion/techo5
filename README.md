@@ -224,8 +224,10 @@ won't match Alexa at its best, since it doesn't use Amazon's voice processing, b
 every release.
 
 The device listens for the wake word itself. What you say after that goes to your Home Assistant pipeline.
-So if it wakes up but gets the words wrong, look at your speech-to-text before the mics. Echo cancellation
-helps it hear you over its own music.
+So if it wakes up but gets the words wrong, look at your speech-to-text before the mics. A bigger local model
+or a paid cloud service can make a real difference; with a cloud one, what you say leaves your home.
+
+Echo cancellation helps the device hear you over its own music.
 
 You can tune gain, mixing, noise reduction and more from Home Assistant. See
 [Microphone settings](docs/setup.md#microphone-settings).
