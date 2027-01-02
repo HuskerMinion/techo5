@@ -32,6 +32,9 @@ func TestTheMirroredCountdownEndsAtTheFront(t *testing.T) {
 		{front: 6.5, minutes: 10, lit: []int{2, 3, 4, 5, 6, 7, 8, 9, 10, 11}},
 		{front: 6.5, minutes: 3, lit: []int{6, 7}, dimmed: []int{5, 8}},
 		{front: 6.5, minutes: 2, lit: []int{6, 7}},
+		{front: 11, minutes: 11, lit: []int{0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11}},
+		{front: 11, minutes: 4, lit: []int{10, 11, 0}, dimmed: []int{9, 1}},
+		{front: 11, minutes: 1, lit: []int{11}},
 	} {
 		got := mirroredFrame(time.Duration(testCase.minutes)*time.Minute, 12*time.Minute, defaultCountdown, testCase.front)
 		for segment, color := range got {
@@ -71,7 +74,7 @@ func TestTheCountdownTakesTheColorAndStyleSet(t *testing.T) {
 	timers.mu.Unlock()
 	timers.look.setStyle(styleMirrored)
 	front := led.Front
-	if got := shown(); got[int(front)+2] != blue {
+	if got := shown(); got[(int(front)+2)%led.Segments] != blue {
 		t.Errorf("halfway, the mirrored countdown shows %v", got)
 	}
 }
