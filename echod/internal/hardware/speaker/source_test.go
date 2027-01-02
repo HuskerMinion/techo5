@@ -46,12 +46,14 @@ func TestDetachLeavesAnotherSource(t *testing.T) {
 	p.Attach(first)
 	p.Attach(second)
 	p.Detach(first)
+	played(t, p) // the 10 ms it comes up in (Joint)
 
 	if got := played(t, p); got[0] != 20 {
 		t.Errorf("after the first let go = %d, want the second source's 20", got[0])
 	}
 
 	p.Detach(second)
+	played(t, p)
 	if got := played(t, p); got[0] != 0 {
 		t.Errorf("after both let go = %d, want silence", got[0])
 	}
@@ -74,8 +76,9 @@ func TestNothingAttachedPlaysTheQueueAlone(t *testing.T) {
 // A reply is queued while a room stream is rendered, and both have to be audible.
 func TestASourceIsSummedWithTheQueue(t *testing.T) {
 	p := newTestPlayer()
-	p.pending = []int16{100, 200}
 	p.Attach(&recorder{fill: 10})
+	played(t, p) // the 10 ms it comes up in (Joint)
+	p.pending = []int16{100, 200}
 
 	got := played(t, p)
 

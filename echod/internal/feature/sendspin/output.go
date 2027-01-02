@@ -105,6 +105,13 @@ type out struct {
 	drift     float64
 	corrected int64
 
+	// joint takes the edge off each place the audio is cut: nil in a test of where audio lands. next is the
+	// frame that follows the last one rendered, and again where audio goes on after silence put in front
+	// of it (0 for none).
+	joint *speaker.Joint
+	next  uint64
+	again uint64
+
 	// nextReport is the frame the next correction line is due at, one a second. told is whether this
 	// anchor has had its line at info.
 	nextReport uint64
@@ -123,7 +130,13 @@ var (
 	_ speaker.Source   = (*out)(nil)
 )
 
-func newOut(p *speaker.Player) *out { return &out{p: p, gain: 1, target: 1, level: 1} }
+func newOut(p *speaker.Player) *out {
+	o := &out{p: p, gain: 1, target: 1, level: 1}
+	if p != nil {
+		o.joint = new(speaker.Joint)
+	}
+	return o
+}
 
 // duckFrames is how many frames a full move between silence and full level takes: 60 ms, as media's
 // stream ramps a duck.
@@ -302,7 +315,63 @@ func (o *out) frameFor(at int64) uint64 {
 func (o *out) Render(from uint64, buf []int16) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if from != o.next {
+		o.cut()
+	}
+	n := o.render(from, buf)
+	o.join(from, buf, n)
+	o.next = from + uint64(len(buf)/speaker.Channels)
+}
 
+// cut says that what is rendered next does not follow on what was. Wants mu.
+func (o *out) cut() {
+	if o.joint != nil {
+		o.joint.Cut()
+	}
+}
+
+// moved keeps again on the audio it marks: what is queued now plays n frames later, or earlier for a
+// negative n, from frame from on. Audio that is then at from is a cut there, and one before it marks
+// nothing. Wants mu.
+func (o *out) moved(from uint64, n int64) {
+	if o.again == 0 {
+		return
+	}
+	at := int64(o.again) + n
+	if at > int64(from) {
+		o.again = uint64(at)
+		return
+	}
+	if at == int64(from) {
+		o.cut()
+	}
+	o.again = 0
+}
+
+// join smooths a period's cuts: n samples of audio from frame from, and silence after them. Wants mu.
+func (o *out) join(from uint64, buf []int16, n int) {
+	if o.joint == nil {
+		return
+	}
+	done := 0
+	if o.again != 0 && o.again >= from && o.again-from < uint64(n/speaker.Channels) {
+		done = int(o.again-from) * speaker.Channels
+		o.joint.Run(buf[:done])
+		o.joint.Cut()
+	}
+	if o.again < from+uint64(len(buf)/speaker.Channels) {
+		o.again = 0
+	}
+	o.joint.Run(buf[done:n])
+	if n < len(buf) { // no more audio in time, or none: what follows it is a cut too
+		o.joint.Cut()
+		o.joint.Run(buf[n:])
+		o.joint.Cut()
+	}
+}
+
+// render fills buf from frame from, and answers how many samples of it are audio. Wants mu.
+func (o *out) render(from uint64, buf []int16) int {
 	if from > o.played {
 		o.played = from
 	}
@@ -315,7 +384,10 @@ func (o *out) Render(from uint64, buf []int16) {
 	}
 
 	if o.held || !o.ready || from < o.base {
-		return
+		return 0
+	}
+	if o.again <= from {
+		o.moved(from, 0) // reached: before a correction moves it
 	}
 	o.correct(from)
 	n := min(len(buf), o.pcm.len())
@@ -329,7 +401,7 @@ func (o *out) Render(from uint64, buf []int16) {
 				buf[i] = scale(v, gain)
 			}
 		}
-		return
+		return n
 	}
 	// A duck or its release under way: a step toward the target each frame, both channels alike.
 	const step = 1.0 / duckFrames
@@ -344,6 +416,7 @@ func (o *out) Render(from uint64, buf []int16) {
 			buf[f+c] = scale(buf[f+c], gain)
 		}
 	}
+	return n
 }
 
 // correct holds the room to the server clock. Wants mu, and pcm's head at from.
@@ -407,6 +480,11 @@ func (o *out) correct(from uint64) {
 	case o.drift > snapBand:
 		n := int(o.drift)
 		o.pcm.silence(n * speaker.Channels)
+		o.cut()
+		o.moved(from, int64(n))
+		if o.again == 0 {
+			o.again = from + uint64(n)
+		}
 		o.frame += uint64(n)
 		o.corrected += int64(n)
 		o.drift = 0
@@ -414,6 +492,8 @@ func (o *out) correct(from uint64) {
 	case o.drift < -snapBand:
 		n := min(int(-o.drift), o.pcm.len()/speaker.Channels-1)
 		o.pcm.drop(n * speaker.Channels)
+		o.cut()
+		o.moved(from, -int64(n))
 		o.frame -= uint64(n)
 		o.corrected -= int64(n)
 		o.drift = 0
@@ -422,12 +502,14 @@ func (o *out) correct(from uint64) {
 		// Early: say the first frame twice, and move the anchor with it so what arrives next lands in
 		// step with what is already queued.
 		o.pcm.repeat()
+		o.moved(from, 1)
 		o.frame++
 		o.drift--
 		o.corrected++
 	case o.drift < -driftBand:
 		// Late: skip the first frame.
 		o.pcm.drop(speaker.Channels)
+		o.moved(from, -1)
 		o.frame--
 		o.drift++
 		o.corrected--
@@ -447,10 +529,16 @@ func (o *out) setDelay(ms int) {
 	if d == 0 || o.pcm.len() == 0 {
 		return
 	}
+	o.cut()
 	if d > 0 {
+		o.moved(o.base, d)
+		if o.again == 0 {
+			o.again = o.base + uint64(d)
+		}
 		o.pcm.silence(int(d) * speaker.Channels)
 		return
 	}
+	o.moved(o.base, d)
 	o.pcm.drop(int(-d) * speaker.Channels)
 }
 
@@ -488,6 +576,8 @@ func (o *out) flush() {
 // reset wants mu.
 func (o *out) reset() {
 	o.pcm.clear()
+	o.cut()
+	o.again = 0
 	o.base = 0
 	o.anchored = false
 	o.drift = 0

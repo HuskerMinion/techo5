@@ -336,6 +336,10 @@ type Player struct {
 	srcMu  sync.Mutex
 	src    Source
 	srcBuf []int16
+	// srcWas is the Source of the last period, and srcJoint what joins it to another's audio, or to the
+	// silence after it; the write loop's alone.
+	srcWas   Source
+	srcJoint Joint
 	// srcQuiet counts the periods in a row the Source has placed nothing but silence, for Sounding: a
 	// Source can stay attached with nothing to play, as Sendspin's does while Music Assistant has it
 	// paused. Written only by the write loop, and put back to 0 by Attach.
@@ -2039,7 +2043,11 @@ func (p *Player) render() []int16 {
 	src := p.src
 	p.srcMu.Unlock()
 
-	if src == nil {
+	if src != p.srcWas {
+		p.srcWas = src
+		p.srcJoint.Cut()
+	}
+	if src == nil && p.srcJoint.Idle() {
 		return nil
 	}
 	if cap(p.srcBuf) < period*Channels {
@@ -2047,11 +2055,16 @@ func (p *Player) render() []int16 {
 	}
 	p.srcBuf = p.srcBuf[:period*Channels]
 	clear(p.srcBuf)
+	if src == nil {
+		p.srcJoint.Run(p.srcBuf)
+		return p.srcBuf
+	}
 
 	began := time.Now()
 	src.Render(p.written.Load(), p.srcBuf)
 	done := time.Now()
 	p.dry.rendered(done, done.Sub(began))
+	p.srcJoint.Run(p.srcBuf)
 	if slices.ContainsFunc(p.srcBuf, func(s int16) bool { return s != 0 }) {
 		p.srcQuiet.Store(0)
 	} else if q := p.srcQuiet.Load(); q < srcQuietAfter {
