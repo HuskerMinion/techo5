@@ -162,7 +162,7 @@ diff --git a/drivers/media/platform/mediatek/venc-mt8163/mt8163-venc.c b/drivers
 new file mode 100644
 --- /dev/null
 +++ b/drivers/media/platform/mediatek/venc-mt8163/mt8163-venc.c
-@@ -0,0 +1,1208 @@
+@@ -0,0 +1,1209 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * MediaTek MT8163 H.264 encoder: a stateful V4L2 memory-to-memory encoder.
@@ -584,15 +584,16 @@ new file mode 100644
 +	venc_h264_frame_regs(&ctx->params, &frame, &regs);
 +
 +	venc_reset(venc);
++	writel(VENC_IRQ_ENABLE_ALL, venc->base + VENC_IRQ_ACK);
 +	for (i = 0; i < regs.num; i++)
 +		writel(regs.reg[i].value, venc->base + regs.reg[i].offset);
-+	writel(VENC_IRQ_ENABLE_ALL, venc->base + VENC_IRQ_ENABLE);
 +	writel(VENC_MODE_FIXED_QP, venc->base + VENC_MODE);
 +	writel(1, venc->base + VENC_CLOCK_ON);
 +
 +	venc->irq_status = 0;
 +	schedule_delayed_work(&venc->watchdog,
 +			      msecs_to_jiffies(VENC_TIMEOUT_MS));
++	writel(VENC_IRQ_ENABLE_ALL, venc->base + VENC_IRQ_ENABLE);
 +	writel(VENC_START_FRAME, venc->base + VENC_START);
 +}
 +
