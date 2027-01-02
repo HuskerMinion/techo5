@@ -2366,6 +2366,10 @@ Then:
 
 The file never leaves your network. The device only gets the parts it keeps.
 
+If reading a big update file takes too long or ends in "Could not read this file", you can take the engine
+out on your computer and copy just that:
+[Copying Amazon's engine from an update file, on your computer](engine-from-update-file.md).
+
 You can also use **Have this device read the file instead**. The device then
 reads it over your network, which takes a lot longer: several minutes for an update file. Keep the
 page open and the computer awake until it says **Done**.
