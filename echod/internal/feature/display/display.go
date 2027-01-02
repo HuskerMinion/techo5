@@ -382,8 +382,8 @@ type Display struct {
 	liftSw *esphome.Switch
 	// dimmestNum is the Dimmest setting in Home Assistant: how dark auto-brightness goes.
 	dimmestNum *esphome.Number
-	// videoLightNum is the least the screen is lit under a video, and videoRaised that light having been on
-	// at the last settle tick (video_light.go).
+	// videoLightNum is the least the screen is lit under a video, and videoRaised that light being in the
+	// backlight's level now: relightMode sets it as it works the level out (video_light.go).
 	videoLightNum *esphome.Number
 	videoRaised   bool
 	// nightMode is Night mode: Home Assistant turning the night on and off; nightShown what it last said.
@@ -1103,6 +1103,9 @@ func (d *Display) relightNow() {
 }
 
 func (d *Display) relightMode(jump, resetHold bool) {
+	if d.videoLightChanged() {
+		jump = true // a video's light comes on and goes back at once, whoever relights first
+	}
 	if jump {
 		presence.Hush() // a sudden change of the screen's light, not somebody
 	}
@@ -1112,6 +1115,8 @@ func (d *Display) relightMode(jump, resetHold bool) {
 	defer d.lightMu.Unlock()
 	d.mu.Lock()
 	target := 0.0
+	raise := videoRaises()
+	d.videoRaised = d.on && raise
 	if resetHold || !d.on {
 		// A setting change is shown whole against the room as it is, and a screen coming on starts
 		// fresh. Other jumps (like undimming after idle) keep the hold so a hand reaching for the
@@ -1139,7 +1144,7 @@ func (d *Display) relightMode(jump, resetHold bool) {
 			target = math.Min(target, screen.BacklightMax/2) // a call at night: enough to see who it is
 		}
 		if !time.Now().Before(d.glowUntil) {
-			target = videoLight(target, watching(), config.Get().Screen.VideoBrightness)
+			target = videoLight(target, raise, config.Get().Screen.VideoBrightness)
 		}
 	}
 	// The light before an alarm takes the backlight over while it runs: it starts under anything the

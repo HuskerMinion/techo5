@@ -33,15 +33,17 @@ func videoLight(target float64, on bool, pct int) float64 {
 	return math.Max(target, float64(min(pct, 100))*screen.BacklightMax/100)
 }
 
-// videoLightChanged is whether the screen is to be lit anew since a video has come or gone, once for each
-// (settleStep).
+// videoRaises is whether the screen is to be lit for a video: one is on, and the setting is not 0.
+func videoRaises() bool { return config.Get().Screen.VideoBrightness > 0 && watching() }
+
+// videoLightChanged is whether a video has come or gone since the backlight's level was last worked out. It
+// only compares: relightMode, which lights the screen, is what sets videoRaised, so a video that ends
+// before the next settle tick is still seen to have gone.
 func (d *Display) videoLightChanged() bool {
-	on := config.Get().Screen.VideoBrightness > 0 && watching()
+	raise := videoRaises()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	was := d.videoRaised
-	d.videoRaised = on
-	return on != was && d.on
+	return d.on && raise != d.videoRaised
 }
 
 func videoBrightnessNumber(d *Display) *esphome.Number {
