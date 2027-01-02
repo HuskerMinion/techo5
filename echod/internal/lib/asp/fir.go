@@ -31,7 +31,7 @@ type fir struct {
 	done                  int
 	fading, settled       bool
 
-	// part, where the block is a power of two, convolves in partitions instead (partitioned.go): the
+	// part, for any block of two samples or more, convolves in partitions instead (partitioned.go): the
 	// same output, at a fraction of the work. The fields above then hold only the fade's state.
 	part *partitioned
 }
@@ -40,13 +40,14 @@ type fir struct {
 // transforms each of them once. The transform has to hold one block plus the filter's overlap,
 // rounded up to a power of two.
 func newFIR(filters [][]float32, block int) *fir {
-	if block >= 2 && block&(block-1) == 0 {
+	if block >= 2 {
 		return &fir{block: block, part: newPartitioned(filters, block)}
 	}
 	return newPlainFIR(filters, block)
 }
 
-// newPlainFIR is the overlap-save of one transform per block, for blocks that are not a power of two.
+// newPlainFIR is the overlap-save of one transform per block, for a block of one sample, and to check the
+// partitioned one against.
 func newPlainFIR(filters [][]float32, block int) *fir {
 	n := 1
 	for n < block+len(filters[0])-1 {
