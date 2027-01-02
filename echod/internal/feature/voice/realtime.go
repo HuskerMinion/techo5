@@ -240,9 +240,10 @@ type rtTurn struct {
 	token  string          // Home Assistant's, for its tools' calls
 	house  map[string]bool // the owner's house tools as the turn opened; a list changed since is the next turn's
 	cap    *time.Timer
-	ends   time.Time // when cap ends it
-	saying strings.Builder
-	spoke  bool // audio of the answer has gone to the reply
+	ends   time.Time       // when cap ends it
+	saying strings.Builder // the words of the item being said
+	said   string          // the words of the items before it (itemSaid)
+	spoke  bool            // audio of the answer has gone to the reply
 	// rater brings the answer's audio, which arrives in pieces at from, to the rate it plays at, to. Only
 	// the pump touches them; nil between answers.
 	rater    *media.VoiceRater
@@ -303,6 +304,18 @@ type rtTurn struct {
 
 // stopped is whether what was heard is only a stop, as far as it is known.
 func (t *rtTurn) stopped() bool { return stopAlone(t.words, t.phrase) }
+
+// answer is the answer's words so far, every item of it, under the backend's mu.
+func (t *rtTurn) answer() string {
+	return strings.TrimSpace(t.said + " " + strings.TrimSpace(t.saying.String()))
+}
+
+// itemSaid is an item of the answer said whole, under the backend's mu: "Let me check." before a call is
+// one, and what is said after the call is another that follows it, not one in its place.
+func (t *rtTurn) itemSaid() {
+	t.said = t.answer()
+	t.saying.Reset()
+}
 
 type rtSession interface {
 	StartOfSpeech() error
@@ -791,21 +804,26 @@ func (r *rtBackend) pump(t *rtTurn) {
 			}
 			t.heard = true
 			r.postFor(t, event{kind: evHeard, text: strings.TrimSpace(e.Text)})
-		case realtime.Saying:
-			if r.holdWords(t, e.Text, false) {
+		case realtime.Saying, realtime.Said:
+			if r.overdue(t) {
+				// Gemini's words can come after the end of their turn: the answer has been told, and
+				// these alone would take its place on the screen, and start the next one.
+				continue
+			}
+			whole := e.Kind == realtime.Said
+			if r.holdWords(t, e.Text, whole) {
 				continue
 			}
 			r.mu.Lock()
-			t.saying.WriteString(e.Text)
-			r.mu.Unlock()
-		case realtime.Said:
-			if r.holdWords(t, e.Text, true) {
-				continue
+			if whole {
+				t.saying.Reset()
 			}
-			r.mu.Lock()
-			t.saying.Reset()
 			t.saying.WriteString(e.Text)
+			if whole {
+				t.itemSaid()
+			}
 			r.mu.Unlock()
+			r.progress(t)
 		case realtime.Audio:
 			if e.Text != "" {
 				t.words = e.Text
@@ -843,6 +861,9 @@ func (r *rtBackend) pump(t *rtTurn) {
 				continue // all too early: the end of speech asks for the answer
 			}
 			t.ran = false
+			r.mu.Lock()
+			t.itemSaid()
+			r.mu.Unlock()
 			// Every call of the response is answered (each was, as it came): one request to go on.
 			t.send.Lock()
 			_ = t.sess.Continue()
@@ -875,6 +896,20 @@ func (r *rtBackend) pump(t *rtTurn) {
 	}
 }
 
+// progress tells the conversation the answer's words so far, unless what was heard is only a stop, whose
+// answer is neither spoken nor shown (letGo tells them if it goes on).
+func (r *rtBackend) progress(t *rtTurn) {
+	if t.stopped() {
+		return
+	}
+	r.mu.Lock()
+	said := t.answer()
+	r.mu.Unlock()
+	if said != "" {
+		r.postFor(t, event{kind: evReplyProgress, text: said})
+	}
+}
+
 // overdue is whether a transcript that comes now is of the exchange that has just been answered: OpenAI's can come
 // after its answer. Until speech ends again it is not the next one's, as in hears: a "stop" among them says nothing
 // of the follow-up.
@@ -884,11 +919,12 @@ func (r *rtBackend) overdue(t *rtTurn) bool {
 	return t.answered && !t.asked
 }
 
-// letGo has what was held of the answer spoken.
+// letGo has what was held of the answer spoken, and its words shown.
 func (r *rtBackend) letGo(t *rtTurn) {
 	if len(t.held) == 0 {
 		return
 	}
+	r.progress(t)
 	if t.repeat != nil {
 		r.letOut(t) // held before it
 	}
@@ -917,7 +953,8 @@ func (r *rtBackend) finish(t *rtTurn) {
 	r.letGo(t)
 	r.speak(t, t.voiceEnd())
 	r.mu.Lock()
-	said := strings.TrimSpace(t.saying.String())
+	said := t.answer()
+	t.said = ""
 	t.saying.Reset()
 	spoke := t.spoke
 	t.spoke = false

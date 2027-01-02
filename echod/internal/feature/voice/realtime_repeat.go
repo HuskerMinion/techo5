@@ -30,6 +30,7 @@ type repeat struct {
 	// ("Not yet, let me check." and then "Not yet."), so only whole sentences are a repeat there.
 	acted   bool
 	words   strings.Builder
+	items   string // of words, the items said whole (rtTurn.itemSaid)
 	audio   []repeatAudio
 	samples int
 	from    time.Time // when the first piece of audio was held
@@ -137,7 +138,7 @@ func (t *rtTurn) acts(name, out string) bool {
 func (r *rtBackend) calling(t *rtTurn) {
 	r.settle(t)
 	r.mu.Lock()
-	said, spoke := t.saying.String(), t.spoke
+	said, spoke := t.answer(), t.spoke
 	r.mu.Unlock()
 	if s := sentencesOn(said); spoke && len(s) > 0 {
 		t.repeat = &repeat{said: s, acted: !t.looked}
@@ -163,8 +164,13 @@ func (r *rtBackend) holdWords(t *rtTurn, text string, whole bool) bool {
 	}
 	if whole {
 		p.words.Reset()
+		p.words.WriteString(p.items)
 	}
 	p.words.WriteString(text)
+	if whole {
+		p.words.WriteString(" ")
+		p.items = p.words.String()
+	}
 	if whole && !p.repeats() || !p.mayRepeat() {
 		r.letOut(t)
 	}
@@ -193,8 +199,15 @@ func (r *rtBackend) letOut(t *rtTurn) {
 	p := t.repeat
 	t.repeat = nil
 	r.mu.Lock()
-	t.saying.WriteString(p.words.String())
+	t.saying.WriteString(p.items)
+	if p.items != "" {
+		t.itemSaid()
+	}
+	t.saying.WriteString(p.words.String()[len(p.items):])
 	r.mu.Unlock()
+	if p.words.Len() > 0 {
+		r.progress(t)
+	}
 	// In one piece: each piece takes a place in the reply's queue (chunkQueue), and what finds none is lost.
 	var out []int16
 	for _, a := range p.audio {

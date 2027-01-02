@@ -45,7 +45,7 @@ func TestAnAnswerIsNotSaidAgainAfterACall(t *testing.T) {
 		"whole, looked up":    {[]step{audio, say("The door is open."), look, audio, say("The door is open.")}, 1, "The door is open."},
 		"a decimal":           {[]step{audio, say("It is 21.5 degrees."), look, audio, say("5 degrees.")}, 2, "It is 21.5 degrees.5 degrees."},
 		"whole text":          {[]step{audio, said("It is on."), call, audio, said("It is on.")}, 1, "It is on."},
-		"whole text, another": {[]step{audio, said("I cannot tell yet."), call, audio, said("I can."), audio}, 3, "I cannot tell yet.I can."},
+		"whole text, another": {[]step{audio, said("I cannot tell yet."), call, audio, said("I can."), audio}, 3, "I cannot tell yet. I can."},
 		"two calls":           {[]step{audio, say("Both are on."), call, audio, say("Both are on."), call, audio, say("Both are on.")}, 1, "Both are on."},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -278,7 +278,7 @@ func TestRealtimeMemoryIsLetGoAtACancel(t *testing.T) {
 	g.followUpEnded(t)
 	s.events <- heard("and off again")
 	s.events <- said("It is off.")
-	waitUntilT(t, func() bool { g.r.mu.Lock(); defer g.r.mu.Unlock(); return g.r.turn.saying.Len() > 0 })
+	waitUntilT(t, func() bool { g.r.mu.Lock(); defer g.r.mu.Unlock(); return g.r.turn.answer() != "" })
 	g.r.mu.Lock()
 	turn := g.r.turn
 	g.r.mu.Unlock()
