@@ -16,9 +16,7 @@ import (
 
 // openDrawer brings the drawer in on a tab.
 func (d *Display) openDrawer(tab int) {
-	if !slices.Contains(shownTabIDs(), tab) {
-		tab = drawerCameras // one this screen does not offer
-	}
+	tab = visibleDrawerTab(tab, shownTabIDs())
 	d.mu.Lock()
 	d.drawer, d.drawerTab, d.drawerScroll, d.drawerPick, d.pickScroll = true, tab, 0, "", 0
 	d.weatherUntil, d.radar = time.Time{}, false
@@ -32,6 +30,23 @@ func (d *Display) openDrawer(tab int) {
 		go home.Get().PokeGroup()
 	}
 	slog.Info("drawer", "open", tabName(tab))
+	d.wake()
+}
+
+// visibleDrawerTab selects the first visible tab when the requested one is hidden or unavailable.
+func visibleDrawerTab(tab int, ids []int) int {
+	if slices.Contains(ids, tab) {
+		return tab
+	}
+	return ids[0] // availableTabIDs always includes Radio and Cameras, even with no configured services
+}
+
+// drawerTabsChanged puts the drawer away so the next open starts on the first newly selected tab.
+func (d *Display) drawerTabsChanged() {
+	d.mu.Lock()
+	d.drawer, d.drawerTab, d.drawerScroll, d.drawerPick, d.pickScroll = false, -1, 0, "", 0
+	d.appsPop = false
+	d.mu.Unlock()
 	d.wake()
 }
 
@@ -80,6 +95,9 @@ func (d *Display) drawerGesture(g touch.Gesture) {
 		case zoneDone:
 			d.closeDrawer()
 		case zoneTab:
+			if !slices.Contains(shownTabIDs(), z.opt) {
+				return // a conditional tab can have disappeared since the last frame
+			}
 			d.mu.Lock()
 			d.drawerTab, d.drawerScroll, d.drawerPick = z.opt, 0, ""
 			d.mu.Unlock()

@@ -767,6 +767,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		historySection(w, token)
 	case "screen":
 		screenSection(w, token)
+		drawerSection(w, token)
 		themeSection(w, token)
 		ownFontsSection(w, token)
 		dashboardPanelSection(w, token)

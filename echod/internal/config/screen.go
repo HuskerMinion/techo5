@@ -259,6 +259,11 @@ type Screen struct {
 	// both lists and is appended automatically.
 	SwipeExclude []string `json:"swipe_exclude,omitempty"`
 
+	// DrawerOrder and DrawerExclude are the owner's order and hidden tabs for the Show's right-edge
+	// drawer, by their keys in DrawerKeys. Empty lists preserve the original drawer.
+	DrawerOrder   []string `json:"drawer_order,omitempty"`
+	DrawerExclude []string `json:"drawer_exclude,omitempty"`
+
 	// StyleCycleOn turns auto-cycle through the swipe faces on and off; the dwell each face stays
 	// up lives in StyleCycleSeconds and survives switching this off, so turning auto-cycle back on
 	// resumes at the owner's own pace (#1156).

@@ -257,6 +257,8 @@ func (st *Store) Get() Config {
 	c.Screen.WorldClocks = slices.Clone(st.c.Screen.WorldClocks)
 	c.Screen.SwipeOrder = slices.Clone(st.c.Screen.SwipeOrder)
 	c.Screen.SwipeExclude = slices.Clone(st.c.Screen.SwipeExclude)
+	c.Screen.DrawerOrder = slices.Clone(st.c.Screen.DrawerOrder)
+	c.Screen.DrawerExclude = slices.Clone(st.c.Screen.DrawerExclude)
 	c.Home.Slideshow.Exclude = slices.Clone(st.c.Home.Slideshow.Exclude)
 	c.Home.Slideshow.Sources = slices.Clone(st.c.Home.Slideshow.Sources)
 	c.Home.Slideshow.Hidden = slices.Clone(st.c.Home.Slideshow.Hidden)
