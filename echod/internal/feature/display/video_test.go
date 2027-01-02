@@ -241,6 +241,10 @@ func TestWhatCoversAVideo(t *testing.T) {
 		if got := videoCovered(tc.s); got != tc.want {
 			t.Errorf("%s: covered %v, want %v", name, got, tc.want)
 		}
+		// The settings sheet covers the video and leaves it playing; all the rest pause it.
+		if got, want := videoPausedUnder(tc.s), tc.want && name != "sheet"; got != want {
+			t.Errorf("%s: paused under it %v, want %v", name, got, want)
+		}
 	}
 }
 

@@ -17,8 +17,9 @@ import (
 
 // The video page (render_video.go): a video from feature/video, full screen over the clock, the
 // dashboards and the deck. A call, a ring, the PIN pad, a browser asking for the setup page, the
-// pairing and Wi-Fi pages, a camera, the settings and a voice turn go over it, and it pauses under
-// them (video.Covered). A tap brings up its controls for a few seconds; a swipe down, or Stop, ends it.
+// pairing and Wi-Fi pages, a camera and a voice turn go over it, and it pauses under them
+// (video.Covered); under the settings it plays on, unseen (video.Unwatched). A tap brings up its
+// controls for a few seconds, and Stop ends it; a swipe down from the top edge opens the settings.
 //
 // The picture never goes through the canvas. Once frames come, the frame loop draws only the
 // controls there, and paintVideo hands each frame to the panel as the video's clock reaches it
@@ -26,11 +27,17 @@ import (
 
 // videoCovered is whether something in the scene goes over the video, so it is not the page.
 func videoCovered(s scene) bool {
+	return videoPausedUnder(s) || s.showSheet
+}
+
+// videoPausedUnder is what over the video pauses it: all that covers it but the settings sheet, which
+// somebody opens to change the brightness or the volume of what plays, and which leaves it playing.
+func videoPausedUnder(s scene) bool {
 	// A cue's light, and its captions while they stay: the video stays paused until they are gone.
 	turn := s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || cueLit(s.cue) ||
 		(s.cue != "" && (cueWords(s.cue, s.heard, s.reply) != "" || s.failed != ""))
 	return s.call.Phase != phone.Idle || s.ring.any() || s.pin.open || s.setupAsking || s.showVideoAsk || s.bt.Pairing ||
-		s.showWifi || s.showCamera || s.showSheet || s.showCast || addonHoldingNow() || turn
+		s.showWifi || s.showCamera || s.showCast || addonHoldingNow() || turn
 }
 
 // videoScene fills in the video's part of the scene, and tells the player whether it is covered.
@@ -68,13 +75,15 @@ func (d *Display) videoScene(s *scene, now time.Time) {
 	panelStream := up && st.Stream && panelSuspended
 	// An alarm going off and an announcement being recorded are over a video (the scene's own field for
 	// the recording is filled after this).
-	covered := !panelStream && (videoCovered(*s) || d.alarmUrgent() || announce.Get().Recording())
+	paused := !panelStream && (videoPausedUnder(*s) || d.alarmUrgent() || announce.Get().Recording())
+	covered := paused || (!panelStream && s.showSheet)
 	if panelOwned {
 		s.showVideo = panelStream
 	} else {
 		s.showVideo = (up || failedRecently) && !covered
 	}
-	video.Get().Covered(up && covered)
+	video.Get().Covered(up && paused)
+	video.Get().Unwatched(up && covered && !paused)
 	// How a place chosen on the bar would be sent, worked out before d.mu: it asks the player and the
 	// DLNA renderer, which have locks of their own.
 	route := videoSeekRoute(st)
@@ -149,8 +158,19 @@ func (d *Display) videoGesture(g touch.Gesture) {
 		if video.Get().State().Stream {
 			return // an add-on's video: the swipe from the top edge (panelContact) leaves it
 		}
-		slog.Info("screen: video stopped by a swipe")
-		go video.Get().Stop()
+		if g.Y < topEdge {
+			// From the top edge it is the settings sheet, as on the other pages (the brightness, say): the
+			// video plays on under it, unseen (videoPausedUnder leaves the sheet out), and is there again when it is put away.
+			slog.Info("screen: the settings sheet over the video")
+			d.mu.Lock()
+			d.openedBy = image.Pt(g.X, g.Y)
+			d.mu.Unlock()
+			d.askFirst(func() { d.showSheet(true) })
+			return
+		}
+		// Anywhere else it brings the controls up, Stop among them: a swipe is too easily made by a hand
+		// reaching for the screen to end a video somebody cast and would have to cast again.
+		d.showVideoControls()
 	case touch.SwipeUp:
 		d.showVideoControls()
 	case touch.Tap:

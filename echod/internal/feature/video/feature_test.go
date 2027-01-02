@@ -652,3 +652,73 @@ func fakeMKV(n int) []byte {
 	}
 	return syntheticAt([]byte{0}, false, blocks)
 }
+
+// Under something that leaves it playing (the settings sheet) the video's frames are let go as they
+// fall due, nobody else taking them, so the decoder never stops for room; once it is gone they are
+// left for the screen again.
+func TestAnUnwatchedVideoLetsItsFramesGo(t *testing.T) {
+	f := fake(t, 3000, false) // its picture all made at once, its clock the wall clock
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"}); err != nil {
+		t.Fatal(err)
+	}
+	until(t, f, Playing)
+	taken := func() int {
+		f.mu.Lock()
+		s := f.cur
+		f.mu.Unlock()
+		shown, _, _ := s.numbers() // the frames handed out: not those the decoder drops when stuck
+		return shown
+	}
+	f.Unwatched(true)
+	before := taken()
+	deadline := time.Now().Add(5 * time.Second)
+	for taken() < before+5 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if taken() < before+5 {
+		t.Fatalf("unwatched: %d frames taken in 5 s", taken()-before)
+	}
+	if st := f.State(); st.Phase != Playing {
+		t.Errorf("unwatched, the video is %v", st.Phase)
+	}
+	f.Unwatched(false)
+	time.Sleep(200 * time.Millisecond)
+	still := taken()
+	time.Sleep(300 * time.Millisecond)
+	if taken() != still {
+		t.Errorf("watched again, %d frames still let go", taken()-still)
+	}
+}
+
+// Unwatched off and on again while its loop sleeps leaves that one loop running, not a second; and
+// the video ending ends it, with nothing to say so from the screen (gone off with the settings open).
+func TestOneLoopLetsAnUnwatchedVideosFramesGoUntilItEnds(t *testing.T) {
+	f := fake(t, 3000, false)
+	if _, err := f.Play(Request{URL: "http://198.51.100.20/a.mp4"}); err != nil {
+		t.Fatal(err)
+	}
+	until(t, f, Playing)
+	for range 5 {
+		f.Unwatched(true)
+		f.Unwatched(false)
+	}
+	f.Unwatched(true)
+	time.Sleep(200 * time.Millisecond)
+	if n := letGoRuns.Load(); n != 1 {
+		t.Fatalf("%d loops letting the frames go, want 1", n)
+	}
+	f.Stop()
+	deadline := time.Now().Add(3 * time.Second)
+	for letGoRuns.Load() > 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := letGoRuns.Load(); n != 0 {
+		t.Errorf("the video ended and %d loops still look for its frames", n)
+	}
+	f.mu.Lock()
+	un := f.unwatched
+	f.mu.Unlock()
+	if un {
+		t.Error("unwatched outlived the video")
+	}
+}

@@ -442,7 +442,8 @@ func (f *Feature) Toggle() {
 // Covered is the display saying something is over the picture. On a panel the app's video is over
 // everything already, and a call or a ring does not reach under it: nothing to pause under, nothing
 // to carry on. (Debt: a real interruption would need a word to the app too.)
-func (f *Feature) Covered(bool) {}
+func (f *Feature) Covered(bool)   {}
+func (f *Feature) Unwatched(bool) {}
 
 // Asking is the question on the screen: a panel never asks (Play).
 func (f *Feature) Asking() (uint64, string, string, bool) { return 0, "", "", false }
