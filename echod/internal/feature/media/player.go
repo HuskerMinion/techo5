@@ -255,6 +255,10 @@ type Player struct {
 	// stream does not fire OnEnd, so without this the radio would go quiet with nothing said (#649).
 	OnUnplayable hook.Hook[string]
 
+	// OnSong fires with the StreamTitle a station playing on the device sends in its stream, each time it
+	// sends a different one (icy.go): what it says it plays now, as it says it.
+	OnSong hook.Hook[string]
+
 	// OnNowPlaying fires whenever what the room is playing, or the name of it, may have changed: a track
 	// starting, pausing or ending, a receiver's or a remote's song, a held track let go. It says only
 	// that something may have, not what, and fires for much that changes nothing - an announcement too
@@ -570,6 +574,7 @@ func build() *Player {
 	p.bass.OnCommand = func(v float32) { p.SetBass(float64(v)) }
 	p.treble.OnCommand = func(v float32) { p.SetTreble(float64(v)) }
 	p.stream = NewStream(speaker.Sound(), speaker.Get(), p.refresh, p.OnEnd.Emit)
+	p.stream.sung = p.OnSong.Emit
 	p.stream.senderPlays = p.senderPlaysAgain
 	p.stream.namedEnd = func(t *Title, how End) { p.OnNamedEnd.Emit(NamedEnd{Title: t, How: how}) }
 	p.stream.handOff = p.handOff

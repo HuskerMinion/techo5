@@ -23,7 +23,9 @@ import (
 // to, as well as the setup page - and a redirect takes the device wherever it says. A station on the
 // internet may not send it to an address in the home instead: that would be the device making a request
 // on a stranger's behalf to something on the network it sits on. A station that is on the home network
-// to begin with, one typed on the setup page, can redirect within it.
+// to begin with, one typed on the setup page, can redirect within it. What counts is where the station's
+// own address was: a playlist it names is fetched by a request of its own (playlist.go), and that
+// request and its redirects go by the first address (withStation), not the playlist's.
 //
 // And every request names the device (useragent): some station networks give Go's own User-Agent a
 // short clip and then nothing (#730). The transport sets it, so the requests redirects make carry it
@@ -41,11 +43,37 @@ var streamClient = &http.Client{
 		if len(via) >= 5 {
 			return errors.New("too many redirects")
 		}
-		if !inHome(via[0].URL.Hostname()) && inHome(req.URL.Hostname()) {
+		if intoHome(stationHost(req.Context(), via[0].URL.Hostname()), req.URL.Hostname()) {
 			return errors.New("a station on the internet redirected to an address on the home network")
 		}
 		return nil
 	},
+}
+
+// stationKey is the context key of the host of the address a station was asked for (withStation).
+type stationKey struct{}
+
+// withStation is ctx carrying host, the station's own address's, for the requests its playlists make.
+// A ctx that already has one keeps it: the first address is the station's.
+func withStation(ctx context.Context, host string) context.Context {
+	if _, ok := ctx.Value(stationKey{}).(string); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, stationKey{}, host)
+}
+
+// stationHost is the station's host ctx carries, or else first: the host of the request's own start.
+func stationHost(ctx context.Context, first string) string {
+	if h, ok := ctx.Value(stationKey{}).(string); ok {
+		return h
+	}
+	return first
+}
+
+// intoHome is whether going from a station at host from to host to would take the device from the
+// internet into the home.
+func intoHome(from, to string) bool {
+	return inHome(to) && !inHome(from)
 }
 
 // inHome is whether host is on the home network or the device itself: a private, loopback or link-local

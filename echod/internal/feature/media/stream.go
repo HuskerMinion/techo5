@@ -70,6 +70,10 @@ type Stream struct {
 	// else was played or the stream stopped. nil leaves it failed.
 	handOff func(url string, wanted func() bool)
 
+	// sung is told the StreamTitle of the track playing whenever its station sends a different one
+	// (icy.go). nil tells nobody.
+	sung func(song string)
+
 	// asks counts what was asked of the stream (a play, a stop), so that a hand-off still on its way
 	// can tell it has been overtaken. Under mu.
 	asks uint64
@@ -169,6 +173,9 @@ type track struct {
 
 	// ask is the stream's asks when this track was started.
 	ask uint64
+
+	// song is the last StreamTitle the station sent in its stream (icy.go), under the stream's mu.
+	song string
 
 	// queued counts the samples of this track that went into the speaker's queue, under the stream's
 	// write lock: with what is still waiting, how far into the track the room has heard (Heard).
@@ -822,6 +829,16 @@ func (t *track) stop() {
 
 // run fetches the url and feeds it to the speaker as it arrives.
 func (m *Stream) run(ctx context.Context, t *track, url string) error {
+	return m.runFrom(ctx, t, url, 0)
+}
+
+// runFrom is run for url, reached through hops playlists (playlist.go).
+func (m *Stream) runFrom(ctx context.Context, t *track, url string, hops int) error {
+	if hops == 0 && !t.guarded {
+		if u, err := neturl.Parse(url); err == nil {
+			ctx = withStation(ctx, u.Hostname())
+		}
+	}
 	// No timeout on the client: a track takes as long as it takes. What is bounded is a single read,
 	// because a wedged connection otherwise holds the track open for as long as the kernel keeps
 	// retrying — minutes of a player reporting that it is playing while nothing comes out.
@@ -841,6 +858,8 @@ func (m *Stream) run(ctx context.Context, t *track, url string) error {
 	if err != nil {
 		return err
 	}
+	// The songs a station names in its stream (icy.go); a server that has none ignores the header.
+	req.Header.Set("Icy-MetaData", "1")
 
 	client := streamClient
 	if t.guarded {
@@ -856,9 +875,23 @@ func (m *Stream) run(ctx context.Context, t *track, url string) error {
 		return fmt.Errorf("%s: %s", url, resp.Status)
 	}
 
-	body := bufio.NewReaderSize(resp.Body, chunk)
+	body := bufio.NewReaderSize(withICY(resp.Body, resp.Header.Get("icy-metaint"), func(s string) {
+		m.sang(t, s)
+	}), chunk)
 	waited := limit()
 	watchdog := time.AfterFunc(waited, giveUp) // an MP3's first frame is read here, before the loop's own
+	// A playlist's entries are taken from where it was fetched, after its redirects.
+	if entry, ok := playlistEntry(body, resp.Header.Get("Content-Type"), resp.Request.URL.String()); ok && hops < playlistHops {
+		watchdog.Stop()
+		if err := hopAllowed(ctx, t, entry); err != nil {
+			return err
+		}
+		if !t.guarded {
+			slog.Info("media is a playlist, its first stream played", "playlist", safeURL(url), "stream", safeURL(entry))
+		}
+		resp.Body.Close()
+		return m.runFrom(ctx, t, entry, hops+1)
+	}
 	src, err := pcmSource(body, resp.Header.Get("Content-Type"))
 	watchdog.Stop()
 	if err != nil {

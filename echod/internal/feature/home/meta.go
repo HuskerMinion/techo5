@@ -84,6 +84,14 @@ var guardedArtClient = &http.Client{
 	},
 }
 
+// mediaSong is what the station playing on the device last named in its stream (media.Player.StreamSong);
+// a variable for the tests.
+var mediaSong = func() string { return media.Get().StreamSong() }
+
+// listenSong hears each new song a station names in its stream (media.Player.OnSong); a variable for the
+// tests.
+var listenSong = func(fn func(string)) (cancel func()) { return media.Get().OnSong.Listen(fn) }
+
 // mediaLive is whether the track loaded on this player (playing or paused) is live radio
 // (media.Player.Live); a variable for the tests.
 var mediaLive = func() bool { return media.Get().Live() }
@@ -121,6 +129,8 @@ func (f *Feature) metaLoop(ctx context.Context) {
 	slog.Info("radio: following what plays")
 	tick := time.NewTicker(metaEvery)
 	defer tick.Stop()
+	// A station that names its songs in its stream says when the song changes.
+	defer listenSong(func(string) { f.pokeMeta() })()
 	for {
 		f.refreshMeta(ctx)
 		select {
@@ -178,31 +188,20 @@ func (f *Feature) refreshMeta(ctx context.Context) {
 		next = meta{station: station}
 		st, err := radiometa.Resolve(ctx, station)
 		if err != nil {
+			// Its logo is not to be had, but the stream can still name its songs.
 			slog.Info("radio: station not found on its service", "station", station, "err", err)
-			f.mu.Lock()
-			f.meta = next
-			f.mu.Unlock()
-			f.showRadio(next)
-			f.Changed.Emit(struct{}{})
-			return
+		} else {
+			next.st = st
 		}
-		next.st = st
 	}
-	if next.st.ID == "" {
-		// Nothing to ask about it, but it is what plays: the sensors say so rather than go on naming the
-		// station before it.
-		f.mu.Lock()
-		changed := next.station != cur.station
-		f.meta = next
-		f.mu.Unlock()
-		if changed {
-			f.showRadio(next)
-			f.Changed.Emit(struct{}{})
-		}
-		return
-	}
-	now, err := radiometa.Playing(ctx, next.st)
-	if err != nil {
+	// The song: what the station says in its own stream first (its words between songs too, as RDS
+	// radio text), the way radio players show it, then what its service says.
+	if song, ok := radiometa.FromStreamTitle(mediaSong(), station); ok {
+		next.now = song
+		next.st.Music = next.st.Music || song.Artist != ""
+	} else if next.st.ID == "" {
+		next.now = radiometa.Now{}
+	} else if now, err := radiometa.Playing(ctx, next.st); err != nil {
 		slog.Debug("radio: now playing", "station", station, "err", err)
 	} else {
 		next.now = now
