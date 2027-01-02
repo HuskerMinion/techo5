@@ -1269,6 +1269,14 @@ other Shows don't have the switches.
   the usual order. Faces that are later removed are skipped, and newly installed add-on faces are
   added at the end. If the current face is unticked, it stays on screen until you swipe, which goes
   to the first ticked face.
+- **Drawer tabs** (setup page, Screen tab, on a Show or Panel): choose which tabs appear in the
+  menu that swipes in from the right edge, and use **Up** and **Down** to set their order. The first
+  available selected tab opens until you choose another. Calls and announcements still need a
+  microphone, To-do needs a chosen list, and Add-ons needs a running add-on with a drawer tile.
+  Unavailable tabs keep their place and preference for when they return. If none of the chosen tabs
+  are available, the drawer offers Radio. Hiding a tab is a navigation preference, not a way to
+  disable its services or restrict Home Assistant access. **Restore defaults** puts back the
+  original tabs and order; existing devices are unchanged until their owner changes this setting.
 - **Auto-cycle through the chosen faces** (setup page, Screen tab, or the **Auto-cycle faces**
   switch under Settings → Display): off by default. Turn it on and type how many seconds each face
   stays up: 10 seconds at least, 30 seconds when it is turned on without a number typed. Auto-cycle

@@ -279,7 +279,7 @@ var tabFor = map[string]string{
 	"alarm_add": "alarms", "alarm_edit": "alarms", "alarm_prefs": "alarms",
 	"timer_cancel": "alarms", "snoozes_cancel": "alarms", "haalarms": "alarms",
 
-	"screen": "screen", "photosource": "screen", "photosource-pick": "screen",
+	"screen": "screen", "drawer": "screen", "photosource": "screen", "photosource-pick": "screen",
 	"photosource-add": "screen", "photosource-remove": "screen",
 	"photosource-unhide": "screen", "photosource-unhide-all": "screen",
 	"themes": "screen", "theme-colors": "screen", "font-remove": "screen", "fonts": "screen",

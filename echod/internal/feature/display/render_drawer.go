@@ -58,18 +58,47 @@ func drawerTabLabels() []string {
 	return []string{tr("cameras"), tr("drawer_radio"), tr("drawer_announce"), tr("drawer_call")}
 }
 
-// shownTabIDs are the tabs this screen offers, as the drawerCameras to drawerTodo they are: no Announce
-// or Call tab where there is no microphone to talk with, and a To-do tab only once a list is chosen.
-func shownTabIDs() []int {
+// availableTabIDs are the tabs this screen offers before applying the owner's preferences: no
+// Announce or Call tab where there is no microphone, and To-do and Add-ons only when configured.
+func availableTabIDs(hasTodo bool) []int {
 	ids := []int{drawerCameras, drawerRadio}
 	if hasMicrophone() {
 		ids = append(ids, drawerAnnounce, drawerCall)
 	}
-	if len(config.Get().Todo.Lists) > 0 {
+	if hasTodo {
 		ids = append(ids, drawerTodo)
 	}
 	if len(drawerTiles()) > 0 {
 		ids = append(ids, drawerAddons)
+	}
+	return ids
+}
+
+// drawerTabKey keeps the configuration independent of the IDs used by the renderer.
+var drawerTabKey = [...]string{
+	drawerCameras: config.DrawerCameras, drawerRadio: config.DrawerRadio,
+	drawerAnnounce: config.DrawerAnnounce, drawerCall: config.DrawerCall,
+	drawerTodo: config.DrawerTodo, drawerAddons: config.DrawerAddons,
+}
+
+func shownTabIDs() []int {
+	c := config.Get()
+	available := availableTabIDs(len(c.Todo.Lists) > 0)
+	if len(c.Screen.DrawerOrder) == 0 && len(c.Screen.DrawerExclude) == 0 {
+		return available // no custom layout: keep the original path
+	}
+	keys := make([]string, 0, len(available))
+	for _, id := range available {
+		keys = append(keys, drawerTabKey[id])
+	}
+	var ids []int
+	for _, key := range c.Screen.VisibleDrawerTabs(keys) {
+		for _, id := range available {
+			if drawerTabKey[id] == key {
+				ids = append(ids, id)
+				break
+			}
+		}
 	}
 	return ids
 }

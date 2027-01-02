@@ -669,9 +669,10 @@ func build() *Display {
 				Category: esphome.CategoryConfig,
 			},
 		},
-		poke:  make(chan struct{}, 1),
-		shots: make(chan chan *image.RGBA, 4),
-		view:  voice.State{Phase: "idle"},
+		poke:      make(chan struct{}, 1),
+		shots:     make(chan chan *image.RGBA, 4),
+		view:      voice.State{Phase: "idle"},
+		drawerTab: -1, // open the first visible tab until the owner has picked one
 	}
 	d.light.OnCommand = d.command
 	d.auto.OnCommand = func(on bool) { d.setAuto(on, true) }
@@ -700,7 +701,8 @@ func build() *Display {
 		Taps: clockTapOptions(), TapNow: clockTapIndex, ChooseTap: func(i int) { setClockTap(d.clockTap, i) }, Places: maxWorld,
 		Swipe: func(on bool) { setStyleSwipe(d.styleSwipeSw, on) }, VolumeSwipe: func(on bool) { setVolumeSwipe(d.volumeSwipeSw, on) },
 		SwipeFaces: swipeFaceOptions, SwipeRotationChanged: d.swipeRotationChanged,
-		IgnoreRoomLights: d.setRoomLightsIgnored, GlowNow: d.glowSetting, SetGlow: func(v int) { d.setGlow(v, false) },
+		DrawerTabsChanged: d.drawerTabsChanged,
+		IgnoreRoomLights:  d.setRoomLightsIgnored, GlowNow: d.glowSetting, SetGlow: func(v int) { d.setGlow(v, false) },
 		ShowMicOffHere: func() bool { return muteLightSaysIt() }, ShowMicOff: func(on bool) { setMicOffPillSaved(d.micOffSw, on, d.wake) },
 		Calendar: d.lookChoices(),
 		Themes:   &setup.ThemeChoices{LightNow: lightThemeShown, Changed: d.themesChanged, Auto: hasLightSensor()}})
@@ -3782,6 +3784,11 @@ func (d *Display) frame() (next time.Duration) {
 	music := d.nowPlaying()
 	wants := (s.phase == "idle") && music
 	d.mu.Lock()
+	if d.drawer {
+		if tab := visibleDrawerTab(d.drawerTab, shownTabIDs()); tab != d.drawerTab {
+			d.drawerTab, d.drawerScroll, d.drawerPick, d.pickScroll = tab, 0, "", 0
+		}
+	}
 	s.showDrawer, s.drawerTab, s.drawerScroll, s.drawerPick, s.pickScroll = d.drawer && !s.showSheet && !s.showCamera, d.drawerTab, d.drawerScroll, d.drawerPick, d.pickScroll
 	// The apps list goes away for good, not only out of sight, once something covers it or nobody has
 	// touched it for a while: left up, it would wait behind the lock for whoever taps it next.

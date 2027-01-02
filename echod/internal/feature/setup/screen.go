@@ -111,6 +111,9 @@ type ScreenChoices struct {
 	// SwipeRotationChanged tells the display to reset its auto-cycle state after swipe rotation or
 	// auto-cycle settings are saved.
 	SwipeRotationChanged func()
+	// DrawerTabsChanged refreshes the Show's right-edge menu after its order or visibility changes.
+	// Nil leaves the editor off devices without this drawer.
+	DrawerTabsChanged func()
 	// VolumeSwipe sets Swipe for volume, telling Home Assistant (#243).
 	VolumeSwipe func(bool)
 
