@@ -84,6 +84,9 @@ type Event struct {
 	CallID string
 	Name   string
 	Args   string // JSON
+	// Heard is what was heard so far, with a Saying whose provider sends it in pieces (Gemini): the answer's
+	// words can come ahead of its audio, which brings the same as its Text.
+	Heard string
 	// Early is a Call that came while the person was still speaking, before EndOfSpeech: made without the
 	// whole of what they ask for.
 	Early bool

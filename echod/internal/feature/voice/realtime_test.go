@@ -1044,6 +1044,8 @@ func TestRealtimeWordsOfAStopAreNotShown(t *testing.T) {
 	}{
 		"a stop": {[]realtime.Event{saying("Aus", 4), {Kind: realtime.Saying, Text: "What should I turn off?"},
 			saying("Aus", 8)}, evStopped, nil},
+		"a stop whose answer's words come first": {[]realtime.Event{
+			{Kind: realtime.Saying, Text: "What should I turn off?", Heard: "Aus"}, saying("Aus", 12)}, evStopped, nil},
 		"one that goes on": {[]realtime.Event{saying("Aus", 4), {Kind: realtime.Saying, Text: "From here."},
 			saying("Aus welchem Land", 4), {Kind: realtime.Done}}, evRunEnd, []string{"From here."}},
 	} {

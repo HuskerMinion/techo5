@@ -832,6 +832,9 @@ func (r *rtBackend) pump(t *rtTurn) {
 				// these alone would take its place on the screen, and start the next one.
 				continue
 			}
+			if e.Heard != "" {
+				t.words = e.Heard // before any of the answer is shown: a stop's is not
+			}
 			whole := e.Kind == realtime.Said
 			if r.holdWords(t, e.Text, whole) {
 				continue

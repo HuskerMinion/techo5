@@ -212,8 +212,12 @@ func TestAStopToRealtimeVoiceEndsTheTurn(t *testing.T) {
 				t.Fatalf("not replying: %v, speaker taken %v", c.phase, c.sound.Busy())
 			}
 		}
+		c.handle(event{kind: evReplyProgress, text: "What should I turn off?"})
 		c.handle(event{kind: evHeard, text: "Aus."})
 		c.handle(event{kind: evStopped})
+		if c.shown.Reply != "" {
+			t.Errorf("speaking %v: %q is left on the screen", speaking, c.shown.Reply)
+		}
 		if c.phase != phaseIdle || c.pending != nil {
 			t.Errorf("speaking %v: %v, pending %+v", speaking, c.phase, c.pending)
 		}

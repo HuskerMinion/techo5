@@ -250,7 +250,7 @@ func (g *gemini) read(msg []byte, emit func(Event)) {
 		}
 		if sc.OutputTranscription != nil && sc.OutputTranscription.Text != "" {
 			g.called = false
-			emit(Event{Kind: Saying, Text: sc.OutputTranscription.Text})
+			emit(Event{Kind: Saying, Text: sc.OutputTranscription.Text, Heard: g.soFar()})
 		}
 		if sc.ModelTurn != nil {
 			for _, p := range sc.ModelTurn.Parts {
