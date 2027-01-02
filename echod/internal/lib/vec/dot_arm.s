@@ -4,8 +4,7 @@
 
 // func dotVFP(a, b *float32, n int) float32
 //
-// Scalar VFP rather than NEON: Go's ARM assembler has no NEON mnemonics at all, and a kernel written
-// as raw WORD encodings is one nobody can review.
+// Scalar VFP, for what is left of dotNEON's blocks of sixteen, and for a core without NEON.
 //
 // Four independent accumulators, eight elements an iteration. The target is a Cortex-A53, two-wide and
 // in-order, and a multiply-accumulate that feeds itself stalls on its own latency — four chains cover
