@@ -25,21 +25,23 @@ def find(english, src):
     name ("name: When") has to be the whole line."""
     want = r'\s+'.join(re.escape(w) for w in english.split())
     if re.match(r'[a-z_]+: ', english):
-        want += r'(?=[ \t]*$)'
+        want = r'(?<![^ \t\n])' + want + r'(?=[ \t]*$)'
     return [(m.start(), m.end()) for m in re.finditer(want, src, re.M)]
 
 
-def translate(name, texts, shared, lang):
+def translate(name, texts, shared, lang, used):
     src = (ENGLISH / (name + '.yaml')).read_text(encoding='utf-8')
     spots = []
     for english, word in {**shared, **texts}.items():
-        if not word:
-            continue
-        if '\n' in english + word:
-            raise ValueError(f'{lang}: {name}: a text has to be one line: {english!r}')
         at = find(english, src)
+        if at:
+            used.add(english)
         if not at and english in texts:
             raise ValueError(f'{lang}: {name}: not in the English blueprint any more: {english!r}')
+        if '\n' in english + word:
+            raise ValueError(f'{lang}: {name}: a text has to be one line: {english!r}')
+        if not word:
+            continue
         spots += [(a, b, word) for a, b in at]
     # A longer text wins over a shorter one inside it.
     taken, out, pos = [], [], 0
@@ -57,14 +59,15 @@ def translate(name, texts, shared, lang):
 def main():
     check, bad, made = '--check' in sys.argv[1:], [], 0
     for file in sorted(TEXTS.glob('*.json')):
-        lang, want = file.stem, {}
+        lang, want, used = file.stem, {}, set()
         texts = json.loads(file.read_text(encoding='utf-8'))
         shared = texts.pop('*', {})
         for name, own in texts.items():
             try:
-                want[name + '.yaml'] = translate(name, own, shared, lang)
+                want[name + '.yaml'] = translate(name, own, shared, lang, used)
             except (ValueError, OSError) as e:
                 bad.append(str(e))
+        bad += [f'{lang}: *: in none of its blueprints: {e!r}' for e in shared if e not in used]
         folder = ENGLISH / lang
         for name, text in want.items():
             made += 1

@@ -145,7 +145,7 @@
     "**Tag it**: give the notification its tag in the `notify` or `notify_picture` call that puts it up": "**Kennung vergeben**: gib der Benachrichtigung beim Aufruf von `notify` oder `notify_picture` ein `tag`",
     "**Nobody tapped it away in time**: your actions run, such as telling a phone that the washer card on the kitchen Show was missed": "**Niemand hat sie rechtzeitig weggetippt**: deine Aktionen laufen, zum Beispiel eine Nachricht ans Handy, dass die Waschmaschine fertig ist",
     "**No time limit**: the card ends as expired after 12 hours at most": "**Ohne Zeitlimit**: die Karte läuft nach spätestens 12 Stunden ab",
-    "The tag the notification was given.": "Das Tag, das die Benachrichtigung bekommen hat.",
+    "The tag the notification was given.": "Die Kennung (Tag), die die Benachrichtigung bekommen hat.",
     "name: When it": "name: Wenn sie",
     "label: Ran out of time (nobody saw it)": "label: Abgelaufen ist (niemand hat sie gesehen)",
     "label: Was tapped away": "label: Weggetippt wurde",

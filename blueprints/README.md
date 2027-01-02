@@ -30,8 +30,8 @@ Want yours in another language, or see a mistake in one? You don't have to build
 
 We make the blueprints from your file with `python3 tools/blueprints/translate.py`.
 
-The voice blueprints are English only for now. The sentences could be translated, but a device only understands
-spoken times like "ten minutes" in English.
+The voice blueprints are English only for now. Several of them need spoken times like "ten minutes", and a
+device only understands those in English.
 
 ## Voice
 

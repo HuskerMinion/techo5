@@ -27,7 +27,7 @@ blueprint:
           manufacturer: TECHO5
     tag:
       name: Kennung (Tag)
-      description: Das Tag, das die Benachrichtigung bekommen hat.
+      description: Die Kennung (Tag), die die Benachrichtigung bekommen hat.
       selector:
         text:
     event:
