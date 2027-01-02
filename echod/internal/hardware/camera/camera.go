@@ -785,10 +785,8 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 	}
 	// The loop has its own thread at a raised priority: it must write the next DMA target within the
 	// blanking after each frame starts. One written late has the sensor fill the same slot again, and
-	// the slot handed on next still holds the frame from a whole rotation before (staleSlot).
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	_ = unix.Setpriority(unix.PRIO_PROCESS, unix.Gettid(), -10)
+	// the slot handed on next still holds the frame from a whole rotation before.
+	defer raiseLoopPriority()()
 	free := make(chan []byte, handoff)
 	handed := make(chan []byte, handoff)
 	for range handoff {
@@ -806,7 +804,7 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 	cam := d.cam
 	cur := 0
 	var prints [slots]uint64
-	staleRun := 0
+	var suspect [slots]bool // targeted by a write that may have come too late to be taken
 	logged, leftOut := time.Now(), StaleSlots()
 	cam.wr(regImgoBase, d.mva)
 	cam.mask(regTgVfCon, 0, 1) // VFDATA_EN
@@ -815,7 +813,9 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 	first := true
 	quiet := time.Now()
 	var tick time.Time              // when the last frame started
+	var looked time.Time            // the last look that found no new frame
 	period := 60 * time.Millisecond // the sensor's, learnt from the ticks
+	window := spinMax               // how long around a frame's start the loop watches, learnt too
 	for {
 		select {
 		case <-stop:
@@ -823,11 +823,19 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 		default:
 		}
 		cnt := cam.rd(regTgInterSt) >> 16 & 0xFF
+		if cnt == last {
+			looked = time.Now()
+		}
 		if cnt == last && !tick.IsZero() {
-			// Near the next frame's start, the register is watched without sleeping: a sleep's wake
-			// waits on the Go scheduler, which with every core busy is milliseconds, and the next
-			// target has to be written within the blanking.
-			if since := time.Since(tick); since > period-spinEarly && since < period+spinEarly {
+			// One sleep to just before the next frame is due, then the register is watched without
+			// sleeping until it comes: a sleep's wake waits on the Go scheduler, which with every core
+			// busy is milliseconds, and the next target has to be written within the blanking.
+			since := time.Since(tick)
+			if since < period-window {
+				time.Sleep(period - window - since)
+				continue
+			}
+			if since < period+window {
 				continue
 			}
 		}
@@ -855,21 +863,32 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 		done := cur
 		cur = (cur + 1) % slots
 		cam.wr(regImgoBase, d.mva+uint32(cur*frameBytes))
+		// The frame may have started a while before this look found it, and the target written too
+		// late: the slot is checked when it comes round (below). A late one widens the watch, and
+		// each on time narrows it a little, so it is as short as the sensor's timing allows.
+		late := now.Sub(looked) > lateLook
+		suspect[cur] = late
+		if late {
+			window = min(window*2, spinMax)
+		} else {
+			window = max(window-window/32, spinMin)
+		}
 		if first {
 			first = false // the first tick is the start of the first frame, nothing is complete
 			continue
 		}
 		slot := d.buf[done*frameBytes : (done+1)*frameBytes]
 		fp := slotPrint(slot)
-		if fp == prints[done] && staleRun == 0 {
-			// Not filled since it was last handed on: a frame from a rotation ago, and a viewer sees
-			// the picture jump back and catch up. One is left out; never two in a row, so a picture
-			// that does not change (a dark room's black) still goes.
-			staleRun++
+		if suspect[done] && fp == prints[done] {
+			// Targeted late and not filled since it was last handed on: a frame from a rotation ago,
+			// and a viewer sees the picture jump back and catch up. A picture that does not change (a
+			// dark room's black) is never taken for one unless the loop was late, when leaving out
+			// the same picture again costs nothing.
+			suspect[done] = false
 			staleSlots.Add(1)
 			continue
 		}
-		staleRun = 0
+		suspect[done] = false
 		prints[done] = fp
 		if n := StaleSlots(); n != leftOut && time.Since(logged) > time.Minute {
 			slog.Info("camera: frames left out", "stale", staleSlots.Load(), "behind", busyFrames.Load())
@@ -887,15 +906,48 @@ func (d *device) stream(stop chan struct{}, frame func(bayer []byte)) {
 	}
 }
 
-// handoff is how many copied frames may wait for the work behind the capture loop.
-const handoff = 3
+// handoff is how many copied frames may wait for the work behind the capture loop: one being worked
+// on and one waiting, 4.8 MB on a Show 5.
+const handoff = 2
+
+// loopNice is the capture loop's thread's nice level while it runs: above everything at the default
+// level, and below the speaker's writer (speaker.writeNice, -10), so music and the wake word's chime
+// never wait behind the camera.
+const loopNice = -5
+
+// raiseLoopPriority locks the calling goroutine to its thread and lowers that thread's nice level
+// (PRIO_PROCESS with who 0 is the calling thread), as the speaker's writer does. The returned function
+// puts both back. A thread whose level cannot be put back is never handed back to Go's pool: it stays
+// locked, and Go retires it with the goroutine.
+func raiseLoopPriority() (restore func()) {
+	runtime.LockOSThread()
+	old, err := unix.Getpriority(unix.PRIO_PROCESS, 0)
+	if err != nil || unix.Setpriority(unix.PRIO_PROCESS, 0, loopNice) != nil {
+		return runtime.UnlockOSThread
+	}
+	return func() {
+		// getpriority's raw syscall answers 20 - nice; x/sys returns it as is.
+		if unix.Setpriority(unix.PRIO_PROCESS, 0, 20-old) == nil {
+			runtime.UnlockOSThread()
+		}
+	}
+}
+
+// lateLook is how long before a new frame was found the loop may have last looked for one, and still
+// be sure it wrote the next target in time: while it watches it looks continuously.
+const lateLook = time.Millisecond
 
 // busyFrames counts frames left out because the work behind the capture loop was that far behind.
 var busyFrames atomic.Int64
 
-// spinEarly is how long before a frame is due the capture loop stops sleeping and watches for it, and
-// how long after it keeps watching: a few percent of a core.
-const spinEarly = 4 * time.Millisecond
+// spinMin and spinMax bound how long before a frame is due the capture loop wakes and watches for it,
+// and how long after it keeps watching. The period is learnt from the frames, and the window from how
+// early or late they come: it widens at once for one found late and narrows slowly while they are on
+// time. Past the window it looks every half a millisecond.
+const (
+	spinMin = 1 * time.Millisecond
+	spinMax = 4 * time.Millisecond
+)
 
 // staleSlots counts frames left out as a slot the sensor did not fill (stream): the loop was late.
 var staleSlots atomic.Int64
@@ -904,8 +956,8 @@ var staleSlots atomic.Int64
 // behind the capture loop too far behind to take them.
 func StaleSlots() int64 { return staleSlots.Load() + busyFrames.Load() }
 
-// slotPrint fingerprints a DMA slot by eight lines through it, the last among them: the sensor's
-// noise makes two frames' prints differ, and a slot it did not fill keeps the print it had.
+// slotPrint fingerprints a DMA slot by eight lines through it, the last among them: a slot the sensor
+// did not fill keeps the print it had.
 func slotPrint(slot []byte) uint64 {
 	h := uint64(14695981039346656037)
 	for i := 1; i <= 8; i++ {
