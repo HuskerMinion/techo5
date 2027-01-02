@@ -14,6 +14,25 @@ actions** turned on in the device's ESPHome integration options.
 If you already added the same automations from [actions.md](../docs/actions.md) or
 [phone.md](../docs/phone.md) by pasting YAML, delete those first, or both will answer.
 
+## Other languages
+
+Home Assistant can't translate a blueprint, so each language has its own copies. German is in
+[automation/techo5/de](automation/techo5/de). To import one, paste the file's GitHub address into **Import blueprint**.
+
+Want yours in another language, or see a mistake in one? You don't have to build anything:
+
+1. Copy [translations/de.json](translations/de.json) and name it after your language, like `fr.json`. To fix a
+   mistake, edit the file that's there.
+2. The text on the left is the English one, so leave it. Put your language on the right. You don't have to do all
+   the blueprints.
+3. Keep words in backticks, `<b>` and `{{ }}` as they are.
+4. Send it as a pull request, or attach the file to an issue.
+
+We make the blueprints from your file with `python3 tools/blueprints/translate.py`.
+
+The voice blueprints are English only for now. The sentences could be translated, but a device only understands
+spoken times like "ten minutes" in English.
+
 ## Voice
 
 | | | |
