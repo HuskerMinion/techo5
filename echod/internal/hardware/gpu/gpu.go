@@ -784,11 +784,10 @@ func (d *Display) PresentMeasured(src *image.RGBA) (int, error) {
 	return d.present(src, presentMeasure)
 }
 
-// PresentAhead is Present returning as soon as the helper has copied the picture, where the helper
-// can (the framebuffer's panel): the picture may be drawn on again at once, while the frame is drawn
-// and waits for the panel's refresh. The next call on the display waits for the frame to be on the
-// panel, as Sync does, and it is that call that fails if the frame did. Where the helper cannot, this
-// is Present.
+// PresentAhead is Present returning as soon as the helper has copied the picture: the picture may be
+// drawn on again at once, while the frame is drawn and waits for the panel's refresh. The next call on
+// the display waits for the frame to be on the panel, as Sync does, and it is that call that fails if
+// the frame did. A helper from before early presents on DRM panels answers it as Present.
 func (d *Display) PresentAhead(src *image.RGBA) error {
 	_, err := d.present(src, presentAhead)
 	return err
@@ -933,6 +932,19 @@ const (
 // PresentFrame shows a frame already in the panel's orientation and size, four bytes a pixel laid out
 // as layout says, with the canvas's rectangle over blended on top of it.
 func (d *Display) PresentFrame(frame []byte, w, h int, layout FrameLayout, over image.Rectangle) error {
+	return d.presentFrame(frame, w, h, layout, over, false)
+}
+
+// PresentFrameAhead is PresentFrame returning once the helper has copied the frame (and the canvas's
+// rectangle over it), as PresentAhead does for the canvas: frame may be filled again at once while it
+// is drawn and waits for the panel's refresh, and the next call on the display waits for it to be on
+// the panel, failing if it did not get there. A helper from before it answers once the frame is shown,
+// and so does one that draws the frame from its buffer in place (the framebuffer Shows).
+func (d *Display) PresentFrameAhead(frame []byte, w, h int, layout FrameLayout, over image.Rectangle) error {
+	return d.presentFrame(frame, w, h, layout, over, true)
+}
+
+func (d *Display) presentFrame(frame []byte, w, h int, layout FrameLayout, over image.Rectangle, ahead bool) error {
 	if w <= 0 || h <= 0 || w > maxSide || h > maxSide || len(frame) < w*h*4 {
 		return fmt.Errorf("gpu: a %dx%d frame of %d bytes", w, h, len(frame))
 	}
@@ -956,7 +968,7 @@ func (d *Display) PresentFrame(frame []byte, w, h int, layout FrameLayout, over 
 	fds := d.frame.fdFor()
 	mu.Unlock()
 	_, err := doRunning(request{op: opPresentFrame, a: [7]uint32{uint32(w), uint32(h),
-		uint32(over.Min.X), uint32(over.Min.Y), uint32(over.Max.X), uint32(over.Max.Y), uint32(layout)}}, fds, replyWait)
+		uint32(over.Min.X), uint32(over.Min.Y), uint32(over.Max.X), uint32(over.Max.Y), uint32(layout) | b2u(ahead)<<1}}, fds, replyWait)
 	if err == nil {
 		mu.Lock()
 		d.frame.given()

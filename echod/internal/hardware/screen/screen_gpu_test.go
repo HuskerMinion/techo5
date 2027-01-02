@@ -107,11 +107,12 @@ func TestGPUFallBackAndBack(t *testing.T) {
 	if helperPid(t, last) == first || !strings.Contains(last, "first=66,") {
 		t.Errorf("presents %q: want the canvas drawn by a new helper", p)
 	}
-	// A frame goes in the framebuffer's order, whichever draws it.
+	// A frame goes in the framebuffer's order, whichever draws it, and ahead (bit 1): the next is made
+	// while it waits for the panel.
 	if err := d.PresentFrame(make([]byte, 4*8*4), image.Rectangle{}); err != nil {
 		t.Fatal(err)
 	}
-	if f := log.Ops("frame"); len(f) != 1 || !strings.Contains(f[0], "layout=1") {
+	if f := log.Ops("frame"); len(f) != 1 || !strings.Contains(f[0], "layout=3") {
 		t.Errorf("frames %q: want the framebuffer's layout", f)
 	}
 }
@@ -179,9 +180,9 @@ func TestGPUYieldWaitsForTheFrameAhead(t *testing.T) {
 	}
 }
 
-// A frame presented after one given ahead waited for it, so Settle has nothing left to wait for and
-// asks the helper for no sync.
-func TestGPUSettleAfterAFrameThatWaited(t *testing.T) {
+// A video frame presented after a canvas given ahead waits for it, and is itself given ahead: Settle
+// then waits for the frame, with one sync.
+func TestGPUSettleAfterAFrameAhead(t *testing.T) {
 	d, log := gpuDevice(t, gputest.Config{Panel: "4x8"})
 	if err := d.Present(); err != nil {
 		t.Fatal(err)
@@ -192,14 +193,17 @@ func TestGPUSettleAfterAFrameThatWaited(t *testing.T) {
 	if err := d.PresentFrame(make([]byte, 4*8*4), image.Rectangle{}); err != nil {
 		t.Fatal(err)
 	}
-	if d.gpuPath.ahead {
-		t.Fatal("a frame that waited for the one ahead left it to settle")
+	if !d.gpuPath.ahead {
+		t.Fatal("the video frame was not given ahead")
 	}
 	if err := d.Settle(); err != nil {
 		t.Fatal(err)
 	}
-	if s := log.Ops("sync"); len(s) != 0 {
-		t.Fatalf("syncs %q: want none, the frame ahead was waited for already", s)
+	if s := log.Ops("sync"); len(s) != 1 {
+		t.Fatalf("syncs %q: want one, for the video frame", s)
+	}
+	if d.gpuPath.ahead {
+		t.Fatal("settled, and still a frame ahead")
 	}
 }
 
