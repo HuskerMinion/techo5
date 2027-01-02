@@ -5,7 +5,9 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -23,6 +25,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/nowtext"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/realtime"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/tokens"
 )
 
 // Realtime voice: a slot chosen for it (config.WakeWord.Realtime) is answered by a speech-to-speech model
@@ -66,6 +69,12 @@ import (
 // goes to it. Gemini refuses a retired model while the session is set up, but a used-up quota at times only a
 // second after it, so what is said is kept until the chosen model begins to answer. Any other failure, a bad
 // key or a lost connection, ends the turn.
+//
+// A session opens with the instructions and every function, at each wake word, and the provider counts them
+// as text going into its first answer. How large they are is logged as the session opens (sessionSize), with
+// about how many tokens that is (lib/tokens); what the provider says it counted is logged once it has
+// answered (startCounted), and Home Assistant's tools, the most of it, when their list changes (measureHA).
+// Nothing is sent differently for any of it, and no text is logged: sizes and tools' names only.
 
 // ToolGate is one turn's lockout, as feature/assistant makes it (SetRealtime).
 type ToolGate interface {
@@ -204,6 +213,7 @@ type rtBackend struct {
 	haAt      time.Time
 	haBusy    bool
 	haUpdated chan struct{} // closed when a listing under way is done
+	haLogged  haMeasure     // the list as it was last logged (measureHA)
 
 	mu      sync.Mutex
 	turn    *rtTurn // the open turn, or none
@@ -299,6 +309,11 @@ type rtTurn struct {
 	// asked, under the backend's mu, is whether speech has ended since the last answer: what is heard
 	// from then on is the next exchange's.
 	asked bool
+	// about is about how many tokens the session opened with (sessionSize), and counted whether what the
+	// provider counted for its first answer was logged, or that answer is over. Only the pump touches them
+	// once it runs.
+	about   int
+	counted bool
 }
 
 // stopped is whether what was heard is only a stop, as far as it is known.
@@ -442,14 +457,14 @@ func (r *rtBackend) open(gen int, phrase string) {
 			slog.Info("realtime: a Home Assistant tool left out: its name is taken", "name", ht.Name)
 			continue
 		}
-		if schemaTooLong(ht) {
+		fn, ok := haFunction(ht)
+		if !ok {
 			slog.Info("realtime: a Home Assistant tool left out: its parameters are too long", "name", ht.Name)
 			continue
 		}
 		seen[ht.Name] = true
 		t.tools[ht.Name] = ht
-		fns = append(fns, realtime.Function{Name: ht.Name, Description: clipText(ht.Description, maxToolDescription),
-			Parameters: ht.InputSchema})
+		fns = append(fns, fn)
 	}
 
 	t.told = r.now()
@@ -527,7 +542,13 @@ func (r *rtBackend) connect(t *rtTurn) {
 		_ = sess.EndOfSpeech()
 	}
 	t.send.Unlock()
-	slog.Info("realtime: session open", "provider", t.cfg.Provider, "model", t.model(), "functions", len(t.cfg.Functions))
+	// Open is not yet taken: OpenAI answers the setup a moment later, which is logged then (Accepted), or
+	// refuses it, which fails the session. Its size is told here, once what was said has gone, so that
+	// nothing waits for the telling.
+	instr, tools, about := sessionSize(t.cfg)
+	t.about = about
+	slog.Info("realtime: session open", "provider", t.cfg.Provider, "model", t.model(), "functions", len(t.cfg.Functions),
+		"instructions_chars", instr, "tools_chars", tools, "about_tokens", about)
 	recalled(exchanges)
 	// The local date and time the model was told, to tell its answers from the device's clock (#1089).
 	slog.Info("realtime: told the model the local time", "now", nowtext.Stamp(t.told))
@@ -770,7 +791,8 @@ func (r *rtBackend) pump(t *rtTurn) {
 			return
 		}
 		switch {
-		case e.Kind == realtime.Heard, e.Kind == realtime.Empty, e.Kind == realtime.Failed:
+		case e.Kind == realtime.Heard, e.Kind == realtime.Empty, e.Kind == realtime.Failed,
+			e.Kind == realtime.Accepted, e.Kind == realtime.Counted:
 			// None of an answer: OpenAI can write down what was said and then refuse the model.
 		case e.Early, e.Kind == realtime.Calls && !t.ran:
 			// Nor is a call made before the speech ended: the model can still be refused, and another is
@@ -838,7 +860,12 @@ func (r *rtBackend) pump(t *rtTurn) {
 			t.send.Lock()
 			_ = t.sess.ToolResult(e.CallID, e.Name, out)
 			t.send.Unlock()
+		case realtime.Accepted:
+			slog.Info("realtime: session accepted", "after", r.now().Sub(t.at).Round(time.Millisecond))
+		case realtime.Counted:
+			t.startCounted(e.TextTokens, e.CachedTokens)
 		case realtime.Calls:
+			t.counted = true // before what follows: a call made too early has its result in the next count as well
 			if !t.ran {
 				continue // all too early: the end of speech asks for the answer
 			}
@@ -852,6 +879,7 @@ func (r *rtBackend) pump(t *rtTurn) {
 			r.postFor(t, event{kind: evHeard, text: ""})
 			r.postFor(t, event{kind: evRunEnd})
 		case realtime.Done, realtime.Interrupt:
+			t.counted = true
 			if e.Kind == realtime.Interrupt {
 				t.repeat = nil // the answer held was taken back
 			}
@@ -904,6 +932,94 @@ func (r *rtBackend) over(t *rtTurn) {
 		r.postFor(t, event{kind: evHeard, text: t.words})
 	}
 	r.postFor(t, event{kind: evStopped})
+}
+
+// startCounted logs what the provider counted going into the session's first answer: the instructions and
+// the functions, as it counts them and bills them, beside what the device took them to be. Only the first
+// answer's count is the opening's: a later one has the conversation in it, so nothing is logged for a
+// session whose first answer came without one, and of several with the first answer the first is taken.
+// A session told the last exchanges as it opened (recall) has that note in the provider's count, as text,
+// and not in the device's, which is of the instructions and the functions alone.
+// The log calls it measured, as against the device's "about": it is the provider's own number.
+func (t *rtTurn) startCounted(text, cached int) {
+	if t.counted {
+		return
+	}
+	t.counted = true
+	factor := 0.0
+	if t.about > 0 {
+		factor = math.Round(100*float64(text)/float64(t.about)) / 100
+	}
+	slog.Info("realtime: session start measured", "text_tokens", text, "cached_tokens", cached,
+		"about_tokens", t.about, "factor", factor)
+}
+
+// sessionSize is how much a session opens with: its instructions and its functions in characters, the
+// functions as the JSON each goes to the provider as, and about how many tokens both come to.
+func sessionSize(c realtime.Config) (instructions, tools, about int) {
+	instructions, about = utf8.RuneCountInString(c.Instructions), tokens.About(c.Instructions)
+	for _, f := range c.Functions {
+		b := realtime.Wire(c.Provider, f)
+		tools += utf8.RuneCount(b)
+		about += tokens.About(string(b))
+	}
+	return instructions, tools, about
+}
+
+// haFunction is a Home Assistant tool as the model is given it, its description cut to maxToolDescription;
+// ok is whether it goes at all, which one with parameters past maxToolSchema does not.
+func haFunction(ht mcp.Tool) (f realtime.Function, ok bool) {
+	if schemaTooLong(ht) {
+		return realtime.Function{}, false
+	}
+	return realtime.Function{Name: ht.Name, Description: clipText(ht.Description, maxToolDescription),
+		Parameters: ht.InputSchema}, true
+}
+
+// haMeasure is Home Assistant's tools as a provider is sent them: how many there are, how many characters
+// they are, how many descriptions were cut, and the largest by name.
+type haMeasure struct {
+	tools, chars, cut int
+	largest           string
+}
+
+// same is whether o would be logged as m is.
+func (m haMeasure) same(o haMeasure) bool {
+	return m.tools == o.tools && m.chars == o.chars && m.cut == o.cut && m.largest == o.largest
+}
+
+// measureHA measures a list of Home Assistant's tools for a provider. A tool left out for its parameters,
+// or for a name the list had before, is in none of the numbers. One whose name the device's own tools have
+// is left out as well (open), but is in them: those are a turn's, and the list is measured before any.
+func measureHA(provider string, list []mcp.Tool) haMeasure {
+	type sized struct {
+		name  string
+		chars int
+	}
+	var m haMeasure
+	var all []sized
+	seen := map[string]bool{}
+	for _, ht := range list {
+		fn, ok := haFunction(ht)
+		if !ok || seen[ht.Name] {
+			continue
+		}
+		seen[ht.Name] = true
+		if len(ht.Description) > maxToolDescription {
+			m.cut++
+		}
+		chars := utf8.RuneCount(realtime.Wire(provider, fn))
+		m.tools++
+		m.chars += chars
+		all = append(all, sized{ht.Name, chars})
+	}
+	slices.SortStableFunc(all, func(a, b sized) int { return b.chars - a.chars })
+	var largest []string
+	for _, s := range all[:min(len(all), 3)] {
+		largest = append(largest, fmt.Sprintf("%s %d", s.name, s.chars))
+	}
+	m.largest = strings.Join(largest, ", ")
+	return m
 }
 
 // finish is an answer done: its words, and its end. The conversation ends the turn, and the session with
@@ -1045,6 +1161,12 @@ func (r *rtBackend) refreshHA(token string, ask bool) <-chan struct{} {
 		if err == nil {
 			ts, left, err = c.Tools(ctx)
 		}
+		// Measured here, once a listing, not at each wake word: the list is the most of what a session
+		// opens with.
+		var m haMeasure
+		if err == nil {
+			m = measureHA(config.Get().Realtime.Provider, ts)
+		}
 		r.haMu.Lock()
 		defer r.haMu.Unlock()
 		r.haBusy = false
@@ -1056,6 +1178,11 @@ func (r *rtBackend) refreshHA(token string, ask bool) <-chan struct{} {
 		// every listing, and not at every wake word.
 		if r.haToken != token || !reflect.DeepEqual(r.haList, ts) || !reflect.DeepEqual(r.haLeft, left) {
 			logShortened(ts, left)
+		}
+		if r.haAt.IsZero() || r.haToken != token || !m.same(r.haLogged) {
+			slog.Info("realtime: Home Assistant's tools listed", "tools", m.tools, "chars", m.chars, "cut", m.cut,
+				"largest", m.largest)
+			r.haLogged = m
 		}
 		r.haList, r.haLeft, r.haToken, r.haAt = ts, left, token, r.now()
 	})

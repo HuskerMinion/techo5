@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // gemini is Google's Gemini Live API.
@@ -17,6 +18,9 @@ type gemini struct {
 	called bool
 	// active is whether an activityStart has been sent for the current user turn (held under Session.wmu).
 	active bool
+	// resulted is whether a function's result has gone to the model: a count from then on has the call and
+	// its result in it. It is set where the session is written to and read where it is read.
+	resulted atomic.Bool
 }
 
 const (
@@ -53,6 +57,16 @@ func (g *gemini) model(c Config) string {
 	return c.Model
 }
 
+func (g *gemini) function(f Function) map[string]any {
+	d := map[string]any{"name": f.Name, "description": f.Description}
+	if f.Parameters != nil {
+		// As JSON Schema, which Home Assistant's tools are written in: "parameters" takes only a part
+		// of OpenAPI's.
+		d["parametersJsonSchema"] = f.Parameters
+	}
+	return d
+}
+
 func (g *gemini) setup(c Config) []any {
 	model := g.model(c)
 	if !strings.HasPrefix(model, "models/") {
@@ -64,13 +78,7 @@ func (g *gemini) setup(c Config) []any {
 	}
 	var decls []map[string]any
 	for _, f := range c.Functions {
-		d := map[string]any{"name": f.Name, "description": f.Description}
-		if f.Parameters != nil {
-			// As JSON Schema, which Home Assistant's tools are written in: "parameters" takes only a part
-			// of OpenAPI's.
-			d["parametersJsonSchema"] = f.Parameters
-		}
-		decls = append(decls, d)
+		decls = append(decls, g.function(f))
 	}
 	// What was said earlier is with the instructions. As realtime text once the session was open, it was
 	// input like the speech after it, and a model could act on it before anything was said (#1496).
@@ -141,6 +149,7 @@ func (g *gemini) ready(msg []byte) bool {
 func (g *gemini) readyFirst() bool { return false }
 
 func (g *gemini) toolResult(callID, name, output string) []any {
+	g.resulted.Store(true)
 	return []any{map[string]any{"toolResponse": map[string]any{"functionResponses": []any{
 		map[string]any{"id": callID, "name": name, "response": map[string]any{"result": output}},
 	}}}}
@@ -208,6 +217,13 @@ func (g *gemini) read(msg []byte, emit func(Event)) {
 				Args json.RawMessage `json:"args"`
 			} `json:"functionCalls"`
 		} `json:"toolCall"`
+		// What the prompt came to so far. Any message can carry it, and a turn more than one.
+		UsageMetadata *struct {
+			Prompt        int             `json:"promptTokenCount"`
+			Cached        int             `json:"cachedContentTokenCount"`
+			PromptDetails []modalityCount `json:"promptTokensDetails"`
+			CacheDetails  []modalityCount `json:"cacheTokensDetails"`
+		} `json:"usageMetadata"`
 		Error *struct {
 			Message string `json:"message"`
 		} `json:"error"`
@@ -218,6 +234,15 @@ func (g *gemini) read(msg []byte, emit func(Event)) {
 	if m.Error != nil {
 		emit(Event{Kind: Failed, Err: refusal(errors.New("realtime: "+m.Error.Message), m.Error.Message)})
 		return
+	}
+	// Before the turn's end in the same message, which can be the session's: nothing is read after it. Each
+	// one is passed on, and whoever wants the session's start takes the first. None is once a function's
+	// result has gone: Gemini can count an answer that called one only at its end, the result in it, and
+	// that would pass for the start.
+	if u := m.UsageMetadata; u != nil && !g.resulted.Load() {
+		if text := notAudio(u.Prompt, u.PromptDetails); text > 0 {
+			emit(Event{Kind: Counted, TextTokens: text, CachedTokens: notAudio(u.Cached, u.CacheDetails)})
+		}
 	}
 	if sc := m.ServerContent; sc != nil {
 		if sc.InputTranscription != nil {
@@ -266,6 +291,24 @@ func (g *gemini) read(msg []byte, emit func(Event)) {
 			}
 		}
 	}
+}
+
+// modalityCount is how many of a count's tokens are of one kind: TEXT, AUDIO and so on.
+type modalityCount struct {
+	Modality string `json:"modality"`
+	Tokens   int    `json:"tokenCount"`
+}
+
+// notAudio is a count without the speech in it: the instructions and the functions are text, and what was
+// said is audio. The kinds do not always add up to the count, so the audio is taken from it rather than
+// the text read.
+func notAudio(count int, kinds []modalityCount) int {
+	for _, k := range kinds {
+		if k.Modality == "AUDIO" {
+			count -= k.Tokens
+		}
+	}
+	return max(count, 0)
 }
 
 // rateOf is the rate an audio type says, as in audio/pcm;rate=24000; Gemini's own when it says none.
