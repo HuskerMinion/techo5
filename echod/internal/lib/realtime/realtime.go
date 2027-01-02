@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -70,6 +71,8 @@ const (
 	Empty     = "empty"     // nothing was heard: there is nothing to answer
 	Failed    = "failed"    // the session failed (Err)
 	Interrupt = "interrupt" // the provider ended its answer early (the device never asks it to)
+	Accepted  = "accepted"  // the provider says it has taken the session as it was set up
+	Counted   = "counted"   // what the provider counted going into an answer (TextTokens, CachedTokens)
 )
 
 // Event is something from the session.
@@ -85,6 +88,11 @@ type Event struct {
 	// whole of what they ask for.
 	Early bool
 	Err   error
+	// TextTokens is the text a provider counted going into an answer, in its tokens: the instructions and
+	// the functions, and whatever of the conversation is text. CachedTokens is how many of them it had
+	// kept from before, which it bills for less.
+	TextTokens   int
+	CachedTokens int
 }
 
 // codec is one provider's way of saying things.
@@ -93,6 +101,8 @@ type codec interface {
 	model(c Config) string
 	address(c Config) (string, http.Header, error)
 	setup(c Config) []any
+	// function is a function as setup sends it.
+	function(f Function) map[string]any
 	startOfSpeech() []any
 	audio(pcm16k []int16) any
 	endOfSpeech() []any
@@ -189,6 +199,18 @@ func DefaultModel(provider string) string {
 	return cd.model(Config{})
 }
 
+// Wire is a function as a provider is sent it when a session opens, in JSON, for its size to be told; nothing
+// for what is no provider. It is what goes: the setup is written by the same encoder, which leaves a
+// character as it is and escapes only <, > and &.
+func Wire(provider string, f Function) []byte {
+	cd, err := codecFor(provider)
+	if err != nil {
+		return nil
+	}
+	b, _ := json.Marshal(cd.function(f))
+	return b
+}
+
 // Dial opens a session and sends its setup. A model refused meanwhile is a Refused; a provider can also refuse
 // it once the session is open, which comes as a Failed event with one.
 func Dial(ctx context.Context, c Config) (*Session, error) {
@@ -260,7 +282,7 @@ func Dial(ctx context.Context, c Config) (*Session, error) {
 func codecFor(provider string) (codec, error) {
 	switch provider {
 	case OpenAI:
-		return openAI{base: "wss://api.openai.com/v1/realtime", defaultModel: "gpt-realtime", defaultVoice: "marin", transcribe: "gpt-4o-mini-transcribe"}, nil
+		return openAI{base: "wss://api.openai.com/v1/realtime", defaultModel: "gpt-realtime", defaultVoice: "marin", transcribe: "gpt-4o-mini-transcribe", counts: true}, nil
 	case XAI:
 		return openAI{base: "wss://api.x.ai/v1/realtime", defaultModel: "grok-voice", defaultVoice: "Ara"}, nil
 	case Gemini:

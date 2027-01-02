@@ -17,6 +17,9 @@ type openAI struct {
 	// transcribe is the model that writes down what was heard: OpenAI's own. xAI is sent none, and
 	// writes it down by itself.
 	transcribe string
+	// counts is whether an answer's end says what went into it, in tokens: OpenAI's does (response.done's
+	// usage). xAI documents none, so none is read from it.
+	counts bool
 }
 
 const openAIRate = 24000
@@ -50,6 +53,14 @@ func (o openAI) address(c Config) (string, http.Header, error) {
 	return u.String(), h, nil
 }
 
+func (o openAI) function(f Function) map[string]any {
+	params := f.Parameters
+	if params == nil {
+		params = map[string]any{"type": "object", "properties": map[string]any{}}
+	}
+	return map[string]any{"type": "function", "name": f.Name, "description": f.Description, "parameters": params}
+}
+
 func (o openAI) setup(c Config) []any {
 	voice := c.Voice
 	if voice == "" {
@@ -57,11 +68,7 @@ func (o openAI) setup(c Config) []any {
 	}
 	tools := []map[string]any{}
 	for _, f := range c.Functions {
-		params := f.Parameters
-		if params == nil {
-			params = map[string]any{"type": "object", "properties": map[string]any{}}
-		}
-		tools = append(tools, map[string]any{"type": "function", "name": f.Name, "description": f.Description, "parameters": params})
+		tools = append(tools, o.function(f))
 	}
 	input := map[string]any{
 		"format":         map[string]any{"type": "audio/pcm", "rate": openAIRate},
@@ -155,6 +162,16 @@ func (o openAI) read(msg []byte, emit func(Event)) {
 			Output []struct {
 				Type string `json:"type"`
 			} `json:"output"`
+			// What went into the response, as it is billed: the text among it, and how much of that
+			// was kept from before.
+			Usage *struct {
+				Input *struct {
+					Text   int `json:"text_tokens"`
+					Cached struct {
+						Text int `json:"text_tokens"`
+					} `json:"cached_tokens_details"`
+				} `json:"input_token_details"`
+			} `json:"usage"`
 		} `json:"response"`
 		Error struct {
 			Code    string `json:"code"`
@@ -165,6 +182,10 @@ func (o openAI) read(msg []byte, emit func(Event)) {
 		return
 	}
 	switch m.Type {
+	case "session.updated":
+		// The answer to session.update: the instructions and the functions were taken. A session refused
+		// has an error instead.
+		emit(Event{Kind: Accepted})
 	case "response.output_audio.delta", "response.audio.delta":
 		if pcm := pcmFrom(m.Delta); len(pcm) > 0 {
 			emit(Event{Kind: Audio, PCM: pcm, Rate: openAIRate})
@@ -187,6 +208,11 @@ func (o openAI) read(msg []byte, emit func(Event)) {
 			if o.Type == "function_call" {
 				calls = true
 			}
+		}
+		// Before the answer's end, which can be the session's: nothing is read after it. What was kept
+		// from before is read by its kind only: a count of it with no kinds is taken as none of text.
+		if u := m.Response.Usage; o.counts && u != nil && u.Input != nil && u.Input.Text > 0 {
+			emit(Event{Kind: Counted, TextTokens: u.Input.Text, CachedTokens: u.Input.Cached.Text})
 		}
 		switch m.Response.Status {
 		case "cancelled":
