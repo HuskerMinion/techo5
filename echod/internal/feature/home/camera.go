@@ -326,6 +326,7 @@ func (f *Feature) putCamera(entity string, d time.Duration, sound cameraAudio, c
 	}
 	f.cam = CameraView{Entity: entity, Name: name, Until: until, Frame: f.cam.Frame, Caption: c, OverPlain: overPlain, Addon: addon, AddonName: addonName, span: d, View: view, gen: f.cam.gen}
 	var ctx context.Context
+	var settled <-chan struct{}
 	if fresh {
 		f.cam.Frame = nil
 		// A fresh view starts audible if its sound was asked for, and silenced if it was asked for muted.
@@ -333,6 +334,7 @@ func (f *Feature) putCamera(entity string, d time.Duration, sound cameraAudio, c
 		// A view of its own, ending what fetched for the one before: a camera closed while its stream
 		// was starting and opened again must not end up with two decoders.
 		ctx = f.newCameraFetch()
+		settled = f.camSettled
 	}
 	gen := f.cam.gen
 	f.mu.Unlock()
@@ -347,7 +349,7 @@ func (f *Feature) putCamera(entity string, d time.Duration, sound cameraAudio, c
 		if sound != audioOff && !isReolink(entity) && !isGo2RTC(entity) {
 			// The sound is asked of Home Assistant and taken off the speaker when this view ends; a
 			// view already up keeps the sound it was started with (camera_sound.go).
-			f.spawn(func() { f.startCameraSound(entity, thisDevice()) })
+			f.spawn(func() { f.startCameraSound(ctx, entity, settled, thisDevice()) })
 		}
 	}
 	if !listed && name == entity && entity != LocalCamera && !isReolink(entity) && !isGo2RTC(entity) {
@@ -446,7 +448,18 @@ func (f *Feature) newCameraFetch() context.Context {
 	f.cam.gen = f.camGen
 	ctx, cancel := context.WithCancel(context.Background())
 	f.camCancel = cancel
+	f.camSettled = make(chan struct{})
 	return ctx
+}
+
+// pictureSettled lets the sound of camera view gen start: its picture has come, or none is waited for.
+func (f *Feature) pictureSettled(gen uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cam.gen == gen && f.camSettled != nil {
+		close(f.camSettled)
+		f.camSettled = nil
+	}
 }
 
 // stopCameraFetch ends what the camera view up fetches its frames with, a stream's decoder among them,
@@ -536,7 +549,9 @@ func (f *Feature) viewIsUp(entity string) bool {
 // fetchFrames shows the camera while its view, gen, is up: its live stream where it has one and live
 // video is on (camera_stream.go), else, or once that fails, snapshots one after another.
 func (f *Feature) fetchFrames(ctx context.Context, entity string, gen uint64, live bool) {
-	if live && f.streamFrames(ctx, entity, gen) {
+	done := live && f.streamFrames(ctx, entity, gen)
+	f.pictureSettled(gen) // from snapshots from here on, if at all: the sound waits for none of them
+	if done {
 		return
 	}
 	for f.viewUp(ctx, entity, gen) {

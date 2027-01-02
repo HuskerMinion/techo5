@@ -248,6 +248,9 @@ type Feature struct {
 	// the one up fetches with.
 	camGen    uint64
 	camCancel context.CancelFunc
+	// camSettled is closed once the view's picture has come, or no more is waited for, which is when its
+	// sound may start (pictureSettled); nil after that.
+	camSettled chan struct{}
 
 	// camSound is the camera whose sound this view has, camOver the media player's token for the request
 	// it was asked with, and camMuted whether that sound was silenced from the screen. camSound stays for
@@ -265,6 +268,7 @@ type Feature struct {
 
 	camSound      string
 	camOver       media.OverToken
+	camWait       uint64 // the view (CameraView.gen) whose sound waits for its picture, camOver 0 till then
 	camMuted      bool
 	cameraSoundSw *esphome.Switch
 	cameraLiveSw  *esphome.Switch

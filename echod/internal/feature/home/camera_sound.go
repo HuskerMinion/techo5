@@ -180,34 +180,74 @@ func thisDevice() soundEnv {
 	return soundEnv{player: over, call: playStream, poll: cameraSoundPoll}
 }
 
-// startCameraSound asks Home Assistant to play this camera's audio on this device and watches it for as
-// long as the view lasts.
+// startCameraSound gives the view its sound: it asks Home Assistant to play this camera's audio on this
+// device and watches it for as long as the view lasts.
+//
+// The sound waits for the picture (settled), soundAfter at most: a relay (go2rtc) starts the camera at
+// the first that asks, and a picture that asks second missed the keyframe its stream began with and
+// waited seconds for the next (#1228). The view has its sound from the start all the same (camWait), so
+// that it can be silenced meanwhile. Nothing is asked of the media player until the wait is over: an ask
+// out with no call behind it would take the next url the device is sent, whosever it is, and would have
+// used up part of the time it has for its own.
 //
 // The ask is made before the call, because the url the call produces can arrive before the call returns
 // — the service is answered only once the stream has been set up and sent — and a url that arrives with
 // no ask of its own would be played as a track, over the music it was meant to be heard over.
-func (f *Feature) startCameraSound(entity string, env soundEnv) {
+func (f *Feature) startCameraSound(ctx context.Context, entity string, settled <-chan struct{}, env soundEnv) {
 	if entity == LocalCamera {
 		// The device's own camera has no audio to play, and it is not a Home Assistant camera to ask
 		// about.
 		return
 	}
-	token := env.player.Ask()
 	f.mu.Lock()
-	f.camSound, f.camOver = entity, token
-	muted := f.camMuted
+	if ctx.Err() != nil { // ended under f.mu (stopCameraFetch): the view is over, or another's by now
+		f.mu.Unlock()
+		return
+	}
+	old, gen := f.camOver, f.cam.gen
+	f.camSound, f.camOver, f.camWait = entity, 0, gen
 	f.mu.Unlock()
-
-	// A view asked for muted is silenced before its call is made, so not a moment of it is heard: the
-	// stream arrives and is read and thrown away, exactly as a tap on Mute leaves it, and a tap on
-	// Unmute brings in this same request.
-	if muted {
-		env.player.Mute(token, true)
+	if old != 0 {
+		env.player.Stop(old) // the sound of the view before, which its watcher no longer finds its own
 	}
 
-	f.spawn(func() { f.watchCameraSound(entity, token, env) })
-	f.spawn(func() { f.askCameraSound(entity, token, env) })
+	f.spawn(func() {
+		wait := time.NewTimer(soundAfter)
+		defer wait.Stop()
+		select {
+		case <-settled:
+		case <-wait.C:
+			slog.Info("camera sound: started without the picture", "entity", entity, "waited", soundAfter)
+		case <-ctx.Done(): // the view is over
+		}
+
+		f.mu.Lock()
+		if f.camWait != gen {
+			f.mu.Unlock()
+			return // a later view's sound waits now
+		}
+		f.camWait = 0
+		if ctx.Err() != nil || f.cam.gen != gen || !time.Now().Before(f.cam.Until) {
+			f.camSound = ""
+			f.mu.Unlock()
+			return
+		}
+		token := env.player.Ask()
+		f.camOver = token
+		// A view silenced by now is silenced before its call is made, so not a moment of it is heard: the
+		// stream arrives and is read and thrown away, exactly as a tap on Mute leaves it, and a tap on
+		// Unmute brings in this same request. Under the lock, so that a tap comes before it or after.
+		if f.camMuted {
+			env.player.Mute(token, true)
+		}
+		f.spawn(func() { f.watchCameraSound(entity, token, env) })
+		f.mu.Unlock()
+		f.askCameraSound(entity, token, env)
+	})
 }
+
+// soundAfter is the longest a camera's sound waits for its picture. A variable for the tests.
+var soundAfter = 6 * time.Second
 
 // playStream is the call that asks Home Assistant for a camera's stream on this device. It is a variable
 // so that what this feature decides about a request and its answer can be tested without a Home
@@ -321,8 +361,11 @@ func (f *Feature) CameraSoundOn() bool {
 // goes with it.
 func (f *Feature) CameraSoundLive() bool {
 	f.mu.Lock()
-	token := f.camOver
+	token, waits, muted := f.camOver, f.camWait != 0, f.camMuted
 	f.mu.Unlock()
+	if waits {
+		return !muted
+	}
 	return over.State(token).Live()
 }
 
@@ -341,6 +384,14 @@ func (f *Feature) ToggleCameraSound() {
 	if entity == "" {
 		f.mu.Unlock()
 		return // this view has no sound of its own to silence, and none to ask for
+	}
+	if f.camWait != 0 {
+		// It waits for the picture still, and starts the way it is left here.
+		f.camMuted = !f.camMuted
+		muted := f.camMuted
+		f.mu.Unlock()
+		slog.Info("camera sound switched from the screen before it started", "entity", entity, "silenced", muted)
+		return
 	}
 
 	switch env.player.State(token) {

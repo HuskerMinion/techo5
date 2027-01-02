@@ -128,6 +128,9 @@ func (f *Feature) streamFrames(ctx context.Context, entity string, gen uint64) b
 	if !rtsp && !hls {
 		return false
 	}
+	if !rtsp {
+		f.pictureSettled(gen) // Home Assistant keeps its stream running: the sound takes nothing from it
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// A view that runs out is not canceled by anybody: it is noticed here, so that its decoder is ended
@@ -206,6 +209,7 @@ func (f *Feature) streamFrames(ctx context.Context, entity string, gen uint64) b
 		} else {
 			slog.Info("camera: its address not opened, trying Home Assistant's stream", "entity", entity, "err", err)
 		}
+		f.pictureSettled(gen)
 		if !hls {
 			streamFailed(ctx, entity)
 			return false
@@ -269,6 +273,9 @@ func (f *Feature) showStream(ctx context.Context, entity string, gen uint64, cam
 		copy(pic.Pix, frame.Pix)
 		frameMu.Unlock()
 		f.showFrame(entity, gen, pic, nil)
+		if frames == 1 {
+			f.pictureSettled(gen)
+		}
 	}
 	slog.Info("camera: stream closed", "entity", entity, "frames", frames,
 		"for", time.Since(began).Round(time.Second))
