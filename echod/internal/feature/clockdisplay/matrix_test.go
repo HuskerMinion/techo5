@@ -86,6 +86,26 @@ func TestTheAlarmDotSwitch(t *testing.T) {
 	}
 }
 
+func TestTheDigitStyle(t *testing.T) {
+	d, _ := (&world{}).display(t, config.Config{ClockDisplay: config.ClockDisplay{Style: "Slim"}})
+	if d.style.Get() != "Slim" {
+		t.Errorf("restored %q, want the one saved", d.style.Get())
+	}
+	var saved []string
+	d.saveStyle = func(v string) error { saved = append(saved, v); return nil }
+	d.style.OnCommand("Square")
+	d.style.OnCommand("Comic")
+	if d.style.Get() != "Square" || d.cfg.style != "Square" || len(saved) != 1 || saved[0] != "Square" {
+		t.Errorf("shown %q, using %q, saved %v; want Square, once", d.style.Get(), d.cfg.style, saved)
+	}
+	for _, c := range []string{"", "Comic"} {
+		d, _ = (&world{}).display(t, config.Config{ClockDisplay: config.ClockDisplay{Style: c}})
+		if d.style.Get() != "Rounded" {
+			t.Errorf("with %q saved it shows %q, want the default", c, d.style.Get())
+		}
+	}
+}
+
 // Every volume fits the matrix: one that had to scroll would be shown from off its edge, all dark.
 func TestEveryVolumeHoldsStill(t *testing.T) {
 	for step := 0; step <= speaker.VolumeSteps; step++ {

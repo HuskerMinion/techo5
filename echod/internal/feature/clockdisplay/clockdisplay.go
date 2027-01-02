@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -75,6 +76,7 @@ type Display struct {
 	format   *esphome.Select
 	tempUnit *esphome.Select
 	alarmDot *esphome.Switch // the dot matrix only
+	style    *esphome.Select // the dot matrix only
 
 	readout func() *segclock.Clock
 	now     func() time.Time
@@ -98,6 +100,7 @@ type Display struct {
 	saveClock24  func(bool) error
 	saveUnits    func(string) error
 	saveAlarmDot func(bool) error
+	saveStyle    func(string) error
 
 	kick chan struct{}
 
@@ -127,6 +130,7 @@ type settings struct {
 	adaptive bool
 	clock24  bool
 	alarmDot bool
+	style    string
 }
 
 // timers is what the readout shows of the timers.
@@ -187,6 +191,11 @@ func New() *Display {
 			ObjectID: "clock_display_alarm_dot", Name: "Clock alarm dot", Icon: "mdi:alarm",
 			Category: esphome.CategoryConfig,
 		}},
+		style: &esphome.Select{
+			Base: esphome.Base{ObjectID: "clock_display_style", Name: "Clock digit style",
+				Icon: "mdi:format-font", Category: esphome.CategoryConfig},
+			Options: segclock.Styles,
+		},
 		readout:      readout,
 		now:          time.Now,
 		quiet:        func(now time.Time) bool { return config.Get().Speaker.Quiet(now) },
@@ -203,6 +212,7 @@ func New() *Display {
 		saveClock24:  func(on bool) error { return config.Set().Screen().Clock24(on) },
 		saveUnits:    func(u string) error { return config.Set().Home().Units(u) },
 		saveAlarmDot: func(on bool) error { return config.Set().ClockDisplay().AlarmDot(on) },
+		saveStyle:    func(v string) error { return config.Set().ClockDisplay().Style(v) },
 		kick:         make(chan struct{}, 1),
 		cfg:          settings{on: true, level: config.DefaultClockBrightness, adaptive: true, alarmDot: true},
 	}
@@ -247,6 +257,12 @@ func New() *Display {
 		d.change(d.alarmDot.ObjectID, on, func(s *settings) { s.alarmDot = on },
 			func() error { return d.saveAlarmDot(on) })
 	}
+	d.style.OnCommand = func(v string) {
+		if !slices.Contains(segclock.Styles, v) {
+			return
+		}
+		d.change(d.style.ObjectID, v, func(s *settings) { s.style = v }, func() error { return d.saveStyle(v) })
+	}
 	return d
 }
 
@@ -274,7 +290,7 @@ func (d *Display) Entities() []esphome.Entity {
 	}
 	es := []esphome.Entity{d.sw, d.bright, d.adaptive, d.format}
 	if MatrixHere() {
-		es = append(es, d.alarmDot)
+		es = append(es, d.alarmDot, d.style)
 	}
 	if layout.Iris() {
 		es = append(es, d.tempUnit)
@@ -284,7 +300,8 @@ func (d *Display) Entities() []esphome.Entity {
 
 func (d *Display) Restore(c config.Config) {
 	s := settings{on: !c.ClockDisplay.Off, level: c.ClockDisplay.Level(), adaptive: !c.ClockDisplay.AdaptiveOff,
-		clock24: c.Screen.Clock24, alarmDot: !c.ClockDisplay.NoAlarmDot}
+		clock24: c.Screen.Clock24, alarmDot: !c.ClockDisplay.NoAlarmDot,
+		style: segclock.StyleOf(c.ClockDisplay.Style)}
 	d.mu.Lock()
 	d.cfg = s
 	d.mu.Unlock()
@@ -304,6 +321,7 @@ func (d *Display) show(s settings) {
 	d.adaptive.Set(s.adaptive)
 	d.format.Set(formats[boolIndex(s.clock24)])
 	d.alarmDot.Set(s.alarmDot)
+	d.style.Set(segclock.StyleOf(s.style))
 }
 
 func (d *Display) showTempUnit(h config.Home) {
@@ -432,6 +450,7 @@ func (d *Display) draw(c *segclock.Clock) time.Duration {
 		ringing := tm.ringing || al.ringing
 		if c.Matrix() {
 			f.Alarm = alarmDot(now, al, s.alarmDot)
+			f.Style = s.style
 			f, wait = d.overlay(now, f, wait, ringing)
 		}
 		var fading bool

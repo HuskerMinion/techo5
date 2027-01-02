@@ -109,6 +109,9 @@ func (f Frame) String() string {
 
 // Face is what the readout shows: a character in each digit, the colon, and the two dots.
 type Face struct {
+	// Style is how the digits look on the dot matrix, one of Styles. Empty is the default.
+	Style string
+
 	// Text is the characters left to right: digits, '-', '°' and ' ', which is a dark digit. Fewer than four
 	// are put to the right, with dark digits before them.
 	Text  string

@@ -63,10 +63,10 @@ var clockDisplay = func() []string {
 // dot5 is whether this is the Echo Dot 5th gen's build, the only one with a dot matrix to find.
 var dot5 = layout.Board == "cannoli"
 
-// matrixDisplay is the switch for the alarm dot of the Echo Dot 5th gen with clock's dot matrix.
+// matrixDisplay is the alarm dot's switch and the digit style of the Echo Dot 5th gen with clock's dot matrix.
 func matrixDisplay() []string {
 	if dot5 {
-		return []string{"clock_display_alarm_dot"}
+		return []string{"clock_display_alarm_dot", "clock_display_style"}
 	}
 	return nil
 }

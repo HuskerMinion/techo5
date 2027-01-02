@@ -88,7 +88,7 @@ func matrixFace(f Face, level byte) matrixFrames {
 	}
 	for i, r := range text {
 		col := matrixCells[Digits-len(text)+i]
-		for row, bits := range matrixFont[r] {
+		for row, bits := range digitShape(r, f.Style) {
 			for x := range 4 {
 				if bits&(1<<(3-x)) != 0 {
 					light((col+x)*matrixRows + row)

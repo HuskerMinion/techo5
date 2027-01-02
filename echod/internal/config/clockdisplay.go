@@ -19,6 +19,9 @@ type ClockDisplay struct {
 	// NoAlarmDot keeps the alarm dot of the Echo Dot 5th gen with clock dark. Lit for an alarm due within
 	// a day is the default.
 	NoAlarmDot bool `json:"no_alarm_dot,omitempty"`
+
+	// Style is the digits of the Echo Dot 5th gen with clock, one of segclock.Styles. Empty is the default.
+	Style string `json:"style,omitempty"`
 }
 
 // DefaultClockBrightness is the readout's brightness before anyone has chosen one, in percent: 102 of the
@@ -53,6 +56,10 @@ func (w ClockDisplayWriter) Adaptive(v bool) error {
 
 func (w ClockDisplayWriter) AlarmDot(v bool) error {
 	return w.st.Update(func(c *Config) { c.ClockDisplay.NoAlarmDot = !v })
+}
+
+func (w ClockDisplayWriter) Style(v string) error {
+	return w.st.Update(func(c *Config) { c.ClockDisplay.Style = v })
 }
 
 var errClockBrightness = errors.New("config: the clock display's brightness is 1 to 100 percent")

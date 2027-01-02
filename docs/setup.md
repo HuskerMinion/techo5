@@ -3517,6 +3517,7 @@ timer countdowns, the temperature after a weather question, dimming, and the sam
 | Volume | Change the volume and the display shows it for a couple of seconds, such as `50%`. |
 | Your own words | Send text from Home Assistant with [`display_text`](actions.md#show-words-on-the-clock-display). Long text scrolls. |
 | Alarm dot | The lower dot lights when an alarm is due in the next 24 hours. Turn it off with **Clock alarm dot**. |
+| Digit style | **Clock digit style** changes how the digits look: *Rounded* (at first), *Square*, *Slim* or *Bold*. *Square* was drawn by [josha145](https://github.com/josha145). |
 
 **Clock display** off keeps all of it dark, even while an alarm rings.
 
