@@ -570,6 +570,16 @@ func words(lang, domain, state string, a map[string]any) string {
 		// letter capitalized, "eco_plus" to "Eco plus") but never translated, nor taken for a word of a
 		// state that happens to be spelled the same ("dry", "away").
 		return human(state)
+	case "calendar":
+		// Home Assistant's calendar is on while an event is under way.
+		switch allDay, _ := a["all_day"].(bool); {
+		case state == "on" && allDay:
+			return locale.AllDay(lang)
+		case state == "on":
+			return say("tessera_busy")
+		case state == "off":
+			return say("tessera_free")
+		}
 	case "climate":
 		// The mode in the thermostat sheet's own words, as its button says it.
 		w, ok := locale.Climate(lang, state)

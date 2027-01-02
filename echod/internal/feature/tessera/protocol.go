@@ -501,6 +501,9 @@ func (r *Receiver) apply(env envelope, raw []byte) (string, bool) {
 		}
 		r.active, r.pending = r.pending, nil
 		r.active.gotPages, r.active.gotTiles = nil, nil
+		for _, t := range r.active.Tiles {
+			logCalendar(t)
+		}
 		slog.Info("tessera: layout in force", "rev", r.active.Rev, "pages", len(r.active.Pages), "tiles", len(r.active.Tiles))
 		return r.set(StatusSynced), true
 	}
@@ -585,6 +588,7 @@ func (r *Receiver) state(raw []byte) string {
 	}
 	if t.X != nil {
 		old.X = t.X
+		logCalendar(*old)
 	}
 	if t.Icon != nil {
 		old.Icon = t.Icon
