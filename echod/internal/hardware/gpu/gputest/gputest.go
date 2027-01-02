@@ -201,7 +201,7 @@ func serve() {
 				}
 			}
 			rep.a[0], rep.a[1] = uint32(pw), uint32(ph)
-			say("open %dx%d fd=%v", req.a[0], req.a[1], len(fds) > 0)
+			say("open %dx%d fd=%v rot=%d", req.a[0], req.a[1], len(fds) > 0, req.a[2])
 		case 3: // present
 			presents++
 			if dieAt > 0 && presents >= dieAt {

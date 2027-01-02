@@ -598,3 +598,32 @@ func TestPresentCheckPresentSequence(t *testing.T) {
 		t.Errorf("checks %q", c)
 	}
 }
+
+// A rotated panel turned over asks the helper for rotation 3, a quarter turn and half a turn more; a
+// panel that is not rotated ignores being turned over.
+func TestTurnedOverRotation(t *testing.T) {
+	for _, c := range []struct {
+		rotated, turned bool
+		want            string
+	}{
+		{false, false, "rot=0"},
+		{true, false, "rot=1"},
+		{true, true, "rot=3"},
+		{false, true, "rot=0"},
+	} {
+		log := gputest.Use(t, gputest.Config{Panel: "4x8"})
+		d, _, err := gpu.NewDisplay(8, 4, c.rotated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.SetTurnedOver(c.turned)
+		if err := d.Open(); err != nil {
+			t.Fatal(err)
+		}
+		opens := log.Ops("open")
+		d.Close()
+		if len(opens) != 1 || !strings.HasSuffix(opens[0], c.want) {
+			t.Errorf("rotated=%v turned=%v: opens %q, want %s", c.rotated, c.turned, opens, c.want)
+		}
+	}
+}

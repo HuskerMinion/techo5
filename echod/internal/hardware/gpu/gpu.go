@@ -460,7 +460,10 @@ type Display struct {
 	mm      *buffer // the MM21 frame (PresentMM21)
 	w, h    int
 	rotated bool
-	panel   image.Point
+	// turned is a rotated panel mounted half a turn the other way (the Lenovo Smart Display 8's):
+	// the helper turns the canvas, the frames and the items it draws half a turn more.
+	turned bool
+	panel  image.Point
 
 	// shown is the buffer the helper has as its canvas (canvas or staging), nil before it has one.
 	shown *buffer
@@ -489,6 +492,10 @@ func NewDisplay(w, h int, rotated bool) (*Display, *image.RGBA, error) {
 	d := &Display{canvas: c, w: w, h: h, rotated: rotated}
 	return d, &image.RGBA{Pix: c.mem, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}, nil
 }
+
+// SetTurnedOver says the rotated panel is mounted half a turn the other way, for the helper to turn
+// everything it draws half a turn more. Before Open; a display not rotated ignores it.
+func (d *Display) SetTurnedOver(on bool) { d.turned = on }
 
 // OpenDisplay is NewDisplay and Open together.
 func OpenDisplay(w, h int, rotated bool) (*Display, *image.RGBA, error) {
@@ -589,6 +596,9 @@ func (d *Display) open(b *buffer, start bool) error {
 	rot := uint32(0)
 	if d.rotated {
 		rot = 1
+		if d.turned {
+			rot = 3
+		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
